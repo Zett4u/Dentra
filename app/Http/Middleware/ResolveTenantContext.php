@@ -1,0 +1,105 @@
+<?php
+
+namespace App\Http\Middleware;
+
+use App\Context\TenantContext;
+use App\Models\Tenant;
+use Closure;
+use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\Response;
+
+class ResolveTenantContext
+{
+    /**
+     * Resolve and enforce TenantContext strictly from authenticated session or verified domain mapping.
+     * NEVER from query string, request body, or client-provided tenant headers.
+     */
+    public function handle(Request $request, Closure $next): Response
+    {
+        $user = $request->user();
+        $tenant = null;
+
+        // 1. If authenticated, attempt resolution from user's primary/session active tenant
+        if ($user) {
+            $sessionTenantId = $request->hasSession() ? $request->session()->get('active_tenant_id') : null;
+
+            if ($sessionTenantId) {
+                $membership = $user->getActiveTenantMembership((int) $sessionTenantId);
+                if ($membership) {
+                    $tenant = Tenant::find($sessionTenantId);
+                }
+            }
+
+            // Fallback to user's first active tenant membership
+            if (! $tenant) {
+                $firstMembership = $user->tenantMemberships()->where('status', 'active')->first();
+                if ($firstMembership) {
+                    $tenant = Tenant::find($firstMembership->tenant_id);
+                    $membership = $firstMembership;
+                    if ($request->hasSession()) {
+                        $request->session()->put('active_tenant_id', $tenant->id);
+                    }
+                }
+            }
+        }
+
+        // 2. Domain / Subdomain resolution fallback (for unauthenticated or domain-routed requests)
+        if (! $tenant) {
+            $host = $request->getHost();
+
+            // Custom domain lookup
+            $tenant = Tenant::where('custom_domain', $host)->where('status', '!=', 'closed')->first();
+
+            // Subdomain lookup (e.g. slug.clinic.xoftware.com)
+            if (! $tenant && str_contains($host, '.')) {
+                $subdomain = explode('.', $host)[0];
+                $tenant = Tenant::where('slug', $subdomain)->where('status', '!=', 'closed')->first();
+            }
+        }
+
+        if ($tenant) {
+            if ($tenant->isClosed()) {
+                return response()->json([
+                    'error' => 'TENANT_CLOSED',
+                    'message' => 'This clinic organization has been closed.',
+                ], 403);
+            }
+
+            if ($user) {
+                $membership = $user->getActiveTenantMembership((int) $tenant->id);
+                if (! $membership) {
+                    return response()->json([
+                        'error' => 'TENANT_MEMBERSHIP_REQUIRED',
+                        'message' => 'User does not hold an active membership in this clinic.',
+                    ], 403);
+                }
+
+                TenantContext::set(TenantContext::fromMembership($tenant, $user, $membership));
+            } else {
+                // Anonymous context for public domain routes
+                TenantContext::set(new TenantContext(
+                    tenantId: (int) $tenant->id,
+                    tenantSlug: $tenant->slug,
+                    tenantName: $tenant->name,
+                    status: $tenant->status,
+                    userId: 0,
+                    role: 'guest',
+                    timezone: $tenant->timezone,
+                    currency: $tenant->currency,
+                    tenant: $tenant,
+                ));
+            }
+        }
+
+        try {
+            return $next($request);
+        } finally {
+            // Context cleared in terminate()
+        }
+    }
+
+    public function terminate(Request $request, Response $response): void
+    {
+        TenantContext::clear();
+    }
+}
