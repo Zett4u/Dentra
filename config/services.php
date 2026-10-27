@@ -35,4 +35,21 @@ return [
         ],
     ],
 
+    'xoftware_x' => [
+        'enabled' => env('XOFTWARE_INTEGRATION_ENABLED', false),
+        'issuer' => env('XOFTWARE_ISSUER'),
+        'identity_url' => env('XOFTWARE_IDENTITY_URL'),
+        'token_url' => env('XOFTWARE_TOKEN_URL'),
+        'client_id' => env('XOFTWARE_CLIENT_ID'),
+        'client_secret' => env('XOFTWARE_CLIENT_SECRET'),
+        'redirect_uri' => env('XOFTWARE_REDIRECT_URI'),
+        'jwks_url' => env('XOFTWARE_JWKS_URL'),
+        'jwks_keys' => [],
+    ],
+
+    'xoftware' => [
+        'webhook_secret' => env('XOFTWARE_WEBHOOK_SECRET'),
+        'issuer' => env('XOFTWARE_WEBHOOK_ISSUER', 'xoftware_x'),
+    ],
+
 ];

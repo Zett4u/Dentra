@@ -22,3 +22,7 @@
 Homestead.json
 Homestead.yaml
 Thumbs.db
+client_secret_*.json
+*:Zone.Identifier
+composer.phar
+database/*.sql

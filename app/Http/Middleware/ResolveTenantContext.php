@@ -16,7 +16,7 @@ class ResolveTenantContext
      */
     public function handle(Request $request, Closure $next): Response
     {
-        $user = $request->user();
+        $user = $request->user() ?? $request->user('sanctum');
         $tenant = null;
 
         // 1. If authenticated, attempt resolution from user's primary/session active tenant

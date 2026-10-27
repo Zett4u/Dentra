@@ -38,6 +38,17 @@ class Branch extends Model
             ->withTimestamps();
     }
 
+    public function patientAssignments(): HasMany
+    {
+        return $this->hasMany(PatientBranchAssignment::class);
+    }
+
+    public function patients(): BelongsToMany
+    {
+        return $this->belongsToMany(Patient::class, 'patient_branch_assignments', 'branch_id', 'patient_id')
+            ->withPivot(['assignment_type', 'assigned_at', 'assigned_by_user_id', 'notes']);
+    }
+
     public function isActive(): bool
     {
         return $this->status === 'active';

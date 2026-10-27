@@ -21,10 +21,14 @@
         <env name="APP_ENV" value="testing"/>
         <env name="APP_MAINTENANCE_DRIVER" value="file"/>
         <env name="BCRYPT_ROUNDS" value="4"/>
+        <env name="HASH_DRIVER" value="argon2id"/>
+        <env name="ARGON_MEMORY" value="1024"/>
+        <env name="ARGON_TIME" value="1"/>
+        <env name="ARGON_THREADS" value="1"/>
         <env name="BROADCAST_CONNECTION" value="null"/>
         <env name="CACHE_STORE" value="array"/>
-        <env name="DB_CONNECTION" value="sqlite"/>
-        <env name="DB_DATABASE" value=":memory:"/>
+        <env name="DB_CONNECTION" value="mysql"/>
+        <env name="DB_DATABASE" value="clinic_v2_testing"/>
         <env name="DB_URL" value=""/>
         <env name="MAIL_MAILER" value="array"/>
         <env name="QUEUE_CONNECTION" value="sync"/>
@@ -32,5 +36,22 @@
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
         <env name="NIGHTWATCH_ENABLED" value="false"/>
+        <env name="EMAIL_ENC_KEY_V1" value="base64:kYzHScT3zoZoehErHDadB0sFDasrZhzb6GWJ650q5Tk="/>
+        <env name="EMAIL_LOOKUP_KEY_V1" value="base64:m/uUnQTtwMjEv9fDyDlIyoDid5W3Lk4mtcPlBN4BAlI="/>
+        <env name="PHONE_ENC_KEY_V1" value="base64:BBxgEqsRHnn6KG9zZY1Wdb1UxD7L1K0V8dktAPpA14I="/>
+        <env name="PHONE_LOOKUP_KEY_V1" value="base64:XOvQ5Nicgq9poc3LIJUnSSyfAPuXNDwFUx1xvJOQgWQ="/>
+        <env name="CLINICAL_ENC_KEY_V1" value="base64:T5IuZbfSBu/wRfivDzXi0USPjz4PgcNeZw74GrbY7Xs="/>
+        <env name="PATIENT_EMAIL_ENC_KEY_V1" value="base64:5k5AO/g4XNMokj9cscFcJJxmexju4xvplEnnQ5vWW2w="/>
+        <env name="PATIENT_EMAIL_LOOKUP_KEY_V1" value="base64:0gDiVkc7iUcF8QJy2jy2rVPHtxy9QYG0fi207fj8OSo="/>
+        <env name="PATIENT_PHONE_ENC_KEY_V1" value="base64:LGESmOQoBCsL8YVeVoMDCtNYghcmtGPxaPI5DXNpp+c="/>
+        <env name="PATIENT_PHONE_LOOKUP_KEY_V1" value="base64:2HbR0av8Fd3TBltN8iRxoX/oqslslhPROOMDXWwN3Yo="/>
+        <env name="PATIENT_EMERGENCY_PHONE_ENC_KEY_V1" value="base64:oDq3yWvfWy8dvxgHxNKc3qiHAy2hT0lSljOtBo1uIVI="/>
+        <env name="XOFTWARE_INTEGRATION_ENABLED" value="true"/>
+        <env name="XOFTWARE_CLIENT_ID" value="clinic_testing_client"/>
+        <env name="XOFTWARE_CLIENT_SECRET" value="clinic_testing_secret_key_12345"/>
+        <env name="XOFTWARE_TOKEN_URL" value="https://identity.xoftware.app/v1/token"/>
+        <env name="XOFTWARE_IDENTITY_URL" value="https://identity.xoftware.app"/>
+        <env name="XOFTWARE_WEBHOOK_SECRET" value="xoftware_webhook_secret_key_32_bytes_clinic"/>
+        <env name="XOFTWARE_WEBHOOK_ISSUER" value="xoftware_x"/>
     </php>
 </phpunit>

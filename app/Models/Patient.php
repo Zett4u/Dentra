@@ -1,0 +1,146 @@
+<?php
+
+namespace App\Models;
+
+use App\Traits\BelongsToTenant;
+use DomainException;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Eloquent\SoftDeletes;
+
+class Patient extends Model
+{
+    use BelongsToTenant, HasFactory, SoftDeletes;
+
+    protected $fillable = [
+        'tenant_id',
+        'user_id',
+        'chart_number',
+        'first_name',
+        'middle_name',
+        'last_name',
+        'suffix',
+        'email_ciphertext',
+        'email_lookup_hmac',
+        'phone_ciphertext',
+        'phone_lookup_hmac',
+        'address',
+        'dob',
+        'gender',
+        'emergency_contact_name',
+        'emergency_contact_phone_ciphertext',
+        'intake_source',
+        'status',
+    ];
+
+    protected $hidden = [
+        'email_ciphertext',
+        'phone_ciphertext',
+        'emergency_contact_phone_ciphertext',
+        'email_lookup_hmac',
+        'phone_lookup_hmac',
+    ];
+
+    protected $casts = [
+        'dob' => 'date',
+        'created_at' => 'datetime',
+        'updated_at' => 'datetime',
+        'deleted_at' => 'datetime',
+    ];
+
+    protected static function booted(): void
+    {
+        static::updating(function (Patient $patient) {
+            // Invariant I-6: Chart number is immutable after assignment
+            if ($patient->isDirty('chart_number')) {
+                throw new DomainException('CHART_NUMBER_IMMUTABLE');
+            }
+
+            // Invariant I-7: tenant_id on patients is immutable
+            if ($patient->isDirty('tenant_id')) {
+                throw new DomainException('TENANT_ID_IMMUTABLE');
+            }
+        });
+
+        static::deleting(function (Patient $patient) {
+            $retentionService = new \App\Domains\Privacy\Services\DataRetentionService;
+            $result = $retentionService->evaluatePatientErasure($patient->created_at ?? now());
+
+            if (! $result['can_erase']) {
+                throw new DomainException($result['reason']);
+            }
+        });
+    }
+
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'user_id');
+    }
+
+    public function branchAssignments(): HasMany
+    {
+        return $this->hasMany(PatientBranchAssignment::class, 'patient_id');
+    }
+
+    public function branches(): BelongsToMany
+    {
+        return $this->belongsToMany(Branch::class, 'patient_branch_assignments', 'patient_id', 'branch_id')
+            ->withPivot(['assignment_type', 'assigned_at', 'assigned_by_user_id', 'notes']);
+    }
+
+    public function primaryBranchAssignment(): HasOne
+    {
+        return $this->hasOne(PatientBranchAssignment::class, 'patient_id')
+            ->where('assignment_type', 'primary');
+    }
+
+    public function householdMemberships(): HasMany
+    {
+        return $this->hasMany(HouseholdMember::class, 'patient_id');
+    }
+
+    public function households(): BelongsToMany
+    {
+        return $this->belongsToMany(Household::class, 'household_members', 'patient_id', 'household_id')
+            ->withPivot(['relationship_type', 'joined_at', 'added_by_user_id']);
+    }
+
+    public function portalInvitations(): HasMany
+    {
+        return $this->hasMany(PatientPortalInvitation::class, 'patient_id');
+    }
+
+    public function delegations(): HasMany
+    {
+        return $this->hasMany(PatientPortalDelegation::class, 'dependent_patient_id');
+    }
+
+    public function primaryContactForHouseholds(): HasMany
+    {
+        return $this->hasMany(Household::class, 'primary_contact_patient_id');
+    }
+
+    public function guarantorForHouseholds(): HasMany
+    {
+        return $this->hasMany(Household::class, 'billing_guarantor_patient_id');
+    }
+
+    public function isActive(): bool
+    {
+        return $this->status === 'active';
+    }
+
+    public function isArchived(): bool
+    {
+        return $this->status === 'archived';
+    }
+
+    public function isDeceased(): bool
+    {
+        return $this->status === 'deceased';
+    }
+}

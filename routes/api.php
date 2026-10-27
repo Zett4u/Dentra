@@ -65,4 +65,52 @@ Route::middleware(['auth:sanctum', 'tenant.context'])->group(function () {
             'X-Checksum-SHA256' => $export->checksum,
         ]);
     })->name('api.exports.download');
+
+    // Cross-Cutting Runtime SSE Stream Endpoint (Octane)
+    Route::prefix('v1')->group(function () {
+        Route::get('/sse', [\App\Http\Controllers\Api\V1\SseStreamController::class, 'stream'])->name('api.v1.sse');
+    });
+
+    // Medical Document Download (Signed URL & Tenant Isolated)
+    Route::get('/documents/download', function (Request $request, \App\Domains\Document\Contracts\MedicalDocumentStorageInterface $storage) {
+        if (! $request->hasValidSignature()) {
+            abort(403, 'Invalid or expired signature.');
+        }
+
+        if ((int) $request->query('user_id') !== $request->user()->id) {
+            abort(403, 'Unauthorized: Document access is strictly bound to the requesting user.');
+        }
+
+        $tenantCtx = TenantContext::require();
+        $path = base64_decode($request->query('path', ''));
+        $content = $storage->getDocumentContent($tenantCtx->getTenantId(), $path);
+
+        return response($content, 200, [
+            'Content-Type' => 'application/pdf',
+            'X-Content-Type-Options' => 'nosniff',
+            'Content-Disposition' => 'attachment; filename="'.basename($path).'"',
+        ]);
+    })->name('api.documents.download');
 });
+
+// Interactive Reminder Patient Action Endpoint (Single-Use Token Proof)
+Route::prefix('v1')->group(function () {
+    Route::post('/actions/{token}', [\App\Http\Controllers\Api\V1\ReminderActionController::class, 'execute'])->name('api.v1.actions.execute');
+});
+
+// Inbound Xoftware X Webhooks (Durable MySQL Idempotency + Cryptographic Verification)
+Route::prefix('v1/webhooks')->middleware('webhook.security')->group(function () {
+    Route::post('/xoftware', [\App\Http\Controllers\Api\V1\WebhookController::class, 'handle'])->name('api.v1.webhooks.xoftware');
+});
+
+// Inbound Channel Provider Webhooks (Delivery reconciliation & opt-outs)
+Route::prefix('v1/webhooks/provider')->group(function () {
+    Route::post('/{channel}/{driver}', [\App\Http\Controllers\Api\ProviderWebhookController::class, 'handle'])->name('api.v1.webhooks.provider');
+});
+
+// External Identity Provider: Server-Side Code Exchange (Section 9B)
+Route::prefix('auth')->group(function () {
+    Route::post('/xoftware-callback', [\App\Http\Controllers\Auth\XoftwareOAuthController::class, 'exchangeCode'])->name('auth.xoftware.callback');
+});
+
+

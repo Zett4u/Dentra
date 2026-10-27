@@ -12,9 +12,11 @@ use App\Domains\Subscription\Providers\MockSubscriptionProvider;
 use App\Domains\Subscription\Services\CapabilityResolverService;
 use App\Models\Branch;
 use App\Models\DataExport;
+use App\Models\Patient;
 use App\Models\Tenant;
 use App\Policies\BranchPolicy;
 use App\Policies\DataExportPolicy;
+use App\Policies\PatientPolicy;
 use App\Policies\TenantPolicy;
 use App\Services\Crypto\CryptoService;
 use Illuminate\Support\Facades\Gate;
@@ -32,6 +34,27 @@ class AppServiceProvider extends ServiceProvider
         $this->app->singleton(CapabilityResolver::class, CapabilityResolverService::class);
         $this->app->singleton(DataExportAuthorization::class, DataExportAuthorizationService::class);
         $this->app->singleton(TenantDataExport::class, TenantDataExportService::class);
+        $this->app->singleton(\App\Domains\Realtime\Contracts\RedisStreamServiceInterface::class, \App\Domains\Realtime\Services\RedisStreamService::class);
+        $this->app->singleton(\App\Domains\Realtime\Services\OutboxRelayService::class);
+        $this->app->singleton(\App\Domains\Notification\Contracts\NotificationOrchestratorInterface::class, \App\Domains\Notification\Services\NotificationOrchestratorService::class);
+        $this->app->singleton(\App\Domains\Reminder\Contracts\ReminderEngineInterface::class, \App\Domains\Reminder\Services\ReminderEngineService::class);
+        $this->app->singleton(\App\Domains\Reminder\Services\ActionTokenService::class);
+        $this->app->singleton(\App\Domains\Notification\Services\ChannelProviderResolver::class, function ($app) {
+            $resolver = new \App\Domains\Notification\Services\ChannelProviderResolver;
+            $resolver->register('messenger', $app->make(\App\Domains\Notification\Providers\TenantAwareMessengerProvider::class));
+            $resolver->register('sms', $app->make(\App\Domains\Notification\Providers\TenantAwareSmsProvider::class));
+            $resolver->register('email', $app->make(\App\Domains\Notification\Providers\TenantAwareEmailProvider::class));
+            $resolver->register('push', $app->make(\App\Domains\Notification\Providers\TenantAwarePushProvider::class));
+            return $resolver;
+        });
+        $this->app->singleton(\App\Domains\Notification\Services\DeliveryExecutionService::class);
+        $this->app->singleton(\App\Services\Auth\PasswordRehashService::class);
+        $this->app->singleton(\App\Services\Audit\SecurityAuditService::class);
+        $this->app->singleton(\App\Services\Webhook\WebhookSecurityService::class);
+        $this->app->singleton(\App\Services\Support\SupportAccessService::class);
+        $this->app->singleton(\App\Domains\Document\Contracts\MedicalDocumentStorageInterface::class, \App\Domains\Document\Services\MedicalDocumentStorageService::class);
+        $this->app->singleton(\App\Domains\Privacy\Services\PrivacyProcessingInventoryService::class);
+        $this->app->singleton(\App\Domains\Privacy\Services\DataRetentionService::class);
     }
 
     /**
@@ -42,5 +65,19 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(Tenant::class, TenantPolicy::class);
         Gate::policy(Branch::class, BranchPolicy::class);
         Gate::policy(DataExport::class, DataExportPolicy::class);
+        Gate::policy(Patient::class, PatientPolicy::class);
+
+        // Pre-seed chart sequences upon tenant creation to prevent MySQL gap locks
+        Tenant::observe(\App\Observers\TenantObserver::class);
+
+        // Opportunistic Argon2id rehash on login
+        \Illuminate\Support\Facades\Event::listen(
+            \Illuminate\Auth\Events\Attempting::class,
+            [\App\Listeners\RehashPasswordOnLogin::class, 'handleAttempting']
+        );
+        \Illuminate\Support\Facades\Event::listen(
+            \Illuminate\Auth\Events\Login::class,
+            [\App\Listeners\RehashPasswordOnLogin::class, 'handleLogin']
+        );
     }
 }

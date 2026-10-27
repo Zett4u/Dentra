@@ -54,6 +54,21 @@ class Tenant extends Model
         return $this->hasMany(DataExport::class);
     }
 
+    public function patients(): HasMany
+    {
+        return $this->hasMany(Patient::class);
+    }
+
+    public function households(): HasMany
+    {
+        return $this->hasMany(Household::class);
+    }
+
+    public function chartSequence(): HasOne
+    {
+        return $this->hasOne(TenantChartSequence::class, 'tenant_id');
+    }
+
     public function isActive(): bool
     {
         return $this->status === 'active';

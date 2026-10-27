@@ -2,10 +2,17 @@
 
 return [
     'keys' => [
-        'EMAIL_ENC_KEY_V1' => env('EMAIL_ENC_KEY_V1', 'base64:'.base64_encode('clinic_email_enc_key_v1_32bytes!')),
-        'EMAIL_LOOKUP_KEY_V1' => env('EMAIL_LOOKUP_KEY_V1', 'base64:'.base64_encode('clinic_email_hmac_key_v1_32bytes!')),
-        'PHONE_ENC_KEY_V1' => env('PHONE_ENC_KEY_V1', 'base64:'.base64_encode('clinic_phone_enc_key_v1_32bytes!')),
-        'PHONE_LOOKUP_KEY_V1' => env('PHONE_LOOKUP_KEY_V1', 'base64:'.base64_encode('clinic_phone_hmac_key_v1_32bytes!')),
-        'CLINICAL_ENC_KEY_V1' => env('CLINICAL_ENC_KEY_V1', 'base64:'.base64_encode('clinic_clinical_key_v1_32bytes!')),
+        'EMAIL_ENC_KEY_V1' => env('EMAIL_ENC_KEY_V1'),
+        'EMAIL_LOOKUP_KEY_V1' => env('EMAIL_LOOKUP_KEY_V1'),
+        'PHONE_ENC_KEY_V1' => env('PHONE_ENC_KEY_V1'),
+        'PHONE_LOOKUP_KEY_V1' => env('PHONE_LOOKUP_KEY_V1'),
+        'CLINICAL_ENC_KEY_V1' => env('CLINICAL_ENC_KEY_V1'),
+
+        // Gate 2: Patient Domain Cryptographic Keys (Distinct keys per Gate 0 / Gate 2 Architecture)
+        'PATIENT_EMAIL_ENC_KEY_V1' => env('PATIENT_EMAIL_ENC_KEY_V1'),
+        'PATIENT_EMAIL_LOOKUP_KEY_V1' => env('PATIENT_EMAIL_LOOKUP_KEY_V1'),
+        'PATIENT_PHONE_ENC_KEY_V1' => env('PATIENT_PHONE_ENC_KEY_V1'),
+        'PATIENT_PHONE_LOOKUP_KEY_V1' => env('PATIENT_PHONE_LOOKUP_KEY_V1'),
+        'PATIENT_EMERGENCY_PHONE_ENC_KEY_V1' => env('PATIENT_EMERGENCY_PHONE_ENC_KEY_V1'),
     ],
 ];

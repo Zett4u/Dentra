@@ -1,0 +1,201 @@
+<?php
+
+namespace Tests\Feature\Security;
+
+use App\Models\ProcessedWebhookEvent;
+use App\Models\Tenant;
+use App\Models\TenantSubscription;
+use App\Services\Webhook\WebhookSecurityService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Str;
+use Tests\TestCase;
+
+class WebhookSecurityTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private string $secret = 'xoftware_webhook_secret_key_32_bytes_clinic';
+    private Tenant $tenant;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        config(['services.xoftware.webhook_secret' => $this->secret]);
+        config(['services.xoftware.issuer' => 'xoftware_x']);
+
+        $this->tenant = Tenant::create([
+            'name' => 'Webhook Test Tenant',
+            'slug' => 'webhook-test',
+            'status' => 'active',
+        ]);
+    }
+
+    private function generateSignature(string $webhookId, string $rawPayload, int $timestamp): string
+    {
+        return hash_hmac('sha256', "{$timestamp}.{$webhookId}.{$rawPayload}", $this->secret);
+    }
+
+    public function test_valid_signed_webhook_is_processed_and_persisted_in_mysql(): void
+    {
+        $webhookId = 'whk_' . Str::uuid();
+        $timestamp = time();
+        $payload = json_encode([
+            'event_type' => 'subscription.updated',
+            'tenant_id' => $this->tenant->id,
+            'status' => 'active',
+            'plan_code' => 'pro_tier',
+            'valid_until' => now()->addDays(30)->toIso8601String(),
+        ]);
+
+        $signature = $this->generateSignature($webhookId, $payload, $timestamp);
+
+        $response = $this->postJson('/api/v1/webhooks/xoftware', json_decode($payload, true), [
+            'X-Webhook-ID' => $webhookId,
+            'X-Webhook-Timestamp' => $timestamp,
+            'X-Webhook-Signature' => $signature,
+            'X-Webhook-Issuer' => 'xoftware_x',
+        ]);
+
+        $response->assertStatus(200);
+        $response->assertJson([
+            'status' => 'processed',
+            'webhook_id' => $webhookId,
+        ]);
+
+        // Verify MySQL durable idempotency record
+        $this->assertDatabaseHas('processed_webhook_events', [
+            'webhook_id' => $webhookId,
+            'event_type' => 'subscription.updated',
+            'tenant_id' => $this->tenant->id,
+            'status' => 'processed',
+        ]);
+
+        // Verify business mutation took effect
+        $this->assertDatabaseHas('tenant_subscriptions', [
+            'tenant_id' => $this->tenant->id,
+            'status' => 'active',
+            'plan_code' => 'pro_tier',
+        ]);
+    }
+
+    public function test_missing_webhook_headers_returns_400(): void
+    {
+        $response = $this->postJson('/api/v1/webhooks/xoftware', ['event_type' => 'test']);
+        $response->assertStatus(400);
+        $response->assertJson(['error' => 'MISSING_WEBHOOK_HEADERS']);
+    }
+
+    public function test_invalid_webhook_issuer_returns_403(): void
+    {
+        $webhookId = 'whk_' . Str::uuid();
+        $timestamp = time();
+        $payload = json_encode(['event_type' => 'test']);
+        $signature = $this->generateSignature($webhookId, $payload, $timestamp);
+
+        $response = $this->postJson('/api/v1/webhooks/xoftware', json_decode($payload, true), [
+            'X-Webhook-ID' => $webhookId,
+            'X-Webhook-Timestamp' => $timestamp,
+            'X-Webhook-Signature' => $signature,
+            'X-Webhook-Issuer' => 'unauthorized_attacker_issuer',
+        ]);
+
+        $response->assertStatus(403);
+        $response->assertJson(['error' => 'INVALID_WEBHOOK_ISSUER']);
+    }
+
+    public function test_tampered_payload_or_invalid_signature_returns_401(): void
+    {
+        $webhookId = 'whk_' . Str::uuid();
+        $timestamp = time();
+        $payload = json_encode(['event_type' => 'test']);
+
+        $response = $this->postJson('/api/v1/webhooks/xoftware', json_decode($payload, true), [
+            'X-Webhook-ID' => $webhookId,
+            'X-Webhook-Timestamp' => $timestamp,
+            'X-Webhook-Signature' => 'invalid_forged_signature_hash',
+            'X-Webhook-Issuer' => 'xoftware_x',
+        ]);
+
+        $response->assertStatus(401);
+        $response->assertJson(['error' => 'INVALID_WEBHOOK_SIGNATURE']);
+    }
+
+    public function test_expired_timestamp_drift_exceeding_300s_returns_401(): void
+    {
+        $webhookId = 'whk_' . Str::uuid();
+        $staleTimestamp = time() - 360; // 6 minutes ago
+        $payload = json_encode(['event_type' => 'test']);
+        $signature = $this->generateSignature($webhookId, $payload, $staleTimestamp);
+
+        $response = $this->postJson('/api/v1/webhooks/xoftware', json_decode($payload, true), [
+            'X-Webhook-ID' => $webhookId,
+            'X-Webhook-Timestamp' => $staleTimestamp,
+            'X-Webhook-Signature' => $signature,
+            'X-Webhook-Issuer' => 'xoftware_x',
+        ]);
+
+        $response->assertStatus(401);
+        $response->assertJson(['error' => 'INVALID_WEBHOOK_SIGNATURE']);
+    }
+
+    public function test_duplicate_webhook_is_handled_idempotently_via_mysql_without_duplicate_mutations(): void
+    {
+        $webhookId = 'whk_durable_' . Str::uuid();
+        $timestamp = time();
+        $payload = json_encode([
+            'event_type' => 'subscription.updated',
+            'tenant_id' => $this->tenant->id,
+            'status' => 'expired',
+            'plan_code' => 'basic_plan',
+        ]);
+        $signature = $this->generateSignature($webhookId, $payload, $timestamp);
+
+        // First attempt -> processes successfully
+        $res1 = $this->postJson('/api/v1/webhooks/xoftware', json_decode($payload, true), [
+            'X-Webhook-ID' => $webhookId,
+            'X-Webhook-Timestamp' => $timestamp,
+            'X-Webhook-Signature' => $signature,
+            'X-Webhook-Issuer' => 'xoftware_x',
+        ]);
+        $res1->assertStatus(200);
+        $res1->assertJson(['status' => 'processed']);
+
+        // Second attempt (replay) -> handled idempotently, acknowledged with 200
+        $res2 = $this->postJson('/api/v1/webhooks/xoftware', json_decode($payload, true), [
+            'X-Webhook-ID' => $webhookId,
+            'X-Webhook-Timestamp' => $timestamp,
+            'X-Webhook-Signature' => $signature,
+            'X-Webhook-Issuer' => 'xoftware_x',
+        ]);
+        $res2->assertStatus(200);
+        $res2->assertJson(['status' => 'acknowledged']);
+
+        // Exactly 1 record in MySQL
+        $this->assertEquals(1, ProcessedWebhookEvent::where('webhook_id', $webhookId)->count());
+    }
+
+    public function test_adversarial_replay_with_altered_webhook_id_fails_cryptographically(): void
+    {
+        $originalWebhookId = 'whk_' . Str::uuid();
+        $timestamp = time();
+        $payload = json_encode(['event_type' => 'test']);
+        
+        // Generate valid signature for the original webhook ID
+        $signature = $this->generateSignature($originalWebhookId, $payload, $timestamp);
+
+        // Attacker intercepts and tries to replay with a NEW webhook ID to bypass idempotency
+        $attackerWebhookId = 'whk_attacker_' . Str::uuid();
+
+        $response = $this->postJson('/api/v1/webhooks/xoftware', json_decode($payload, true), [
+            'X-Webhook-ID' => $attackerWebhookId,
+            'X-Webhook-Timestamp' => $timestamp,
+            'X-Webhook-Signature' => $signature,
+            'X-Webhook-Issuer' => 'xoftware_x',
+        ]);
+
+        // Must fail with 401 because the signature doesn't match the new webhook ID
+        $response->assertStatus(401);
+        $response->assertJson(['error' => 'INVALID_WEBHOOK_SIGNATURE']);
+    }
+}

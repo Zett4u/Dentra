@@ -43,8 +43,15 @@ class MockSubscriptionProvider implements EntitlementResolver
         $now = now();
         $state = $subscription->status;
 
-        // Dynamic time-based evaluation if dates exist
-        if ($subscription->expires_at && $subscription->expires_at->isPast()) {
+        // Dynamic time-based evaluation of effective subscription access
+        if ($subscription->status === SubscriptionState::CANCELLED) {
+            if ($subscription->expires_at && $subscription->expires_at->isFuture()) {
+                // Scheduled cancellation: retains full operational access until effective expiration timestamp
+                $state = SubscriptionState::ACTIVE;
+            } else {
+                $state = SubscriptionState::CANCELLED;
+            }
+        } elseif ($subscription->expires_at && $subscription->expires_at->isPast()) {
             if ($subscription->grace_period_ends_at && $subscription->grace_period_ends_at->isFuture()) {
                 $state = SubscriptionState::GRACE_PERIOD;
             } else {

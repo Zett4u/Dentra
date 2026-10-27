@@ -102,13 +102,19 @@ class CryptoService
             throw new RuntimeException("Cryptographic key '{$keyIdentifier}' is not configured or revoked.");
         }
 
+        $rawKey = $keyConfig;
         if (str_starts_with($keyConfig, 'base64:')) {
             $decoded = base64_decode(substr($keyConfig, 7), true);
-            if ($decoded !== false) {
-                return $decoded;
+            if ($decoded === false) {
+                throw new RuntimeException("Cryptographic key '{$keyIdentifier}' contains invalid base64 encoding.");
             }
+            $rawKey = $decoded;
         }
 
-        return $keyConfig;
+        if (strlen($rawKey) !== 32) {
+            throw new RuntimeException("Cryptographic key '{$keyIdentifier}' must be exactly 32 bytes (256-bit). Actual length: ".strlen($rawKey));
+        }
+
+        return $rawKey;
     }
 }

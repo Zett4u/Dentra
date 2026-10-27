@@ -1,0 +1,83 @@
+<?php
+
+namespace App\Domains\Identity\Services;
+
+use App\Exceptions\AccountLinkingRequiredException;
+use App\Models\ExternalIdentity;
+use App\Models\User;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
+
+class ExternalIdentityService
+{
+    /**
+     * Map or provision a user from validated Xoftware X JWT claims.
+     * Enforces: NO automatic account linking by email.
+     * Enforces: NO client-controlled dynamic tenant membership creation (F1 remediation).
+     *
+     * @param array<string, mixed> $claims
+     * @param int|null $tenantId Deprecated parameter; tenant memberships cannot be assigned via OIDC claims.
+     * @return array{user: User, is_new: bool}
+     */
+    public function handleXoftwareLogin(array $claims, ?int $tenantId = null): array
+    {
+        $sub = (string) ($claims['sub'] ?? '');
+        if (empty($sub)) {
+            throw new \InvalidArgumentException("Missing 'sub' claim in JWT.");
+        }
+
+        // 1. Look up existing mapping
+        $identity = ExternalIdentity::where('issuer', 'xoftware_x')
+            ->where('subject', $sub)
+            ->first();
+
+        if ($identity && $identity->user) {
+            return [
+                'user' => $identity->user,
+                'is_new' => false,
+            ];
+        }
+
+        // 2. First login: provision new User and ExternalIdentity atomically
+        // Strict Invariant: Do NOT search by email to automatically merge accounts!
+        return DB::transaction(function () use ($sub, $claims) {
+            $email = $claims['email'] ?? "{$sub}@identity.xoftware.app";
+
+            // Reject automatic account linking by email
+            $existingUser = User::findByEmail($email);
+            if ($existingUser) {
+                throw new AccountLinkingRequiredException(
+                    "An account with this email address already exists. Automatic account linking is strictly prohibited. Please authenticate with local credentials to explicitly link accounts."
+                );
+            }
+
+            $fullName = $claims['name'] ?? 'Universal User '.substr($sub, 0, 8);
+            $parts = explode(' ', trim($fullName), 2);
+            $firstName = $parts[0] ?: 'Universal';
+            $lastName = $parts[1] ?? 'User';
+
+            $user = new User([
+                'first_name' => $firstName,
+                'last_name' => $lastName,
+                'role' => 'staff',
+                'status' => 'active',
+                'password' => Hash::make(Str::random(40)),
+            ]);
+            $user->setEmailAddress($email);
+            $user->save();
+
+            ExternalIdentity::create([
+                'user_id' => $user->id,
+                'issuer' => 'xoftware_x',
+                'subject' => $sub,
+                'linked_at' => now(),
+            ]);
+
+            return [
+                'user' => $user,
+                'is_new' => true,
+            ];
+        });
+    }
+}

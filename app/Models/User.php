@@ -9,10 +9,11 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Laravel\Sanctum\HasApiTokens;
 
 class User extends Authenticatable
 {
-    use HasFactory, Notifiable, SoftDeletes;
+    use HasApiTokens, HasFactory, Notifiable, SoftDeletes;
 
     protected $fillable = [
         'first_name',
@@ -71,9 +72,35 @@ class User extends Authenticatable
             ->withTimestamps();
     }
 
+    public function patients(): HasMany
+    {
+        return $this->hasMany(Patient::class);
+    }
+
+    public function guardianDelegations(): HasMany
+    {
+        return $this->hasMany(PatientPortalDelegation::class, 'guardian_user_id');
+    }
+
+    public function delegatedPatients(): BelongsToMany
+    {
+        return $this->belongsToMany(Patient::class, 'patient_portal_delegations', 'guardian_user_id', 'dependent_patient_id')
+            ->withPivot(['scope', 'status', 'granted_at', 'granted_by_user_id', 'expires_at', 'revoked_at', 'revoked_by_user_id']);
+    }
+
     public function getFullNameAttribute(): string
     {
-        return trim("{$this->first_name} {$this->middle_name} {$this->last_name} {$this->suffix}");
+        return implode(' ', array_filter([$this->first_name, $this->middle_name, $this->last_name, $this->suffix], fn($part) => !empty(trim((string)$part))));
+    }
+
+    public function getNameAttribute(): string
+    {
+        return $this->getFullNameAttribute();
+    }
+
+    public function getEmailAttribute(): ?string
+    {
+        return $this->getEmailAddress();
     }
 
     public function setEmailAddress(string $email): self
@@ -139,5 +166,45 @@ class User extends Authenticatable
             ->where('branch_id', $branchId)
             ->where('status', 'active')
             ->first();
+    }
+
+    /**
+     * Set a pre-computed or legacy password hash directly onto the model attributes,
+     * bypassing Eloquent's 'hashed' cast validation.
+     */
+    public function setRawHashedPassword(string $hash): self
+    {
+        $this->attributes['password'] = $hash;
+
+        return $this;
+    }
+
+    /**
+     * Cast the given attribute to a hashed string with backward compatibility for legacy hashes (e.g. bcrypt).
+     *
+     * @param  string  $key
+     * @param  mixed  $value
+     * @return string|null
+     */
+    protected function castAttributeAsHashedString($key, #[\SensitiveParameter] $value)
+    {
+        if ($value === null) {
+            return null;
+        }
+
+        if (! \Illuminate\Support\Facades\Hash::isHashed($value)) {
+            return \Illuminate\Support\Facades\Hash::make($value);
+        }
+
+        if (! \Illuminate\Support\Facades\Hash::verifyConfiguration($value)) {
+            $info = password_get_info($value);
+            if (! empty($info['algo'])) {
+                return $value;
+            }
+
+            throw new \RuntimeException("Could not verify the hashed value's configuration.");
+        }
+
+        return $value;
     }
 }

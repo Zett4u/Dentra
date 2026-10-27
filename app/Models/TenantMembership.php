@@ -24,6 +24,18 @@ class TenantMembership extends Model
         'updated_at' => 'datetime',
     ];
 
+    protected static function booted(): void
+    {
+        static::creating(function (TenantMembership $membership): void {
+            if (empty($membership->joined_at)) {
+                $membership->joined_at = now();
+            }
+            if (empty($membership->status)) {
+                $membership->status = 'active';
+            }
+        });
+    }
+
     public function tenant(): BelongsTo
     {
         return $this->belongsTo(Tenant::class);

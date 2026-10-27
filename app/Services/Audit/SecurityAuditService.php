@@ -1,0 +1,86 @@
+<?php
+
+namespace App\Services\Audit;
+
+use Illuminate\Support\Facades\Log;
+
+class SecurityAuditService
+{
+    /**
+     * PHI and PII fields that must NEVER be written in plaintext to audit/application logs.
+     */
+    protected const SENSITIVE_FIELDS = [
+        'first_name',
+        'last_name',
+        'middle_name',
+        'email',
+        'email_ciphertext',
+        'phone',
+        'phone_ciphertext',
+        'birth_date',
+        'date_of_birth',
+        'diagnosis',
+        'medical_notes',
+        'prescription',
+        'clinical_notes',
+        'address',
+        'password',
+        'token',
+        'secret',
+        'credit_card',
+    ];
+
+    /**
+     * Log a high-fidelity, PHI-scrubbed security audit event.
+     * Aligned with ISO 27001:2022 A.8.15 & ASVS 5.0.x L2/L3.
+     */
+    public function logSecurityEvent(
+        string $actorType,
+        ?int $actorId,
+        string $action,
+        ?int $tenantId,
+        ?string $resourceType = null,
+        mixed $resourceId = null,
+        array $context = []
+    ): array {
+        $sanitizedContext = $this->scrubPhi($context);
+
+        $record = [
+            'timestamp' => now()->toIso8601String(),
+            'actor_type' => $actorType,
+            'actor_id' => $actorId,
+            'tenant_id' => $tenantId,
+            'action' => $action,
+            'resource_type' => $resourceType,
+            'resource_id' => $resourceId,
+            'ip_address' => request()?->ip() ?? '127.0.0.1',
+            'context' => $sanitizedContext,
+        ];
+
+        Log::info('[SECURITY_AUDIT] ' . json_encode($record));
+
+        return $record;
+    }
+
+    /**
+     * Recursively scrub sensitive PHI and credentials from context data.
+     */
+    public function scrubPhi(array $data): array
+    {
+        $scrubbed = [];
+
+        foreach ($data as $key => $value) {
+            $normalizedKey = strtolower((string) $key);
+
+            if (in_array($normalizedKey, self::SENSITIVE_FIELDS, true)) {
+                $scrubbed[$key] = '[MASKED_PHI]';
+            } elseif (is_array($value)) {
+                $scrubbed[$key] = $this->scrubPhi($value);
+            } else {
+                $scrubbed[$key] = $value;
+            }
+        }
+
+        return $scrubbed;
+    }
+}
