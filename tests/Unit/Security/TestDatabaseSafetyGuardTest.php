@@ -97,4 +97,30 @@ class TestDatabaseSafetyGuardTest extends BaseUnitTestCase
 
         TestCase::enforceSafeTestDatabase('', 'testing');
     }
+
+    /**
+     * Negative test: remote cloud, staging, or production hosts are strictly blocked.
+     */
+    public function test_unsafe_cloud_and_production_hosts_are_blocked(): void
+    {
+        $unsafeHosts = [
+            'prod-db.internal.clinic.app',
+            'clinic-cluster.rds.amazonaws.com',
+            'prod.mysql.database.azure.com',
+            'production.internal.xoftware.org',
+            'staging.db.cloudsql.google.com',
+            'db.live.service.net',
+            'app.supabase.co',
+            'aws.connect.planetscale.net',
+        ];
+
+        foreach ($unsafeHosts as $host) {
+            try {
+                TestCase::enforceSafeTestDatabase('clinic_v2_testing', 'testing', $host);
+                $this->fail("Expected RuntimeException for unsafe host [{$host}] was not thrown.");
+            } catch (RuntimeException $e) {
+                $this->assertStringContainsString('FAIL-CLOSED: Unsafe database host', $e->getMessage());
+            }
+        }
+    }
 }

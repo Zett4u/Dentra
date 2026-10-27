@@ -16,7 +16,7 @@ abstract class TestCase extends BaseTestCase
      * Fail-closed guard: ensure tests NEVER execute against development, staging, or production databases.
      * Must be called before any database refresh or migration occurs.
      */
-    public static function enforceSafeTestDatabase(?string $overrideDb = null, ?string $overrideEnv = null): void
+    public static function enforceSafeTestDatabase(?string $overrideDb = null, ?string $overrideEnv = null, ?string $overrideHost = null): void
     {
         $env = $overrideEnv ?? (function_exists('app') ? app()->environment() : 'testing');
         if ($env !== 'testing') {
@@ -57,6 +57,38 @@ abstract class TestCase extends BaseTestCase
 
         if (in_array($normalizedDb, $prohibitedPatterns, true)) {
             throw new \RuntimeException("FAIL-CLOSED: Prohibited database name [{$database}] detected! Tests are strictly forbidden from targeting non-test databases.");
+        }
+
+        // Host verification: block connection to remote cloud or production database instances
+        $host = $overrideHost;
+        if ($host === null && function_exists('app') && app()->has('config')) {
+            $host = config("database.connections.{$connection}.host");
+        }
+
+        if (! empty($host)) {
+            $normalizedHost = strtolower(trim((string) $host));
+            $prohibitedHostFragments = [
+                'rds.amazonaws.com',
+                'cloudsql',
+                'database.windows.net',
+                'cleardb',
+                'planetscale.net',
+                'supabase.co',
+                'prod.',
+                'prod-',
+                'production.',
+                'production-',
+                'staging.',
+                'staging-',
+                'live.',
+                'live-',
+            ];
+
+            foreach ($prohibitedHostFragments as $fragment) {
+                if (str_contains($normalizedHost, $fragment)) {
+                    throw new \RuntimeException("FAIL-CLOSED: Unsafe database host [{$host}] detected! Tests are strictly forbidden from pointing to remote cloud, staging, or production database instances.");
+                }
+            }
         }
 
         // Allowed database criteria:

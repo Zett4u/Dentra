@@ -111,7 +111,7 @@
 - **Key Deliverables:**
   1. **Branch Limit Enforcement:** Check max branch count before branch creation with row locks preventing race conditions.
   2. **Staff Seat Enforcement:** Check active staff count against plan seat allowance.
-  3. **Feature Gating:** Restrict AI diagnostics (e.g. AI cavity detection), electronic prescription integration, and SMS reminders based on plan tier entitlements.
+  3. **Feature Gating:** Restrict AI Smile Studio (educational & illustrative visualization only, requiring dentist review; autonomous cavity detection, automated diagnosis, and autonomous treatment recommendations are strictly excluded from clinical scope), electronic prescription integration, and SMS reminders based on plan tier entitlements.
   4. **CapabilityResolverService Integration:** Authoritative domain evaluation combining role permissions and active entitlements.
 - **Target Test Cases:** TI-48, `CapabilityResolverTest`.
 

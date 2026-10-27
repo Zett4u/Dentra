@@ -113,7 +113,7 @@ DENTRA contains battle-tested multi-tenant isolation mechanisms that must be str
 | Xoftware X Billing Domain:                                  |
 |   * Clinic subscription plans (Standard, Pro, Enterprise)   |
 |   * Branch count, staff seat limits, storage allowances     |
-|   * Add-on AI features (e.g., caries detection quota)       |
+|   * Educational capability quotas (AI Smile Studio)         |
 |   * Handled strictly via Xoftware SaaS invoices & Stripe    |
 +-------------------------------------------------------------+
                               |
@@ -122,7 +122,6 @@ DENTRA contains battle-tested multi-tenant isolation mechanisms that must be str
 +-------------------------------------------------------------+
 | DENTRA Clinical Billing Domain:                             |
 |   * Patient treatment charges (cleanings, implants, crowns) |
-|   * PhilHealth / HMO insurance claims                       |
 |   * Patient payment receipts, deposits, and installments    |
 |   * Handled strictly inside DENTRA tenant database          |
 +-------------------------------------------------------------+
