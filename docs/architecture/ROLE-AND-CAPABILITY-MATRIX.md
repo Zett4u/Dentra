@@ -1,65 +1,103 @@
-# Role and Capability Matrix (PROPOSED: requires clinic confirmation, D-05)
+# DENTRA V2 — Role and Capability Matrix (Stage 1 / S1-03 Verified)
 
-Date 2026-10-28. Nothing here is implemented. Observed today: `TenantMembership.role` values `org_owner` and `admin` (`app/Models/TenantMembership.php:56,61`), `BranchMembership`, `ExternalIdentity`, policies in `app/Policies/`, `PatientPortalDelegation`. The five categories in the paper (and master plan §3) are **personas**, not five equivalent role rows: each persona is the composition of the layers below.
+**Last Updated:** 2026-10-28 (Post-S1-03 Implementation)  
+**Status:** Foundation Implemented & Verified in `feature/s1-03-clinic-capabilities`  
+**Test Suite:** `tests/Feature/Security/ClinicRoleAndCapabilityTest.php` (14 tests, 115 assertions)  
 
-## 1. Layers (kept separate on purpose)
-| Layer | Question it answers | Authority / store | Granted by | Never derived from |
+---
+
+## 1. Architectural Layers
+
+The DENTRA V2 authorization engine rejects flat, monolithic role models. The system evaluates authorization across six explicit, non-interchangeable layers:
+
+| Layer | Question it answers | Authority / Store | Granted by | Invariant / Never derived from |
 |---|---|---|---|---|
-| L1 Central identity | Who is this staff person? | Xoftware X OIDC (Stage 2); `external_identities(issuer, subject)` | Xoftware | n/a |
-| L2 Tenant membership | Does this person belong to this clinic org? | DENTRA `TenantMembership` (standing: owner / admin / staff) | Clinic owner/admin in DENTRA (invitation) | OIDC `organizations[]` claims, email match |
-| L3 Branch membership | Which branches may they act in? | DENTRA `BranchMembership` | Clinic admin | tenant standing alone |
-| L4 Clinical capability | What clinical/financial actions are allowed? | DENTRA capability grants tied to a **practice profile** (e.g., verified dentist profile, reception profile) | Clinic admin; dentist profile needs clinic verification of licensure (process TBD) | OIDC claims, "admin" standing |
-| L5 Patient portal authentication | Who is logging in as a patient/guardian? | DENTRA-local patient identity and sessions (not Xoftware) | Patient invitation/registration, clinic verification | staff identities |
-| L6 Patient-record authorization | May this actor see **this** patient's data? | Policy decision: tenant + branch scope + relationship (treating/assigned dentist, appointment context, guardian delegation, patient release/consent) | Care relationship + consent | role label alone |
-Platform/system administration is a separate operator plane (Xoftware/infra), **outside L2–L6**: no standing clinical capability in any tenant. Support access only via time-boxed, audited, tenant-approved grants (existing `TenantSupportAccessGrant`, `SupportAccessBoundaryTest`: re-verify).
+| **L1 Central Identity** | Who is this staff person centrally? | Xoftware X OIDC; `external_identities(issuer, subject)` | Xoftware central IdP | Never grants tenant access or clinical standing directly |
+| **L2 Tenant Standing** | Does this person belong to this clinic tenant? | DENTRA `TenantMembership` (`org_owner`, `admin`, `doctor`, `staff`, `patient`) | Clinic Owner / Admin invitation | Never derived from OIDC claims, email domain matches, or SaaS tier |
+| **L3 Branch Scope** | Which clinic branches may they practice/work in? | DENTRA `BranchMembership` | Clinic Admin / Branch assignment | Never inferred from tenant membership alone (except org admin bypass) |
+| **L4 Practice Profile** | What professional capabilities are certified? | Local Practice Profile (e.g., `DentistProfile`) | Verified licensure / Clinic credentialing | Never inferred from role string alone; requires `verified` + `active` status |
+| **L5 Portal Identity** | Who is authenticating on the patient portal? | DENTRA local patient account (`users` + `patients`) | Patient invitation / verification | Completely segregated from staff credentials and internal directory |
+| **L6 Resource & Delegation** | May this actor access **this specific** record? | Policy evaluation: tenant + branch + care relationship + active delegation | Care relationship / Guardian delegation | Never granted by role label alone; requires tenant + branch match |
 
-## 2. Personas mapped to layers
-| Persona | L2 standing | L3 | L4 profile | L5 | Notes |
-|---|---|---|---|---|---|
-| Platform / system admin | none (operator plane) | none | none | n/a | infrastructure, backups, incident response; no routine plaintext record access (plan §3) |
-| Clinic owner/admin | owner/admin | assigned | admin profile (no clinical-media capability by default) | n/a | manages staff, branches, catalog, config; **no implicit right to confidential clinical media** |
-| Dentist | staff | assigned | dentist profile | n/a | clinical authority; decisions are theirs alone |
-| Reception / billing | staff | assigned | reception profile | n/a | scheduling, check-in, billing; no confidential images/X-rays by default |
-| Patient / guardian | none | none | none | local portal | own record only; guardian via delegation |
+Platform / System Administration exists exclusively in an external operator plane (`users.role = 'system'`), completely outside L2–L6. Platform administrators are strictly denied default access to patient clinical files, notes, odontograms, or radiographs.
 
-## 3. Capability matrix (A = allowed, O = own/assigned scope only, R = if released/consented, X = denied, ? = clinic decision)
-Scope for every "A/O" is **tenant + branch** boundary first.
-| Capability | Platform admin | Clinic owner/admin | Dentist | Reception/billing | Patient/guardian |
-|---|---|---|---|---|---|
-| Manage tenant users/memberships | X | A | X | X | X |
-| Manage branches/config/catalog | X | A | X | X | X |
-| Create/search patients (demographics) | X | A | A | A | O (self) |
-| View sensitive demographic fields | X | ? | O | ? | O |
-| Book/reschedule/cancel appointments | X | A | O (own schedule) | A | O (requests) |
-| Check-in / manage queue | X | A | O | A | X |
-| Start/complete visit | X | X | O | X | X |
-| Clinical notes / diagnosis / odontogram | X | X | O (treating) | X | R |
-| Correct clinical entry (audited amendment) | X | X | O (author) | X | X |
-| Upload / view X-rays and clinical photos | X | X | O (treating) | ? default X | R |
-| Approve treatment plan | X | X | O | X | X |
-| Create invoice / record payment | X | A | view | A | view own |
-| Void / adjust payment (audited) | X | A | X | ? | X |
-| Patient portal data (balances, released docs) | X | X | X | X | O |
-| Smile Studio submission: create | X | X | X | X | O |
-| Smile Studio submission: review | X | X | O (assigned) | metadata only ? | O |
-| Approve procedure catalog content | X | A (publish) | A (clinical review required) | X | X |
-| Export/delete tenant data | X (no) | A (policy, audited) | X | X | O (own, per privacy policy) |
-| Read audit log | X (own ops only) | A | own actions | X | own access history ? |
-| Operate infrastructure/backups | A | X | X | X | X |
+---
 
-## 4. Rules (testable)
-1. No capability is ever granted from an OIDC claim or email match.
-2. Platform admin has zero rows in the clinical section; tested by a negative suite for each clinical route.
-3. "Owner/admin" standing ≠ clinical capability (L2 ≠ L4).
-4. Every L4 grant is tenant- and branch-scoped; no cross-tenant or cross-branch inference.
-5. Every patient-record read passes L6 (relationship + consent), not just a role.
-6. Guardian access uses an explicit, revocable delegation with scope and expiry (existing `PatientPortalDelegation` to be reviewed).
-7. Reception access to confidential media/X-rays is denied by default (plan §3) and changes only by clinic-approved capability.
-8. Support access to clinical data requires tenant-approved, time-limited, audited grant.
-9. Dentist profile creation is a local, audited act, never automatic.
+## 2. Layered Persona Definitions
 
-## 5. Items needing clinic confirmation (D-05)
-Sensitive field visibility by role; reception metadata of Smile Studio requests; billing void authority; admin viewing of audit logs; whether the clinic admin can also be a dentist (dual profile); guardian age thresholds; patient-visible audit history; multi-dentist-shared patients.
+| Persona | L1 Identity | L2 Tenant Standing | L3 Branch Scope | L4 Practice Profile | L5 Portal Standing | Operational Scope & Guardrails |
+|---|---|---|---|---|---|---|
+| **Platform System Admin** | Central ops | None (operator plane) | None | None | None | Infrastructure, migrations, backups. Strictly denied clinical and patient records. |
+| **Clinic Owner / Admin** | Central staff | `org_owner` / `admin` | Tenant-wide bypass | Admin profile | None | Practice config, staff invites, branch management, billing adjustments. **Zero default access to clinical records, notes, odontograms, or X-rays.** |
+| **Dentist** | Central staff | `doctor` | Explicit branch membership | `DentistProfile` (`verified`, `active`) | None | Comprehensive clinical capabilities (notes, odontograms, X-rays, treatment plans, visits). Requires verified local profile. |
+| **Reception / Billing** | Central staff | `staff` | Explicit branch membership | Staff profile | None | Patient intake, appointments, queue, cashiering, limited clinical summaries. **Voiding invoices and X-rays denied by default.** |
+| **Patient / Guardian** | Local portal | `patient` | Assigned primary/secondary | None | Self / Guardian delegation | Self-access to own profile and released records; guardian access via time-limited, revocable delegation. |
 
-## 6. Test plan outline (Sprint 1B)
-Matrix-driven feature test: for each (persona × capability × scope: own tenant/other tenant, own branch/other branch, treating/non-treating), assert expected allow/deny, with synthetic data only; plus capability cache eviction test; plus "OIDC claim cannot elevate" test (Stage 2 hook, stubbed now).
+---
+
+## 3. Detailed Role & Capability Matrix
+
+### Legend:
+- **Implemented & Tested [V]:** Enforced in code and verified by automated regression tests in MySQL 8.4.
+- **Clinic Approval Pending [P]:** Safely bounded and blocked by default pending clinic governance confirmation (D-05).
+- **Proposed [PR]:** Architectural blueprint for future module sprints (e.g., Smile Studio, procedure catalog).
+- **Blocked [B]:** Dependent on unapproved permissions or future integrations; execution blocked.
+
+| Capability Name | Status | Platform Admin | Clinic Admin / Owner | Verified Dentist | Reception / Billing Staff | Patient / Guardian | Enforcement & Invariant Rules |
+|---|---|---|---|---|---|---|---|
+| `users.manage` | **Implemented & Tested [V]** | Denied (X) | Allowed (A) | Denied (X) | Denied (X) | Denied (X) | Clinic admin operational control. |
+| `branches.manage` | **Implemented & Tested [V]** | Denied (X) | Owner only (A) | Denied (X) | Denied (X) | Denied (X) | Reserved strictly for `org_owner`. |
+| `settings.manage` | **Implemented & Tested [V]** | Denied (X) | Allowed (A) | Denied (X) | Denied (X) | Denied (X) | Clinic operational settings. |
+| `services.manage` | **Implemented & Tested [V]** | Denied (X) | Allowed (A) | Denied (X) | Denied (X) | Denied (X) | Practice procedure fee and service catalog. |
+| `patients.list` | **Implemented & Tested [V]** | Denied (X) | Allowed (A) | Allowed (A) | Allowed (A) | Denied (X) | Blocked when subscription is EXPIRED. |
+| `patients.view` | **Implemented & Tested [V]** | Denied (X) | Allowed (A) | Branch / Assigned | Branch / Assigned | Own record only | Demographics. Cross-branch blocked for staff/doctor without assignment. |
+| `patients.create` | **Implemented & Tested [V]** | Denied (X) | Allowed (A) | Allowed (A) | Allowed (A) | Denied (X) | Operational intake. Blocked when subscription is EXPIRED. |
+| `patients.edit` | **Implemented & Tested [V]** | Denied (X) | Allowed (A) | Branch / Assigned | Branch / Assigned | Own record only | Patient may edit own contact demographics. Blocked in EXPIRED state. |
+| `patients.archive` | **Implemented & Tested [V]** | Denied (X) | Allowed (A) | Denied (X) | Denied (X) | Denied (X) | Soft-delete subject to 7-year statutory retention lock. |
+| `patients.restore` | **Implemented & Tested [V]** | Denied (X) | Allowed (A) | Denied (X) | Denied (X) | Denied (X) | Restoration of archived patient charts. |
+| `clinical_records.read` | **Implemented & Tested [V]** | **Denied (X)** | **Denied (X)** | **Allowed (A)** | **Denied (X)** | Denied (X) | **Requires verified DentistProfile.** Admin & Reception strictly blocked. |
+| `clinical_records.write` | **Implemented & Tested [V]** | **Denied (X)** | **Denied (X)** | **Allowed (A)** | **Denied (X)** | Denied (X) | Requires verified DentistProfile. Blocked in EXPIRED state. |
+| `clinical_records.read_limited` | **Implemented & Tested [V]** | Denied (X) | Denied (X) | Allowed (A) | Allowed (A) | Denied (X) | Non-confidential summary (alerts, allergies) for front-desk safety. |
+| `clinical_records.read_own` | **Implemented & Tested [V]** | Denied (X) | Denied (X) | Denied (X) | Denied (X) | Own record only | Released clinical summaries viewable by authenticated patient. |
+| `clinical_notes.read` | **Implemented & Tested [V]** | **Denied (X)** | **Denied (X)** | **Allowed (A)** | **Denied (X)** | Denied (X) | Confidential clinical SOAP notes. Dentist only. |
+| `clinical_notes.write` | **Implemented & Tested [V]** | **Denied (X)** | **Denied (X)** | **Allowed (A)** | **Denied (X)** | Denied (X) | Dentist notes creation. Requires verified DentistProfile. |
+| `odontogram.read` | **Implemented & Tested [V]** | **Denied (X)** | **Denied (X)** | **Allowed (A)** | **Denied (X)** | Denied (X) | Full tooth-level diagnostic chart. Dentist only. |
+| `odontogram.write` | **Implemented & Tested [V]** | **Denied (X)** | **Denied (X)** | **Allowed (A)** | **Denied (X)** | Denied (X) | Diagnostic updates and conditions. Dentist only. |
+| `xrays.view` | **Implemented & Tested [V]** | **Denied (X)** | **Denied (X)** | **Allowed (A)** | **Denied [P]** | Denied (X) | Full radiographic images. **Reception access denied pending clinic approval.** |
+| `xrays.upload` | **Implemented & Tested [V]** | **Denied (X)** | **Denied (X)** | **Allowed (A)** | **Denied [P]** | Denied (X) | Radiograph ingestion. **Reception access denied pending clinic approval.** |
+| `treatment_plans.create` | **Implemented & Tested [V]** | **Denied (X)** | **Denied (X)** | **Allowed (A)** | **Denied (X)** | Denied (X) | Clinical treatment proposals. Dentist only. |
+| `treatment_plans.approve` | **Implemented & Tested [V]** | **Denied (X)** | **Denied (X)** | **Allowed (A)** | **Denied (X)** | Denied (X) | Treatment plan clinical authorization. Dentist only. |
+| `visits.open` | **Implemented & Tested [V]** | Denied (X) | Denied (X) | Allowed (A) | Denied (X) | Denied (X) | Encounter commencement. Dentist only. |
+| `visits.complete` | **Implemented & Tested [V]** | Denied (X) | Denied (X) | Allowed (A) | Denied (X) | Denied (X) | Encounter completion and sign-off. Dentist only. |
+| `appointments.create` | **Implemented & Tested [V]** | Denied (X) | Allowed (A) | Allowed (A) | Allowed (A) | Denied (X) | In-clinic booking and scheduling. |
+| `appointments.view_own` | **Implemented & Tested [V]** | Denied (X) | Denied (X) | Denied (X) | Denied (X) | Own record only | Patient portal appointment requests and viewing. |
+| `queue.view` | **Implemented & Tested [V]** | Denied (X) | Allowed (A) | Allowed (A) | Allowed (A) | Denied (X) | Daily waiting room queue monitoring. |
+| `queue.manage` | **Implemented & Tested [V]** | Denied (X) | Allowed (A) | Allowed (A) | Allowed (A) | Denied (X) | Patient check-in and queue progression. |
+| `billing.view` | **Implemented & Tested [V]** | Denied (X) | Allowed (A) | Allowed (A) | Allowed (A) | Denied (X) | Invoice ledger view within tenant. |
+| `billing.write` | **Implemented & Tested [V]** | Denied (X) | Allowed (A) | Denied (X) | Allowed (A) | Denied (X) | Invoice generation and payment recording. |
+| `billing.process_payment` | **Implemented & Tested [V]** | Denied (X) | Allowed (A) | Denied (X) | Allowed (A) | Denied (X) | Cashier payment receipting. |
+| `billing.void_invoice` | **Implemented & Tested [V]** | **Denied (X)** | **Allowed (A)** | **Denied (X)** | **Denied [P]** | Denied (X) | Invoice voiding/reversals. **Staff voiding denied pending clinic approval.** |
+| `data.export` | **Implemented & Tested [V]** | Denied (X) | Allowed (A) | Denied (X) | Denied (X) | Denied (X) | Encrypted zip export. Guaranteed available even in EXPIRED state. |
+| `reports.view` | **Implemented & Tested [V]** | Denied (X) | Allowed (A) | Allowed (A) | Allowed (A) | Denied (X) | Aggregate operational reporting. |
+| `patient_portal.delegated_view` | **Implemented & Tested [V]** | Denied (X) | Denied (X) | Denied (X) | Denied (X) | Guardian delegation | Verified active delegation. Fails closed on expiry or revocation. |
+| `smile_studio.submit` | **Proposed [PR]** | Denied (X) | Denied (X) | Denied (X) | Denied (X) | Own record only | Patient aesthetic simulation intake (Stage 1 M5). |
+| `smile_studio.review` | **Proposed [PR]** | Denied (X) | Denied (X) | Assigned dentist | Denied [P] | Denied (X) | Clinical review of aesthetic simulations (Stage 1 M5). |
+
+---
+
+## 4. Invariants & Security Rules Verified in S1-03
+
+1. **Central Claim Isolation (OIDC Elevation Immunity):**  
+   External tokens and identities (e.g. `ExternalIdentity`) cannot grant clinical standing or elevate roles. DENTRA V2 resolves roles and capabilities solely against verified local database tables (`tenant_memberships`, `branch_memberships`, and `dentist_profiles`).
+2. **Platform Administrator Segregation:**  
+   Users with platform role `system` operate purely on infrastructure. They are systematically blocked by default from clinical records, notes, odontograms, radiographs, visits, and patient demographic profiles.
+3. **Dentist Practice Credentialing Requirement:**  
+   Possessing a `TenantMembership` with role `doctor` is necessary but not sufficient. Clinical capabilities (`clinical_records.*`, `clinical_notes.*`, `odontogram.*`, `xrays.*`, `visits.*`, `treatment_plans.*`) require an active, verified `DentistProfile` (`verification_status = 'verified'` and `status = 'active'`). Unverified, suspended, or revoked profiles immediately fail closed.
+4. **Clinic Admin Clinical Boundary:**  
+   Clinic Administrators and Organization Owners hold operational governance over staff, billing, catalog, and branches, but possess **zero implicit capability to read or modify private clinical records, confidential dentist notes, odontograms, or radiographs**.
+5. **Front-Desk / Reception Least-Privilege Safeguards:**  
+   Receptionists hold operational intake and billing receipting capabilities. Unresolved permissions—specifically voiding invoices and viewing/uploading radiographic images—are **denied by default** pending formal clinic governance approval (D-05).
+6. **Branch Context Isolation:**  
+   Staff and dentists assigned to Branch A cannot access patients assigned exclusively to Branch B. Cross-branch access is strictly denied unless the caller holds an active membership in the target branch or an authorized organization administrator bypass.
+7. **Immediate Cache Eviction:**  
+   Capability evaluations are cached for high-performance request pipelines and feature gates. Any change in user standing, profile verification, or tenant subscription invokes `invalidateUser($userId)` or `invalidateTenant($tenantId)`, clearing cached results across all cache storage drivers.

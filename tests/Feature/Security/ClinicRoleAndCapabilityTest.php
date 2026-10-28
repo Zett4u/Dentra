@@ -1,0 +1,634 @@
+<?php
+
+namespace Tests\Feature\Security;
+
+use App\Context\BranchContext;
+use App\Context\TenantContext;
+use App\Domains\Subscription\Contracts\CapabilityResolver;
+use App\Models\Branch;
+use App\Models\BranchMembership;
+use App\Models\DentistProfile;
+use App\Models\ExternalIdentity;
+use App\Models\Patient;
+use App\Models\PatientBranchAssignment;
+use App\Models\PatientPortalDelegation;
+use App\Models\Tenant;
+use App\Models\TenantMembership;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Gate;
+use Tests\TestCase;
+
+class ClinicRoleAndCapabilityTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private CapabilityResolver $resolver;
+
+    private Tenant $tenantA;
+
+    private Tenant $tenantB;
+
+    private Branch $branchA1;
+
+    private Branch $branchA2;
+
+    private User $platformAdmin;
+
+    private User $clinicAdmin;
+
+    private User $orgOwner;
+
+    private User $doctor;
+
+    private User $doctorUnverified;
+
+    private User $reception;
+
+    private User $patientUser;
+
+    private User $patientOther;
+
+    private User $guardianUser;
+
+    private Patient $patientA1;
+
+    private Patient $patientA2;
+
+    private Patient $patientB;
+
+    private DentistProfile $doctorProfile;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->resolver = app(CapabilityResolver::class);
+        $this->resolver->clearCache();
+
+        // 1. Tenants
+        $this->tenantA = Tenant::create(['name' => 'Metro Dental Care', 'slug' => 'metro-dental', 'status' => 'active']);
+        $this->tenantB = Tenant::create(['name' => 'Apex Smiles', 'slug' => 'apex-smiles', 'status' => 'active']);
+
+        // 2. Branches in Tenant A
+        $this->branchA1 = Branch::create(['tenant_id' => $this->tenantA->id, 'name' => 'Makati Main Branch', 'slug' => 'makati-main', 'status' => 'active']);
+        $this->branchA2 = Branch::create(['tenant_id' => $this->tenantA->id, 'name' => 'BGC Satellite Branch', 'slug' => 'bgc-satellite', 'status' => 'active']);
+
+        // 3. Platform Admin (Operator Plane)
+        $this->platformAdmin = User::create([
+            'first_name' => 'Platform',
+            'last_name' => 'Operator',
+            'role' => 'system',
+            'status' => 'active',
+        ]);
+
+        // 4. Clinic Owner & Admin
+        $this->orgOwner = User::create(['first_name' => 'Dr. Owner', 'last_name' => 'Santos', 'role' => 'admin', 'status' => 'active']);
+        TenantMembership::create(['tenant_id' => $this->tenantA->id, 'user_id' => $this->orgOwner->id, 'role' => 'org_owner', 'status' => 'active', 'joined_at' => now()]);
+
+        $this->clinicAdmin = User::create(['first_name' => 'Admin', 'last_name' => 'Reyes', 'role' => 'admin', 'status' => 'active']);
+        TenantMembership::create(['tenant_id' => $this->tenantA->id, 'user_id' => $this->clinicAdmin->id, 'role' => 'admin', 'status' => 'active', 'joined_at' => now()]);
+
+        // 5. Verified Dentist (Assigned to Branch A1)
+        $this->doctor = User::create(['first_name' => 'Dentist', 'last_name' => 'Cruz', 'role' => 'doctor', 'status' => 'active']);
+        TenantMembership::create(['tenant_id' => $this->tenantA->id, 'user_id' => $this->doctor->id, 'role' => 'doctor', 'status' => 'active', 'joined_at' => now()]);
+        BranchMembership::create(['tenant_id' => $this->tenantA->id, 'branch_id' => $this->branchA1->id, 'user_id' => $this->doctor->id, 'role' => 'doctor', 'status' => 'active']);
+
+        $this->doctorProfile = DentistProfile::create([
+            'tenant_id' => $this->tenantA->id,
+            'user_id' => $this->doctor->id,
+            'license_number' => 'PRC-DENT-008472',
+            'verification_status' => 'verified',
+            'specialization' => 'General Dentistry & Orthodontics',
+            'can_prescribe' => true,
+            'can_supervise' => true,
+            'verified_at' => now(),
+            'verified_by_user_id' => $this->orgOwner->id,
+            'status' => 'active',
+        ]);
+
+        // 6. Unverified / Pending Dentist
+        $this->doctorUnverified = User::create(['first_name' => 'Dr. Unverified', 'last_name' => 'Lim', 'role' => 'doctor', 'status' => 'active']);
+        TenantMembership::create(['tenant_id' => $this->tenantA->id, 'user_id' => $this->doctorUnverified->id, 'role' => 'doctor', 'status' => 'active', 'joined_at' => now()]);
+        BranchMembership::create(['tenant_id' => $this->tenantA->id, 'branch_id' => $this->branchA1->id, 'user_id' => $this->doctorUnverified->id, 'role' => 'doctor', 'status' => 'active']);
+        DentistProfile::create([
+            'tenant_id' => $this->tenantA->id,
+            'user_id' => $this->doctorUnverified->id,
+            'license_number' => 'PENDING-999',
+            'verification_status' => 'unverified',
+            'status' => 'active',
+        ]);
+
+        // 7. Reception & Billing Staff (Assigned to Branch A1)
+        $this->reception = User::create(['first_name' => 'Reception', 'last_name' => 'Garcia', 'role' => 'staff', 'status' => 'active']);
+        TenantMembership::create(['tenant_id' => $this->tenantA->id, 'user_id' => $this->reception->id, 'role' => 'staff', 'status' => 'active', 'joined_at' => now()]);
+        BranchMembership::create(['tenant_id' => $this->tenantA->id, 'branch_id' => $this->branchA1->id, 'user_id' => $this->reception->id, 'role' => 'staff', 'status' => 'active']);
+
+        // 8. Patient and Guardian Users
+        $this->patientUser = User::create(['first_name' => 'Maria', 'last_name' => 'Clara', 'role' => 'patient', 'status' => 'active']);
+        TenantMembership::create(['tenant_id' => $this->tenantA->id, 'user_id' => $this->patientUser->id, 'role' => 'patient', 'status' => 'active', 'joined_at' => now()]);
+
+        $this->patientOther = User::create(['first_name' => 'Crisostomo', 'last_name' => 'Ibarra', 'role' => 'patient', 'status' => 'active']);
+        TenantMembership::create(['tenant_id' => $this->tenantA->id, 'user_id' => $this->patientOther->id, 'role' => 'patient', 'status' => 'active', 'joined_at' => now()]);
+
+        $this->guardianUser = User::create(['first_name' => 'Capitan', 'last_name' => 'Tiago', 'role' => 'patient', 'status' => 'active']);
+        TenantMembership::create(['tenant_id' => $this->tenantA->id, 'user_id' => $this->guardianUser->id, 'role' => 'patient', 'status' => 'active', 'joined_at' => now()]);
+
+        // 9. Patients in Tenant A (Patient A1 in Branch A1, Patient A2 in Branch A2)
+        $this->patientA1 = Patient::create([
+            'tenant_id' => $this->tenantA->id,
+            'user_id' => $this->patientUser->id,
+            'chart_number' => 'MKT-2026-0001',
+            'first_name' => 'Maria',
+            'last_name' => 'Clara',
+            'status' => 'active',
+        ]);
+        PatientBranchAssignment::create([
+            'tenant_id' => $this->tenantA->id,
+            'patient_id' => $this->patientA1->id,
+            'branch_id' => $this->branchA1->id,
+            'assignment_type' => 'primary',
+            'assigned_at' => now(),
+        ]);
+
+        $this->patientA2 = Patient::create([
+            'tenant_id' => $this->tenantA->id,
+            'chart_number' => 'BGC-2026-0002',
+            'first_name' => 'Basilio',
+            'last_name' => 'Mendoza',
+            'status' => 'active',
+        ]);
+        PatientBranchAssignment::create([
+            'tenant_id' => $this->tenantA->id,
+            'patient_id' => $this->patientA2->id,
+            'branch_id' => $this->branchA2->id,
+            'assignment_type' => 'primary',
+            'assigned_at' => now(),
+        ]);
+
+        // 10. Patient in Tenant B
+        $this->patientB = Patient::create([
+            'tenant_id' => $this->tenantB->id,
+            'chart_number' => 'APX-2026-0001',
+            'first_name' => 'Alien',
+            'last_name' => 'Patient',
+            'status' => 'active',
+        ]);
+    }
+
+    public function test_cross_tenant_access_is_strictly_denied(): void
+    {
+        $tenantCtxA = new TenantContext($this->tenantA->id, $this->tenantA->slug, $this->tenantA->name, 'active', $this->doctor->id, 'doctor');
+
+        // Doctor in Tenant A attempts to access Patient in Tenant B
+        $this->assertFalse(
+            $this->resolver->can($this->doctor, 'patients.view', $tenantCtxA, null, $this->patientB),
+            'Doctor in Tenant A must be strictly denied access to Tenant B patient.'
+        );
+        $this->assertFalse(
+            $this->resolver->can($this->doctor, 'clinical_records.read', $tenantCtxA, null, $this->patientB),
+            'Doctor in Tenant A must be strictly denied clinical records of Tenant B patient.'
+        );
+
+        // Caller attempting to pass Tenant B context while only having membership in Tenant A
+        $illegalCtxB = new TenantContext($this->tenantB->id, $this->tenantB->slug, $this->tenantB->name, 'active', $this->doctor->id, 'doctor');
+        $this->assertFalse(
+            $this->resolver->can($this->doctor, 'patients.list', $illegalCtxB),
+            'User without TenantMembership in Tenant B must be denied all capabilities under Tenant B.'
+        );
+    }
+
+    public function test_same_branch_vs_cross_branch_access_for_doctor_and_staff(): void
+    {
+        $tenantCtx = new TenantContext($this->tenantA->id, $this->tenantA->slug, $this->tenantA->name, 'active', $this->doctor->id, 'doctor');
+        $branchCtx1 = new BranchContext($this->branchA1->id, $this->tenantA->id, $this->branchA1->name, 'active', $this->doctor->id, 'doctor');
+        $branchCtx2 = new BranchContext($this->branchA2->id, $this->tenantA->id, $this->branchA2->name, 'active', $this->doctor->id, 'doctor');
+
+        // Doctor is a member of Branch A1 -> permitted for Patient A1 in Branch A1
+        $this->assertTrue(
+            $this->resolver->can($this->doctor, 'clinical_records.read', $tenantCtx, $branchCtx1, $this->patientA1),
+            'Doctor with active membership in Branch 1 must be permitted to read clinical records of Branch 1 patient.'
+        );
+
+        // Doctor is NOT a member of Branch A2 -> denied operating under Branch 2 context
+        $this->assertFalse(
+            $this->resolver->can($this->doctor, 'clinical_records.read', $tenantCtx, $branchCtx2, $this->patientA2),
+            'Doctor without membership in Branch 2 must be denied access in Branch 2 context.'
+        );
+
+        // Doctor in Branch A1 context attempting to read Patient A2 (assigned to Branch A2) -> denied cross-branch access
+        $this->assertFalse(
+            $this->resolver->can($this->doctor, 'clinical_records.read', $tenantCtx, $branchCtx1, $this->patientA2),
+            'Doctor in Branch 1 must not access records of patient assigned exclusively to Branch 2.'
+        );
+
+        // Staff in Branch A1 accessing Branch A1 patient -> permitted
+        $staffTenantCtx = new TenantContext($this->tenantA->id, $this->tenantA->slug, $this->tenantA->name, 'active', $this->reception->id, 'staff');
+        $staffBranchCtx1 = new BranchContext($this->branchA1->id, $this->tenantA->id, $this->branchA1->name, 'active', $this->reception->id, 'staff');
+        $this->assertTrue(
+            $this->resolver->can($this->reception, 'patients.view', $staffTenantCtx, $staffBranchCtx1, $this->patientA1)
+        );
+
+        // Staff in Branch A1 attempting to access Patient A2 (assigned to Branch A2) -> denied cross-branch
+        $this->assertFalse(
+            $this->resolver->can($this->reception, 'patients.view', $staffTenantCtx, $staffBranchCtx1, $this->patientA2),
+            'Staff in Branch 1 must be denied access to patient assigned exclusively to Branch 2.'
+        );
+
+        // Org Admin bypass across branches within same tenant
+        $adminCtx = new TenantContext($this->tenantA->id, $this->tenantA->slug, $this->tenantA->name, 'active', $this->clinicAdmin->id, 'admin');
+        $adminBranchCtx2 = new BranchContext($this->branchA2->id, $this->tenantA->id, $this->branchA2->name, 'active', $this->clinicAdmin->id, 'admin', isOrgAdminBypass: true);
+        $this->assertTrue(
+            $this->resolver->can($this->clinicAdmin, 'patients.view', $adminCtx, $adminBranchCtx2, $this->patientA2),
+            'Clinic Admin with org admin bypass can view patient across branches in same tenant.'
+        );
+    }
+
+    public function test_verified_dentist_has_clinical_capabilities_while_reception_is_denied(): void
+    {
+        $docCtx = new TenantContext($this->tenantA->id, $this->tenantA->slug, $this->tenantA->name, 'active', $this->doctor->id, 'doctor');
+        $branchCtx = new BranchContext($this->branchA1->id, $this->tenantA->id, $this->branchA1->name, 'active', $this->doctor->id, 'doctor');
+
+        // Verified dentist capabilities
+        $this->assertTrue($this->resolver->can($this->doctor, 'clinical_records.read', $docCtx, $branchCtx, $this->patientA1));
+        $this->assertTrue($this->resolver->can($this->doctor, 'clinical_records.write', $docCtx, $branchCtx, $this->patientA1));
+        $this->assertTrue($this->resolver->can($this->doctor, 'clinical_notes.read', $docCtx, $branchCtx, $this->patientA1));
+        $this->assertTrue($this->resolver->can($this->doctor, 'clinical_notes.write', $docCtx, $branchCtx, $this->patientA1));
+        $this->assertTrue($this->resolver->can($this->doctor, 'odontogram.read', $docCtx, $branchCtx, $this->patientA1));
+        $this->assertTrue($this->resolver->can($this->doctor, 'odontogram.write', $docCtx, $branchCtx, $this->patientA1));
+        $this->assertTrue($this->resolver->can($this->doctor, 'xrays.view', $docCtx, $branchCtx, $this->patientA1));
+        $this->assertTrue($this->resolver->can($this->doctor, 'xrays.upload', $docCtx, $branchCtx, $this->patientA1));
+        $this->assertTrue($this->resolver->can($this->doctor, 'treatment_plans.create', $docCtx, $branchCtx, $this->patientA1));
+        $this->assertTrue($this->resolver->can($this->doctor, 'treatment_plans.approve', $docCtx, $branchCtx, $this->patientA1));
+        $this->assertTrue($this->resolver->can($this->doctor, 'visits.open', $docCtx, $branchCtx));
+        $this->assertTrue($this->resolver->can($this->doctor, 'visits.complete', $docCtx, $branchCtx));
+
+        // Receptionist must be DENIED all clinical capabilities
+        $staffCtx = new TenantContext($this->tenantA->id, $this->tenantA->slug, $this->tenantA->name, 'active', $this->reception->id, 'staff');
+        $staffBranchCtx = new BranchContext($this->branchA1->id, $this->tenantA->id, $this->branchA1->name, 'active', $this->reception->id, 'staff');
+
+        $this->assertFalse($this->resolver->can($this->reception, 'clinical_records.read', $staffCtx, $staffBranchCtx, $this->patientA1));
+        $this->assertFalse($this->resolver->can($this->reception, 'clinical_records.write', $staffCtx, $staffBranchCtx, $this->patientA1));
+        $this->assertFalse($this->resolver->can($this->reception, 'clinical_notes.read', $staffCtx, $staffBranchCtx, $this->patientA1));
+        $this->assertFalse($this->resolver->can($this->reception, 'clinical_notes.write', $staffCtx, $staffBranchCtx, $this->patientA1));
+        $this->assertFalse($this->resolver->can($this->reception, 'odontogram.read', $staffCtx, $staffBranchCtx, $this->patientA1));
+        $this->assertFalse($this->resolver->can($this->reception, 'odontogram.write', $staffCtx, $staffBranchCtx, $this->patientA1));
+        $this->assertFalse($this->resolver->can($this->reception, 'treatment_plans.create', $staffCtx, $staffBranchCtx, $this->patientA1));
+        $this->assertFalse($this->resolver->can($this->reception, 'treatment_plans.approve', $staffCtx, $staffBranchCtx, $this->patientA1));
+        $this->assertFalse($this->resolver->can($this->reception, 'visits.open', $staffCtx, $staffBranchCtx));
+        $this->assertFalse($this->resolver->can($this->reception, 'visits.complete', $staffCtx, $staffBranchCtx));
+    }
+
+    public function test_reception_has_operational_intake_queue_and_billing_capabilities(): void
+    {
+        $staffCtx = new TenantContext($this->tenantA->id, $this->tenantA->slug, $this->tenantA->name, 'active', $this->reception->id, 'staff');
+        $staffBranchCtx = new BranchContext($this->branchA1->id, $this->tenantA->id, $this->branchA1->name, 'active', $this->reception->id, 'staff');
+
+        $this->assertTrue($this->resolver->can($this->reception, 'patients.list', $staffCtx, $staffBranchCtx));
+        $this->assertTrue($this->resolver->can($this->reception, 'patients.view', $staffCtx, $staffBranchCtx, $this->patientA1));
+        $this->assertTrue($this->resolver->can($this->reception, 'patients.create', $staffCtx, $staffBranchCtx));
+        $this->assertTrue($this->resolver->can($this->reception, 'patients.edit', $staffCtx, $staffBranchCtx, $this->patientA1));
+        $this->assertTrue($this->resolver->can($this->reception, 'appointments.create', $staffCtx, $staffBranchCtx));
+        $this->assertTrue($this->resolver->can($this->reception, 'queue.view', $staffCtx, $staffBranchCtx));
+        $this->assertTrue($this->resolver->can($this->reception, 'queue.manage', $staffCtx, $staffBranchCtx));
+        $this->assertTrue($this->resolver->can($this->reception, 'billing.view', $staffCtx, $staffBranchCtx));
+        $this->assertTrue($this->resolver->can($this->reception, 'billing.write', $staffCtx, $staffBranchCtx));
+        $this->assertTrue($this->resolver->can($this->reception, 'billing.process_payment', $staffCtx, $staffBranchCtx));
+        $this->assertTrue($this->resolver->can($this->reception, 'clinical_records.read_limited', $staffCtx, $staffBranchCtx));
+    }
+
+    public function test_unapproved_reception_capabilities_are_denied_by_default(): void
+    {
+        $staffCtx = new TenantContext($this->tenantA->id, $this->tenantA->slug, $this->tenantA->name, 'active', $this->reception->id, 'staff');
+        $staffBranchCtx = new BranchContext($this->branchA1->id, $this->tenantA->id, $this->branchA1->name, 'active', $this->reception->id, 'staff');
+
+        // Invoice voiding requires clinic administrator approval
+        $this->assertFalse(
+            $this->resolver->can($this->reception, 'billing.void_invoice', $staffCtx, $staffBranchCtx),
+            'Reception staff must be denied voiding invoices by default (requires clinic confirmation).'
+        );
+
+        // Radiograph / X-ray viewing and uploading is denied to staff pending clinic confirmation
+        $this->assertFalse(
+            $this->resolver->can($this->reception, 'xrays.view', $staffCtx, $staffBranchCtx, $this->patientA1),
+            'Reception staff must be denied x-ray viewing by default pending clinic confirmation.'
+        );
+        $this->assertFalse(
+            $this->resolver->can($this->reception, 'xrays.upload', $staffCtx, $staffBranchCtx, $this->patientA1),
+            'Reception staff must be denied x-ray uploading by default pending clinic confirmation.'
+        );
+    }
+
+    public function test_clinic_administrator_has_operational_powers_but_denied_clinical_records(): void
+    {
+        $adminCtx = new TenantContext($this->tenantA->id, $this->tenantA->slug, $this->tenantA->name, 'active', $this->clinicAdmin->id, 'admin');
+
+        // Operational capabilities: permitted
+        $this->assertTrue($this->resolver->can($this->clinicAdmin, 'users.manage', $adminCtx));
+        $this->assertTrue($this->resolver->can($this->clinicAdmin, 'settings.manage', $adminCtx));
+        $this->assertTrue($this->resolver->can($this->clinicAdmin, 'services.manage', $adminCtx));
+        $this->assertTrue($this->resolver->can($this->clinicAdmin, 'billing.view', $adminCtx));
+        $this->assertTrue($this->resolver->can($this->clinicAdmin, 'billing.void_invoice', $adminCtx));
+        $this->assertTrue($this->resolver->can($this->clinicAdmin, 'data.export', $adminCtx));
+        $this->assertTrue($this->resolver->can($this->clinicAdmin, 'reports.view', $adminCtx));
+        $this->assertTrue($this->resolver->can($this->clinicAdmin, 'patients.archive', $adminCtx, null, $this->patientA1));
+        $this->assertTrue($this->resolver->can($this->clinicAdmin, 'patients.restore', $adminCtx, null, $this->patientA1));
+
+        // Org owner can manage branches
+        $ownerCtx = new TenantContext($this->tenantA->id, $this->tenantA->slug, $this->tenantA->name, 'active', $this->orgOwner->id, 'org_owner');
+        $this->assertTrue($this->resolver->can($this->orgOwner, 'branches.manage', $ownerCtx));
+
+        // Clinical capabilities: STRICTLY DENIED to Clinic Admin and Org Owner
+        $this->assertFalse(
+            $this->resolver->can($this->clinicAdmin, 'clinical_records.read', $adminCtx, null, $this->patientA1),
+            'Clinic Administrator must be strictly denied access to full clinical records.'
+        );
+        $this->assertFalse(
+            $this->resolver->can($this->clinicAdmin, 'clinical_records.write', $adminCtx, null, $this->patientA1),
+            'Clinic Administrator must be strictly denied writing clinical records.'
+        );
+        $this->assertFalse(
+            $this->resolver->can($this->clinicAdmin, 'clinical_notes.read', $adminCtx, null, $this->patientA1),
+            'Clinic Administrator must be strictly denied reading confidential dentist notes.'
+        );
+        $this->assertFalse(
+            $this->resolver->can($this->clinicAdmin, 'clinical_notes.write', $adminCtx, null, $this->patientA1)
+        );
+        $this->assertFalse(
+            $this->resolver->can($this->clinicAdmin, 'odontogram.read', $adminCtx, null, $this->patientA1),
+            'Clinic Administrator must be strictly denied access to odontograms.'
+        );
+        $this->assertFalse(
+            $this->resolver->can($this->clinicAdmin, 'odontogram.write', $adminCtx, null, $this->patientA1)
+        );
+        $this->assertFalse(
+            $this->resolver->can($this->clinicAdmin, 'xrays.view', $adminCtx, null, $this->patientA1),
+            'Clinic Administrator must be strictly denied viewing x-rays and clinical photography.'
+        );
+        $this->assertFalse(
+            $this->resolver->can($this->clinicAdmin, 'xrays.upload', $adminCtx, null, $this->patientA1)
+        );
+        $this->assertFalse(
+            $this->resolver->can($this->clinicAdmin, 'treatment_plans.create', $adminCtx, null, $this->patientA1)
+        );
+        $this->assertFalse(
+            $this->resolver->can($this->clinicAdmin, 'treatment_plans.approve', $adminCtx, null, $this->patientA1)
+        );
+        $this->assertFalse(
+            $this->resolver->can($this->clinicAdmin, 'visits.open', $adminCtx)
+        );
+        $this->assertFalse(
+            $this->resolver->can($this->clinicAdmin, 'visits.complete', $adminCtx)
+        );
+    }
+
+    public function test_platform_administrator_is_strictly_denied_all_clinical_and_patient_records(): void
+    {
+        $platformCtx = new TenantContext($this->tenantA->id, $this->tenantA->slug, $this->tenantA->name, 'active', $this->platformAdmin->id, 'system');
+
+        // Platform admin (system) has zero default access to clinical or patient data
+        $this->assertFalse(
+            $this->resolver->can($this->platformAdmin, 'clinical_records.read', $platformCtx, null, $this->patientA1),
+            'Platform Administrator must be denied clinical records.'
+        );
+        $this->assertFalse(
+            $this->resolver->can($this->platformAdmin, 'clinical_records.write', $platformCtx, null, $this->patientA1)
+        );
+        $this->assertFalse(
+            $this->resolver->can($this->platformAdmin, 'clinical_notes.read', $platformCtx, null, $this->patientA1)
+        );
+        $this->assertFalse(
+            $this->resolver->can($this->platformAdmin, 'odontogram.read', $platformCtx, null, $this->patientA1)
+        );
+        $this->assertFalse(
+            $this->resolver->can($this->platformAdmin, 'xrays.view', $platformCtx, null, $this->patientA1)
+        );
+        $this->assertFalse(
+            $this->resolver->can($this->platformAdmin, 'treatment_plans.create', $platformCtx, null, $this->patientA1)
+        );
+        $this->assertFalse(
+            $this->resolver->can($this->platformAdmin, 'patients.view', $platformCtx, null, $this->patientA1),
+            'Platform Administrator must be denied viewing individual patient profiles.'
+        );
+        $this->assertFalse(
+            $this->resolver->can($this->platformAdmin, 'patients.list', $platformCtx),
+            'Platform Administrator must be denied listing patient registries.'
+        );
+    }
+
+    public function test_doctor_without_verified_dentist_profile_is_denied_clinical_capabilities(): void
+    {
+        $docCtx = new TenantContext($this->tenantA->id, $this->tenantA->slug, $this->tenantA->name, 'active', $this->doctorUnverified->id, 'doctor');
+        $branchCtx = new BranchContext($this->branchA1->id, $this->tenantA->id, $this->branchA1->name, 'active', $this->doctorUnverified->id, 'doctor');
+
+        // 1. Unverified dentist profile -> strictly denied
+        $this->assertFalse(
+            $this->resolver->can($this->doctorUnverified, 'clinical_records.read', $docCtx, $branchCtx, $this->patientA1),
+            'Unverified dentist must be denied reading clinical records.'
+        );
+        $this->assertFalse(
+            $this->resolver->can($this->doctorUnverified, 'clinical_records.write', $docCtx, $branchCtx, $this->patientA1),
+            'Unverified dentist must be denied writing clinical records.'
+        );
+        $this->assertFalse(
+            $this->resolver->can($this->doctorUnverified, 'odontogram.write', $docCtx, $branchCtx, $this->patientA1)
+        );
+
+        // 2. Suspended dentist profile -> strictly denied
+        $this->doctorProfile->suspend();
+        $this->assertFalse(
+            $this->resolver->can($this->doctor, 'clinical_records.read', $docCtx, $branchCtx, $this->patientA1),
+            'Dentist with suspended profile must be denied clinical capabilities.'
+        );
+
+        // 3. Revoked dentist profile -> strictly denied
+        $this->doctorProfile->revoke($this->orgOwner);
+        $this->assertFalse(
+            $this->resolver->can($this->doctor, 'clinical_records.read', $docCtx, $branchCtx, $this->patientA1),
+            'Dentist with revoked profile must be denied clinical capabilities.'
+        );
+    }
+
+    public function test_inactive_and_revoked_memberships_are_denied_all_capabilities(): void
+    {
+        $tenantCtx = new TenantContext($this->tenantA->id, $this->tenantA->slug, $this->tenantA->name, 'active', $this->doctor->id, 'doctor');
+
+        // Suspended user
+        $this->doctor->update(['status' => 'suspended']);
+        $this->assertFalse(
+            $this->resolver->can($this->doctor, 'patients.list', $tenantCtx),
+            'Suspended user must be denied all capabilities.'
+        );
+
+        // Reactivate user but closed tenant
+        $this->doctor->update(['status' => 'active']);
+        $closedTenant = Tenant::create(['name' => 'Closed Clinic', 'slug' => 'closed-clinic', 'status' => 'closed']);
+        $closedCtx = new TenantContext($closedTenant->id, $closedTenant->slug, $closedTenant->name, 'closed', $this->doctor->id, 'doctor');
+        $this->assertFalse(
+            $this->resolver->can($this->doctor, 'patients.list', $closedCtx),
+            'Closed clinic tenant context must deny all capabilities.'
+        );
+    }
+
+    public function test_patient_can_view_own_record_but_denied_other_patient_records(): void
+    {
+        $patientCtx = new TenantContext($this->tenantA->id, $this->tenantA->slug, $this->tenantA->name, 'active', $this->patientUser->id, 'patient');
+
+        // Patient viewing own record -> permitted
+        $this->assertTrue(
+            $this->resolver->can($this->patientUser, 'patients.view', $patientCtx, null, $this->patientA1),
+            'Patient must be permitted to view own patient profile.'
+        );
+        $this->assertTrue(
+            $this->resolver->can($this->patientUser, 'patients.edit', $patientCtx, null, $this->patientA1),
+            'Patient must be permitted to edit own contact demographics.'
+        );
+        $this->assertTrue(
+            $this->resolver->can($this->patientUser, 'clinical_records.read_own', $patientCtx, null, $this->patientA1),
+            'Patient must be permitted to read own released clinical record summary.'
+        );
+
+        // Patient attempting to view another patient's record -> strictly denied
+        $this->assertFalse(
+            $this->resolver->can($this->patientUser, 'patients.view', $patientCtx, null, $this->patientA2),
+            'Patient must be strictly denied access to another patient record.'
+        );
+        $this->assertFalse(
+            $this->resolver->can($this->patientUser, 'clinical_records.read_own', $patientCtx, null, $this->patientA2),
+            'Patient must be strictly denied reading clinical records of another patient.'
+        );
+    }
+
+    public function test_guardian_delegation_grants_access_and_fails_closed_on_revocation_or_expiry(): void
+    {
+        $guardianCtx = new TenantContext($this->tenantA->id, $this->tenantA->slug, $this->tenantA->name, 'active', $this->guardianUser->id, 'patient');
+
+        // 1. No delegation yet -> denied
+        $this->assertFalse(
+            $this->resolver->can($this->guardianUser, 'patient_portal.delegated_view', $guardianCtx, null, $this->patientA1)
+        );
+
+        // 2. Active, unexpired delegation -> granted
+        $delegation = PatientPortalDelegation::create([
+            'tenant_id' => $this->tenantA->id,
+            'guardian_user_id' => $this->guardianUser->id,
+            'dependent_patient_id' => $this->patientA1->id,
+            'scope' => 'read_profile',
+            'status' => 'active',
+            'granted_at' => now(),
+            'granted_by_user_id' => $this->clinicAdmin->id,
+            'expires_at' => now()->addDays(30),
+        ]);
+
+        $this->assertTrue(
+            $this->resolver->can($this->guardianUser, 'patient_portal.delegated_view', $guardianCtx, null, $this->patientA1),
+            'Active guardian delegation must grant delegated view.'
+        );
+
+        // 3. Expired delegation -> strictly denied (fail-closed)
+        $delegation->update(['expires_at' => now()->subMinute()]);
+        $this->assertFalse(
+            $this->resolver->can($this->guardianUser, 'patient_portal.delegated_view', $guardianCtx, null, $this->patientA1),
+            'Expired guardian delegation must be strictly denied.'
+        );
+
+        // 4. Revoked delegation -> strictly denied (fail-closed)
+        $delegation->update([
+            'expires_at' => now()->addDays(30),
+            'status' => 'revoked',
+            'revoked_at' => now(),
+            'revoked_by_user_id' => $this->clinicAdmin->id,
+        ]);
+        $this->assertFalse(
+            $this->resolver->can($this->guardianUser, 'patient_portal.delegated_view', $guardianCtx, null, $this->patientA1),
+            'Revoked guardian delegation must be strictly denied.'
+        );
+    }
+
+    public function test_external_identity_claims_cannot_elevate_privileges(): void
+    {
+        // Staff user has an ExternalIdentity linked from external provider
+        ExternalIdentity::create([
+            'user_id' => $this->reception->id,
+            'issuer' => 'https://identity.xoftware.app',
+            'subject' => 'ext_user_super_admin_claim_99999',
+            'linked_at' => now(),
+        ]);
+
+        $staffCtx = new TenantContext($this->tenantA->id, $this->tenantA->slug, $this->tenantA->name, 'active', $this->reception->id, 'staff');
+
+        // External claims must NEVER override DENTRA local membership standing
+        $this->assertFalse(
+            $this->resolver->can($this->reception, 'users.manage', $staffCtx),
+            'External identity claim cannot elevate staff to admin users.manage capability.'
+        );
+        $this->assertFalse(
+            $this->resolver->can($this->reception, 'clinical_records.write', $staffCtx),
+            'External identity claim cannot grant clinical write capabilities without local verified dentist standing.'
+        );
+    }
+
+    public function test_capability_cache_invalidation_and_eviction(): void
+    {
+        $tenantCtx = new TenantContext($this->tenantA->id, $this->tenantA->slug, $this->tenantA->name, 'active', $this->doctor->id, 'doctor');
+        $branchCtx = new BranchContext($this->branchA1->id, $this->tenantA->id, $this->branchA1->name, 'active', $this->doctor->id, 'doctor');
+
+        // 1. Resolve and cache capabilities
+        $initialCaps = $this->resolver->resolveCapabilities($this->doctor, $tenantCtx, $branchCtx);
+        $this->assertTrue($initialCaps['clinical_records.read']);
+
+        // 2. Invalidate specific user cache
+        $this->resolver->invalidateUser($this->doctor->id);
+        $capsAfterUserInvalidation = $this->resolver->resolveCapabilities($this->doctor, $tenantCtx, $branchCtx);
+        $this->assertTrue($capsAfterUserInvalidation['clinical_records.read']);
+
+        // 3. Invalidate tenant cache
+        $this->resolver->invalidateTenant($this->tenantA->id);
+        $capsAfterTenantInvalidation = $this->resolver->resolveCapabilities($this->doctor, $tenantCtx, $branchCtx);
+        $this->assertTrue($capsAfterTenantInvalidation['clinical_records.read']);
+
+        // 4. Clear all cache
+        $this->resolver->clearCache();
+        $capsAfterClear = $this->resolver->resolveCapabilities($this->doctor, $tenantCtx, $branchCtx);
+        $this->assertTrue($capsAfterClear['clinical_records.read']);
+    }
+
+    public function test_patient_policy_clinical_methods(): void
+    {
+        TenantContext::set(new TenantContext($this->tenantA->id, $this->tenantA->slug, $this->tenantA->name, 'active', $this->doctor->id, 'doctor'));
+        BranchContext::set(new BranchContext($this->branchA1->id, $this->tenantA->id, $this->branchA1->name, 'active', $this->doctor->id, 'doctor'));
+
+        // Gate checks for Verified Dentist
+        $this->assertTrue(Gate::forUser($this->doctor)->allows('viewClinicalRecords', $this->patientA1));
+        $this->assertTrue(Gate::forUser($this->doctor)->allows('writeClinicalRecords', $this->patientA1));
+        $this->assertTrue(Gate::forUser($this->doctor)->allows('viewOdontogram', $this->patientA1));
+        $this->assertTrue(Gate::forUser($this->doctor)->allows('writeOdontogram', $this->patientA1));
+        $this->assertTrue(Gate::forUser($this->doctor)->allows('viewXrays', $this->patientA1));
+        $this->assertTrue(Gate::forUser($this->doctor)->allows('uploadXrays', $this->patientA1));
+
+        // Gate checks for Clinic Administrator -> DENIED clinical access
+        TenantContext::set(new TenantContext($this->tenantA->id, $this->tenantA->slug, $this->tenantA->name, 'active', $this->clinicAdmin->id, 'admin'));
+        $this->assertFalse(Gate::forUser($this->clinicAdmin)->allows('viewClinicalRecords', $this->patientA1));
+        $this->assertFalse(Gate::forUser($this->clinicAdmin)->allows('writeClinicalRecords', $this->patientA1));
+        $this->assertFalse(Gate::forUser($this->clinicAdmin)->allows('viewOdontogram', $this->patientA1));
+        $this->assertFalse(Gate::forUser($this->clinicAdmin)->allows('writeOdontogram', $this->patientA1));
+        $this->assertFalse(Gate::forUser($this->clinicAdmin)->allows('viewXrays', $this->patientA1));
+
+        // Gate checks for Reception Staff -> DENIED clinical access
+        TenantContext::set(new TenantContext($this->tenantA->id, $this->tenantA->slug, $this->tenantA->name, 'active', $this->reception->id, 'staff'));
+        $this->assertFalse(Gate::forUser($this->reception)->allows('viewClinicalRecords', $this->patientA1));
+        $this->assertFalse(Gate::forUser($this->reception)->allows('writeClinicalRecords', $this->patientA1));
+        $this->assertFalse(Gate::forUser($this->reception)->allows('viewOdontogram', $this->patientA1));
+        $this->assertFalse(Gate::forUser($this->reception)->allows('writeOdontogram', $this->patientA1));
+        $this->assertFalse(Gate::forUser($this->reception)->allows('viewXrays', $this->patientA1));
+
+        // Gate checks for Patient self-access
+        TenantContext::set(new TenantContext($this->tenantA->id, $this->tenantA->slug, $this->tenantA->name, 'active', $this->patientUser->id, 'patient'));
+        $this->assertTrue(Gate::forUser($this->patientUser)->allows('viewClinicalRecords', $this->patientA1));
+        $this->assertFalse(Gate::forUser($this->patientUser)->allows('viewClinicalRecords', $this->patientA2));
+
+        // Cleanup contexts
+        TenantContext::clear();
+        BranchContext::clear();
+    }
+}

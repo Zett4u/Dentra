@@ -7,6 +7,7 @@ use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Domains\Subscription\Enums\SubscriptionState;
 use App\Domains\Subscription\Models\TenantEffectiveAccess;
 use App\Domains\Subscription\Providers\MockSubscriptionProvider;
+use App\Models\DentistProfile;
 use App\Models\Tenant;
 use App\Models\TenantMembership;
 use App\Models\User;
@@ -27,6 +28,15 @@ class CapabilityResolverTest extends TestCase
             'role' => 'doctor',
             'status' => 'active',
             'joined_at' => now(),
+        ]);
+
+        DentistProfile::create([
+            'tenant_id' => $tenant->id,
+            'user_id' => $doctor->id,
+            'license_number' => 'DENT-12345',
+            'verification_status' => 'verified',
+            'status' => 'active',
+            'verified_at' => now(),
         ]);
 
         $staff = User::create(['first_name' => 'Sam', 'last_name' => 'Staff', 'role' => 'staff', 'status' => 'active']);
