@@ -7,6 +7,8 @@ use App\Context\TenantContext;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Domains\Subscription\Enums\SubscriptionState;
+use App\Models\Branch;
+use App\Models\BranchMembership;
 use App\Models\Patient;
 use App\Models\PatientPortalDelegation;
 use App\Models\User;
@@ -169,7 +171,7 @@ class CapabilityResolverService implements CapabilityResolver
             return false;
         }
 
-        // Verify active tenant membership directly from local database if memberships exist
+        // Verify active tenant membership directly from local database if memberships exist for this user
         if ($user->tenantMemberships()->exists()) {
             $membership = $user->getActiveTenantMembership($tenantCtx->getTenantId());
             if ($membership === null) {
@@ -195,9 +197,9 @@ class CapabilityResolverService implements CapabilityResolver
                 return false;
             }
 
-            // Doctor and Staff must hold active branch membership in this branch if branch memberships are tracked
+            // Doctor and Staff must hold active branch membership in this branch if branch memberships are tracked for this tenant
             if (in_array($userRole, ['doctor', 'staff'], true) && ! $branchCtx->isOrgAdminBypass()) {
-                if ($user->branchMemberships()->exists()) {
+                if (BranchMembership::withoutGlobalScopes()->where('tenant_id', $tenantCtx->getTenantId())->exists()) {
                     $branchMembership = $user->getActiveBranchMembership($tenantCtx->getTenantId(), $branchCtx->getBranchId());
                     if ($branchMembership === null) {
                         return false;

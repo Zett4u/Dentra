@@ -5,6 +5,7 @@ namespace Tests\Feature\Security;
 use App\Context\BranchContext;
 use App\Context\TenantContext;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
+use App\Domains\Subscription\Enums\SubscriptionState;
 use App\Models\Branch;
 use App\Models\BranchMembership;
 use App\Models\DentistProfile;
@@ -14,6 +15,7 @@ use App\Models\PatientBranchAssignment;
 use App\Models\PatientPortalDelegation;
 use App\Models\Tenant;
 use App\Models\TenantMembership;
+use App\Models\TenantSubscription;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Gate;
@@ -98,14 +100,11 @@ class ClinicRoleAndCapabilityTest extends TestCase
             'tenant_id' => $this->tenantA->id,
             'user_id' => $this->doctor->id,
             'license_number' => 'PRC-DENT-008472',
-            'verification_status' => 'verified',
             'specialization' => 'General Dentistry & Orthodontics',
             'can_prescribe' => true,
             'can_supervise' => true,
-            'verified_at' => now(),
-            'verified_by_user_id' => $this->orgOwner->id,
-            'status' => 'active',
         ]);
+        $this->doctorProfile->verify($this->orgOwner);
 
         // 6. Unverified / Pending Dentist
         $this->doctorUnverified = User::create(['first_name' => 'Dr. Unverified', 'last_name' => 'Lim', 'role' => 'doctor', 'status' => 'active']);
@@ -115,8 +114,6 @@ class ClinicRoleAndCapabilityTest extends TestCase
             'tenant_id' => $this->tenantA->id,
             'user_id' => $this->doctorUnverified->id,
             'license_number' => 'PENDING-999',
-            'verification_status' => 'unverified',
-            'status' => 'active',
         ]);
 
         // 7. Reception & Billing Staff (Assigned to Branch A1)
@@ -630,5 +627,143 @@ class ClinicRoleAndCapabilityTest extends TestCase
         // Cleanup contexts
         TenantContext::clear();
         BranchContext::clear();
+    }
+
+    public function test_dentist_cannot_self_verify_credential(): void
+    {
+        $this->expectException(\DomainException::class);
+        $this->expectExceptionMessage('DENTIST_CANNOT_SELF_VERIFY');
+
+        $unverifiedProfile = $this->doctorUnverified->getDentistProfile($this->tenantA->id);
+        $unverifiedProfile->verify($this->doctorUnverified);
+    }
+
+    public function test_reception_staff_cannot_verify_dentist_credential(): void
+    {
+        $this->expectException(\DomainException::class);
+        $this->expectExceptionMessage('UNAUTHORIZED_CREDENTIALER');
+
+        $unverifiedProfile = $this->doctorUnverified->getDentistProfile($this->tenantA->id);
+        $unverifiedProfile->verify($this->reception);
+    }
+
+    public function test_platform_admin_cannot_directly_grant_clinical_standing(): void
+    {
+        $this->expectException(\DomainException::class);
+        $this->expectExceptionMessage('PLATFORM_ADMIN_CANNOT_VERIFY_DENTIST');
+
+        $unverifiedProfile = $this->doctorUnverified->getDentistProfile($this->tenantA->id);
+        $unverifiedProfile->verify($this->platformAdmin);
+    }
+
+    public function test_cross_tenant_credentialer_is_denied(): void
+    {
+        $adminTenantB = User::create(['first_name' => 'Admin', 'last_name' => 'B', 'role' => 'admin', 'status' => 'active']);
+        TenantMembership::create(['tenant_id' => $this->tenantB->id, 'user_id' => $adminTenantB->id, 'role' => 'admin', 'status' => 'active', 'joined_at' => now()]);
+
+        $this->expectException(\DomainException::class);
+        $this->expectExceptionMessage('UNAUTHORIZED_CREDENTIALER');
+
+        $unverifiedProfile = $this->doctorUnverified->getDentistProfile($this->tenantA->id);
+        $unverifiedProfile->verify($adminTenantB);
+    }
+
+    public function test_mass_assignment_protection_on_credentialing_attributes(): void
+    {
+        $unverifiedProfile = $this->doctorUnverified->getDentistProfile($this->tenantA->id);
+        $unverifiedProfile->update([
+            'verification_status' => 'verified',
+            'status' => 'active',
+            'verified_by_user_id' => $this->orgOwner->id,
+        ]);
+
+        $unverifiedProfile->refresh();
+        $this->assertEquals('unverified', $unverifiedProfile->verification_status);
+        $this->assertNull($unverifiedProfile->verified_at);
+        $this->assertNull($unverifiedProfile->verified_by_user_id);
+    }
+
+    public function test_automatic_capability_cache_invalidation_on_profile_suspension_and_revocation(): void
+    {
+        $tenantCtx = new TenantContext($this->tenantA->id, $this->tenantA->slug, $this->tenantA->name, 'active', $this->doctor->id, 'doctor');
+        $branchCtx = new BranchContext($this->branchA1->id, $this->tenantA->id, $this->branchA1->name, 'active', $this->doctor->id, 'doctor');
+
+        // 1. Resolve and prime cache
+        $caps = $this->resolver->resolveCapabilities($this->doctor, $tenantCtx, $branchCtx);
+        $this->assertTrue($caps['clinical_records.read']);
+
+        // 2. Suspend profile - triggers model saved event and auto-invalidation
+        $this->doctorProfile->suspend();
+        $capsAfterSuspend = $this->resolver->resolveCapabilities($this->doctor, $tenantCtx, $branchCtx);
+        $this->assertFalse($capsAfterSuspend['clinical_records.read']);
+
+        // 3. Re-verify profile
+        $this->doctorProfile->verify($this->orgOwner);
+        $capsAfterReverify = $this->resolver->resolveCapabilities($this->doctor, $tenantCtx, $branchCtx);
+        $this->assertTrue($capsAfterReverify['clinical_records.read']);
+
+        // 4. Revoke profile - triggers model saved event and auto-invalidation
+        $this->doctorProfile->revoke($this->orgOwner);
+        $capsAfterRevoke = $this->resolver->resolveCapabilities($this->doctor, $tenantCtx, $branchCtx);
+        $this->assertFalse($capsAfterRevoke['clinical_records.read']);
+    }
+
+    public function test_automatic_cache_invalidation_on_branch_membership_revocation(): void
+    {
+        $tenantCtx = new TenantContext($this->tenantA->id, $this->tenantA->slug, $this->tenantA->name, 'active', $this->reception->id, 'staff');
+        $branchCtx = new BranchContext($this->branchA1->id, $this->tenantA->id, $this->branchA1->name, 'active', $this->reception->id, 'staff');
+
+        // Prime cache
+        $caps = $this->resolver->resolveCapabilities($this->reception, $tenantCtx, $branchCtx);
+        $this->assertTrue($caps['queue.manage']);
+
+        // Revoke branch membership
+        $bm = BranchMembership::where('tenant_id', $this->tenantA->id)->where('user_id', $this->reception->id)->first();
+        $bm->delete(); // triggers model deleted event
+
+        $capsAfterRemoval = $this->resolver->resolveCapabilities($this->reception, $tenantCtx, $branchCtx);
+        $this->assertFalse($capsAfterRemoval['queue.manage']);
+    }
+
+    public function test_automatic_cache_invalidation_on_tenant_membership_status_change(): void
+    {
+        $tenantCtx = new TenantContext($this->tenantA->id, $this->tenantA->slug, $this->tenantA->name, 'active', $this->doctor->id, 'doctor');
+        $branchCtx = new BranchContext($this->branchA1->id, $this->tenantA->id, $this->branchA1->name, 'active', $this->doctor->id, 'doctor');
+
+        $this->doctorProfile->verify($this->orgOwner);
+        $caps = $this->resolver->resolveCapabilities($this->doctor, $tenantCtx, $branchCtx);
+        $this->assertTrue($caps['clinical_records.read']);
+
+        // Deactivate tenant membership
+        $tm = TenantMembership::where('tenant_id', $this->tenantA->id)->where('user_id', $this->doctor->id)->first();
+        $tm->update(['status' => 'inactive']); // triggers model saved event
+
+        $capsAfterDeactivation = $this->resolver->resolveCapabilities($this->doctor, $tenantCtx, $branchCtx);
+        $this->assertFalse($capsAfterDeactivation['clinical_records.read']);
+    }
+
+    public function test_automatic_cache_invalidation_on_tenant_subscription_state_change(): void
+    {
+        $adminCtx = new TenantContext($this->tenantA->id, $this->tenantA->slug, $this->tenantA->name, 'active', $this->clinicAdmin->id, 'admin');
+
+        $sub = TenantSubscription::create([
+            'tenant_id' => $this->tenantA->id,
+            'plan_code' => 'starter',
+            'status' => SubscriptionState::ACTIVE,
+            'effective_from' => now()->subDay(),
+            'expires_at' => now()->addYear(),
+        ]);
+
+        $caps = $this->resolver->resolveCapabilities($this->clinicAdmin, $adminCtx);
+        $this->assertTrue($caps['patients.create']);
+
+        // Expire subscription
+        $sub->update([
+            'status' => SubscriptionState::EXPIRED,
+            'expires_at' => now()->subDay(),
+        ]);
+
+        $capsAfterExpiry = $this->resolver->resolveCapabilities($this->clinicAdmin, $adminCtx);
+        $this->assertFalse($capsAfterExpiry['patients.create']);
     }
 }

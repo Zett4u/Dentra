@@ -22,6 +22,8 @@ return new class extends Migration
             $table->boolean('can_supervise')->default(false);
             $table->timestamp('verified_at')->nullable();
             $table->foreignId('verified_by_user_id')->nullable()->constrained('users')->onDelete('set null');
+            $table->timestamp('revoked_at')->nullable();
+            $table->foreignId('revoked_by_user_id')->nullable()->constrained('users')->onDelete('set null');
             $table->enum('status', ['active', 'inactive', 'suspended'])->default('active');
             $table->timestamps();
 

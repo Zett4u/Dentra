@@ -30,14 +30,15 @@ class CapabilityResolverTest extends TestCase
             'joined_at' => now(),
         ]);
 
-        DentistProfile::create([
+        (new DentistProfile([
             'tenant_id' => $tenant->id,
             'user_id' => $doctor->id,
             'license_number' => 'DENT-12345',
+        ]))->forceFill([
             'verification_status' => 'verified',
             'status' => 'active',
             'verified_at' => now(),
-        ]);
+        ])->save();
 
         $staff = User::create(['first_name' => 'Sam', 'last_name' => 'Staff', 'role' => 'staff', 'status' => 'active']);
         $staffMembership = TenantMembership::create([
