@@ -119,5 +119,5 @@ docker run --rm -v "$PWD":/app -w /app dentra-s0-php82 php artisan route:list
 
 # 5. Pint style check
 docker run --rm -v "$PWD":/app -w /app dentra-s0-php82 php vendor/bin/pint --test
-# Result: 74 style issues (72 baseline + 2 S1-01.1 test files; 0 new violations introduced)
+# Result: Exit code 1 (73 style issues across pre-existing files; 0 new violations introduced in S1-02; worker file formatted cleanly)
 ```

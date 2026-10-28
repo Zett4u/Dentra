@@ -20,7 +20,7 @@
 | **Test Database Safety** | Run against disposable MySQL 8.4 with dedicated non-root user | **PASS** | Ran under user `dentra_tester` with grants restricted solely to `clinic_v2_testing.*`; live PDO verification active |
 | **Child Worker Protection** | Guard child CLI workers against database misconfiguration | **PASS** | `concurrent_chart_worker.php` includes `enforceSafeTestDatabase()` and `verifyConnectedDatabaseInstance()`; 20 concurrent workers passed |
 | **Reference Repo Preservation** | Legacy V1 and Xoftware X remain strictly read-only | **PASS** | V1 @ `411c5bf` clean; Xoftware @ `c9b6201` clean; untouched |
-| **Code Style Baseline** | No new Pint style violations relative to baseline | **PASS** | `vendor/bin/pint --test` scanned 241 files; 74 style issues documented (zero new violations introduced) |
+| **Code Style Baseline** | No new Pint style violations; format S1-02 touched code | **DISCLOSED BASELINE FAIL (Exit 1)** | `vendor/bin/pint --test` returned exit code 1 due to 73 pre-existing issues; 0 new violations introduced in S1-02; worker file formatted cleanly |
 | **Architectural Boundaries** | No React/Inertia, no migration changes, no OIDC modifications | **PASS** | Only `composer.json`, `composer.lock`, and worker guard modified; all 33 migrations clean |
 
 ---

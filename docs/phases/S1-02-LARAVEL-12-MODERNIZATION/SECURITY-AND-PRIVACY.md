@@ -13,22 +13,27 @@
 ### 1.1 CVE-2026-114509 / PKSA-b41t-wbzk-9q51 (Critical)
 - **Description:** Laravel `TokenGuard` authentication bypass when non-string API credentials are provided to the token guard.
 - **Vulnerability Mechanism:** If an application relies on Laravel's built-in `TokenGuard` (`Illuminate\Auth\TokenGuard`) using an API token driver (`'driver' => 'token'`), passing an array or type-juggled input could allow authentication bypass under loose equality checks.
-- **DENTRA V2 Inspection:**
-  - Inspected `config/auth.php`:
+- **DENTRA V2 Inspection & Route-by-Route Audit:**
+  - **1. Guard Configuration (`config/auth.php`):**
     ```php
     'guards' => [
-        'web' => [
-            'driver' => 'session',
-            'provider' => 'users',
-        ],
-        'sanctum' => [
-            'driver' => 'sanctum',
-            'provider' => 'users',
-        ],
+        'web' => ['driver' => 'session', 'provider' => 'users'],
+        'sanctum' => ['driver' => 'sanctum', 'provider' => 'users'],
     ],
     ```
-  - **Exposure Verdict:** **Zero Exposure.** DENTRA V2 does not declare or utilize a `token` guard driver. Authentication occurs exclusively via `session` (web) and `Laravel\Sanctum\Guard` (personal access tokens / stateful cookies).
-  - **Resolution:** Upgraded to `laravel/framework v12.70.2`, eliminating the vulnerable code path entirely from the vendor directory.
+    Only `session` and `sanctum` drivers are configured. No `token` driver or generic `api` guard exists.
+  - **2. API Route Inspection (`routes/api.php`):**
+    - The main API route group (`routes/api.php:13`) enforces `auth:sanctum` and `tenant.context`.
+    - Protected endpoints (`/api/navigation`, `/api/tenant`, `/api/exports`, `/api/documents/download`, `/api/v1/sse`) utilize `Laravel\Sanctum\Guard`. Sanctum authenticates requests via personal access bearer tokens (SHA-256 database lookup) or stateful session cookies, completely bypassing `Illuminate\Auth\TokenGuard`.
+  - **3. Interactive Action Route (`routes/api.php:98`):**
+    - `/api/v1/actions/{token}` validates single-use cryptographic HMAC-SHA256 proofs via `App\Domains\Reminder\Services\ActionTokenService`. It does not invoke any Laravel authentication guard.
+  - **4. Inbound Webhook Routes (`routes/api.php:102-108`):**
+    - `/api/v1/webhooks/xoftware` and `/api/v1/webhooks/provider/{channel}/{driver}` use `webhook.security` (`ValidateWebhookSecurity`), verifying cryptographic HMAC headers against configured secrets.
+  - **5. External Identity & OAuth Routes (`routes/web.php:11`, `routes/api.php:113`):**
+    - `/auth/xoftware-callback` exchanges authorization codes with Xoftware X and invokes `Auth::login($user)` using the native `session` guard.
+  - **6. Codebase-wide Grep Audit:**
+    - Zero references to `TokenGuard`, `'driver' => 'token'`, or `auth:api` across the entire codebase.
+  - **Exposure Verdict:** **Zero Application Exposure.** The vulnerability cannot be triggered in DENTRA V2. Upgraded to `laravel/framework v12.70.2` to eliminate the advisory and vendor-level vulnerability entirely.
 
 ### 1.2 CVE-2026-102279 / PKSA-d5tc-s1qs-h781 (Low)
 - **Description:** Cross-Site Scripting (XSS) in Debug Page Information (Ignition/Error page).
