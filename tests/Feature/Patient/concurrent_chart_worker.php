@@ -14,6 +14,7 @@ $kernel = $app->make(\Illuminate\Contracts\Console\Kernel::class);
 $kernel->bootstrap();
 
 \Tests\TestCase::enforceSafeTestDatabase();
+\Tests\TestCase::verifyConnectedDatabaseInstance();
 
 $tenantId = (int) ($argv[1] ?? 1);
 $year = (int) ($argv[2] ?? 2026);
