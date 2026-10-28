@@ -16,7 +16,7 @@ abstract class TestCase extends BaseTestCase
      * Fail-closed guard: ensure tests NEVER execute against development, staging, or production databases.
      * Must be called before any database refresh or migration occurs.
      */
-    public static function enforceSafeTestDatabase(?string $overrideDb = null, ?string $overrideEnv = null, ?string $overrideHost = null): void
+    public static function enforceSafeTestDatabase(?string $overrideDb = null, ?string $overrideEnv = null, ?string $overrideHost = null, ?string $overrideUser = null): void
     {
         $env = $overrideEnv ?? (function_exists('app') ? app()->environment() : 'testing');
         if ($env !== 'testing') {
@@ -59,14 +59,43 @@ abstract class TestCase extends BaseTestCase
             throw new \RuntimeException("FAIL-CLOSED: Prohibited database name [{$database}] detected! Tests are strictly forbidden from targeting non-test databases.");
         }
 
-        // Host verification: block connection to remote cloud or production database instances
+        // Host verification: strict allowlist for test database hosts
         $host = $overrideHost;
         if ($host === null && function_exists('app') && app()->has('config')) {
             $host = config("database.connections.{$connection}.host");
         }
 
-        if (! empty($host)) {
+        if ($host === null && $overrideDb !== null) {
+            // When executing guard in unit isolation without booted app context
+            $host = '127.0.0.1';
+        }
+
+        if ($connection !== 'sqlite' || ! empty($host)) {
+            if (empty($host)) {
+                throw new \RuntimeException("FAIL-CLOSED: Test database host is not configured for connection [{$connection}].");
+            }
+
             $normalizedHost = strtolower(trim((string) $host));
+
+            // Positive allowlist of authorized test hosts
+            $allowedHosts = [
+                '127.0.0.1',
+                'localhost',
+                '::1',
+                'mysql',
+                'dentra-s0-mysql',
+            ];
+
+            $extraAllowed = getenv('TEST_DB_ALLOWED_HOSTS') ?: (function_exists('env') ? env('TEST_DB_ALLOWED_HOSTS') : null);
+            if (! empty($extraAllowed)) {
+                $extraList = array_filter(array_map('trim', explode(',', strtolower((string) $extraAllowed))));
+                $allowedHosts = array_merge($allowedHosts, $extraList);
+            }
+
+            if (! in_array($normalizedHost, $allowedHosts, true)) {
+                throw new \RuntimeException("FAIL-CLOSED: Unsafe or unapproved database host [{$host}] detected! Tests must strictly target approved local/container test database hosts (e.g. 127.0.0.1, localhost, mysql, dentra-s0-mysql).");
+            }
+
             $prohibitedHostFragments = [
                 'rds.amazonaws.com',
                 'cloudsql',
@@ -100,17 +129,94 @@ abstract class TestCase extends BaseTestCase
         if (! $isSafeSqlite && ! $isSafeRemote) {
             throw new \RuntimeException("FAIL-CLOSED: Test database safety guard blocked execution on database [{$database}]. Isolated test databases must end with [_testing] or [_test].");
         }
+
+        // Dedicated credentials verification: prevent execution under production/administrative usernames
+        $username = $overrideUser;
+        if ($username === null && function_exists('app') && app()->has('config')) {
+            $username = config("database.connections.{$connection}.username");
+        }
+
+        if (! empty($username)) {
+            $normalizedUser = strtolower(trim((string) $username));
+            $prohibitedUsers = [
+                'prod',
+                'production',
+                'live',
+                'clinic_admin',
+                'master',
+                'admin',
+                'db_owner',
+            ];
+
+            foreach ($prohibitedUsers as $prohibited) {
+                if ($normalizedUser === $prohibited || str_starts_with($normalizedUser, $prohibited . '_') || str_starts_with($normalizedUser, $prohibited . '@')) {
+                    throw new \RuntimeException("FAIL-CLOSED: Unsafe database user account [{$username}] detected! Tests are strictly forbidden from executing under production or administrative credentials.");
+                }
+            }
+        }
+    }
+
+    /**
+     * Over-the-wire database verification: verifies the actual live PDO database and user identity
+     * before any destructive operation, migration, or refresh is permitted.
+     */
+    public static function verifyConnectedDatabaseInstance(?\Illuminate\Database\Connection $connection = null): void
+    {
+        if ($connection === null && (! function_exists('app') || ! app()->has('db'))) {
+            return;
+        }
+
+        $conn = $connection ?? app('db')->connection();
+        $driver = $conn->getDriverName();
+
+        if ($driver === 'sqlite') {
+            $dbName = $conn->getDatabaseName();
+            if ($dbName !== ':memory:' && ! str_ends_with($dbName, '_testing.sqlite') && ! str_ends_with($dbName, '_test.sqlite')) {
+                throw new \RuntimeException("FAIL-CLOSED: Connected SQLite database [{$dbName}] is not an authorized test database.");
+            }
+            return;
+        }
+
+        if ($driver === 'mysql' || $driver === 'mariadb') {
+            try {
+                $result = $conn->selectOne('SELECT DATABASE() AS current_db, CURRENT_USER() AS connected_user');
+                $currentDb = strtolower(trim((string) ($result->current_db ?? '')));
+                $currentUser = strtolower(trim((string) ($result->connected_user ?? '')));
+
+                if (empty($currentDb)) {
+                    throw new \RuntimeException("FAIL-CLOSED: Active connected database name could not be verified via SELECT DATABASE().");
+                }
+
+                if (! str_ends_with($currentDb, '_testing') && ! str_ends_with($currentDb, '_test')) {
+                    throw new \RuntimeException("FAIL-CLOSED: Active connected database [{$currentDb}] is not an authorized test database ending in _testing or _test.");
+                }
+
+                $prohibitedUserPatterns = ['prod', 'production', 'live', 'clinic_admin', 'master', 'admin', 'db_owner'];
+                foreach ($prohibitedUserPatterns as $prohibited) {
+                    if (str_starts_with($currentUser, $prohibited . '@') || $currentUser === $prohibited || str_starts_with($currentUser, $prohibited . '_')) {
+                        throw new \RuntimeException("FAIL-CLOSED: Unsafe database user account [{$currentUser}] detected on active test connection.");
+                    }
+                }
+            } catch (\Throwable $e) {
+                if ($e instanceof \RuntimeException) {
+                    throw $e;
+                }
+                throw new \RuntimeException("FAIL-CLOSED: Unable to securely verify connected database instance: " . $e->getMessage(), 0, $e);
+            }
+        }
     }
 
     protected function beforeRefreshingDatabase()
     {
         self::enforceSafeTestDatabase();
+        self::verifyConnectedDatabaseInstance();
     }
 
     protected function setUp(): void
     {
         parent::setUp();
         self::enforceSafeTestDatabase();
+        self::verifyConnectedDatabaseInstance();
     }
 
     protected function tearDown(): void

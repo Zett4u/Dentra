@@ -16,7 +16,7 @@ jobs:
         image: mysql:8.4
         env:
           MYSQL_ROOT_PASSWORD: root
-          MYSQL_DATABASE: xoftware_clinic_test
+          MYSQL_DATABASE: clinic_v2_testing
         ports:
           - 3306:3306
         options: --health-cmd="mysqladmin ping" --health-interval=10s --health-timeout=5s --health-retries=3
@@ -45,7 +45,13 @@ jobs:
         run: chmod -R 777 storage bootstrap/cache
 
       - name: Run Pint Code Style Lint
-        run: ./vendor/bin/pint --test
+        run: php ./vendor/bin/pint --test
 
-      - name: Run Migrations & Tests (In-Memory SQLite)
+      - name: Run Migrations & Tests (MySQL)
+        env:
+          DB_HOST: 127.0.0.1
+          DB_PORT: 3306
+          DB_DATABASE: clinic_v2_testing
+          DB_USERNAME: root
+          DB_PASSWORD: root
         run: php artisan test --env=testing

@@ -13,6 +13,8 @@ $app = require_once __DIR__ . '/../../../bootstrap/app.php';
 $kernel = $app->make(\Illuminate\Contracts\Console\Kernel::class);
 $kernel->bootstrap();
 
+\Tests\TestCase::enforceSafeTestDatabase();
+
 $tenantId = (int) ($argv[1] ?? 1);
 $year = (int) ($argv[2] ?? 2026);
 
