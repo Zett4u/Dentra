@@ -26,3 +26,5 @@ client_secret_*.json
 *:Zone.Identifier
 composer.phar
 database/*.sql
+/test-results
+/playwright-report

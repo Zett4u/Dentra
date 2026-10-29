@@ -1,12 +1,16 @@
 <?php
 
+use App\Domains\Patient\Exceptions\InternalSecurityInvariantViolationException;
 use App\Http\Middleware\EnforceOperationalAccess;
+use App\Http\Middleware\HandleInertiaRequests;
 use App\Http\Middleware\ResolveBranchContext;
 use App\Http\Middleware\ResolveTenantContext;
 use App\Http\Middleware\SecurityHeaders;
+use App\Http\Middleware\ValidateWebhookSecurity;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\Request;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -17,17 +21,23 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->append(SecurityHeaders::class);
+        $middleware->redirectGuestsTo('/login');
+
+        $middleware->web(append: [
+            HandleInertiaRequests::class,
+        ]);
 
         $middleware->alias([
             'tenant.context' => ResolveTenantContext::class,
             'branch.context' => ResolveBranchContext::class,
             'operational.access' => EnforceOperationalAccess::class,
             'security.headers' => SecurityHeaders::class,
-            'webhook.security' => \App\Http\Middleware\ValidateWebhookSecurity::class,
+            'webhook.security' => ValidateWebhookSecurity::class,
+            'inertia' => HandleInertiaRequests::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
-        $exceptions->render(function (\App\Domains\Patient\Exceptions\InternalSecurityInvariantViolationException $e, \Illuminate\Http\Request $request) {
+        $exceptions->render(function (InternalSecurityInvariantViolationException $e, Request $request) {
             return response()->json([
                 'error' => 'INTERNAL_SECURITY_INVARIANT_VIOLATION',
                 'message' => 'An internal security invariant was violated.',
