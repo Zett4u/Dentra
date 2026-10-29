@@ -545,4 +545,46 @@ class PatientRegistrationTest extends TestCase
         $nextChart = $chartService->generate($this->tenantA->id);
         $this->assertNotEmpty($nextChart);
     }
+
+    public function test_duplicate_submission_with_idempotency_key_does_not_create_duplicate_patient_or_sequence(): void
+    {
+        $idempotencyKey = 'idem-test-uuid-'.uniqid();
+        $payload = [
+            'first_name' => 'Carlos',
+            'last_name' => 'Idempotent',
+            'dob' => '1985-06-15',
+            'gender' => 'male',
+            'phone' => '09176665544',
+            'email' => 'carlos.idem@example.local',
+            'idempotency_key' => $idempotencyKey,
+        ];
+
+        // First submission
+        $response1 = $this->actingAs($this->staffA)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->post('/app/patients', $payload);
+
+        $response1->assertRedirect();
+        $flash1 = session('registeredPatient');
+        $this->assertNotNull($flash1);
+        $patientId1 = $flash1['id'];
+        $chart1 = $flash1['chart_number'];
+
+        // Second duplicate submission (e.g. rapid network retry / double-click)
+        $response2 = $this->actingAs($this->staffA)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->post('/app/patients', $payload);
+
+        $response2->assertRedirect();
+        $flash2 = session('registeredPatient');
+        $this->assertNotNull($flash2);
+
+        // Same patient returned without creating duplicate rows or consuming chart sequence
+        $this->assertSame($patientId1, $flash2['id']);
+        $this->assertSame($chart1, $flash2['chart_number']);
+        $this->assertSame(
+            1,
+            Patient::withoutGlobalScopes()->where('tenant_id', $this->tenantA->id)->where('last_name', 'Idempotent')->count()
+        );
+    }
 }

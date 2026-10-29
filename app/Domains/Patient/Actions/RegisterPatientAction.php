@@ -13,7 +13,10 @@ use App\Models\PatientBranchAssignment;
 use App\Models\User;
 use App\Services\Audit\SecurityAuditService;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
 
 class RegisterPatientAction
@@ -73,7 +76,19 @@ class RegisterPatientAction
             throw new InvalidArgumentException('Branch does not belong to the current clinic tenant.');
         }
 
-        return DB::transaction(function () use ($data, $actor, $tenantId, $branchId) {
+        // Check for idempotency key to prevent accidental duplicate patient creation from network retries
+        $idempotencyKey = $data['idempotency_key'] ?? request()?->header('X-Idempotency-Key');
+        $cacheKey = ! empty($idempotencyKey) ? "patient_reg_idem:{$tenantId}:{$idempotencyKey}" : null;
+
+        if ($cacheKey && Cache::has($cacheKey)) {
+            $cachedId = Cache::get($cacheKey);
+            $cachedPatient = Patient::withoutGlobalScopes()->where('tenant_id', $tenantId)->find($cachedId);
+            if ($cachedPatient) {
+                return $cachedPatient;
+            }
+        }
+
+        return DB::transaction(function () use ($data, $actor, $tenantId, $branchId, $cacheKey) {
             // 1. Atomically generate collision-free, gap-tolerant chart number (SELECT ... FOR UPDATE)
             $chartNumber = $this->chartNumberService->generate($tenantId);
 
@@ -92,26 +107,35 @@ class RegisterPatientAction
                 $emergencyPhoneCrypto = $this->cryptoService->encryptEmergencyPhone($data['emergency_contact_phone']);
             }
 
-            // 5. Create immutable Patient record
-            $patient = Patient::create([
-                'tenant_id' => $tenantId,
-                'chart_number' => $chartNumber,
-                'first_name' => trim((string) $data['first_name']),
-                'middle_name' => ! empty($data['middle_name']) ? trim((string) $data['middle_name']) : null,
-                'last_name' => trim((string) $data['last_name']),
-                'suffix' => ! empty($data['suffix']) ? trim((string) $data['suffix']) : null,
-                'dob' => $data['dob'],
-                'gender' => $data['gender'],
-                'phone_ciphertext' => $phoneCrypto['ciphertext'],
-                'phone_lookup_hmac' => $phoneCrypto['hmac'],
-                'email_ciphertext' => $emailCrypto ? $emailCrypto['ciphertext'] : null,
-                'email_lookup_hmac' => $emailCrypto ? $emailCrypto['hmac'] : null,
-                'address' => ! empty($data['address']) ? trim((string) $data['address']) : null,
-                'emergency_contact_name' => ! empty($data['emergency_contact_name']) ? trim((string) $data['emergency_contact_name']) : null,
-                'emergency_contact_phone_ciphertext' => $emergencyPhoneCrypto ? $emergencyPhoneCrypto['ciphertext'] : null,
-                'intake_source' => $data['intake_source'] ?? 'walk_in',
-                'status' => 'active',
-            ]);
+            // 5. Create immutable Patient record with concurrency safety
+            try {
+                $patient = Patient::create([
+                    'tenant_id' => $tenantId,
+                    'chart_number' => $chartNumber,
+                    'first_name' => trim((string) $data['first_name']),
+                    'middle_name' => ! empty($data['middle_name']) ? trim((string) $data['middle_name']) : null,
+                    'last_name' => trim((string) $data['last_name']),
+                    'suffix' => ! empty($data['suffix']) ? trim((string) $data['suffix']) : null,
+                    'dob' => $data['dob'],
+                    'gender' => $data['gender'],
+                    'phone_ciphertext' => $phoneCrypto['ciphertext'],
+                    'phone_lookup_hmac' => $phoneCrypto['hmac'],
+                    'email_ciphertext' => $emailCrypto ? $emailCrypto['ciphertext'] : null,
+                    'email_lookup_hmac' => $emailCrypto ? $emailCrypto['hmac'] : null,
+                    'address' => ! empty($data['address']) ? trim((string) $data['address']) : null,
+                    'emergency_contact_name' => ! empty($data['emergency_contact_name']) ? trim((string) $data['emergency_contact_name']) : null,
+                    'emergency_contact_phone_ciphertext' => $emergencyPhoneCrypto ? $emergencyPhoneCrypto['ciphertext'] : null,
+                    'intake_source' => $data['intake_source'] ?? 'walk_in',
+                    'status' => 'active',
+                ]);
+            } catch (UniqueConstraintViolationException $e) {
+                if (str_contains($e->getMessage(), 'uq_patients_tenant_email_hmac')) {
+                    throw ValidationException::withMessages([
+                        'email' => ['A patient with this email address is already registered in this clinic organization.'],
+                    ]);
+                }
+                throw $e;
+            }
 
             // 6. Establish Primary Branch Assignment
             PatientBranchAssignment::create([
@@ -140,6 +164,11 @@ class RegisterPatientAction
                     'has_emergency_contact' => ! empty($patient->emergency_contact_name),
                 ]
             );
+
+            // 8. Cache idempotency key if provided
+            if ($cacheKey) {
+                Cache::put($cacheKey, $patient->id, now()->addMinutes(15));
+            }
 
             return $patient;
         });

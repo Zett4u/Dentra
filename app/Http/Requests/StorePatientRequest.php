@@ -10,6 +10,7 @@ use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Models\Patient;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\Validator;
 
 class StorePatientRequest extends FormRequest
@@ -63,6 +64,7 @@ class StorePatientRequest extends FormRequest
             'emergency_contact_phone' => ['nullable', 'string', 'max:50'],
             'intake_source' => ['nullable', 'string', 'in:walk_in,referral,online_booking,repeat,other'],
             'branch_id' => ['nullable', 'integer'],
+            'idempotency_key' => ['nullable', 'string', 'max:100'],
         ];
     }
 
@@ -94,6 +96,14 @@ class StorePatientRequest extends FormRequest
     public function withValidator(Validator $validator): void
     {
         $validator->after(function (Validator $validator): void {
+            // Check if this is an idempotent retry of an already completed request
+            $idempotencyKey = $this->input('idempotency_key') ?? $this->header('X-Idempotency-Key');
+            $tenantContext = TenantContext::current();
+            $tenantId = $tenantContext?->getTenantId();
+
+            if (! empty($idempotencyKey) && $tenantId && Cache::has("patient_reg_idem:{$tenantId}:{$idempotencyKey}")) {
+                return; // Allow through to action, which returns the cached patient
+            }
             // 1. Validate primary phone normalizability
             if ($this->filled('phone')) {
                 try {
