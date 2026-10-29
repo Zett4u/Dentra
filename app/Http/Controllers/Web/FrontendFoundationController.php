@@ -1,0 +1,194 @@
+<?php
+
+namespace App\Http\Controllers\Web;
+
+use App\Context\BranchContext;
+use App\Context\TenantContext;
+use App\Domains\Subscription\Contracts\CapabilityResolver;
+use App\Http\Controllers\Controller;
+use App\Models\Branch;
+use App\Models\BranchMembership;
+use App\Models\Tenant;
+use App\Models\TenantMembership;
+use App\Models\User;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Inertia\Inertia;
+use Inertia\Response;
+
+class FrontendFoundationController extends Controller
+{
+    public function __construct(
+        private readonly CapabilityResolver $capabilityResolver,
+    ) {}
+
+    /**
+     * Render the public authentication gateway page.
+     * Never exposes authenticated tenant/branch/capability props.
+     */
+    public function loginNotice(): Response
+    {
+        return Inertia::render('Auth/LoginNotice', [
+            'devAuthEnabled' => $this->isDevAuthAllowed(),
+        ]);
+    }
+
+    /**
+     * Render the S1-05 non-clinical Frontend Foundation & Design System proof-of-concept page.
+     */
+    public function foundation(Request $request): Response
+    {
+        $user = $request->user();
+        $tenantContext = TenantContext::current();
+
+        if (! $user || ! $tenantContext || $tenantContext->getUserId() === 0) {
+            abort(403, 'TENANT_CONTEXT_REQUIRED');
+        }
+
+        return Inertia::render('Foundation/Index', [
+            'architecture' => [
+                'adr' => 'ADR-002',
+                'stack' => [
+                    'backend' => 'Laravel 12.70.2',
+                    'bridge' => 'Inertia.js v2',
+                    'ui' => 'React 19 + TypeScript (strict)',
+                    'styling' => 'Tailwind CSS v4 + Vite 7',
+                ],
+                'tokenStoragePolicy' => 'Strictly HttpOnly session cookies; zero localStorage/sessionStorage tokens.',
+                'sharedPropsPolicy' => 'Strictly non-PHI operational context; patient data forbidden in shared props.',
+            ],
+        ]);
+    }
+
+    /**
+     * Render the S1-05 Patient Registry UI Shell (synthetic demonstration data only).
+     *
+     * Authoritative server-side policy check: requires 'patients.list' and 'patients.view' capabilities.
+     */
+    public function patientRegistryShell(Request $request): Response
+    {
+        $user = $request->user();
+        $tenantContext = TenantContext::current();
+        $branchContext = BranchContext::current();
+
+        if (! $user || ! $tenantContext || $tenantContext->getUserId() === 0) {
+            abort(403, 'TENANT_CONTEXT_REQUIRED');
+        }
+
+        if (
+            ! $this->capabilityResolver->can($user, 'patients.list', $tenantContext, $branchContext)
+            || ! $this->capabilityResolver->can($user, 'patients.view', $tenantContext, $branchContext)
+        ) {
+            abort(403, 'Insufficient capability to view the Patient Registry.');
+        }
+
+        return Inertia::render('Patients/RegistryShell', [
+            'shellMetadata' => [
+                'phase' => 'S1-05',
+                'targetTicket' => 'S1-06',
+                'isSyntheticShell' => true,
+                'persistenceEnabled' => false,
+                'notice' => 'SYNTHETIC UI SHELL ONLY — S1-05 frontend readiness demonstration. No patient records are queried or persisted.',
+            ],
+            'permissions' => [
+                'canViewPatients' => true,
+                'canCreatePatient' => $this->capabilityResolver->can($user, 'patients.create', $tenantContext, $branchContext),
+                'canEditPatient' => $this->capabilityResolver->can($user, 'patients.edit', $tenantContext, $branchContext),
+                'canViewMedicalAlerts' => $this->capabilityResolver->can($user, 'clinical_records.read_limited', $tenantContext, $branchContext)
+                    || $this->capabilityResolver->can($user, 'clinical_records.read', $tenantContext, $branchContext),
+            ],
+        ]);
+    }
+
+    /**
+     * Strictly non-production development session helper for browser smoke verification.
+     * Hard-blocked with 404 in production or when app.debug is false.
+     */
+    public function establishDevSession(Request $request): RedirectResponse
+    {
+        abort_unless($this->isDevAuthAllowed(), 404);
+
+        $role = (string) $request->input('role', 'staff');
+        $allowedRoles = ['org_owner', 'admin', 'doctor', 'staff', 'patient'];
+        if (! in_array($role, $allowedRoles, true)) {
+            $role = 'staff';
+        }
+
+        $tenant = Tenant::firstOrCreate(
+            ['slug' => 'dentra-dev-clinic'],
+            [
+                'name' => 'Dentra Manila Dental Center (Dev)',
+                'status' => 'active',
+                'timezone' => 'Asia/Manila',
+                'currency' => 'PHP',
+            ]
+        );
+
+        $branch = Branch::withoutGlobalScopes()->firstOrCreate(
+            [
+                'tenant_id' => $tenant->id,
+                'slug' => 'mnl-main',
+            ],
+            [
+                'name' => 'Makati Flagship Branch',
+                'status' => 'active',
+                'timezone' => 'Asia/Manila',
+            ]
+        );
+
+        $email = "dev.{$role}@dentra.local";
+        $user = User::findByEmail($email);
+        if (! $user) {
+            $user = new User([
+                'first_name' => 'Dev',
+                'last_name' => ucwords(str_replace('_', ' ', $role)),
+                'role' => 'staff',
+                'status' => 'active',
+                'password' => 'dev-only-non-production-session',
+            ]);
+            $user->setEmailAddress($email);
+            $user->save();
+        }
+
+        TenantMembership::updateOrCreate(
+            [
+                'tenant_id' => $tenant->id,
+                'user_id' => $user->id,
+            ],
+            [
+                'role' => $role,
+                'status' => 'active',
+                'joined_at' => now(),
+            ]
+        );
+
+        BranchMembership::updateOrCreate(
+            [
+                'tenant_id' => $tenant->id,
+                'branch_id' => $branch->id,
+                'user_id' => $user->id,
+            ],
+            [
+                'role' => $role,
+                'status' => 'active',
+            ]
+        );
+
+        Auth::guard('web')->login($user);
+        $request->session()->regenerate();
+        $request->session()->put('active_tenant_id', $tenant->id);
+
+        $redirectTo = (string) $request->input('redirect_to', '/app/foundation');
+        if (! str_starts_with($redirectTo, '/app/')) {
+            $redirectTo = '/app/foundation';
+        }
+
+        return redirect($redirectTo);
+    }
+
+    private function isDevAuthAllowed(): bool
+    {
+        return app()->environment(['local', 'testing']) && config('app.debug') === true;
+    }
+}

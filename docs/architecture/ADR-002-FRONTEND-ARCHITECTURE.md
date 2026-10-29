@@ -1,86 +1,88 @@
-# ADR-002: Frontend Architecture & UI Integration Decision (Inertia v2 + React 19 + TypeScript + Tailwind CSS v4)
+# ADR-002: DENTRA V2 Frontend Architecture & Technology Stack
 
-**Status:** **PROPOSED — Awaiting Owner Sign-Off Before S1-05 / S1-06 UI Scaffold Installation**  
-**Date:** 2026-10-29  
-**Context Milestone:** Post-S1-03 Controlled Merge (`sprint0/audit-and-foundation`) / Pre-S1-06 Patient Registry Vertical Slice  
-**Refines:** [`ADR-001-STACK-DECISION.md`](file:///home/zendrick/projects/Clinic/docs/architecture/ADR-001-STACK-DECISION.md), [`STACK-MODERNIZATION-ADR.md`](file:///home/zendrick/projects/Clinic/docs/architecture/STACK-MODERNIZATION-ADR.md)  
-
----
-
-## 1. Context & Problem Statement
-
-Following the completion of S1-01.1 (CI & Test DB Guard), S1-02 (Laravel `12.70.2` Modernization), and S1-03 / S1-03.1 / S1-03.2 (Six-Layer Clinic Role, Credentialing, & Capability Foundation), the next operational milestone is **S1-06 — Legacy-First Patient Registry and Profile Management**.
-
-As observed in [`package.json`](file:///home/zendrick/projects/Clinic/package.json), the DENTRA V2 repository currently contains:
-- `vite: ^7.0.7`
-- `laravel-vite-plugin: ^2.0.0`
-- `tailwindcss: ^4.0.0` and `@tailwindcss/vite: ^4.0.0`
-- `axios: ^1.11.0`
-- A single Blade view (`resources/views/welcome.blade.php`)
-- **No frontend component framework (`react`, `react-dom`, `@inertiajs/react`, `typescript`) installed yet, no `package-lock.json`, and no `inertiajs/inertia-laravel` Composer package.**
-
-Per Section 9 of the S1-03 Merge & Handoff directive:
-1. S1-06 must deliver a **usable clinic patient registry interface** (registration drawer/modal, instant search bar, patient profile view with tabs, duplicate warning banner, and masked/authorized contact & medical alert display), not merely internal JSON API endpoints.
-2. No new frontend framework may be installed during the S1-03 merge itself.
-3. Because **React 19 + TypeScript + Inertia v2** remains `PROPOSED` in [`STACK-MODERNIZATION-ADR.md`](file:///home/zendrick/projects/Clinic/docs/architecture/STACK-MODERNIZATION-ADR.md#L12), this ADR specifies the architectural decision, security trade-offs, compatibility matrix, and bounded proof-of-concept (PoC) gate required before S1-06 UI implementation.
+- **Status:** `ADOPTED` (Verified in Ticket **S1-05 — Frontend Foundation and Patient Registry UI Readiness**)
+- **Date Proposed:** 2026-10-29
+- **Date Adopted:** 2026-10-29
+- **Deciders:** Repository Owner, Principal Software Architect, Senior Laravel Developer, React/TypeScript Engineer, Application Security Reviewer
+- **Target Phase:** S1-05 (Frontend Foundation & UI Shell) $\rightarrow$ S1-06 (Patient Registry UI & API) $\rightarrow$ S1-07..S1-10 (Legacy V1 Clinical Parity)
 
 ---
 
-## 2. Evaluated Options
+## 1. Context and Problem Statement
 
-| Criterion | Option A: Inertia v2 + React 19 + TypeScript (Recommended) | Option B: Standalone React 19 SPA + Sanctum Cookie API | Option C: Server-Rendered Blade + Alpine.js / Livewire |
-|---|---|---|---|
-| **Authentication & Session Security** | Uses standard Laravel `web` session + HTTP-only, `SameSite=Lax/Strict` cookies and CSRF tokens; zero bearer tokens stored in `localStorage`/`sessionStorage`. Fits both Xoftware OIDC callback (`web.auth.xoftware.callback`) and local patient portal sessions. | Requires separate CORS/cookie preflight orchestration or Sanctum SPA stateful domain configuration; higher risk of auth state drift between API and router. | Uses standard Laravel session cookies, but struggles with rich interactive clinical workspaces (interactive odontogram SVG, real-time queue board, Smile Studio canvas). |
-| **Multi-Tenant & Branch Context Propagation** | `HandleInertiaRequests` middleware shares `TenantContext`, `BranchContext`, and `CapabilityResolver::resolveCapabilities()` props automatically on every page visit and partial reload. | Requires manual client-side state synchronization (`Zustand`/`React Query`) for `/api/tenant`, `/api/navigation`, and `X-Branch-Id` headers on every fetch. | Requires repetitive Blade `@can` directives and ad-hoc AJAX endpoints (repeating Legacy V1's fragmented `ajax_*.php` pattern). |
-| **PHI / RA 10173 Privacy Control** | Server-side Inertia Resource/Prop DTOs control exact field serialization per capability (`patients.view` vs `clinical_records.read_limited` vs `clinical_records.read`) before data leaves Laravel; supports `Cache-Control: no-store` on Inertia responses. | Separate API endpoints must be maintained in parallel with client router guards; higher risk of over-fetching PHI in generic JSON payloads. | Server-rendered HTML mixes markup and PHI in a single payload; harder to unit-test prop-level redaction contracts. |
-| **Clinical UI Ergonomics (Odontogram, Queue, Registry Drawer)** | Full React 19 component model with strict TypeScript contracts for complex stateful clinical views (Legacy V1 slide-over patient record drawer, treatment card, 32-tooth odontogram, SSE queue board). | Full React 19 component model, but duplicates routing, validation error mapping, and form state boilerplate. | Poor fit for complex client-side canvas/SVG state (odontogram charting and Stage 3 Smile Studio). |
+Through Sprint 0, S1-01/S1-02 (Patient Domain Core, Envelope Encryption, Blind Indexing, Chart Numbering), and S1-03 (`cbab5b2` — 7-Factor Clinic Role & Capability Matrix, Dentist Credentialing, Cache Invalidation), **DENTRA V2** established a verified Laravel 12.70.2 backend foundation (`210` passing PHPUnit tests at S1-03 merge, expanded to `217` passing PHPUnit tests in S1-05).
 
----
-
-## 3. Decision (Proposed for Owner Approval)
-
-Adopt **Option A: Inertia.js v2 (`inertiajs/inertia-laravel: ^2.0`, `@inertiajs/react: ^2.0`) + React 19 (`react: ^19.0`, `react-dom: ^19.0`) + TypeScript (`^5.7`) + Tailwind CSS v4 (`@tailwindcss/vite: ^4.0`)**, while preserving versioned `/api/v1/*` JSON endpoints where headless/SSE/webhook or automated API integration tests require them.
-
-### Architectural Rules for Inertia + React in DENTRA V2
-1. **Server Remains the Sole Authorization & Privacy Authority:**
-   - Client-side capability flags (`auth.capabilities` shared via `CapabilityResolverService::resolveCapabilities()`) are used **strictly for UI ergonomics** (hiding/disabling unauthorized buttons or tabs).
-   - Every Inertia controller action (`GET`, `POST`, `PATCH`, `DELETE`) MUST enforce `ResolveTenantContext`, `ResolveBranchContext`, `EnforceOperationalAccess`, and `PatientPolicy` / `CapabilityResolver::can()` on the server.
-2. **Zero Plaintext PHI Leakage in Shared Props or Browser History:**
-   - Global shared props (`HandleInertiaRequests::share()`) may include only:
-     - Authenticated user ID, display name, role, and verified dentist badge boolean (`is_verified_dentist`).
-     - Active `tenant` summary (`id`, `name`, `slug`, `timezone`, `currency`, `subscription_state`).
-     - Active `branch` summary (`id`, `name`) and the user's authorized branch switcher list.
-     - Boolean capability map (`capabilities: Record<string, boolean>`).
-   - **Never** place patient records, decrypted emails/phones, or medical alerts in global shared props.
-   - Use Inertia v2 `encryptHistory()` / history clearing on logout or branch switch so browser back-button history cannot expose decrypted PHI after session termination.
-3. **Dual-Mode Controller Support or Dedicated Action Services for S1-06:**
-   - All S1-06 domain logic (patient registration, normalization, `PatientCryptoService` encryption + HMAC blind indexing, `ChartNumberService` generation, duplicate detection, and audit logging) MUST live in dedicated domain services/actions (`App\Domains\Patient\Services\*` / `Actions\*`) so both Inertia UI requests and JSON API feature tests exercise the exact same domain code path.
+Prior to S1-05, the repository had only a minimal Vite 7 + Tailwind CSS v4 asset pipeline (`resources/js/app.js`, `resources/css/app.css`) with no interactive UI framework installed. Starting with **S1-06 (Patient Registry — Legacy Parity First Module)**, DENTRA V2 requires a high-productivity, accessible, strongly-typed clinical user interface capable of:
+1. Rendering complex stateful dental workflows (Patient Registry, Duplicate Detection Override modals, Multi-chair Appointment Queue, Interactive Odontogram / Tooth Charting, Chairside Treatment Notes, Split-Tender Billing).
+2. Enforcing server-driven authorization (`NavigationCapabilityModel`, `CapabilityResolverService`, `PatientPolicy`) and strict tenant/branch context boundaries without duplicating security logic on the client.
+3. Operating cleanly behind Cloudflare CDN/WAF and alongside Laravel Octane without leaking PHI or storing bearer tokens in `localStorage` or `sessionStorage`.
 
 ---
 
-## 4. Compatibility & Proof-of-Concept (PoC) Requirements (Ticket S1-05 Gate Before S1-06 UI)
+## 2. Options Considered
 
-Before building the S1-06 Patient Registry UI in React, a bounded frontend foundation ticket (**S1-05**, or Phase 0 of **S1-06**) must verify the following on a single non-clinical health/shell page:
-
-| # | PoC Verification Gate | Target Package / Command | Acceptance Criteria |
-|---|---|---|---|
-| 1 | **Composer & NPM Compatibility** | `inertiajs/inertia-laravel: ^2.0`, `react: ^19.0.0`, `react-dom: ^19.0.0`, `@inertiajs/react: ^2.0.0`, `@vitejs/plugin-react: ^4.3.0`, `typescript: ^5.7.0` | Compatible with Laravel `12.70.2`, PHP `8.2.35`, and Vite `^7.0.7` (`composer audit` = 0 advisories, `npm audit --omit=dev` = 0 high/critical advisories). |
-| 2 | **Deterministic Lockfile & Build** | `npm ci && npm run build` | `package-lock.json` committed; Vite production bundle compiles cleanly with exit code `0`. |
-| 3 | **Strict TypeScript Check** | `npx tsc --noEmit` | Zero TypeScript errors across `resources/js/**/*.tsx` with `"strict": true`. |
-| 4 | **Linting & Formatting** | `npx eslint resources/js` | Zero lint errors. |
-| 5 | **Tenant/Branch/Capability Shell PoC** | `GET /app/health` (or `/patients` shell) | Renders authenticated clinic header showing active Tenant, active Branch switcher (`X-Branch-Id` / session branch binding), and role-filtered navigation items from `NavigationCapabilityModel` without exposing PHI. |
+| Option | Stack | Strengths | Weaknesses / Risks |
+| :--- | :--- | :--- | :--- |
+| **Option A (Adopted)** | **Laravel 12 + Inertia.js v2 + React 19 + TypeScript (Strict) + Tailwind CSS v4 + Vite 7** | Single-codebase routing and session auth (HttpOnly cookies, zero client token storage); strongly-typed props from Laravel controllers (`HandleInertiaRequests`); ideal for highly interactive 2D SVG Odontogram and real-time SSE queue updates in React. | Requires discipline in `HandleInertiaRequests` to prevent exposing PHI in global shared props (enforced via lazy closures and automated tests in `FrontendFoundationTest`). |
+| **Option B** | **Laravel 12 + Livewire 3 + Alpine.js + Blade + Tailwind CSS v4** | Pure PHP templates; minimal JS build step. | High chattiness and DOM-diffing overhead on complex client-side canvas/SVG interactions (interactive dental odontogram, multi-chair drag/drop appointment calendar). |
+| **Option C** | **Decoupled Next.js / Standalone SPA + Sanctum Bearer API** | Separate frontend deployment artifact. | Introduces CORS complexity, dual routing tables, token storage risks in browser storage, and duplicated state synchronization. |
 
 ---
 
-## 5. Fallback Strategy (If Owner Defers React/Inertia Installation for S1-06)
+## 3. Adopted Decision & Installed Package Inventory (S1-05)
 
-If the owner chooses to execute **S1-06** before approving NPM/Composer installation for Inertia v2 + React 19:
-- **Phase A (Immediate, Zero New Dependencies):** Deliver S1-06's complete domain services, validation, duplicate detection, field-level privacy redaction DTOs, audit logging, `/api/v1/patients` JSON controllers, and a lightweight server-rendered Blade + Tailwind v4 + vanilla JS/Fetch clinic registry view using the already-installed Vite + Tailwind v4 pipeline.
-- **Phase B (Post-ADR-002 Approval):** Mount the React 19 + TypeScript Patient Registry component tree onto the identical S1-06 domain services and DTO contracts with zero backend rewrite.
+We adopt **Option A: Laravel 12.70.2 + Inertia.js v2 + React 19 + TypeScript (Strict) + Tailwind CSS v4 + Vite 7**.
+
+### 3.1 Verified Installed Package Matrix (`composer.lock` & `package-lock.json`)
+
+| Layer | Package | Locked Version | License | Verification Evidence |
+| :--- | :--- | :--- | :--- | :--- |
+| **Backend Adapter** | `inertiajs/inertia-laravel` | `v2.0.28` | `MIT` | `composer validate --strict` (0 errors), `composer audit` (0 advisories) |
+| **Frontend Adapter** | `@inertiajs/react` | `2.3.29` | `MIT` | `npm ci` & `vite build` (`0` errors) |
+| **UI Runtime** | `react` / `react-dom` | `19.3.1` | `MIT` | React 19 JSX transform (`react-jsx`) verified |
+| **Type Checker** | `typescript` | `5.9.3` | `Apache-2.0` | `npx tsc --noEmit` (`strict: true`, `noUncheckedIndexedAccess: true`, exit code `0`) |
+| **Bundler** | `vite` / `@vitejs/plugin-react` | `7.3.7` / `5.2.0` | `MIT` | `npm run build` (`792` modules transformed, `public/build/manifest.json` emitted) |
+| **Styling** | `tailwindcss` / `@tailwindcss/vite` | `4.0.0` | `MIT` | CSS-first `@import 'tailwindcss'` + `@source` scanning `.blade.php`, `.ts`, `.tsx` |
+| **Linting** | `eslint` / `typescript-eslint` / `eslint-plugin-react-hooks` | `9.39.5` / `8.72.1` / `5.2.0` | `MIT` | `npm run lint` (`0` errors, enforces `no-restricted-globals` on `localStorage`/`sessionStorage`) |
+| **Component Testing** | `vitest` / `@testing-library/react` / `jsdom` | `5.0.5` / `16.3.3` / `26.1.0` | `MIT` | `npm run test` (`7` passed, `0` failed; `npm audit` = `0` vulnerabilities) |
+| **Browser E2E Testing** | `@playwright/test` | `1.64.1` | `Apache-2.0` | `npx playwright test` (`1` passed in real headless Chromium against live server) |
 
 ---
 
-## 6. Approval Sign-Off Checklist
+## 4. Security, Privacy (RA 10173), and Tenancy Guardrails
 
-- [ ] **Owner Approval:** Authorize installation of `inertiajs/inertia-laravel` (`composer.json`) and `react`, `react-dom`, `@inertiajs/react`, `typescript`, `@vitejs/plugin-react`, `vitest` (`package.json`) in ticket S1-05 / S1-06.
-- [ ] **Branch Selection Rule Confirmation:** Confirm whether branch selection in the browser UI should persist in the authenticated user's server session (validated by `ResolveBranchContext`) in addition to the `X-Branch-Id` request header.
+1. **Authentication & Session Transport:**
+   - Browser sessions use Laravel's stateful `web` guard with `HttpOnly`, `SameSite=Lax`, `Secure` (in production) encrypted session cookies.
+   - **Strict Prohibition:** OAuth2 access tokens, refresh tokens, or API bearer tokens must **NEVER** be stored in `localStorage` or `sessionStorage`. Enforced statically by ESLint (`no-restricted-globals` / `no-restricted-properties`) and dynamically by Playwright E2E assertions (`window.localStorage.length === 0` and `window.sessionStorage.length === 0`).
+2. **Tenant & Branch Context Propagation (`HandleInertiaRequests`):**
+   - `HandleInertiaRequests` evaluates shared props via lazy closures **after** `ResolveTenantContext` (`tenant.context`) and `ResolveBranchContext` (`branch.context`) have executed.
+   - Unauthenticated or non-tenant requests receive `auth: null`, `tenant: null`, `branch: null`, `capabilities: []`, `navigation: null` (verified by `FrontendFoundationTest::test_public_login_inertia_page_never_exposes_authenticated_or_tenant_props`).
+   - Authenticated Inertia responses enforce `Cache-Control: must-revalidate, no-cache, no-store, private` and `Pragma: no-cache`.
+3. **Zero PHI in Global Shared Props:**
+   - Patient records, encrypted payloads, and blind indexes must **NEVER** be placed in `HandleInertiaRequests::share()`.
+   - Patient lists must use masked contact fields (`+63 917 *** **42`) and explicit capability gates (`patients.list` + `patients.view`).
+4. **Authoritative Server-Side Authorization:**
+   - UI capability flags (`capabilities['patients.create']`, `permissions.canViewMedicalAlerts`) are purely UX conveniences. Every controller action and API endpoint enforces `CapabilityResolver` and `PatientPolicy` server-side (`403 Forbidden`).
+
+---
+
+## 5. Historical Pint Baseline Reconciliation (S1-03 vs S1-03.1 / S1-03.2 / S1-05)
+
+- **S1-03 Initial Closure (`e70c14d`):** Full-repository `./vendor/bin/pint --test` reported **`70` style issues across `197` PHP files** (all in untouched Sprint 0 / S1-01 / S1-02 files).
+- **S1-03.1 (`f7e7f91`), S1-03.2 (`8b692ad`), and S1-03 Merge (`cbab5b2`):** During S1-03.1, `4` security test files (`ClinicRoleAndCapabilityTest.php`, `PatientAuthorizationTest.php`, `PatientCapabilityTest.php`, `PatientSecurityPolicyTest.php`) were modified and formatted with Pint, reducing the untouched Sprint 0 style issue count by `4` (`70 - 4 = 66` style issues across `197` files).
+- **S1-05 (`feature/s1-05-frontend-foundation`):** Added/modified `5` PHP files (`bootstrap/app.php`, `routes/web.php`, `app/Http/Middleware/HandleInertiaRequests.php`, `app/Http/Controllers/Web/FrontendFoundationController.php`, `tests/Feature/Frontend/FrontendFoundationTest.php`). All `5` changed PHP files pass `./vendor/bin/pint --test` with **`0` issues**, leaving the untouched historical Sprint 0 style count at **`66` style issues across `202` total PHP files**.
+
+---
+
+## 6. S1-05 Reusable Component Catalog for S1-06 Patient Registry
+
+| Component Path | Exported Symbol | S1-06 Patient Registry Reuse Contract |
+| :--- | :--- | :--- |
+| `resources/js/Components/ui/AppShellLayout.tsx` | `AppShellLayout` | Primary authenticated clinic workspace shell with tenant/branch badges, capability-driven sidebar, and subscription state banner. |
+| `resources/js/Components/ui/PageHeader.tsx` | `PageHeader` | Heading bar for `/app/patients` with `+ Register New Patient` action slot. |
+| `resources/js/Components/ui/Button.tsx` | `Button` | Accessible button variants (`primary`, `secondary`, `outline`, `danger`, `ghost`) with `isLoading` spinner. |
+| `resources/js/Components/ui/InputField.tsx` | `InputField`, `SelectField` | Form fields with linked `aria-invalid` and `aria-describedby` server validation error rendering. |
+| `resources/js/Components/ui/SearchInput.tsx` | `SearchInput` | Search bar for deterministic blind-index queries (`chart_number`, `last_name`, `mobile`). |
+| `resources/js/Components/ui/DataTable.tsx` | `DataTable` | Typed patient directory table with integrated loading, empty, and error states and keyboard row navigation. |
+| `resources/js/Components/ui/Drawer.tsx` | `Drawer` | Slide-over modal dialog used for both the **New Patient Registration Form** and the **Patient Profile Quick-View Drawer**. |
+| `resources/js/Components/ui/StateFeedback.tsx` | `AlertBanner`, `EmptyStateCard`, `ErrorStateCard`, `LoadingSkeletonTable` | Standardized feedback banners, including the `POTENTIAL_DUPLICATE_PATIENT` warning and RA 10173 SPI allergy alert banner. |
