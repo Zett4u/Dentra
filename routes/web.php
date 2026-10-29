@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Auth\XoftwareOAuthController;
 use App\Http\Controllers\Web\FrontendFoundationController;
+use App\Http\Controllers\Web\PatientRegistrationController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
@@ -21,4 +22,5 @@ Route::post('/dev/session-login', [FrontendFoundationController::class, 'establi
 Route::middleware(['auth', 'tenant.context', 'branch.context'])->prefix('app')->group(function () {
     Route::get('/foundation', [FrontendFoundationController::class, 'foundation'])->name('app.foundation');
     Route::get('/patients-shell', [FrontendFoundationController::class, 'patientRegistryShell'])->name('app.patients.shell');
+    Route::post('/patients', [PatientRegistrationController::class, 'store'])->name('app.patients.store');
 });

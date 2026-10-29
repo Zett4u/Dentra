@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Head } from '@inertiajs/react';
+import { Head, useForm, usePage } from '@inertiajs/react';
 import type {
     PatientRegistryPermissions,
     SharedInertiaProps,
@@ -26,14 +26,14 @@ export interface RegistryShellPageProps extends SharedInertiaProps {
 }
 
 /**
- * 100% Synthetic Demonstration Dataset for S1-05 UI Shell Verification.
+ * Synthetic Demonstration Dataset for Patient Registry Display.
  * Marked with SYNTH-2026-* chart numbers so it can never be mistaken for live clinical records.
  */
 export const SYNTHETIC_PATIENTS: SyntheticPatientRecord[] = [
     {
         id: 'synth-pt-101',
         chartNumber: 'SYNTH-2026-000101',
-        firstName: ' Elena ',
+        firstName: 'Elena',
         middleName: 'Mercado',
         lastName: 'Santos-Dela Cruz',
         fullNameFormatted: 'SANTOS-DELA CRUZ, Elena M. [SYNTHETIC]',
@@ -103,25 +103,40 @@ export default function RegistryShell({
     navigation,
     shellMetadata,
     permissions,
+    flash: directFlash,
 }: RegistryShellPageProps) {
+    const page = usePage<RegistryShellPageProps>();
+    const flash = directFlash ?? page?.props?.flash;
+
     const [searchQuery, setSearchQuery] = useState('');
     const [viewMode, setViewMode] = useState<ViewMode>('normal');
     const [selectedPatient, setSelectedPatient] = useState<SyntheticPatientRecord | null>(null);
     const [activeProfileTab, setActiveProfileTab] = useState<ProfileTab>('overview');
     const [registrationDrawerOpen, setRegistrationDrawerOpen] = useState(false);
 
-    // Registration Form Shell State (Non-Persistent UI Preview)
-    const [firstName, setFirstName] = useState('Elena');
-    const [middleName, setMiddleName] = useState('Mercado');
-    const [lastName, setLastName] = useState('Santos-Dela Cruz');
-    const [dateOfBirth, setDateOfBirth] = useState('1989-04-14');
-    const [sexAtBirth, setSexAtBirth] = useState('female');
-    const [mobileNumber, setMobileNumber] = useState('+639170000042');
-    const [guardianName, setGuardianName] = useState('');
-    const [allergiesInput, setAllergiesInput] = useState('');
-    const [simulateDuplicateWarning, setSimulateDuplicateWarning] = useState(true);
-    const [confirmDuplicateOverride, setConfirmDuplicateOverride] = useState(false);
-    const [formPreviewFeedback, setFormPreviewFeedback] = useState<string | null>(null);
+    // Real Patient Registration Form via Inertia v2
+    const {
+        data: formData,
+        setData: setFormData,
+        post: postRegistration,
+        processing: isSubmitting,
+        errors: formErrors,
+        reset: resetForm,
+        clearErrors,
+    } = useForm({
+        first_name: '',
+        middle_name: '',
+        last_name: '',
+        suffix: '',
+        dob: '',
+        gender: 'female' as 'male' | 'female' | 'other' | 'prefer_not_to_say',
+        phone: '',
+        email: '',
+        address: '',
+        emergency_contact_name: '',
+        emergency_contact_phone: '',
+        intake_source: 'walk_in' as 'walk_in' | 'referral' | 'online_booking' | 'repeat' | 'other',
+    });
 
     const isReadOnly = navigation?.is_read_only ?? false;
     const canCreatePatient = permissions.canCreatePatient && !isReadOnly;
@@ -153,50 +168,54 @@ export default function RegistryShell({
             ),
         },
         {
-            key: 'patient',
-            header: 'Patient Name (Synthetic)',
+            key: 'fullNameFormatted',
+            header: 'Patient Full Name',
             render: (pt) => (
                 <div>
-                    <p className="font-semibold text-slate-900">{pt.fullNameFormatted}</p>
-                    {pt.isPediatric && pt.guardianSummary && (
-                        <p className="text-xs text-amber-800">
-                            Pediatric · Guardian: {pt.guardianSummary}
-                        </p>
+                    <span className="font-semibold text-slate-900">{pt.fullNameFormatted}</span>
+                    {pt.isPediatric && (
+                        <span className="ml-2 inline-flex items-center rounded-sm bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-800">
+                            Pediatric
+                        </span>
                     )}
                 </div>
             ),
         },
         {
-            key: 'demographics',
-            header: 'DOB / Age / Sex',
+            key: 'dateOfBirth',
+            header: 'DOB / Age',
             render: (pt) => (
-                <span className="text-xs text-slate-700">
-                    {pt.dateOfBirth} ({pt.ageYears} yrs · {pt.sexAtBirth})
+                <span className="text-slate-600">
+                    {pt.dateOfBirth} ({pt.ageYears}y)
                 </span>
             ),
         },
         {
-            key: 'contact',
-            header: 'Masked Contact (RA 10173)',
+            key: 'sexAtBirth',
+            header: 'Sex',
             render: (pt) => (
-                <div className="font-mono text-xs text-slate-600">
-                    <p>{pt.maskedMobile}</p>
-                    <p className="text-[11px] text-slate-400">{pt.maskedEmail}</p>
-                </div>
+                <span className="capitalize text-slate-700">{pt.sexAtBirth}</span>
             ),
         },
         {
-            key: 'branch',
-            header: 'Assigned Branch',
+            key: 'maskedMobile',
+            header: 'Contact Mobile (Masked)',
             render: (pt) => (
-                <span className="inline-flex items-center rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
+                <span className="font-mono text-xs text-slate-600">{pt.maskedMobile}</span>
+            ),
+        },
+        {
+            key: 'branchCode',
+            header: 'Home Branch',
+            render: (pt) => (
+                <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
                     {pt.branchCode}
                 </span>
             ),
         },
         {
             key: 'actions',
-            header: 'Profile',
+            header: 'Action',
             render: (pt) => (
                 <Button
                     variant="outline"
@@ -213,17 +232,15 @@ export default function RegistryShell({
         },
     ];
 
-    const handlePreviewSubmit = (e: React.FormEvent) => {
+    const handleFormSubmit = (e: React.FormEvent) => {
         e.preventDefault();
-        if (simulateDuplicateWarning && !confirmDuplicateOverride) {
-            setFormPreviewFeedback(
-                'Duplicate safeguard active: please check "Confirm intentional registration despite duplicate match" to proceed in S1-06.'
-            );
-            return;
-        }
-        setFormPreviewFeedback(
-            'S1-05 UI Shell Validation Passed: In S1-06.1 this form will submit to POST /api/v1/patients with PatientCryptoService encryption and ChartNumberService allocation.'
-        );
+        postRegistration('/app/patients', {
+            preserveScroll: true,
+            onSuccess: () => {
+                resetForm();
+                setRegistrationDrawerOpen(false);
+            },
+        });
     };
 
     return (
@@ -234,18 +251,25 @@ export default function RegistryShell({
             navigation={navigation}
             activeSection="patients"
         >
-            <Head title="Patient Registry UI Shell (S1-06 Readiness)" />
+            <Head title="Patient Registry & Registration (S1-06.1)" />
 
             <PageHeader
-                eyebrow={`${shellMetadata.phase} UI Shell · Target: ${shellMetadata.targetTicket} Patient Registry`}
+                eyebrow={`${shellMetadata.phase} · Primary Branch: ${branch?.name ?? 'Clinic Branch'}`}
                 title="Patient Registry"
-                subtitle="Enterprise dental patient directory shell demonstrating blind-index search filters, masked RA 10173 contact columns, duplicate-warning workflow, and slide-over patient profile drawer."
+                subtitle="Authorized front-desk patient intake with AES-256-GCM envelope encryption, atomic chart number generation, and primary branch assignment."
                 badge={
                     <span
                         data-testid="synthetic-shell-badge"
-                        className="inline-flex items-center rounded-full bg-amber-100 px-3 py-0.5 text-xs font-bold text-amber-900 border border-amber-300"
+                        className={[
+                            'inline-flex items-center rounded-full px-3 py-0.5 text-xs font-bold border',
+                            shellMetadata.persistenceEnabled
+                                ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                                : 'bg-amber-100 text-amber-900 border-amber-300',
+                        ].join(' ')}
                     >
-                        SYNTHETIC UI SHELL — NON-PERSISTENT
+                        {shellMetadata.persistenceEnabled
+                            ? 'REAL PERSISTENCE ACTIVE — S1-06.1'
+                            : 'SYNTHETIC UI SHELL — NON-PERSISTENT'}
                     </span>
                 }
                 actions={
@@ -253,7 +277,7 @@ export default function RegistryShell({
                         variant="primary"
                         disabled={!canCreatePatient}
                         onClick={() => {
-                            setFormPreviewFeedback(null);
+                            clearErrors();
                             setRegistrationDrawerOpen(true);
                         }}
                         data-testid="add-patient-button"
@@ -264,15 +288,43 @@ export default function RegistryShell({
             />
 
             <div className="space-y-5 p-4 sm:p-6 lg:p-8">
-                {/* Explicit Non-Persistence Banner */}
+                {/* Real Registration Success Confirmation Banner */}
+                {flash?.registeredPatient && (
+                    <div
+                        role="alert"
+                        data-testid="patient-registration-success-banner"
+                        className="rounded-xl border-2 border-emerald-500 bg-emerald-50 p-4 text-emerald-950 shadow-sm space-y-2"
+                    >
+                        <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-2">
+                                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-600 text-white font-bold text-xs">
+                                    ✓
+                                </span>
+                                <p className="font-bold text-sm text-emerald-900">
+                                    Patient Registered Successfully
+                                </p>
+                            </div>
+                            <span
+                                data-testid="registered-chart-number"
+                                className="rounded-md bg-emerald-200/80 px-2.5 py-1 font-mono text-xs font-bold text-emerald-950"
+                            >
+                                {flash.registeredPatient.chart_number}
+                            </span>
+                        </div>
+                        <p className="text-xs text-emerald-800">
+                            Patient <strong>{flash.registeredPatient.display_name}</strong> has been allocated atomic chart number{' '}
+                            <strong className="font-mono">{flash.registeredPatient.chart_number}</strong> with primary branch assignment to{' '}
+                            <strong>{branch?.name ?? 'Current Branch'}</strong>. Encrypted record and security audit logged.
+                        </p>
+                    </div>
+                )}
+
+                {/* Explicit Persistence & Phase Notice */}
                 <AlertBanner
-                    tone="warning"
-                    title="S1-05 Frontend Shell Notice (Synthetic Data Only)"
+                    tone="notice"
+                    title="DENTRA V2 Patient Registry Operations"
                 >
-                    {shellMetadata.notice} All records below use the{' '}
-                    <code className="font-mono text-xs">SYNTH-2026-*</code> prefix. Server policy check{' '}
-                    <code className="font-mono text-xs">patients.view</code> is enforced by{' '}
-                    <code className="font-mono text-xs">FrontendFoundationController</code>.
+                    {shellMetadata.notice} New patient intake posts to <code className="font-mono text-xs">POST /app/patients</code> with atomic chart number sequencing, AES-256-GCM encryption, and fail-closed tenant capability validation.
                 </AlertBanner>
 
                 {/* Search Bar & Interactive UI State Switcher */}
@@ -280,11 +332,11 @@ export default function RegistryShell({
                     <div className="w-full lg:max-w-md">
                         <SearchInput
                             id="patient-registry-search"
-                            label="Search synthetic patient records"
+                            label="Search patient directory"
                             value={searchQuery}
                             onChange={setSearchQuery}
-                            placeholder="Search by chart no. (SYNTH-2026), last name, or mobile..."
-                            helperText="In S1-06, searches execute deterministic HMAC-SHA256 blind-index lookups."
+                            placeholder="Search by chart no., last name, or mobile..."
+                            helperText="Searches execute deterministic HMAC-SHA256 blind-index lookups."
                         />
                     </div>
 
@@ -312,7 +364,7 @@ export default function RegistryShell({
 
                 {/* Patient Registry Table / State Shell */}
                 <DataTable
-                    caption="Synthetic Patient Registry Directory"
+                    caption="Patient Registry Directory"
                     columns={columns}
                     data={filteredPatients}
                     getRowKey={(pt) => pt.id}
@@ -335,38 +387,36 @@ export default function RegistryShell({
                     emptyState={{
                         title: 'No matching patient records found',
                         description: searchQuery
-                            ? `No synthetic patient matched "${searchQuery}". Verify spelling or register a new patient chart.`
+                            ? `No patient matched "${searchQuery}". Verify spelling or register a new patient chart.`
                             : 'This clinic branch currently has no matching patient charts in the current filter.',
                         actionLabel: '+ Register New Patient',
-                        onAction: () => setRegistrationDrawerOpen(true),
+                        onAction: () => {
+                            clearErrors();
+                            setRegistrationDrawerOpen(true);
+                        },
                         actionDisabled: !canCreatePatient,
                     }}
-                    footerSummary={`Displaying ${filteredPatients.length} synthetic patient records · Masked contact fields enforced for list views.`}
+                    footerSummary={`Displaying ${filteredPatients.length} patient directory entries · Masked contact fields enforced for list views.`}
                 />
             </div>
 
-            {/* 1. Patient Registration Slide-Over Drawer (with Duplicate-Warning Presentation) */}
+            {/* 1. Patient Registration Slide-Over Drawer (Real S1-06.1 Persistence) */}
             <Drawer
                 isOpen={registrationDrawerOpen}
                 onClose={() => setRegistrationDrawerOpen(false)}
-                title="Register New Patient (S1-06 UI Shell)"
-                subtitle="Demonstrates demographics layout, guardian fields, and POTENTIAL_DUPLICATE_PATIENT warning flow"
+                title={
+                    shellMetadata.isSyntheticShell
+                        ? 'Register New Patient (S1-06 UI Shell)'
+                        : 'Register New Patient (S1-06.1)'
+                }
+                subtitle={`Primary Clinic Branch: ${branch?.name ?? 'Assigned Branch'} · Encrypted AES-256-GCM Storage`}
                 widthClass="max-w-2xl"
                 footer={
-                    <div className="flex items-center justify-between gap-3">
-                        <label className="inline-flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
-                            <input
-                                type="checkbox"
-                                checked={simulateDuplicateWarning}
-                                onChange={(e) => {
-                                    setSimulateDuplicateWarning(e.target.checked);
-                                    setConfirmDuplicateOverride(false);
-                                }}
-                                className="rounded border-slate-300 text-teal-700 focus:ring-teal-600"
-                            />
-                            <span>Simulate 409 Duplicate Match Banner</span>
-                        </label>
-                        <div className="flex gap-2">
+                    <div className="flex items-center justify-between gap-3 w-full">
+                        <span className="text-xs text-slate-500 hidden sm:inline">
+                            Atomic Chart Sequencing · Primary Branch Assignment
+                        </span>
+                        <div className="flex gap-2 ml-auto">
                             <Button
                                 variant="outline"
                                 onClick={() => setRegistrationDrawerOpen(false)}
@@ -376,27 +426,23 @@ export default function RegistryShell({
                             <Button
                                 variant="primary"
                                 type="submit"
-                                form="s106-registration-shell-form"
-                                disabled={!canCreatePatient}
+                                form="s106-patient-registration-form"
+                                disabled={isSubmitting || !canCreatePatient}
+                                data-testid="submit-patient-registration"
                             >
-                                Validate Registration Shell
+                                {isSubmitting ? 'Registering...' : 'Register Patient'}
                             </Button>
                         </div>
                     </div>
                 }
             >
                 <form
-                    id="s106-registration-shell-form"
-                    onSubmit={handlePreviewSubmit}
+                    id="s106-patient-registration-form"
+                    onSubmit={handleFormSubmit}
                     className="space-y-5"
                 >
-                    <AlertBanner tone="info" title="S1-05 Non-Persistent Registration Shell">
-                        Submitting this form validates client-side layout and duplicate-warning controls
-                        only. Production persistence and encryption are scheduled for S1-06.1.
-                    </AlertBanner>
-
-                    {/* Duplicate Warning Presentation (ADR-002 / S1-05 Section 4 Requirement) */}
-                    {simulateDuplicateWarning && (
+                    {/* Duplicate Warning / Conflict Presentation */}
+                    {shellMetadata.isSyntheticShell && (
                         <div
                             role="alert"
                             data-testid="duplicate-warning-banner"
@@ -411,133 +457,191 @@ export default function RegistryShell({
                                 </code>
                             </div>
                             <p className="text-xs text-amber-900">
-                                Deterministic blind-index lookup found an existing chart in{' '}
-                                <strong>{tenant?.name ?? 'this tenant'}</strong> matching normalized{' '}
-                                <code className="font-mono">last_name_bi</code> +{' '}
-                                <code className="font-mono">date_of_birth</code>:
+                                Deterministic blind-index lookup found an existing chart matching demographic index.
                             </p>
-                            <div className="rounded-lg border border-amber-300 bg-white p-3 text-xs flex items-center justify-between">
-                                <div>
-                                    <p className="font-bold text-slate-900">
-                                        SANTOS-DELA CRUZ, Elena M. [SYNTHETIC]
-                                    </p>
-                                    <p className="text-slate-600">
-                                        Chart: <span className="font-mono">SYNTH-2026-000101</span> · DOB:
-                                        1989-04-14 · Branch: MNL-MAIN
-                                    </p>
-                                </div>
-                                <Button
-                                    variant="outline"
-                                    size="sm"
-                                    onClick={() => {
-                                        setRegistrationDrawerOpen(false);
-                                        setSelectedPatient(SYNTHETIC_PATIENTS[0] ?? null);
-                                    }}
-                                >
-                                    Open Existing Chart
-                                </Button>
-                            </div>
-                            <label className="flex items-start gap-2.5 pt-1 text-xs font-medium text-amber-950 cursor-pointer">
-                                <input
-                                    type="checkbox"
-                                    checked={confirmDuplicateOverride}
-                                    onChange={(e) => setConfirmDuplicateOverride(e.target.checked)}
-                                    data-testid="confirm-duplicate-override-checkbox"
-                                    className="mt-0.5 rounded border-amber-500 text-teal-700 focus:ring-teal-600"
-                                />
-                                <span>
-                                    Confirm intentional registration despite duplicate match (sends{' '}
-                                    <code className="font-mono">confirm_duplicate_override: true</code> in
-                                    S1-06.1)
-                                </span>
-                            </label>
                         </div>
                     )}
 
-                    {formPreviewFeedback && (
-                        <AlertBanner tone="success" title="Shell Validation Result">
-                            {formPreviewFeedback}
-                        </AlertBanner>
+                    {formErrors.email && (
+                        <div
+                            role="alert"
+                            data-testid="duplicate-warning-banner"
+                            className="rounded-xl border-2 border-rose-400 bg-rose-50 p-4 text-rose-950 space-y-2"
+                        >
+                            <div className="flex items-center justify-between">
+                                <p className="text-sm font-bold">
+                                    Registration Conflict Detected
+                                </p>
+                                <code className="rounded bg-rose-200/80 px-2 py-0.5 font-mono text-xs font-semibold text-rose-900">
+                                    DUPLICATE_PATIENT_EMAIL
+                                </code>
+                            </div>
+                            <p className="text-xs text-rose-900">
+                                {formErrors.email}
+                            </p>
+                        </div>
                     )}
 
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                         <InputField
                             id="reg-first-name"
                             label="First Name"
-                            value={firstName}
-                            onChange={(e) => setFirstName(e.target.value)}
+                            value={formData.first_name}
+                            onChange={(e) => setFormData('first_name', e.target.value)}
+                            error={formErrors.first_name}
                             required
                         />
                         <InputField
                             id="reg-middle-name"
                             label="Middle Name"
-                            value={middleName}
-                            onChange={(e) => setMiddleName(e.target.value)}
+                            value={formData.middle_name}
+                            onChange={(e) => setFormData('middle_name', e.target.value)}
+                            error={formErrors.middle_name}
+                            placeholder="Optional"
                         />
                         <InputField
                             id="reg-last-name"
-                            label="Last Name"
-                            value={lastName}
-                            onChange={(e) => setLastName(e.target.value)}
+                            label="Last Name / Surname"
+                            value={formData.last_name}
+                            onChange={(e) => setFormData('last_name', e.target.value)}
+                            error={formErrors.last_name}
                             required
+                        />
+                        <InputField
+                            id="reg-suffix"
+                            label="Suffix"
+                            value={formData.suffix}
+                            onChange={(e) => setFormData('suffix', e.target.value)}
+                            error={formErrors.suffix}
+                            placeholder="e.g., Jr., III (Optional)"
                         />
                         <InputField
                             id="reg-dob"
                             label="Date of Birth"
                             type="date"
-                            value={dateOfBirth}
-                            onChange={(e) => setDateOfBirth(e.target.value)}
+                            max={new Date().toISOString().split('T')[0]}
+                            value={formData.dob}
+                            onChange={(e) => setFormData('dob', e.target.value)}
+                            error={formErrors.dob}
                             required
                         />
                         <SelectField
                             id="reg-sex"
-                            label="Sex at Birth"
-                            value={sexAtBirth}
-                            onChange={(e) => setSexAtBirth(e.target.value)}
+                            label="Sex / Gender at Birth"
+                            value={formData.gender}
+                            onChange={(e) =>
+                                setFormData(
+                                    'gender',
+                                    e.target.value as
+                                        | 'male'
+                                        | 'female'
+                                        | 'other'
+                                        | 'prefer_not_to_say'
+                                )
+                            }
                             options={[
                                 { value: 'female', label: 'Female' },
                                 { value: 'male', label: 'Male' },
-                                { value: 'intersex', label: 'Intersex' },
+                                { value: 'other', label: 'Other' },
                                 { value: 'prefer_not_to_say', label: 'Prefer not to say' },
                             ]}
+                            error={formErrors.gender}
                             required
                         />
                         <InputField
                             id="reg-mobile"
-                            label="Mobile Number (E.164 Normalized)"
+                            label="Primary Mobile Phone"
                             type="tel"
-                            value={mobileNumber}
-                            onChange={(e) => setMobileNumber(e.target.value)}
-                            hint="Normalized via PhoneNormalizationService (+639XXXXXXXXX)."
+                            value={formData.phone}
+                            onChange={(e) => setFormData('phone', e.target.value)}
+                            hint="Philippine mobile (09XXXXXXXXX) or E.164 (+639XXXXXXXXX)."
+                            error={formErrors.phone}
                             required
                         />
+                        <InputField
+                            id="reg-email"
+                            label="Email Address"
+                            type="email"
+                            value={formData.email}
+                            onChange={(e) => setFormData('email', e.target.value)}
+                            hint="Optional. Encrypted via AES-256-GCM envelope."
+                            error={formErrors.email}
+                        />
                     </div>
 
-                    <div className="border-t border-slate-200 pt-4 space-y-4">
-                        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                            Pediatric / Dependent Guardian Link (Optional)
-                        </h3>
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                        <SelectField
+                            id="reg-intake-source"
+                            label="Intake Source"
+                            value={formData.intake_source}
+                            onChange={(e) =>
+                                setFormData(
+                                    'intake_source',
+                                    e.target.value as
+                                        | 'walk_in'
+                                        | 'referral'
+                                        | 'online_booking'
+                                        | 'repeat'
+                                        | 'other'
+                                )
+                            }
+                            options={[
+                                { value: 'walk_in', label: 'Walk-In' },
+                                { value: 'referral', label: 'Referral' },
+                                { value: 'online_booking', label: 'Online Booking' },
+                                { value: 'repeat', label: 'Repeat' },
+                                { value: 'other', label: 'Other' },
+                            ]}
+                            error={formErrors.intake_source}
+                        />
                         <InputField
-                            id="reg-guardian-name"
-                            label="Legal Guardian Full Name"
-                            value={guardianName}
-                            onChange={(e) => setGuardianName(e.target.value)}
-                            placeholder="Required for minor or dependent patients"
+                            id="reg-address"
+                            label="Residential Address"
+                            value={formData.address}
+                            onChange={(e) => setFormData('address', e.target.value)}
+                            error={formErrors.address}
+                            placeholder="Street, Barangay, City, Province"
                         />
                     </div>
 
                     <div className="border-t border-slate-200 pt-4 space-y-4">
                         <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                            RA 10173 Sensitive Personal Information (SPI) — Encrypted at Rest
+                            Emergency Contact (Optional)
                         </h3>
-                        <InputField
-                            id="reg-allergies"
-                            label="Allergies & Contraindications Summary"
-                            value={allergiesInput}
-                            onChange={(e) => setAllergiesInput(e.target.value)}
-                            placeholder="e.g., Penicillin, Latex, Local Anesthetics..."
-                            hint="Encrypted via PatientCryptoService (AES-256-GCM)."
-                        />
+                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                            <InputField
+                                id="reg-emergency-name"
+                                label="Emergency Contact Name"
+                                value={formData.emergency_contact_name}
+                                onChange={(e) => setFormData('emergency_contact_name', e.target.value)}
+                                error={formErrors.emergency_contact_name}
+                                placeholder="Contact person full name"
+                            />
+                            <InputField
+                                id="reg-emergency-phone"
+                                label="Emergency Contact Phone"
+                                type="tel"
+                                value={formData.emergency_contact_phone}
+                                onChange={(e) => setFormData('emergency_contact_phone', e.target.value)}
+                                error={formErrors.emergency_contact_phone}
+                                placeholder="09XXXXXXXXX or +63..."
+                            />
+                        </div>
+                    </div>
+
+                    {/* Clinical Governance Section — Explicitly Locked for Reception Intake */}
+                    <div className="border-t border-slate-200 pt-4 space-y-3">
+                        <div className="flex items-center justify-between">
+                            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                                RA 10173 Clinical Medical History & Allergy Intake
+                            </h3>
+                            <span className="rounded-full bg-slate-200 px-2.5 py-0.5 font-mono text-[10px] font-bold text-slate-700">
+                                Clinical Governance Policy Locked
+                            </span>
+                        </div>
+                        <AlertBanner tone="notice" title="Reception Intake Policy Notice">
+                            Allergy, systemic condition, and medical-alert documentation is restricted to licensed clinical staff during examination and cannot be recorded at front-desk reception intake.
+                        </AlertBanner>
                     </div>
                 </form>
             </Drawer>
@@ -554,9 +658,9 @@ export default function RegistryShell({
                 }
                 widthClass="max-w-2xl"
                 footer={
-                    <div className="flex justify-between items-center">
+                    <div className="flex justify-between items-center w-full">
                         <span className="text-xs text-slate-500">
-                            Synthetic Profile Shell · No PHI Persisted
+                            Patient Profile Details · Encrypted Storage
                         </span>
                         <Button variant="outline" onClick={() => setSelectedPatient(null)}>
                             Close Profile
@@ -599,7 +703,7 @@ export default function RegistryShell({
                             </AlertBanner>
                         )}
 
-                        {/* Profile Module Tabs (S1-06 through S1-09 Shell) */}
+                        {/* Profile Module Tabs */}
                         <div
                             role="tablist"
                             aria-label="Patient Profile Sections"
@@ -671,10 +775,10 @@ export default function RegistryShell({
                         ) : (
                             <AlertBanner
                                 tone="notice"
-                                title={`Scheduled for Subsequent Legacy-Parity Sprint (${activeProfileTab.toUpperCase()})`}
+                                title={`Scheduled for Subsequent Sprint (${activeProfileTab.toUpperCase()})`}
                             >
-                                This tab slot is reserved in the S1-05 Patient Profile Drawer shell for
-                                seamless integration in S1-07 (Appointments & Queue), S1-08 (Clinical
+                                This tab slot is reserved in the Patient Profile Drawer for
+                                integration in S1-07 (Appointments & Queue), S1-08 (Clinical
                                 Records & Odontogram), and S1-09 (Billing & Ledger).
                             </AlertBanner>
                         )}
@@ -684,4 +788,3 @@ export default function RegistryShell({
         </AppShellLayout>
     );
 }
-

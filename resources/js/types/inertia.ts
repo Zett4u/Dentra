@@ -47,6 +47,18 @@ export interface NavigationModel {
     items: NavigationItem[];
 }
 
+export interface RegisteredPatientConfirmation {
+    id: number;
+    chart_number: string;
+    first_name: string;
+    last_name: string;
+    display_name: string;
+    dob?: string;
+    gender?: string;
+    intake_source?: string;
+    created_at?: string;
+}
+
 export interface SharedInertiaProps {
     auth: {
         user: AuthenticatedUser;
@@ -55,6 +67,11 @@ export interface SharedInertiaProps {
     branch: BranchSharedContext | null;
     capabilities: Record<string, boolean>;
     navigation: NavigationModel | null;
+    flash?: {
+        success?: string | null;
+        error?: string | null;
+        registeredPatient?: RegisteredPatientConfirmation | null;
+    };
     [key: string]: unknown;
 }
 

@@ -116,8 +116,9 @@ class FrontendFoundationTest extends TestCase
 
         $page = $response->viewData('page');
         $this->assertSame('Patients/RegistryShell', $page['component']);
-        $this->assertTrue($page['props']['shellMetadata']['isSyntheticShell']);
-        $this->assertFalse($page['props']['shellMetadata']['persistenceEnabled']);
+        $this->assertFalse($page['props']['shellMetadata']['isSyntheticShell']);
+        $this->assertTrue($page['props']['shellMetadata']['persistenceEnabled']);
+        $this->assertSame('S1-06.1', $page['props']['shellMetadata']['phase']);
         $this->assertTrue($page['props']['permissions']['canViewPatients']);
         $this->assertTrue($page['props']['permissions']['canCreatePatient']);
         $this->assertTrue($page['props']['permissions']['canViewMedicalAlerts']);
