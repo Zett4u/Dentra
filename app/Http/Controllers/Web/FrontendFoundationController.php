@@ -85,11 +85,11 @@ class FrontendFoundationController extends Controller
 
         return Inertia::render('Patients/RegistryShell', [
             'shellMetadata' => [
-                'phase' => 'S1-05',
-                'targetTicket' => 'S1-06',
-                'isSyntheticShell' => true,
-                'persistenceEnabled' => false,
-                'notice' => 'SYNTHETIC UI SHELL ONLY — S1-05 frontend readiness demonstration. No patient records are queried or persisted.',
+                'phase' => 'S1-06.1',
+                'targetTicket' => 'S1-06.1',
+                'isSyntheticShell' => false,
+                'persistenceEnabled' => true,
+                'notice' => 'REAL PATIENT REGISTRATION ACTIVE — S1-06.1 registration workflow persists encrypted clinical records and allocates atomic chart numbers.',
             ],
             'permissions' => [
                 'canViewPatients' => true,

@@ -110,6 +110,11 @@ class HandleInertiaRequests extends Middleware
                     BranchContext::current()
                 );
             },
+            'flash' => fn () => [
+                'success' => $request->session()->get('success'),
+                'error' => $request->session()->get('error'),
+                'registeredPatient' => $request->session()->get('registeredPatient'),
+            ],
         ];
     }
 

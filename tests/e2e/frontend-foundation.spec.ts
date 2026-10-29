@@ -53,16 +53,16 @@ test.describe('DENTRA V2 S1-05 Frontend Foundation & S1-06 Patient Registry Shel
 
         await expect(page.getByRole('heading', { name: 'Patient Registry' })).toBeVisible();
         await expect(page.getByTestId('synthetic-shell-badge')).toContainText(
-            'SYNTHETIC UI SHELL — NON-PERSISTENT'
+            'REAL PERSISTENCE ACTIVE — S1-06.1'
         );
         await expect(page.getByText('SANTOS-DELA CRUZ, Elena M. [SYNTHETIC]')).toBeVisible();
 
-        // 5. Open Registration Drawer and verify POTENTIAL_DUPLICATE_PATIENT warning presentation
+        // 5. Open Registration Drawer and verify S1-06.1 registration form presentation
         await page.getByTestId('add-patient-button').click();
-        await expect(page.getByTestId('duplicate-warning-banner')).toBeVisible();
-        await expect(page.getByTestId('duplicate-warning-banner')).toContainText(
-            'POTENTIAL_DUPLICATE_PATIENT'
-        );
+        await expect(
+            page.getByRole('dialog', { name: /register new patient \(s1-06\.1\)/i })
+        ).toBeVisible();
+        await expect(page.getByTestId('submit-patient-registration')).toBeVisible();
 
         // Capture real browser screenshot of S1-06 Patient Registry Shell with Registration Drawer & Duplicate Warning
         await page.screenshot({

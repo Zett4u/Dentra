@@ -2,7 +2,7 @@ import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 
-// Mock @inertiajs/react Head, Link, and router for isolated component tests
+// Mock @inertiajs/react Head, Link, usePage, useForm, and router for isolated component tests
 vi.mock('@inertiajs/react', () => ({
     Head: ({ title }: { title: string }) => <title>{title}</title>,
     Link: ({
@@ -21,6 +21,26 @@ vi.mock('@inertiajs/react', () => ({
     router: {
         post: vi.fn(),
     },
+    usePage: () => ({
+        props: {
+            auth: null,
+            tenant: null,
+            branch: null,
+            capabilities: {},
+            navigation: null,
+            flash: {},
+        },
+    }),
+    useForm: (initialValues: Record<string, unknown> = {}) => ({
+        data: initialValues,
+        setData: vi.fn(),
+        post: vi.fn(),
+        processing: false,
+        errors: {},
+        reset: vi.fn(),
+        clearErrors: vi.fn(),
+        wasSuccessful: false,
+    }),
 }));
 
 import { Button } from '@/Components/ui/Button';
@@ -270,4 +290,85 @@ describe('S1-06 Patient Registry UI Shell (Synthetic Demonstration)', () => {
         expect(screen.getByText(/Clinical Medical Alerts Redacted/i)).toBeInTheDocument();
     });
 });
+
+describe('S1-06.1 Real Patient Registration UI & Flash Integration', () => {
+    it('renders real S1-06.1 registration form fields and clinical governance locked notice', () => {
+        render(
+            <RegistryShell
+                {...baseSharedProps}
+                shellMetadata={{
+                    phase: 'S1-06.1',
+                    targetTicket: 'S1-06.1',
+                    isSyntheticShell: false,
+                    persistenceEnabled: true,
+                    notice: 'REAL PERSISTENCE ACTIVE',
+                }}
+                permissions={{
+                    canViewPatients: true,
+                    canCreatePatient: true,
+                    canEditPatient: true,
+                    canViewMedicalAlerts: true,
+                }}
+            />
+        );
+
+        expect(screen.getByTestId('synthetic-shell-badge')).toHaveTextContent(
+            'REAL PERSISTENCE ACTIVE — S1-06.1'
+        );
+
+        fireEvent.click(screen.getByTestId('add-patient-button'));
+
+        expect(
+            screen.getByRole('dialog', { name: /register new patient \(s1-06\.1\)/i })
+        ).toBeInTheDocument();
+
+        expect(screen.getByLabelText(/first name/i)).toBeInTheDocument();
+        expect(screen.getByLabelText(/last name/i)).toBeInTheDocument();
+        expect(screen.getByLabelText(/date of birth/i)).toBeInTheDocument();
+        expect(screen.getByLabelText(/gender/i)).toBeInTheDocument();
+        expect(screen.getByLabelText(/primary mobile/i)).toBeInTheDocument();
+        expect(screen.getByLabelText(/intake source/i)).toBeInTheDocument();
+        expect(screen.getByText(/clinical governance policy locked/i)).toBeInTheDocument();
+        expect(screen.getByTestId('submit-patient-registration')).toBeInTheDocument();
+    });
+
+    it('displays patient registration success banner and allocated chart number from flash prop', () => {
+        render(
+            <RegistryShell
+                {...baseSharedProps}
+                flash={{
+                    success: 'Patient registered successfully.',
+                    registeredPatient: {
+                        id: 42,
+                        chart_number: '2026-00042',
+                        first_name: 'Mateo',
+                        last_name: 'Dela Cruz',
+                        display_name: 'Dela Cruz, Mateo',
+                        dob: '1995-05-12',
+                        gender: 'male',
+                        created_at: '2026-10-30T00:00:00Z',
+                    },
+                }}
+                shellMetadata={{
+                    phase: 'S1-06.1',
+                    targetTicket: 'S1-06.1',
+                    isSyntheticShell: false,
+                    persistenceEnabled: true,
+                    notice: 'REAL PERSISTENCE ACTIVE',
+                }}
+                permissions={{
+                    canViewPatients: true,
+                    canCreatePatient: true,
+                    canEditPatient: true,
+                    canViewMedicalAlerts: true,
+                }}
+            />
+        );
+
+        expect(screen.getByTestId('patient-registration-success-banner')).toBeInTheDocument();
+        expect(screen.getByTestId('registered-chart-number')).toHaveTextContent('2026-00042');
+        expect(screen.getByText(/Dela Cruz, Mateo/i)).toBeInTheDocument();
+    });
+});
+
 
