@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Traits\BelongsToTenant;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -29,6 +30,21 @@ class PatientBranchAssignment extends Model
         'assigned_at' => 'datetime',
         'primary_flag' => 'integer',
     ];
+
+    protected static function booted(): void
+    {
+        static::saved(function (PatientBranchAssignment $assignment): void {
+            if (app()->bound(CapabilityResolver::class)) {
+                app(CapabilityResolver::class)->invalidateTenant((int) $assignment->tenant_id);
+            }
+        });
+
+        static::deleted(function (PatientBranchAssignment $assignment): void {
+            if (app()->bound(CapabilityResolver::class)) {
+                app(CapabilityResolver::class)->invalidateTenant((int) $assignment->tenant_id);
+            }
+        });
+    }
 
     public function patient(): BelongsTo
     {

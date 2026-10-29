@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Domains\Subscription\Enums\SubscriptionState;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -32,6 +33,21 @@ class TenantSubscription extends Model
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
     ];
+
+    protected static function booted(): void
+    {
+        static::saved(function (TenantSubscription $sub): void {
+            if (app()->bound(CapabilityResolver::class)) {
+                app(CapabilityResolver::class)->invalidateTenant((int) $sub->tenant_id);
+            }
+        });
+
+        static::deleted(function (TenantSubscription $sub): void {
+            if (app()->bound(CapabilityResolver::class)) {
+                app(CapabilityResolver::class)->invalidateTenant((int) $sub->tenant_id);
+            }
+        });
+    }
 
     public function tenant(): BelongsTo
     {

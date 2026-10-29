@@ -30,4 +30,19 @@ interface CapabilityResolver
         ?TenantContext $tenantContext = null,
         ?BranchContext $branchContext = null
     ): array;
+
+    /**
+     * Invalidate cached capabilities for a specific user.
+     */
+    public function invalidateUser(int $userId): void;
+
+    /**
+     * Invalidate cached capabilities for all users in a tenant.
+     */
+    public function invalidateTenant(int $tenantId): void;
+
+    /**
+     * Flush all capability caches.
+     */
+    public function clearCache(): void;
 }

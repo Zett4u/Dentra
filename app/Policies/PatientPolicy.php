@@ -3,7 +3,6 @@
 namespace App\Policies;
 
 use App\Context\BranchContext;
-use App\Context\TenantContext;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Models\Patient;
 use App\Models\User;
@@ -139,6 +138,155 @@ class PatientPolicy extends BasePolicy
         return $this->capabilityResolver->can(
             $user,
             'patients.restore',
+            $ctx,
+            BranchContext::current(),
+            $patient
+        );
+    }
+
+    /**
+     * Determine whether the user can view clinical records for this patient.
+     */
+    public function viewClinicalRecords(User $user, Patient $patient): bool
+    {
+        $ctx = $this->verifyContext($user);
+        if ($ctx === null) {
+            return false;
+        }
+
+        if ($ctx->getTenantId() !== (int) $patient->tenant_id) {
+            return false;
+        }
+
+        // If patient self-view
+        if ($ctx->getRole() === 'patient') {
+            return $this->capabilityResolver->can(
+                $user,
+                'clinical_records.read_own',
+                $ctx,
+                BranchContext::current(),
+                $patient
+            );
+        }
+
+        return $this->capabilityResolver->can(
+            $user,
+            'clinical_records.read',
+            $ctx,
+            BranchContext::current(),
+            $patient
+        );
+    }
+
+    /**
+     * Determine whether the user can write clinical records for this patient.
+     */
+    public function writeClinicalRecords(User $user, Patient $patient): bool
+    {
+        $ctx = $this->verifyContext($user);
+        if ($ctx === null) {
+            return false;
+        }
+
+        if ($ctx->getTenantId() !== (int) $patient->tenant_id) {
+            return false;
+        }
+
+        return $this->capabilityResolver->can(
+            $user,
+            'clinical_records.write',
+            $ctx,
+            BranchContext::current(),
+            $patient
+        );
+    }
+
+    /**
+     * Determine whether the user can view the odontogram for this patient.
+     */
+    public function viewOdontogram(User $user, Patient $patient): bool
+    {
+        $ctx = $this->verifyContext($user);
+        if ($ctx === null) {
+            return false;
+        }
+
+        if ($ctx->getTenantId() !== (int) $patient->tenant_id) {
+            return false;
+        }
+
+        return $this->capabilityResolver->can(
+            $user,
+            'odontogram.read',
+            $ctx,
+            BranchContext::current(),
+            $patient
+        );
+    }
+
+    /**
+     * Determine whether the user can write/modify the odontogram for this patient.
+     */
+    public function writeOdontogram(User $user, Patient $patient): bool
+    {
+        $ctx = $this->verifyContext($user);
+        if ($ctx === null) {
+            return false;
+        }
+
+        if ($ctx->getTenantId() !== (int) $patient->tenant_id) {
+            return false;
+        }
+
+        return $this->capabilityResolver->can(
+            $user,
+            'odontogram.write',
+            $ctx,
+            BranchContext::current(),
+            $patient
+        );
+    }
+
+    /**
+     * Determine whether the user can view radiographs/X-rays for this patient.
+     */
+    public function viewXrays(User $user, Patient $patient): bool
+    {
+        $ctx = $this->verifyContext($user);
+        if ($ctx === null) {
+            return false;
+        }
+
+        if ($ctx->getTenantId() !== (int) $patient->tenant_id) {
+            return false;
+        }
+
+        return $this->capabilityResolver->can(
+            $user,
+            'xrays.view',
+            $ctx,
+            BranchContext::current(),
+            $patient
+        );
+    }
+
+    /**
+     * Determine whether the user can upload radiographs/X-rays for this patient.
+     */
+    public function uploadXrays(User $user, Patient $patient): bool
+    {
+        $ctx = $this->verifyContext($user);
+        if ($ctx === null) {
+            return false;
+        }
+
+        if ($ctx->getTenantId() !== (int) $patient->tenant_id) {
+            return false;
+        }
+
+        return $this->capabilityResolver->can(
+            $user,
+            'xrays.upload',
             $ctx,
             BranchContext::current(),
             $patient

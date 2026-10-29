@@ -16,8 +16,8 @@ class ExternalIdentityService
      * Enforces: NO automatic account linking by email.
      * Enforces: NO client-controlled dynamic tenant membership creation (F1 remediation).
      *
-     * @param array<string, mixed> $claims
-     * @param int|null $tenantId Deprecated parameter; tenant memberships cannot be assigned via OIDC claims.
+     * @param  array<string, mixed>  $claims
+     * @param  int|null  $tenantId  Deprecated parameter; tenant memberships cannot be assigned via OIDC claims.
      * @return array{user: User, is_new: bool}
      */
     public function handleXoftwareLogin(array $claims, ?int $tenantId = null): array
@@ -33,6 +33,10 @@ class ExternalIdentityService
             ->first();
 
         if ($identity && $identity->user) {
+            if ($identity->user->role === 'patient') {
+                throw new \DomainException('PATIENT_PORTAL_SEPARATED_FROM_STAFF_SSO');
+            }
+
             return [
                 'user' => $identity->user,
                 'is_new' => false,
@@ -48,7 +52,7 @@ class ExternalIdentityService
             $existingUser = User::findByEmail($email);
             if ($existingUser) {
                 throw new AccountLinkingRequiredException(
-                    "An account with this email address already exists. Automatic account linking is strictly prohibited. Please authenticate with local credentials to explicitly link accounts."
+                    'An account with this email address already exists. Automatic account linking is strictly prohibited. Please authenticate with local credentials to explicitly link accounts.'
                 );
             }
 

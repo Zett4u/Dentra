@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Services\Crypto\CryptoService;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -9,6 +10,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Facades\Hash;
 use Laravel\Sanctum\HasApiTokens;
 
 class User extends Authenticatable
@@ -42,6 +44,21 @@ class User extends Authenticatable
         'updated_at' => 'datetime',
         'deleted_at' => 'datetime',
     ];
+
+    protected static function booted(): void
+    {
+        static::saved(function (User $user): void {
+            if (app()->bound(CapabilityResolver::class)) {
+                app(CapabilityResolver::class)->invalidateUser((int) $user->id);
+            }
+        });
+
+        static::deleted(function (User $user): void {
+            if (app()->bound(CapabilityResolver::class)) {
+                app(CapabilityResolver::class)->invalidateUser((int) $user->id);
+            }
+        });
+    }
 
     public function externalIdentities(): HasMany
     {
@@ -77,6 +94,25 @@ class User extends Authenticatable
         return $this->hasMany(Patient::class);
     }
 
+    public function dentistProfiles(): HasMany
+    {
+        return $this->hasMany(DentistProfile::class);
+    }
+
+    public function getDentistProfile(int $tenantId): ?DentistProfile
+    {
+        return $this->dentistProfiles()
+            ->where('tenant_id', $tenantId)
+            ->first();
+    }
+
+    public function isVerifiedDentist(int $tenantId): bool
+    {
+        $profile = $this->getDentistProfile($tenantId);
+
+        return $profile !== null && $profile->isVerified();
+    }
+
     public function guardianDelegations(): HasMany
     {
         return $this->hasMany(PatientPortalDelegation::class, 'guardian_user_id');
@@ -90,7 +126,7 @@ class User extends Authenticatable
 
     public function getFullNameAttribute(): string
     {
-        return implode(' ', array_filter([$this->first_name, $this->middle_name, $this->last_name, $this->suffix], fn($part) => !empty(trim((string)$part))));
+        return implode(' ', array_filter([$this->first_name, $this->middle_name, $this->last_name, $this->suffix], fn ($part) => ! empty(trim((string) $part))));
     }
 
     public function getNameAttribute(): string
@@ -192,11 +228,11 @@ class User extends Authenticatable
             return null;
         }
 
-        if (! \Illuminate\Support\Facades\Hash::isHashed($value)) {
-            return \Illuminate\Support\Facades\Hash::make($value);
+        if (! Hash::isHashed($value)) {
+            return Hash::make($value);
         }
 
-        if (! \Illuminate\Support\Facades\Hash::verifyConfiguration($value)) {
+        if (! Hash::verifyConfiguration($value)) {
             $info = password_get_info($value);
             if (! empty($info['algo'])) {
                 return $value;

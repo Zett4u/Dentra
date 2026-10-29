@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Domains\Privacy\Services\DataRetentionService;
+use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Traits\BelongsToTenant;
 use DomainException;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -67,11 +69,35 @@ class Patient extends Model
         });
 
         static::deleting(function (Patient $patient) {
-            $retentionService = new \App\Domains\Privacy\Services\DataRetentionService;
+            $retentionService = new DataRetentionService;
             $result = $retentionService->evaluatePatientErasure($patient->created_at ?? now());
 
             if (! $result['can_erase']) {
                 throw new DomainException($result['reason']);
+            }
+        });
+
+        static::saved(function (Patient $patient): void {
+            if (app()->bound(CapabilityResolver::class)) {
+                $resolver = app(CapabilityResolver::class);
+                $resolver->invalidateTenant((int) $patient->tenant_id);
+                if (! empty($patient->user_id)) {
+                    $resolver->invalidateUser((int) $patient->user_id);
+                }
+                $originalUserId = $patient->getOriginal('user_id');
+                if (! empty($originalUserId) && (int) $originalUserId !== (int) $patient->user_id) {
+                    $resolver->invalidateUser((int) $originalUserId);
+                }
+            }
+        });
+
+        static::deleted(function (Patient $patient): void {
+            if (app()->bound(CapabilityResolver::class)) {
+                $resolver = app(CapabilityResolver::class);
+                $resolver->invalidateTenant((int) $patient->tenant_id);
+                if (! empty($patient->user_id)) {
+                    $resolver->invalidateUser((int) $patient->user_id);
+                }
             }
         });
     }

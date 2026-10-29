@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Traits\BelongsToTenant;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -33,6 +34,23 @@ class PatientPortalDelegation extends Model
         'expires_at' => 'datetime',
         'revoked_at' => 'datetime',
     ];
+
+    protected static function booted(): void
+    {
+        static::saved(function (PatientPortalDelegation $delegation): void {
+            if (app()->bound(CapabilityResolver::class)) {
+                app(CapabilityResolver::class)->invalidateUser((int) $delegation->guardian_user_id);
+                app(CapabilityResolver::class)->invalidateTenant((int) $delegation->tenant_id);
+            }
+        });
+
+        static::deleted(function (PatientPortalDelegation $delegation): void {
+            if (app()->bound(CapabilityResolver::class)) {
+                app(CapabilityResolver::class)->invalidateUser((int) $delegation->guardian_user_id);
+                app(CapabilityResolver::class)->invalidateTenant((int) $delegation->tenant_id);
+            }
+        });
+    }
 
     public function guardian(): BelongsTo
     {
