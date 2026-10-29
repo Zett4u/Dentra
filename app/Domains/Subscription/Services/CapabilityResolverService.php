@@ -14,6 +14,7 @@ use App\Models\PatientPortalDelegation;
 use App\Models\Tenant;
 use App\Models\User;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 
 class CapabilityResolverService implements CapabilityResolver
 {
@@ -311,6 +312,21 @@ class CapabilityResolverService implements CapabilityResolver
 
     protected function incrementVersionKey(string $key): void
     {
+        $this->incrementVersionKeyNow($key);
+
+        try {
+            if (DB::transactionLevel() > 0) {
+                DB::afterCommit(function () use ($key): void {
+                    $this->incrementVersionKeyNow($key);
+                });
+            }
+        } catch (\Throwable) {
+            // Ignore transaction hook registration failures when DB is unavailable
+        }
+    }
+
+    protected function incrementVersionKeyNow(string $key): void
+    {
         try {
             if (! Cache::add($key, 2, 86400 * 30)) {
                 $newVal = Cache::increment($key);
@@ -343,6 +359,8 @@ class CapabilityResolverService implements CapabilityResolver
             $tVer = (int) Cache::get("cap_t_ver:{$tenantId}", 1);
             $uVer = (int) Cache::get("cap_u_ver:{$userId}", 1);
             $cacheKey = "user_caps:t{$tenantId}_u{$userId}_b{$branchId}:tv{$tVer}_uv{$uVer}";
+            $standingHash = $this->computeStandingFingerprint($user, $tenantCtx, $branchCtx);
+            $cacheKey = "user_caps:t{$tenantId}_u{$userId}_b{$branchId}:tv{$tVer}_uv{$uVer}_sf{$standingHash}";
 
             $capabilities = Cache::remember($cacheKey, 300, function () use ($user, $tenantCtx, $branchCtx) {
                 $resolved = [];
@@ -382,6 +400,74 @@ class CapabilityResolverService implements CapabilityResolver
 
             return $capabilities;
         }
+    }
+
+    /**
+     * Compute a lightweight authoritative standing fingerprint from live database state
+     * and active transaction depth. Ensures query-builder bulk updates (which bypass Eloquent
+     * model events) and rolled-back transactions never serve stale or uncommitted privileges.
+     */
+    protected function computeStandingFingerprint(
+        User $user,
+        TenantContext $tenantCtx,
+        ?BranchContext $branchCtx = null
+    ): string {
+        $tenantId = $tenantCtx->getTenantId();
+        $branchId = $branchCtx?->getBranchId() ?? 0;
+        $userId = (int) $user->id;
+
+        $dbUser = User::withoutGlobalScopes()
+            ->whereKey($userId)
+            ->first(['status', 'role', 'deleted_at']);
+
+        $userState = $dbUser
+            ? sprintf('%s:%s:%s', $dbUser->status, $dbUser->role, $dbUser->deleted_at !== null ? 'del' : 'ok')
+            : sprintf('mem:%s:%s', $user->status, $user->role);
+
+        $dbTenantStatus = (string) Tenant::withoutGlobalScopes()->whereKey($tenantId)->value('status');
+        $tenantState = sprintf('%s:%s', $tenantCtx->getStatus(), $dbTenantStatus);
+
+        $activeMembership = $user->getActiveTenantMembership($tenantId);
+        $hasAnyMembership = $activeMembership !== null || $user->tenantMemberships()->exists();
+        $membershipState = $activeMembership
+            ? sprintf('m:%s:%s', $activeMembership->role, $activeMembership->status)
+            : sprintf('nom:%d:%s', $hasAnyMembership ? 1 : 0, (string) $tenantCtx->getRole());
+
+        $tenantTracksBranches = BranchMembership::withoutGlobalScopes()->where('tenant_id', $tenantId)->exists();
+        if ($branchCtx !== null) {
+            $dbBranchStatus = (string) Branch::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->whereKey($branchId)
+                ->value('status');
+            $bm = $user->getActiveBranchMembership($tenantId, $branchId);
+            $branchState = sprintf(
+                'b:%d:%d:%s:%s:%d:%s',
+                $branchCtx->getTenantId(),
+                $branchId,
+                $branchCtx->getStatus(),
+                $dbBranchStatus,
+                $branchCtx->isOrgAdminBypass() ? 1 : 0,
+                $bm ? ($bm->role.':'.$bm->status) : ($tenantTracksBranches ? 'none' : 'untracked')
+            );
+        } else {
+            $hasAnyActiveBranch = $tenantTracksBranches
+                && $user->branchMemberships()->where('tenant_id', $tenantId)->where('status', 'active')->exists();
+            $branchState = sprintf('nob:%d:%d', $tenantTracksBranches ? 1 : 0, $hasAnyActiveBranch ? 1 : 0);
+        }
+
+        $isVerifiedDentist = $user->isVerifiedDentist($tenantId) ? 1 : 0;
+        $subState = $this->entitlementResolver->resolveForTenant($tenantId)->getSubscriptionState()->value;
+        $txLevel = DB::transactionLevel();
+
+        return substr(sha1(implode('|', [
+            $userState,
+            $tenantState,
+            $membershipState,
+            $branchState,
+            "dentist:{$isVerifiedDentist}",
+            "sub:{$subState}",
+            "tx:{$txLevel}",
+        ])), 0, 16);
     }
 
     protected function authorizeResource(

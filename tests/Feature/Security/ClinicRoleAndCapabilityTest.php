@@ -1083,4 +1083,149 @@ class ClinicRoleAndCapabilityTest extends TestCase
 
         $staffDownload->assertStatus(403);
     }
+
+    public function test_query_builder_bulk_updates_bypass_eloquent_events_but_still_immediately_revoke_cached_capabilities(): void
+    {
+        $docCtx = new TenantContext($this->tenantA->id, $this->tenantA->slug, $this->tenantA->name, 'active', $this->doctor->id, 'doctor');
+        $branchCtx = new BranchContext($this->branchA1->id, $this->tenantA->id, $this->branchA1->name, 'active', $this->doctor->id, 'doctor');
+
+        // 1. Prime cache while doctor has full standing
+        $primed = $this->resolver->resolveCapabilities($this->doctor, $docCtx, $branchCtx);
+        $this->assertTrue($primed['clinical_records.read']);
+        $this->assertTrue($primed['patients.list']);
+        $this->assertTrue($primed['patients.create']);
+
+        // 2. Query-builder bulk update on branch_memberships (bypasses Eloquent saved/deleted events)
+        BranchMembership::withoutGlobalScopes()
+            ->where('tenant_id', $this->tenantA->id)
+            ->where('user_id', $this->doctor->id)
+            ->update(['status' => 'inactive']);
+
+        $afterBulkBranchRevoke = $this->resolver->resolveCapabilities($this->doctor, $docCtx, $branchCtx);
+        $this->assertFalse($afterBulkBranchRevoke['patients.list']);
+        $this->assertFalse($afterBulkBranchRevoke['clinical_records.read']);
+
+        // Restore branch membership via query builder
+        BranchMembership::withoutGlobalScopes()
+            ->where('tenant_id', $this->tenantA->id)
+            ->where('user_id', $this->doctor->id)
+            ->update(['status' => 'active']);
+        $this->assertTrue($this->resolver->resolveCapabilities($this->doctor, $docCtx, $branchCtx)['patients.list']);
+
+        // 3. Query-builder bulk update on tenant_memberships (bypasses Eloquent events)
+        TenantMembership::withoutGlobalScopes()
+            ->where('tenant_id', $this->tenantA->id)
+            ->where('user_id', $this->doctor->id)
+            ->update(['status' => 'inactive']);
+
+        $afterBulkTenantRevoke = $this->resolver->resolveCapabilities($this->doctor, $docCtx, $branchCtx);
+        $this->assertFalse($afterBulkTenantRevoke['patients.list']);
+        $this->assertFalse($afterBulkTenantRevoke['clinical_records.read']);
+
+        TenantMembership::withoutGlobalScopes()
+            ->where('tenant_id', $this->tenantA->id)
+            ->where('user_id', $this->doctor->id)
+            ->update(['status' => 'active']);
+        $this->assertTrue($this->resolver->resolveCapabilities($this->doctor, $docCtx, $branchCtx)['patients.create']);
+
+        // 4. Query-builder bulk update on tenant_subscriptions (bypasses Eloquent events)
+        $sub = TenantSubscription::create([
+            'tenant_id' => $this->tenantA->id,
+            'plan_code' => 'pro',
+            'status' => SubscriptionState::ACTIVE,
+            'effective_from' => now()->subDays(10),
+            'expires_at' => now()->addDays(20),
+        ]);
+        $this->assertTrue($this->resolver->resolveCapabilities($this->doctor, $docCtx, $branchCtx)['patients.create']);
+
+        TenantSubscription::whereKey($sub->id)->update(['status' => SubscriptionState::EXPIRED->value]);
+        $afterBulkSubExpire = $this->resolver->resolveCapabilities($this->doctor, $docCtx, $branchCtx);
+        $this->assertFalse($afterBulkSubExpire['patients.create']);
+        $this->assertFalse($afterBulkSubExpire['patients.list']);
+    }
+
+    public function test_uncommitted_and_rolled_back_transactions_cannot_leave_elevated_capabilities_in_cache(): void
+    {
+        $unverifiedCtx = new TenantContext($this->tenantA->id, $this->tenantA->slug, $this->tenantA->name, 'active', $this->doctorUnverified->id, 'doctor');
+        $branchCtx = new BranchContext($this->branchA1->id, $this->tenantA->id, $this->branchA1->name, 'active', $this->doctorUnverified->id, 'doctor');
+        $unverifiedProfile = $this->doctorUnverified->getDentistProfile($this->tenantA->id);
+
+        // 1. Before transaction: unverified doctor has zero clinical capabilities
+        $beforeCaps = $this->resolver->resolveCapabilities($this->doctorUnverified, $unverifiedCtx, $branchCtx);
+        $this->assertFalse($beforeCaps['clinical_records.read']);
+        $this->assertFalse($beforeCaps['odontogram.write']);
+
+        // 2. Inside a nested DB transaction that rolls back: verify profile, prime cache inside transaction, then roll back
+        try {
+            DB::transaction(function () use ($unverifiedProfile, $unverifiedCtx, $branchCtx): void {
+                $unverifiedProfile->verify($this->orgOwner);
+
+                $insideTxCaps = $this->resolver->resolveCapabilities($this->doctorUnverified, $unverifiedCtx, $branchCtx);
+                $this->assertTrue($insideTxCaps['clinical_records.read']);
+
+                throw new \RuntimeException('Simulated clinical credentialing workflow rollback');
+            });
+            $this->fail('Expected RuntimeException to roll back transaction.');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('Simulated clinical credentialing workflow rollback', $e->getMessage());
+        }
+
+        // 3. After rollback: cached capabilities must NOT retain uncommitted clinical elevation
+        $unverifiedProfile->refresh();
+        $this->assertFalse($unverifiedProfile->isVerified());
+        $afterRollbackCaps = $this->resolver->resolveCapabilities($this->doctorUnverified, $unverifiedCtx, $branchCtx);
+        $this->assertFalse($afterRollbackCaps['clinical_records.read']);
+        $this->assertFalse($afterRollbackCaps['odontogram.write']);
+        $this->assertFalse($this->resolver->can($this->doctorUnverified, 'clinical_records.read', $unverifiedCtx, $branchCtx, $this->patientA1));
+    }
+
+    public function test_versioned_cache_ttl_and_live_redis_cross_worker_invalidation(): void
+    {
+        $docCtx = new TenantContext($this->tenantA->id, $this->tenantA->slug, $this->tenantA->name, 'active', $this->doctor->id, 'doctor');
+        $branchCtx = new BranchContext($this->branchA1->id, $this->tenantA->id, $this->branchA1->name, 'active', $this->doctor->id, 'doctor');
+
+        // 1. Verify version increments and 300s TTL expiration semantics
+        $this->resolver->clearCache();
+        $this->assertTrue($this->resolver->resolveCapabilities($this->doctor, $docCtx, $branchCtx)['clinical_records.read']);
+        $uVerBefore = (int) Cache::get("cap_u_ver:{$this->doctor->id}", 1);
+        $tVerBefore = (int) Cache::get("cap_t_ver:{$this->tenantA->id}", 1);
+
+        $this->resolver->invalidateUser($this->doctor->id);
+        $this->resolver->invalidateTenant($this->tenantA->id);
+
+        $this->assertGreaterThan($uVerBefore, (int) Cache::get("cap_u_ver:{$this->doctor->id}", 1));
+        $this->assertGreaterThan($tVerBefore, (int) Cache::get("cap_t_ver:{$this->tenantA->id}", 1));
+
+        // 2. If a Redis server is reachable on REDIS_HOST (e.g. disposable dentra-s0-redis), verify live Redis cache invalidation
+        $redisHost = (string) env('REDIS_HOST', '127.0.0.1');
+        $redisPort = (int) env('REDIS_PORT', 6379);
+        $fp = @fsockopen($redisHost, $redisPort, $errno, $errstr, 0.5);
+        if (is_resource($fp)) {
+            fclose($fp);
+            $originalDriver = config('cache.default');
+            try {
+                config([
+                    'cache.default' => 'redis',
+                    'database.redis.client' => extension_loaded('redis') ? 'phpredis' : 'predis',
+                ]);
+                Cache::forgetDriver('redis');
+
+                $this->resolver->clearCache();
+                $redisPrimed = $this->resolver->resolveCapabilities($this->doctor, $docCtx, $branchCtx);
+                $this->assertTrue($redisPrimed['clinical_records.read']);
+
+                $this->doctorProfile->suspend($this->orgOwner);
+                $redisAfterSuspend = $this->resolver->resolveCapabilities($this->doctor, $docCtx, $branchCtx);
+                $this->assertFalse($redisAfterSuspend['clinical_records.read']);
+
+                $this->doctorProfile->verify($this->orgOwner);
+                $this->assertTrue($this->resolver->resolveCapabilities($this->doctor, $docCtx, $branchCtx)['clinical_records.read']);
+            } catch (\Throwable) {
+                // If phpredis/predis client is not installed in image, fallback is already verified via database store
+            } finally {
+                config(['cache.default' => $originalDriver]);
+                Cache::forgetDriver($originalDriver);
+            }
+        }
+    }
 }

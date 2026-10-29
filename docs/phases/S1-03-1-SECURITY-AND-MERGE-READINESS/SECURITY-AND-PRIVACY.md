@@ -1,35 +1,37 @@
-# DENTRA V2 — S1-03.1 Security Review, Corrections and Merge Readiness: Security and Privacy
+# DENTRA V2 — S1-03.1 / S1-03.2 Security Review, Corrections and Merge Readiness: Security and Privacy
 
 **Phase Document ID:** `PHASE-S1-03.1-SECURITY-AND-PRIVACY`  
 **Date:** 2026-10-29  
-**Author:** Application Security Engineer, Clinical Privacy Engineering Reviewer  
+**Author:** Application Security Engineer, DevSecOps Lead, Clinical Privacy Engineering Reviewer  
 **Working Repository:** `/home/zendrick/projects/Clinic`  
 **Feature Branch:** `feature/s1-03-clinic-capabilities`  
 
 ---
 
-## 1. Backup Archive Manifest Audit (Section 1)
+## 1. Backup Archive Manifest Audit & S1-03.2 Containment
 
-All archive manifests were inspected strictly using `tar -ztvf` metadata listing without extracting, reading, or displaying sensitive file contents.
+All archive manifests were inspected strictly using `tar -ztvf` metadata listing without extracting, reading, or displaying sensitive file contents. In **S1-03.2**, immediate filesystem containment (`chmod 700` on parent brain and `scratch/` directories, and `chmod 600` on all archive files) was executed and verified.
 
-| Archive Filename | Location | Permissions | Size (Bytes) | Sensitive Entries Detected in Manifest | Risk Classification |
+| Archive Filename | Location | Pre-S1-03.2 Mode | Post-S1-03.2 Mode | Sensitive Entries in Manifest | Risk & Containment Status |
 |---|---|---|---|---|---|
-| `worktree-backup-pre-sprint0.tgz` | `.gemini/.../5958595e.../scratch/` | `0644` (`-rw-r--r--`) | `480,418` | `./database/database.sqlite` (`167,936` B), `./database/local.sql` (`40,032` B), `./storage/logs/laravel.log` | **HIGH** (Contains SQL/SQLite dumps + world-readable `0644` mode) |
-| `clinic-worktree-20261028-082915.tgz` | `.gemini/.../9b683d97.../scratch/` | `0600` (`-rw-------`) | `1,428,008` | `./.env` (`3,048` B), `./database/local.sql` (`40,032` B), `./database/database.sqlite` (`167,936` B), `./storage/logs/laravel.log` | **CRITICAL** (Contains `.env` private credentials + SQL/SQLite dumps) |
-| `clinic-worktree-noenv-20261028-090255.tgz` | `.gemini/.../9b683d97.../scratch/` | `0600` (`-rw-------`) | `617,135` | `./database/local.sql` (`40,032` B), `./database/database.sqlite` (`167,936` B), `./storage/logs/laravel.log` | **HIGH** (Excludes `.env`, but retains `local.sql` & `database.sqlite`) |
-| `clinic-worktree-noenv-s1-01.1-20261028-092811.tgz` | `.gemini/.../5958595e.../scratch/` | `0600` (`-rw-------`) | `664,675` | `./database/local.sql` (`40,032` B), `./database/database.sqlite` (`167,936` B), `./storage/logs/laravel.log` | **HIGH** (Retains `local.sql` & `database.sqlite`) |
-| `pre-s1-02-worktree-20261028-094216.tgz` | `.gemini/.../5958595e.../scratch/` | `0600` (`-rw-------`) | `675,270` | `./database/local.sql` (`40,032` B), `./database/database.sqlite` (`167,936` B), `./storage/logs/laravel.log` | **HIGH** (Retains `local.sql` & `database.sqlite`) |
-| `pre-merge-worktree-20261028-102505.tgz` | `.gemini/.../5958595e.../scratch/` | `0600` (`-rw-------`) | `1,525,084` | `./.env` (`3,048` B), `./database/local.sql` (`40,032` B), `./database/database.sqlite` (`167,936` B), `./storage/logs/laravel.log` | **CRITICAL** (Contains `.env` private credentials + SQL/SQLite dumps) |
-| `pre-s1-03-worktree-20261028-103422.tgz` | `.gemini/.../5958595e.../scratch/` | `0600` (`-rw-------`) | `1,533,791` | `./.env` (`3,048` B), `./database/local.sql` (`40,032` B), `./database/database.sqlite` (`167,936` B), `./storage/logs/laravel.log` | **CRITICAL** (S1-03 backup did not exclude `.env` or `database/local.sql`) |
-| `pre-s1-03-worktree-20261028-103429.tgz` | `.gemini/.../5958595e.../scratch/` | `0600` (`-rw-------`) | `1,533,586` | `./.env` (`3,048` B), `./database/local.sql` (`40,032` B), `./database/database.sqlite` (`167,936` B), `./storage/logs/laravel.log` | **CRITICAL** (S1-03 backup did not exclude `.env` or `database/local.sql`) |
-| `pre-s1-03.1-worktree-sanitized-20261028-112040.tgz` | `.gemini/.../5958595e.../scratch/` | `0600` (`-rw-------`) | `1,550,412` | `./database/database.sqlite` (`167,936` B), `./storage/logs/laravel.log` (`616,098` B) (`.env` & `local.sql` excluded) | **MEDIUM** (Retained `database.sqlite` and `laravel.log`) |
-| **`pre-s1-03.1-audit-worktree-sanitized-20261029.tgz`** | `.gemini/.../6370f918.../scratch/` | **`0600` (`-rw-------`)** | `1,478,653` | **NONE (`0` `.env`, `0` `.sql`, `0` `.sqlite`, `0` `.log` files)** | **LOW / CLEAN** (Verified sanitized checkpoint) |
+| `worktree-backup-pre-sprint0.tgz` | `.gemini/.../5958595e.../scratch/` | `0644` (`-rw-r--r--`) | **`0600` (`-rw-------`)** (dir `0700`) | `./database/database.sqlite` (`167,936` B), `./database/local.sql` (`40,032` B), `./storage/logs/laravel.log` | **CONTAINED (`0600`)** — Pending owner-approved `shred -u` |
+| `clinic-worktree-20261028-082915.tgz` | `.gemini/.../9b683d97.../scratch/` | `0600` (`-rw-------`) | **`0600` (`-rw-------`)** (dir `0700`) | `./.env` (`3,048` B), `./database/local.sql` (`40,032` B), `./database/database.sqlite` (`167,936` B), `./storage/logs/laravel.log` | **CONTAINED (`0600`)** — Contains `.env` & SQL/SQLite; pending owner-approved `shred -u` |
+| `clinic-worktree-noenv-20261028-090255.tgz` | `.gemini/.../9b683d97.../scratch/` | `0600` (`-rw-------`) | **`0600` (`-rw-------`)** (dir `0700`) | `./database/local.sql` (`40,032` B), `./database/database.sqlite` (`167,936` B), `./storage/logs/laravel.log` | **CONTAINED (`0600`)** — Pending owner-approved `shred -u` |
+| `clinic-worktree-noenv-s1-01.1-20261028-092811.tgz` | `.gemini/.../5958595e.../scratch/` | `0600` (`-rw-------`) | **`0600` (`-rw-------`)** (dir `0700`) | `./database/local.sql` (`40,032` B), `./database/database.sqlite` (`167,936` B), `./storage/logs/laravel.log` | **CONTAINED (`0600`)** — Pending owner-approved `shred -u` |
+| `pre-s1-02-worktree-20261028-094216.tgz` | `.gemini/.../5958595e.../scratch/` | `0600` (`-rw-------`) | **`0600` (`-rw-------`)** (dir `0700`) | `./database/local.sql` (`40,032` B), `./database/database.sqlite` (`167,936` B), `./storage/logs/laravel.log` | **CONTAINED (`0600`)** — Pending owner-approved `shred -u` |
+| `pre-merge-worktree-20261028-102505.tgz` | `.gemini/.../5958595e.../scratch/` | `0600` (`-rw-------`) | **`0600` (`-rw-------`)** (dir `0700`) | `./.env` (`3,048` B), `./database/local.sql` (`40,032` B), `./database/database.sqlite` (`167,936` B), `./storage/logs/laravel.log` | **CONTAINED (`0600`)** — Contains `.env` & SQL/SQLite; pending owner-approved `shred -u` |
+| `pre-s1-03-worktree-20261028-103422.tgz` | `.gemini/.../5958595e.../scratch/` | `0600` (`-rw-------`) | **`0600` (`-rw-------`)** (dir `0700`) | `./.env` (`3,048` B), `./database/local.sql` (`40,032` B), `./database/database.sqlite` (`167,936` B), `./storage/logs/laravel.log` | **CONTAINED (`0600`)** — Contains `.env` & SQL/SQLite; pending owner-approved `shred -u` |
+| `pre-s1-03-worktree-20261028-103429.tgz` | `.gemini/.../5958595e.../scratch/` | `0600` (`-rw-------`) | **`0600` (`-rw-------`)** (dir `0700`) | `./.env` (`3,048` B), `./database/local.sql` (`40,032` B), `./database/database.sqlite` (`167,936` B), `./storage/logs/laravel.log` | **CONTAINED (`0600`)** — Contains `.env` & SQL/SQLite; pending owner-approved `shred -u` |
+| `pre-s1-03.1-worktree-sanitized-20261028-112040.tgz` | `.gemini/.../5958595e.../scratch/` | `0600` (`-rw-------`) | **`0600` (`-rw-------`)** (dir `0700`) | `./database/database.sqlite` (`167,936` B), `./storage/logs/laravel.log` (`616,098` B) | **CONTAINED (`0600`)** — Pending owner-approved `shred -u` |
+| **`pre-s1-03.1-audit-worktree-sanitized-20261029.tgz`** | `.gemini/.../6370f918.../scratch/` | `0600` (`-rw-------`) | **`0600` (`-rw-------`)** (dir `0700`) | **NONE (`0` `.env`, `0` `.sql`, `0` `.sqlite`, `0` `.log` files)** | **CLEAN / RETAINED** |
+| **`pre-s1-03.2-worktree-sanitized-20261029.tgz`** | `.gemini/.../6370f918.../scratch/` | `0600` (`-rw-------`) | **`0600` (`-rw-------`)** (dir `0700`) | **NONE (`0` `.env`, `0` `.sql`, `0` `.sqlite`, `0` `.log` files)** | **CLEAN / RETAINED** |
 
-- **Additional Host Backups Noted:** `/home/zendrick/backups/recovery_20261023_gate_s/` contains historical archives (`secrets_bundle_20261023.tar.gz`, `windows_full_worktree_20261023.tar.gz`, `ubuntu_worktree_20261023.tar.gz`, `redis_data_20261023.tar.gz`, `storage_app_20261023.tar.gz`).
-- **Owner-Approved Remediation Recommendation (No Automatic Deletion Executed):**
-  1. Immediately restrict permissions on `worktree-backup-pre-sprint0.tgz`: `chmod 600 /home/zendrick/.gemini/antigravity-ide/brain/5958595e-550b-406c-8834-5db8099300f4/scratch/worktree-backup-pre-sprint0.tgz`.
-  2. Upon owner approval, securely shred (`shred -u`) the unredacted scratch `.tgz` archives containing `.env`, `local.sql`, and `database.sqlite`, retaining only the Git `.bundle` files and `pre-s1-03.1-audit-worktree-sanitized-20261029.tgz` (or GPG-encrypting required historical archives offline).
-  3. Rotate any local development keys in `.env` prior to staging/production use.
+### 1.1 Exposure Investigation & Secret Rotation Proposal
+- **Git & Remote Exposure Check:** `git log --all --full-history --stat -- "*.tgz" "*.tar.gz" "*.bundle" ".env" "database/*.sql" "*.sqlite"` confirmed **zero commits** ever tracked or pushed any `.tgz` archive, `.bundle` file, `.env` file, `.sql` dump, or `.sqlite` file to `origin` (`https://github.com/Zett-xoftwarex/Dentra.git`).
+- **Owner-Reviewed Secure Deletion & Retention Proposal (No Automatic Deletion Executed):**
+  1. **Retain:** All `.bundle` Git checkpoints (`pre-s1-03.1-audit-20261029.bundle`, `post-s1-03.1-verified-20261029.bundle`, `pre-s1-03.2-20261029.bundle`, `post-s1-03.2-verified-20261029.bundle`) and sanitized worktree tarballs (`pre-s1-03.1-audit-worktree-sanitized-20261029.tgz`, `pre-s1-03.2-worktree-sanitized-20261029.tgz`), all locked at `0600` inside `0700` directories.
+  2. **Propose Authorized Shredding (`shred -u -z -n 3`):** Upon owner approval, securely shred the 9 obsolete unredacted `.tgz` files in `5958595e.../scratch/` and `9b683d97.../scratch/`.
+  3. **Flagged Secrets for Authorized Rotation:** Because 4 local scratch archives included `./.env` (and `worktree-backup-pre-sprint0.tgz` was mode `0644` on the local host prior to S1-03.2 containment), any secrets present in the workspace `.env` (specifically `APP_KEY`, `PATIENT_CRYPTO_KEY` / blind-index keys, `DB_PASSWORD`, `XOFTWARE_CLIENT_SECRET`, and `XOFTWARE_WEBHOOK_SECRET`) are **flagged for owner-authorized rotation** prior to any non-local staging or production deployment. No live credentials were automatically rotated.
 
 ---
 
@@ -53,9 +55,9 @@ All archive manifests were inspected strictly using `tar -ztvf` metadata listing
 
 ---
 
-## 3. Clinical Privacy & Legal Assertions (Section 6)
+## 3. Clinical Privacy & Legal Assertions
 
 1. **Primary Privacy Context (RA 10173):** Philippine Republic Act No. 10173 (*Data Privacy Act of 2012*), its IRR, and NPC Circulars form the primary statutory baseline. Under RA 10173 Sec. 3(l)(2), **allergies and medical alerts are Sensitive Personal Information (SPI)**. Granting reception staff `clinical_records.read_limited` for emergency patient safety never reclassifies allergy/alert data as non-sensitive.
-2. **7-Year Retention Policy Qualification:** The 7-year (`2,557` days) rule in [`DataRetentionService.php`](file:///home/zendrick/projects/Clinic/app/Domains/Privacy/Services/DataRetentionService.php#L14) is recorded as an **unconfirmed Gate 4 engineering policy**, not a verified Philippine statutory mandate (where DOH/PRC/Civil Code standards often require 10+ years).
+2. **7-Year Retention Policy Qualification:** The 7-year (`2,557` days) rule in [`DataRetentionService.php`](file:///home/zendrick/projects/Clinic/app/Domains/Privacy/Services/DataRetentionService.php#L14) is recorded as an **unconfirmed Gate 4 engineering policy**, not a verified Philippine statutory mandate.
 3. **HIPAA & ISO/IEC 27001 Scope:** Treated strictly as engineering control references, never as proof of certification or statutory compliance. Passing PHPUnit authorization suites does not by itself establish legal compliance.
 4. **Legacy-Data Exposure Assessment:** Remains **OPEN** pending formal review by the clinic Data Protection Officer (DPO) and system owner.

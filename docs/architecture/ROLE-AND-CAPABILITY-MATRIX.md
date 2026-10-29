@@ -1,9 +1,10 @@
-# DENTRA V2 — Role and Capability Matrix (Stage 1 / S1-03.1 Security Hardened)
+# DENTRA V2 — Role and Capability Matrix (Stage 1 / S1-03.2 Security Hardened & Closure Verified)
 
-**Last Updated:** 2026-10-29 (Post-S1-03.1 Security Audit & Hardening)  
-**Status:** Security Hardened & Verified in `feature/s1-03-clinic-capabilities`  
-**Security Suite:** `tests/Feature/Security/ClinicRoleAndCapabilityTest.php` (31 tests, 208 assertions)  
-**Full Regression:** 207 tests, 939 assertions (100% passing on MySQL 8.4)  
+**Last Updated:** 2026-10-29 (Post-S1-03.2 Final Security Closure & Integration Readiness)  
+**Status:** Security Hardened & Merge-Ready in `feature/s1-03-clinic-capabilities`  
+**Security Suite:** `tests/Feature/Security/ClinicRoleAndCapabilityTest.php` (34 tests, 232 assertions; progressed from S1-03: 14 tests -> S1-03.1: 31 tests / 208 assertions -> S1-03.2: 34 tests / 232 assertions)  
+**Full Regression:** 210 tests, 963 assertions (100% passing on MySQL 8.4; progressed from S1-03: 190 tests / 846 assertions -> S1-03.1: 207 tests / 939 assertions -> S1-03.2: 210 tests / 963 assertions)  
+**Composer Security Audit:** 0 advisories (`CVE-2026-45070` remediated via `symfony/mime` `v7.4.19 -> v7.4.22` on Laravel `12.70.2`)  
 
 ---
 

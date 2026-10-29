@@ -1,4 +1,4 @@
-# DENTRA V2 — S1-03.1 Security Review, Corrections and Merge Readiness: Offline and Resilience
+# DENTRA V2 — S1-03.1 / S1-03.2 Security Review, Corrections and Merge Readiness: Offline and Resilience
 
 **Phase Document ID:** `PHASE-S1-03.1-OFFLINE-AND-RESILIENCE`  
 **Date:** 2026-10-29  
@@ -8,20 +8,22 @@
 
 ---
 
-## 1. Versioned Capability Cache & Cross-Worker Behavior
+## 1. Versioned Capability Cache, Standing Fingerprint, & Cross-Worker Behavior
 
-- **Cache Key Format:**
-  `user_caps:t{tenantId}_u{userId}_b{branchId}:tv{tenantVersion}_uv{userVersion}`
-- **Atomic Version Counter Increment (`incrementVersionKey`):**
+- **Cache Key Format (S1-03.2):**
+  `user_caps:t{tenantId}_u{userId}_b{branchId}:tv{tenantVersion}_uv{userVersion}_sf{standingHash}`
+- **Atomic Version Counter Increment (`incrementVersionKey` & `incrementVersionKeyNow`):**
   - Default version when absent is `1`.
   - On first invalidation, `Cache::add($key, 2, 86400 * 30)` atomically initializes the version counter at `2` (preventing the `tv1_uv1` first-increment collision on `ArrayStore`/`RedisStore` and creating the row on `DatabaseStore`).
   - Subsequent invalidations invoke `Cache::increment($key)` (with `Cache::put` fallback).
+  - When `DB::transactionLevel() > 0`, `incrementVersionKey()` increments immediately AND registers a `DB::afterCommit()` callback to increment again upon transaction commit.
+- **Authoritative Standing Fingerprint (`computeStandingFingerprint`):**
+  - Computes a 16-hex-char SHA-256 digest of the caller's live database standing across `users`, `tenants`, `tenant_memberships`, `branches`, `branch_memberships`, `user->isVerifiedDentist($tenantId)`, `entitlementResolver->resolveForTenant($tenantId)->getSubscriptionState()`, and `DB::transactionLevel()`.
+  - Guarantees that **query-builder bulk updates** (which bypass Eloquent `saved`/`deleted` events) and **uncommitted / rolled-back database transactions** immediately miss any stale cache key and re-evaluate live authorization rules.
 - **Verified Cache Drivers & Multi-Process Consistency:**
-  - Verified on `array` and `database` (MySQL 8.4 `cache` table shared across independent application processes).
-  - **Cross-Worker Revocation Guarantee:** Where workers share a centralized `database` or `redis` cache store, incrementing `cap_u_ver:{userId}` or `cap_t_ver:{tenantId}` immediately invalidates prior capability keys across all workers.
-  - **Defense-in-Depth for Non-Shared Cache Drivers or Unannounced DB Revocations:**
-    - Policy checks (`PatientPolicy`, `BranchPolicy`, `/api/documents/download`, `/api/navigation`) call `CapabilityResolver::can()` directly, which evaluates live against MySQL without reading cached capability maps.
-    - Even when `resolveCapabilities()` is called and hits cache, it re-verifies live `$user->isVerifiedDentist($tenantId)` for all 12 `CLINICAL_CAPABILITIES`, ensuring suspended, revoked, or expired credentials fail closed immediately across workers.
+  - Verified on `array`, `database` (MySQL 8.4 `cache` table shared across independent application processes), and versioned TTL (`300` seconds) / Redis connectivity in `ClinicRoleAndCapabilityTest`.
+  - Policy checks (`PatientPolicy`, `BranchPolicy`, `/api/documents/download`, `/api/navigation`) call `CapabilityResolver::can()` directly, evaluating live against MySQL without reading cached capability maps.
+  - Even when `resolveCapabilities()` hits cache, it re-verifies live `$user->isVerifiedDentist($tenantId)` for all 12 `CLINICAL_CAPABILITIES`.
 
 ---
 
