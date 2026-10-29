@@ -371,4 +371,158 @@ describe('S1-06.1 Real Patient Registration UI & Flash Integration', () => {
     });
 });
 
+describe('S1-06.2 Live Patient Directory & Read-Only Patient Profile', () => {
+    const livePatientsData = {
+        data: [
+            {
+                id: 42,
+                chart_number: '2026-00042',
+                first_name: 'Mateo',
+                middle_name: 'Santos',
+                last_name: 'Dela Cruz',
+                suffix: null,
+                full_name_formatted: 'Dela Cruz, Mateo Santos',
+                date_of_birth: '1995-05-12',
+                age_years: 31,
+                gender: 'male',
+                masked_phone: '+63 917 *** **42',
+                masked_email: 'm***@dentra.local',
+                branch_name: 'Makati Flagship Branch',
+                branch_code: 'MNL-MAIN',
+                status: 'active',
+                is_pediatric: false,
+                created_at: '2026-10-30T00:00:00Z',
+            },
+        ],
+        current_page: 1,
+        first_page_url: '/app/patients?page=1',
+        from: 1,
+        last_page: 1,
+        last_page_url: '/app/patients?page=1',
+        links: [],
+        next_page_url: null,
+        path: '/app/patients',
+        per_page: 15,
+        prev_page_url: null,
+        to: 1,
+        total: 1,
+    };
+
+    it('renders live database patient directory entries with masked contact details', () => {
+        render(
+            <RegistryShell
+                {...baseSharedProps}
+                patients={livePatientsData}
+                shellMetadata={{
+                    phase: 'S1-06.2',
+                    targetTicket: 'S1-06.2',
+                    isSyntheticShell: false,
+                    persistenceEnabled: true,
+                    notice: 'LIVE DIRECTORY ACTIVE',
+                }}
+                permissions={{
+                    canViewPatients: true,
+                    canCreatePatient: true,
+                    canEditPatient: true,
+                    canViewMedicalAlerts: true,
+                }}
+            />
+        );
+
+        expect(screen.getByTestId('synthetic-shell-badge')).toHaveTextContent(
+            'REAL PERSISTENCE ACTIVE — S1-06.2'
+        );
+        expect(screen.getByText('Dela Cruz, Mateo Santos')).toBeInTheDocument();
+        expect(screen.getByText('2026-00042')).toBeInTheDocument();
+        expect(screen.getByText('+63 917 *** **42')).toBeInTheDocument();
+        expect(screen.getByText('MNL-MAIN')).toBeInTheDocument();
+    });
+
+    it('fetches and displays decrypted contact info in profile drawer for live patient', async () => {
+        const mockProfile = {
+            id: 42,
+            chart_number: '2026-00042',
+            first_name: 'Mateo',
+            middle_name: 'Santos',
+            last_name: 'Dela Cruz',
+            suffix: null,
+            full_name_formatted: 'Dela Cruz, Mateo Santos',
+            date_of_birth: '1995-05-12',
+            age_years: 31,
+            gender: 'male',
+            phone: '+639171234542',
+            email: 'mateo.delacruz@dentra.local',
+            address: 'Unit 12B Legaspi Village, Makati',
+            emergency_contact_name: 'Maria Dela Cruz',
+            emergency_contact_phone: '+639189998877',
+            intake_source: 'walk_in',
+            status: 'active',
+            is_pediatric: false,
+            created_at: '2026-10-30T00:00:00Z',
+            updated_at: '2026-10-30T00:00:00Z',
+            primary_branch: {
+                id: 5,
+                name: 'Makati Flagship Branch',
+                slug: 'mnl-main',
+            },
+            branches: [
+                {
+                    id: 5,
+                    name: 'Makati Flagship Branch',
+                    slug: 'mnl-main',
+                    assignment_type: 'primary',
+                    assigned_at: '2026-10-30T00:00:00Z',
+                },
+            ],
+            allergies_summary: null,
+            medical_alerts_summary: null,
+        };
+
+        const originalFetch = global.fetch;
+        global.fetch = vi.fn().mockResolvedValue({
+            ok: true,
+            json: async () => ({
+                success: true,
+                patient: mockProfile,
+            }),
+        } as unknown as Response);
+
+        render(
+            <RegistryShell
+                {...baseSharedProps}
+                patients={livePatientsData}
+                shellMetadata={{
+                    phase: 'S1-06.2',
+                    targetTicket: 'S1-06.2',
+                    isSyntheticShell: false,
+                    persistenceEnabled: true,
+                    notice: 'LIVE DIRECTORY ACTIVE',
+                }}
+                permissions={{
+                    canViewPatients: true,
+                    canCreatePatient: true,
+                    canEditPatient: true,
+                    canViewMedicalAlerts: true,
+                }}
+            />
+        );
+
+        const openDrawerBtn = screen.getByRole('button', { name: /open drawer/i });
+        fireEvent.click(openDrawerBtn);
+
+        // Await decrypted values
+        expect(await screen.findByTestId('profile-decrypted-phone')).toHaveTextContent(
+            '+639171234542'
+        );
+        expect(screen.getByTestId('profile-decrypted-email')).toHaveTextContent(
+            'mateo.delacruz@dentra.local'
+        );
+        expect(screen.getByText('Unit 12B Legaspi Village, Makati')).toBeInTheDocument();
+        expect(screen.getByText('Maria Dela Cruz · +639189998877')).toBeInTheDocument();
+
+        global.fetch = originalFetch;
+    });
+});
+
+
 
