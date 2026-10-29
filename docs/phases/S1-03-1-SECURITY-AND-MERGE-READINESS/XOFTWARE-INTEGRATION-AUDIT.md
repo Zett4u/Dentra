@@ -1,38 +1,39 @@
 # DENTRA V2 — S1-03.1 Security Review, Corrections and Merge Readiness: Xoftware X Integration Audit
 
 **Phase Document ID:** `PHASE-S1-03.1-XOFTWARE-INTEGRATION-AUDIT`  
-**Date:** 2026-10-28  
-**Author:** Multi-Tenant SaaS Architect, Security Lead  
+**Date:** 2026-10-29  
+**Author:** Multi-Tenant SaaS Architect, Application Security Engineer  
 **Working Repository:** `/home/zendrick/projects/Clinic`  
 **Reference Repository:** `/home/zendrick/projects/Xoftware_X` (Strictly Read-Only)  
 **Feature Branch:** `feature/s1-03-clinic-capabilities`  
 
 ---
 
-## 1. System Boundary Preservation
-
-The architectural boundary between the central platform identity provider (`Xoftware_X`) and the dental clinic application (`Clinic`) was strictly validated during S1-03.1:
+## 1. Central Identity vs. Local Clinical Authority (L1 vs. L2/L4/L5)
 
 ```
 ┌─────────────────────────────────┐        OIDC / OAuth2       ┌─────────────────────────────────┐
 │           XOFTWARE X            │───────────────────────────▶│            DENTRA V2            │
 │       Central Identity IdP      │      Claims / Tokens       │     Local Clinic Application    │
-│  - User credentials & 2FA       │                            │  - Tenant memberships (L2)      │
-│  - Platform subscription billing│                            │  - Branch scoping (L3)          │
+│  - Staff SSO & MFA (L1)         │                            │  - Tenant memberships (L2)      │
+│  - Platform subscription state  │                            │  - Branch scoping (L3)          │
 │  - Operator plane management    │                            │  - Dentist licensure / PRC (L4) │
-│  - Organization directory       │                            │  - Local patient records (L6)   │
+│  - Organization directory       │                            │  - Patient portal & records(L5/6│
 └─────────────────────────────────┘                            └─────────────────────────────────┘
 ```
 
 ---
 
-## 2. Claim Elevation Immunity & Verification Results
+## 2. S1-03.1 Verification Findings
 
-### Audit Findings:
-1. **Zero External Claim Elevation:**
-   - External claims received in JWTs or OIDC userinfo payloads (e.g., `role: "admin"`, `is_doctor: true`, `xoftware:tier: "enterprise"`) are **not mapped directly** to clinical privileges.
-   - Verified via test `test_external_identity_claims_cannot_elevate_privileges`. Even if an external identity contains elevated claims, DENTRA V2 evaluates authorization strictly against local database records.
-2. **Clinical Standing Boundary:**
-   - Xoftware X has **zero concept of dental licensure or Philippine PRC credentials**. Clinical standing is determined exclusively by local `dentist_profiles` records verified by clinic owners/administrators.
-3. **Reference Repository Integrity:**
-   - The reference repository `/home/zendrick/projects/Xoftware_X` remained completely untouched and unmodified throughout S1-03 and S1-03.1.
+1. **OIDC Claim Elevation Immunity:**
+   - External JWT/OIDC claims (`role: "admin"`, `is_superadmin: true`, `dentist_license: "..."`) never grant local tenant roles or clinical capabilities.
+   - `CapabilityResolverService` resolves standing strictly from local `tenant_memberships`, `branch_memberships`, and `dentist_profiles`.
+   - Verified in `ClinicRoleAndCapabilityTest::test_external_identity_claims_cannot_elevate_privileges`.
+2. **Patient Portal Segregation from Staff SSO (`L5` vs. `L1`):**
+   - `App\Domains\Identity\Services\ExternalIdentityService::handleXoftwareLogin()` explicitly rejects any external identity mapped to a user with `role === 'patient'`, throwing `DomainException('PATIENT_PORTAL_SEPARATED_FROM_STAFF_SSO')`.
+   - Verified in `ClinicRoleAndCapabilityTest::test_guardian_delegation_scope_boundaries_and_patient_portal_sso_segregation`.
+3. **Subscription Entitlement Non-Elevation:**
+   - Central subscription plans and entitlements (`TenantEffectiveAccess`) gate write availability when a subscription expires, but never grant clinical capabilities (`CLINICAL_CAPABILITIES`) to unverified doctors, receptionists, or administrators.
+4. **Reference Repository Preservation:**
+   - `/home/zendrick/projects/Xoftware_X` and `/home/zendrick/projects/ProjectClinic - Copy` remained strictly read-only with zero modifications.

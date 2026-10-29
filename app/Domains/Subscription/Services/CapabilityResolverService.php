@@ -11,6 +11,7 @@ use App\Models\Branch;
 use App\Models\BranchMembership;
 use App\Models\Patient;
 use App\Models\PatientPortalDelegation;
+use App\Models\Tenant;
 use App\Models\User;
 use Illuminate\Support\Facades\Cache;
 
@@ -138,6 +139,10 @@ class CapabilityResolverService implements CapabilityResolver
             return false;
         }
 
+        if ($user->exists && ! User::withoutGlobalScopes()->whereKey($user->id)->where('status', 'active')->whereNull('deleted_at')->exists()) {
+            return false;
+        }
+
         // Platform administrator (system) is strictly segregated to operator plane.
         // Zero access to clinical records, notes, odontograms, x-rays, or patient profiles.
         if ($user->role === 'system') {
@@ -163,11 +168,13 @@ class CapabilityResolverService implements CapabilityResolver
             return false;
         }
 
-        if ($tenantCtx->getStatus() === 'closed') {
+        $dbTenantStatus = Tenant::withoutGlobalScopes()->whereKey($tenantCtx->getTenantId())->value('status');
+
+        if ($tenantCtx->getStatus() === 'closed' || $dbTenantStatus === 'closed') {
             return false;
         }
 
-        if ($tenantCtx->getStatus() === 'suspended' && $capability !== 'data.export') {
+        if (($tenantCtx->getStatus() === 'suspended' || $dbTenantStatus === 'suspended') && $capability !== 'data.export') {
             return false;
         }
 
@@ -186,25 +193,51 @@ class CapabilityResolverService implements CapabilityResolver
             return false;
         }
 
+        // Patient portal identity (L5) is strictly segregated from staff/doctor/admin standing (L2)
+        if ($user->role === 'patient' && $userRole !== 'patient') {
+            return false;
+        }
+
         // --- Factor 3: Conditional Branch Context ---
         $branchCtx = $branchContext ?? BranchContext::current();
+        $tenantTracksBranches = BranchMembership::withoutGlobalScopes()->where('tenant_id', $tenantCtx->getTenantId())->exists();
+
         if ($branchCtx !== null) {
             if ($branchCtx->getTenantId() !== $tenantCtx->getTenantId()) {
                 return false; // Cross-tenant branch mismatch
             }
 
-            if (! $branchCtx->isOrgAdminBypass() && $branchCtx->getStatus() !== 'active') {
+            // Organization admin branch bypass can never grant or bypass branch checks for clinical capabilities
+            if (in_array($capability, self::CLINICAL_CAPABILITIES, true) && $branchCtx->isOrgAdminBypass()) {
+                return false;
+            }
+
+            $dbBranchStatus = Branch::withoutGlobalScopes()
+                ->where('tenant_id', $tenantCtx->getTenantId())
+                ->whereKey($branchCtx->getBranchId())
+                ->value('status');
+
+            if (! $branchCtx->isOrgAdminBypass() && ($branchCtx->getStatus() !== 'active' || ($dbBranchStatus !== null && $dbBranchStatus !== 'active'))) {
                 return false;
             }
 
             // Doctor and Staff must hold active branch membership in this branch if branch memberships are tracked for this tenant
             if (in_array($userRole, ['doctor', 'staff'], true) && ! $branchCtx->isOrgAdminBypass()) {
-                if (BranchMembership::withoutGlobalScopes()->where('tenant_id', $tenantCtx->getTenantId())->exists()) {
+                if ($tenantTracksBranches) {
                     $branchMembership = $user->getActiveBranchMembership($tenantCtx->getTenantId(), $branchCtx->getBranchId());
                     if ($branchMembership === null) {
                         return false;
                     }
                 }
+            }
+        } elseif (in_array($userRole, ['doctor', 'staff'], true) && $tenantTracksBranches) {
+            // Unassigned staff/doctors with zero active branch memberships in a branch-tracked tenant fail closed
+            $hasAnyActiveBranch = $user->branchMemberships()
+                ->where('tenant_id', $tenantCtx->getTenantId())
+                ->where('status', 'active')
+                ->exists();
+            if (! $hasAnyActiveBranch) {
+                return false;
             }
         }
 
@@ -228,7 +261,7 @@ class CapabilityResolverService implements CapabilityResolver
 
         // --- Factor 5: Resource Authorization ---
         if ($resource !== null) {
-            if (! $this->authorizeResource($user, $capability, $resource, $tenantCtx, $branchCtx)) {
+            if (! $this->authorizeResource($user, $capability, $resource, $tenantCtx, $branchCtx, $userRole)) {
                 return false;
             }
         }
@@ -259,17 +292,36 @@ class CapabilityResolverService implements CapabilityResolver
 
     public function invalidateUser(int $userId): void
     {
-        Cache::increment("cap_u_ver:{$userId}");
+        $this->incrementVersionKey("cap_u_ver:{$userId}");
     }
 
     public function invalidateTenant(int $tenantId): void
     {
-        Cache::increment("cap_t_ver:{$tenantId}");
+        $this->incrementVersionKey("cap_t_ver:{$tenantId}");
     }
 
     public function clearCache(): void
     {
-        Cache::flush();
+        try {
+            Cache::flush();
+        } catch (\Throwable) {
+            // Ignore flush errors during cache backend outage
+        }
+    }
+
+    protected function incrementVersionKey(string $key): void
+    {
+        try {
+            if (! Cache::add($key, 2, 86400 * 30)) {
+                $newVal = Cache::increment($key);
+                if ($newVal === false || ! is_numeric($newVal)) {
+                    $current = (int) Cache::get($key, 1);
+                    Cache::put($key, $current + 1, 86400 * 30);
+                }
+            }
+        } catch (\Throwable) {
+            // Cache outage is handled fail-closed on capability resolution
+        }
     }
 
     public function resolveCapabilities(
@@ -287,18 +339,49 @@ class CapabilityResolverService implements CapabilityResolver
         $tenantId = $tenantCtx->getTenantId();
         $userId = (int) $user->id;
 
-        $tVer = (int) Cache::get("cap_t_ver:{$tenantId}", 1);
-        $uVer = (int) Cache::get("cap_u_ver:{$userId}", 1);
-        $cacheKey = "user_caps:t{$tenantId}_u{$userId}_b{$branchId}:tv{$tVer}_uv{$uVer}";
+        try {
+            $tVer = (int) Cache::get("cap_t_ver:{$tenantId}", 1);
+            $uVer = (int) Cache::get("cap_u_ver:{$userId}", 1);
+            $cacheKey = "user_caps:t{$tenantId}_u{$userId}_b{$branchId}:tv{$tVer}_uv{$uVer}";
 
-        return Cache::remember($cacheKey, 300, function () use ($user, $tenantCtx, $branchCtx) {
-            $capabilities = [];
-            foreach (array_keys(self::ROLE_PERMISSIONS) as $capability) {
-                $capabilities[$capability] = $this->can($user, $capability, $tenantCtx, $branchCtx);
+            $capabilities = Cache::remember($cacheKey, 300, function () use ($user, $tenantCtx, $branchCtx) {
+                $resolved = [];
+                foreach (array_keys(self::ROLE_PERMISSIONS) as $capability) {
+                    $resolved[$capability] = $this->can($user, $capability, $tenantCtx, $branchCtx);
+                }
+
+                return $resolved;
+            });
+
+            // Fail-closed defense-in-depth for high-risk clinical capabilities:
+            // Verify live dentist standing so expired credentials or cross-worker revocations cannot retain clinical access
+            $isLiveVerifiedDentist = null;
+            foreach (self::CLINICAL_CAPABILITIES as $clinicalCap) {
+                if (! empty($capabilities[$clinicalCap])) {
+                    $isLiveVerifiedDentist ??= $user->isVerifiedDentist($tenantId);
+                    if (! $isLiveVerifiedDentist) {
+                        $capabilities[$clinicalCap] = false;
+                    }
+                }
             }
 
             return $capabilities;
-        });
+        } catch (\Throwable) {
+            // Fail-closed on cache outage: deny all high-risk clinical and operational write capabilities
+            $capabilities = [];
+            foreach (array_keys(self::ROLE_PERMISSIONS) as $capability) {
+                if (
+                    in_array($capability, self::CLINICAL_CAPABILITIES, true) ||
+                    in_array($capability, self::WRITE_CAPABILITIES, true)
+                ) {
+                    $capabilities[$capability] = false;
+                } else {
+                    $capabilities[$capability] = $this->can($user, $capability, $tenantCtx, $branchCtx);
+                }
+            }
+
+            return $capabilities;
+        }
     }
 
     protected function authorizeResource(
@@ -306,8 +389,11 @@ class CapabilityResolverService implements CapabilityResolver
         string $capability,
         mixed $resource,
         TenantContext $tenantCtx,
-        ?BranchContext $branchCtx = null
+        ?BranchContext $branchCtx = null,
+        ?string $verifiedRole = null
     ): bool {
+        $effectiveRole = $verifiedRole ?? $tenantCtx->getRole();
+
         // Enforce tenant boundary on resource
         if (is_object($resource) && isset($resource->tenant_id)) {
             if ((int) $resource->tenant_id !== $tenantCtx->getTenantId()) {
@@ -326,7 +412,7 @@ class CapabilityResolverService implements CapabilityResolver
 
         // Section 6.1: Patient self-access (patients.view and patients.edit for own record)
         if (in_array($capability, ['patients.view', 'patients.edit'], true)) {
-            if ($tenantCtx->getRole() === 'patient') {
+            if ($effectiveRole === 'patient') {
                 if (is_object($resource) && isset($resource->user_id)) {
                     return (int) $resource->user_id === (int) $user->id;
                 }
@@ -336,14 +422,37 @@ class CapabilityResolverService implements CapabilityResolver
         }
 
         // Branch-scoped patient record check for doctor/staff
-        if ($resource instanceof Patient && $branchCtx !== null && ! $branchCtx->isOrgAdminBypass()) {
-            if (in_array($tenantCtx->getRole(), ['doctor', 'staff'], true)) {
-                if ($resource->branchAssignments()->withoutGlobalScopes()->exists()) {
+        if ($resource instanceof Patient && in_array($effectiveRole, ['doctor', 'staff'], true)) {
+            $tenantId = $tenantCtx->getTenantId();
+            $patientHasBranches = $resource->branchAssignments()
+                ->withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->exists();
+
+            if ($patientHasBranches) {
+                if ($branchCtx !== null && ! $branchCtx->isOrgAdminBypass()) {
                     $hasBranch = $resource->branchAssignments()
                         ->withoutGlobalScopes()
+                        ->where('tenant_id', $tenantId)
                         ->where('branch_id', $branchCtx->getBranchId())
                         ->exists();
                     if (! $hasBranch) {
+                        return false;
+                    }
+                } else {
+                    $assignedBranchIds = $resource->branchAssignments()
+                        ->withoutGlobalScopes()
+                        ->where('tenant_id', $tenantId)
+                        ->pluck('branch_id')
+                        ->all();
+
+                    $hasMatchingMembership = $user->branchMemberships()
+                        ->where('tenant_id', $tenantId)
+                        ->where('status', 'active')
+                        ->whereIn('branch_id', $assignedBranchIds)
+                        ->exists();
+
+                    if (! $hasMatchingMembership) {
                         return false;
                     }
                 }
@@ -365,6 +474,10 @@ class CapabilityResolverService implements CapabilityResolver
             return false;
         }
 
+        if (is_object($resource) && isset($resource->tenant_id) && (int) $resource->tenant_id !== $tenantCtx->getTenantId()) {
+            return false;
+        }
+
         $dependentPatientId = is_object($resource) && isset($resource->id)
             ? (int) $resource->id
             : (int) $resource;
@@ -373,16 +486,30 @@ class CapabilityResolverService implements CapabilityResolver
             return false;
         }
 
-        return PatientPortalDelegation::withoutGlobalScopes()
+        $tenantId = $tenantCtx->getTenantId();
+
+        if (! Patient::withoutGlobalScopes()->where('id', $dependentPatientId)->where('tenant_id', $tenantId)->exists()) {
+            return false;
+        }
+
+        $delegations = PatientPortalDelegation::withoutGlobalScopes()
             ->where('guardian_user_id', $user->id)
             ->where('dependent_patient_id', $dependentPatientId)
-            ->where('tenant_id', $tenantCtx->getTenantId())
+            ->where('tenant_id', $tenantId)
             ->where('status', 'active')
             ->whereNull('revoked_at')
             ->where(function ($query) {
                 $query->whereNull('expires_at')
                     ->orWhere('expires_at', '>', now());
             })
-            ->exists();
+            ->get();
+
+        foreach ($delegations as $delegation) {
+            if ($delegation->hasScope('read_profile') || $delegation->hasScope('full_portal')) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

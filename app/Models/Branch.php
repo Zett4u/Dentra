@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Traits\BelongsToTenant;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -25,6 +26,21 @@ class Branch extends Model
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
     ];
+
+    protected static function booted(): void
+    {
+        static::saved(function (Branch $branch): void {
+            if (app()->bound(CapabilityResolver::class)) {
+                app(CapabilityResolver::class)->invalidateTenant((int) $branch->tenant_id);
+            }
+        });
+
+        static::deleted(function (Branch $branch): void {
+            if (app()->bound(CapabilityResolver::class)) {
+                app(CapabilityResolver::class)->invalidateTenant((int) $branch->tenant_id);
+            }
+        });
+    }
 
     public function memberships(): HasMany
     {

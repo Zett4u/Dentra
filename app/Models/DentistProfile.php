@@ -24,20 +24,67 @@ class DentistProfile extends Model
         'specialization',
         'can_prescribe',
         'can_supervise',
+        'expires_at',
     ];
 
     protected $casts = [
         'can_prescribe' => 'boolean',
         'can_supervise' => 'boolean',
         'verified_at' => 'datetime',
+        'expires_at' => 'datetime',
         'revoked_at' => 'datetime',
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
     ];
 
+    private bool $isAuthorizedDomainMutation = false;
+
     protected static function booted(): void
     {
+        static::saving(function (DentistProfile $profile): void {
+            $guardedFields = [
+                'verification_status',
+                'verified_at',
+                'verified_by_user_id',
+                'revoked_at',
+                'revoked_by_user_id',
+                'status',
+            ];
+
+            if (! $profile->exists) {
+                $status = $profile->verification_status ?? 'unverified';
+                $rowStatus = $profile->status ?? 'active';
+
+                if (
+                    ! $profile->isAuthorizedDomainMutation && (
+                        $status !== 'unverified' ||
+                        $rowStatus !== 'active' ||
+                        $profile->verified_at !== null ||
+                        $profile->verified_by_user_id !== null ||
+                        $profile->revoked_at !== null ||
+                        $profile->revoked_by_user_id !== null
+                    )
+                ) {
+                    throw new DomainException('UNAUTHORIZED_CREDENTIAL_MUTATION');
+                }
+            } elseif (! $profile->isAuthorizedDomainMutation && $profile->isDirty($guardedFields)) {
+                throw new DomainException('UNAUTHORIZED_CREDENTIAL_MUTATION');
+            }
+
+            if ($profile->verification_status === 'verified') {
+                if (
+                    $profile->verified_by_user_id === null ||
+                    (int) $profile->verified_by_user_id === (int) $profile->user_id ||
+                    $profile->verified_at === null ||
+                    empty(trim((string) $profile->license_number))
+                ) {
+                    throw new DomainException('INVALID_VERIFIED_CREDENTIAL_STATE');
+                }
+            }
+        });
+
         static::saved(function (DentistProfile $profile): void {
+            $profile->isAuthorizedDomainMutation = false;
             if (app()->bound(CapabilityResolver::class)) {
                 app(CapabilityResolver::class)->invalidateUser((int) $profile->user_id);
                 app(CapabilityResolver::class)->invalidateTenant((int) $profile->tenant_id);
@@ -74,13 +121,20 @@ class DentistProfile extends Model
 
     public function isVerified(): bool
     {
+        if ($this->expires_at !== null && $this->expires_at->isPast()) {
+            return false;
+        }
+
         return $this->verification_status === 'verified'
             && $this->status === 'active'
             && $this->verified_at !== null
-            && $this->revoked_at === null;
+            && $this->verified_by_user_id !== null
+            && (int) $this->verified_by_user_id !== (int) $this->user_id
+            && $this->revoked_at === null
+            && ! empty(trim((string) $this->license_number));
     }
 
-    public function verify(User $verifier): void
+    public function verify(User $verifier, ?\DateTimeInterface $expiresAt = null): void
     {
         // Invariant 1: A dentist cannot verify their own profile
         if ((int) $verifier->id === (int) $this->user_id) {
@@ -93,15 +147,43 @@ class DentistProfile extends Model
         }
 
         // Invariant 3: Verifier must hold active org_owner or admin standing in this tenant
+        if ($verifier->status !== 'active') {
+            throw new DomainException('UNAUTHORIZED_CREDENTIALER');
+        }
+
         $membership = $verifier->getActiveTenantMembership((int) $this->tenant_id);
         if ($membership === null || ! in_array($membership->role, ['org_owner', 'admin'], true)) {
             throw new DomainException('UNAUTHORIZED_CREDENTIALER');
         }
 
+        // Invariant 4: Target user must hold active doctor standing in the profile's tenant
+        $dentistUser = $this->user()->first();
+        if ($dentistUser === null || $dentistUser->role === 'patient') {
+            throw new DomainException('INVALID_DENTIST_USER');
+        }
+
+        $dentistMembership = $dentistUser->getActiveTenantMembership((int) $this->tenant_id);
+        if ($dentistMembership === null || $dentistMembership->role !== 'doctor') {
+            throw new DomainException('DENTIST_TENANT_MEMBERSHIP_REQUIRED');
+        }
+
+        // Invariant 5: License number is required and credential must not be expired
+        if (empty(trim((string) $this->license_number))) {
+            throw new DomainException('DENTIST_LICENSE_NUMBER_REQUIRED');
+        }
+
+        $effectiveExpiresAt = $expiresAt ?? $this->expires_at;
+        if ($effectiveExpiresAt !== null && now()->greaterThanOrEqualTo($effectiveExpiresAt)) {
+            throw new DomainException('DENTIST_CREDENTIAL_EXPIRED');
+        }
+
+        $this->isAuthorizedDomainMutation = true;
+
         $this->forceFill([
             'verification_status' => 'verified',
             'verified_at' => now(),
             'verified_by_user_id' => $verifier->id,
+            'expires_at' => $effectiveExpiresAt,
             'revoked_at' => null,
             'revoked_by_user_id' => null,
             'status' => 'active',
@@ -110,11 +192,17 @@ class DentistProfile extends Model
 
     public function revoke(User $revoker): void
     {
+        if ((int) $revoker->id === (int) $this->user_id || $revoker->role === 'system' || $revoker->status !== 'active') {
+            throw new DomainException('UNAUTHORIZED_CREDENTIALER');
+        }
+
         // Revoker must hold active org_owner or admin standing in this tenant
         $membership = $revoker->getActiveTenantMembership((int) $this->tenant_id);
         if ($membership === null || ! in_array($membership->role, ['org_owner', 'admin'], true)) {
             throw new DomainException('UNAUTHORIZED_CREDENTIALER');
         }
+
+        $this->isAuthorizedDomainMutation = true;
 
         $this->forceFill([
             'verification_status' => 'revoked',
@@ -127,11 +215,17 @@ class DentistProfile extends Model
     public function suspend(?User $actor = null): void
     {
         if ($actor !== null) {
+            if ((int) $actor->id === (int) $this->user_id || $actor->role === 'system' || $actor->status !== 'active') {
+                throw new DomainException('UNAUTHORIZED_CREDENTIALER');
+            }
+
             $membership = $actor->getActiveTenantMembership((int) $this->tenant_id);
             if ($membership === null || ! in_array($membership->role, ['org_owner', 'admin'], true)) {
                 throw new DomainException('UNAUTHORIZED_CREDENTIALER');
             }
         }
+
+        $this->isAuthorizedDomainMutation = true;
 
         $this->forceFill([
             'verification_status' => 'suspended',

@@ -1,110 +1,67 @@
 # DENTRA V2 — S1-03.1 Security Review, Corrections and Merge Readiness: Implementation
 
 **Phase Document ID:** `PHASE-S1-03.1-IMPLEMENTATION`  
-**Date:** 2026-10-28  
-**Author:** Principal Software Architect, DevSecOps Lead  
+**Date:** 2026-10-29  
+**Author:** Principal Laravel Architect, Application Security Engineer  
 **Working Repository:** `/home/zendrick/projects/Clinic`  
 **Feature Branch:** `feature/s1-03-clinic-capabilities`  
 
 ---
 
-## 1. Schema & Migration Changes
+## 1. Dentist Credentialing & Schema Hardening
 
-### Migration 34 (`database/migrations/2026_01_01_000034_create_dentist_profiles_table.php`)
-Enhanced `dentist_profiles` table definition to include non-repudiable credential revocation audit metadata:
-```php
-$table->timestamp('revoked_at')->nullable()->after('verified_by_user_id');
-$table->foreignId('revoked_by_user_id')->nullable()->after('revoked_at')->constrained('users')->nullOnDelete();
-```
+### 1.1 Migration 34 ([`2026_01_01_000034_create_dentist_profiles_table.php`](file:///home/zendrick/projects/Clinic/database/migrations/2026_01_01_000034_create_dentist_profiles_table.php))
+- Added `expires_at` (`timestamp`, nullable) and `'expired'` enum value on `verification_status`.
+- Added `revoked_at` (`timestamp`, nullable) and `revoked_by_user_id` (`foreignId` referencing `users.id`, `nullOnDelete`).
+- Enforced unique index `uq_tenant_dentist_user` (`tenant_id`, `user_id`) and composite lookup index `idx_dentist_profile_lookup` (`tenant_id`, `verification_status`, `status`).
 
----
-
-## 2. Model Security Hardening
-
-### 2.1 `app/Models/DentistProfile.php`
-- **Mass-Assignment Guard:** Removed `verification_status`, `verified_at`, `verified_by_user_id`, `revoked_at`, `revoked_by_user_id`, and `status` from `$fillable`.
-- **Domain Invariants on `verify(User $verifier)`:**
-  ```php
-  public function verify(User $verifier): void
-  {
-      if ((int) $verifier->id === (int) $this->user_id) {
-          throw new DomainException('DENTIST_CANNOT_SELF_VERIFY');
-      }
-
-      if ($verifier->role === 'system') {
-          throw new DomainException('PLATFORM_ADMIN_CANNOT_VERIFY_DENTIST');
-      }
-
-      $membership = $verifier->getActiveTenantMembership((int) $this->tenant_id);
-      if ($membership === null || ! in_array($membership->role, ['org_owner', 'admin'], true)) {
-          throw new DomainException('UNAUTHORIZED_CREDENTIALER');
-      }
-
-      $this->forceFill([
-          'verification_status' => 'verified',
-          'verified_at' => now(),
-          'verified_by_user_id' => $verifier->id,
-          'revoked_at' => null,
-          'revoked_by_user_id' => null,
-          'status' => 'active',
-      ])->save();
-  }
-  ```
-- **Domain Invariants on `revoke(User $revoker)`:**
-  ```php
-  public function revoke(User $revoker): void
-  {
-      $this->forceFill([
-          'verification_status' => 'revoked',
-          'revoked_at' => now(),
-          'revoked_by_user_id' => $revoker->id,
-          'status' => 'inactive',
-      ])->save();
-  }
-  ```
-- **Strict Clinical Standing Evaluation:**
-  ```php
-  public function isVerified(): bool
-  {
-      return $this->verification_status === 'verified'
-          && $this->status === 'active'
-          && $this->verified_at !== null
-          && $this->revoked_at === null;
-  }
-  ```
+### 1.2 [`app/Models/DentistProfile.php`](file:///home/zendrick/projects/Clinic/app/Models/DentistProfile.php)
+- **Mass-Assignment Guard:** Restricted `$fillable` to `['tenant_id', 'user_id', 'license_number', 'specialization', 'can_prescribe', 'can_supervise', 'expires_at']`.
+- **Unauthorized Model Update Guard (`static::saving`):** Tracked authorized transitions via `private bool $isAuthorizedDomainMutation = false`. Any attempt to create a pre-verified profile or mutate `verification_status`, `verified_at`, `verified_by_user_id`, `revoked_at`, `revoked_by_user_id`, or `status` via direct attribute assignment or external `forceFill()` throws `DomainException('UNAUTHORIZED_CREDENTIAL_MUTATION')`.
+- **Strict Verification & Expiration Check (`isVerified()`):**
+  - Fails closed (`false`) if `expires_at !== null && $this->expires_at->isPast()`.
+  - Requires `verification_status === 'verified'`, `status === 'active'`, `verified_at !== null`, `verified_by_user_id !== null`, `(int) $verified_by_user_id !== (int) $user_id`, `revoked_at === null`, and non-empty `license_number`.
+- **Credentialing Invariants in `verify(User $verifier, ?\DateTimeInterface $expiresAt = null)`:**
+  1. Self-verification throws `DomainException('DENTIST_CANNOT_SELF_VERIFY')`.
+  2. Platform admin (`role === 'system'`) throws `DomainException('PLATFORM_ADMIN_CANNOT_VERIFY_DENTIST')`.
+  3. Verifier lacking active `org_owner` or `admin` membership in `$this->tenant_id` throws `DomainException('UNAUTHORIZED_CREDENTIALER')`.
+  4. Target dentist user lacking active `doctor` membership in `$this->tenant_id` (or holding `patient` role) throws `DomainException('DENTIST_TENANT_MEMBERSHIP_REQUIRED')` / `DomainException('INVALID_DENTIST_USER')`.
+  5. Empty `license_number` throws `DomainException('DENTIST_LICENSE_NUMBER_REQUIRED')`.
+  6. Past `expires_at` throws `DomainException('DENTIST_CREDENTIAL_EXPIRED')`.
 
 ---
 
-## 3. Automatic Capability Cache Invalidation Hooks
+## 2. Versioned Capability Cache & Fail-Closed Outage Engineering
 
-Automatic cache eviction was wired into model lifecycle events (`saved` and `deleted`), invoking `invalidateUser` and `invalidateTenant` on `CapabilityResolver`:
+### 2.1 [`app/Domains/Subscription/Services/CapabilityResolverService.php`](file:///home/zendrick/projects/Clinic/app/Domains/Subscription/Services/CapabilityResolverService.php)
+- **Fixed `tv1_uv1` First-Increment Collision & `DatabaseStore` Missing-Key Defect:**
+  - Implemented `incrementVersionKey(string $key)`: uses `Cache::add($key, 2, 86400 * 30)` when the version key is absent (immediately advancing the effective version from default `1` to `2` and creating the row in `DatabaseStore`/`RedisStore`/`ArrayStore`), and `Cache::increment($key)` (with `Cache::put` fallback) on subsequent invalidations.
+- **Fail-Closed Cache Outage Handling & Live Clinical Standing Verification:**
+  - In `resolveCapabilities()`, wrapped cache reads/writes in `try / catch (\Throwable)`. If the cache backend experiences an outage, all `CLINICAL_CAPABILITIES` and `WRITE_CAPABILITIES` immediately fail closed (`false`).
+  - Even on a cache hit, `resolveCapabilities()` re-verifies live `$user->isVerifiedDentist($tenantId)` for all `CLINICAL_CAPABILITIES` so expired credentials or cross-worker revocations on non-shared cache backends cannot retain clinical access.
 
-1. **`DentistProfile`:**
-   ```php
-   protected static function booted(): void
-   {
-       static::saved(function (DentistProfile $profile) {
-           $resolver = app(CapabilityResolver::class);
-           $resolver->invalidateUser((int) $profile->user_id);
-           $resolver->invalidateTenant((int) $profile->tenant_id);
-       });
-       static::deleted(function (DentistProfile $profile) {
-           $resolver = app(CapabilityResolver::class);
-           $resolver->invalidateUser((int) $profile->user_id);
-           $resolver->invalidateTenant((int) $profile->tenant_id);
-       });
-   }
-   ```
-2. **`TenantMembership`:** Evicts user and tenant versions on membership changes or role reassignment.
-3. **`BranchMembership`:** Evicts user and tenant versions on branch assignment revocation or transfer.
-4. **`PatientPortalDelegation`:** Evicts guardian user capability cache on delegation grant, revocation, or expiry.
-5. **`TenantSubscription`:** Evicts tenant-wide capability cache on plan upgrade, cancellation, or expiration.
+### 2.2 Write-Path Cache Invalidation Hooks
+Automatic `saved` and `deleted` invalidation hooks are wired across all authorization models and services:
+1. [`DentistProfile`](file:///home/zendrick/projects/Clinic/app/Models/DentistProfile.php) (`invalidateUser` + `invalidateTenant`)
+2. [`TenantMembership`](file:///home/zendrick/projects/Clinic/app/Models/TenantMembership.php) (`invalidateUser` + `invalidateTenant`)
+3. [`BranchMembership`](file:///home/zendrick/projects/Clinic/app/Models/BranchMembership.php) (`invalidateUser` + `invalidateTenant`)
+4. [`PatientBranchAssignment`](file:///home/zendrick/projects/Clinic/app/Models/PatientBranchAssignment.php) (`invalidateTenant`)
+5. [`Patient`](file:///home/zendrick/projects/Clinic/app/Models/Patient.php) (`invalidateTenant` + `invalidateUser` for current and previous `user_id`)
+6. [`PatientPortalDelegation`](file:///home/zendrick/projects/Clinic/app/Models/PatientPortalDelegation.php) (`invalidateUser` + `invalidateTenant`)
+7. [`TenantSubscription`](file:///home/zendrick/projects/Clinic/app/Models/TenantSubscription.php) (`invalidateTenant`)
+8. [`User`](file:///home/zendrick/projects/Clinic/app/Models/User.php) (`invalidateUser`)
+9. [`Tenant`](file:///home/zendrick/projects/Clinic/app/Models/Tenant.php) (`invalidateTenant`)
+10. [`Branch`](file:///home/zendrick/projects/Clinic/app/Models/Branch.php) (`invalidateTenant`)
+11. [`PatientPortalService::unlinkUser()`](file:///home/zendrick/projects/Clinic/app/Domains/Patient/Services/PatientPortalService.php) (explicitly invalidates tenant, unlinked patient user, and all revoked guardian users after mass query update).
 
 ---
 
-## 4. Capability Resolver Service Hardening
+## 3. Six-Layer Authorization & Endpoint Hardening
 
-### `app/Domains/Subscription/Services/CapabilityResolverService.php`
-- **Branch Membership Verification:** Updated Factor 3 logic to evaluate `BranchMembership::withoutGlobalScopes()->where('tenant_id', $tenantCtx->getTenantId())->exists()`. If a tenant configures branch memberships, removing a doctor or staff member's branch membership fails closed immediately rather than bypassing checks.
-- **Tenant Membership Verification:** Checks persisted user memberships against `$user->tenantMemberships()->exists()` and fails closed if the user attempts cross-tenant access.
-- **Global Scope Isolation:** Wrapped internal queries on `Branch`, `PatientBranchAssignment`, and `PatientPortalDelegation` with `withoutGlobalScopes()` to operate deterministically regardless of whether global `TenantContext` is statically bound.
+- **Unassigned Staff & Null `BranchContext` Protection ([`CapabilityResolverService.php`](file:///home/zendrick/projects/Clinic/app/Domains/Subscription/Services/CapabilityResolverService.php)):**
+  - When a tenant tracks branch memberships, `doctor` and `staff` callers with zero active branch memberships fail closed even when `BranchContext` is `null`.
+  - When authorizing a `Patient` resource with branch assignments, `doctor` and `staff` callers must hold an active `BranchMembership` matching the patient's assigned branch(es), even when `BranchContext` is `null`.
+  - All `withoutGlobalScopes()` queries explicitly include `->where('tenant_id', $tenantId)`.
+- **Guardian Delegation Scope & Tenant Ownership:** `resolveDelegatedView()` verifies dependent patient existence in `$tenantId` and requires `$delegation->hasScope('read_profile') || $delegation->hasScope('full_portal')`.
+- **Patient Portal & Staff SSO Segregation ([`ExternalIdentityService.php`](file:///home/zendrick/projects/Clinic/app/Domains/Identity/Services/ExternalIdentityService.php)):** `handleXoftwareLogin()` rejects `users.role === 'patient'` with `DomainException('PATIENT_PORTAL_SEPARATED_FROM_STAFF_SSO')`, and `CapabilityResolverService` blocks `patient` users from assuming non-patient tenant roles.
+- **Confidential Clinical Media Endpoint ([`routes/api.php`](file:///home/zendrick/projects/Clinic/routes/api.php)):** Added `'branch.context'` to the authenticated API middleware group and updated `GET /api/documents/download` to reject `$branchCtx->isOrgAdminBypass()` and require `CapabilityResolver` authorization (`clinical_records.read`, `xrays.view`, or `clinical_records.read_own`).

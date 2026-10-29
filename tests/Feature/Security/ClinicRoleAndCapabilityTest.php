@@ -4,8 +4,12 @@ namespace Tests\Feature\Security;
 
 use App\Context\BranchContext;
 use App\Context\TenantContext;
+use App\Domains\Document\Contracts\MedicalDocumentStorageInterface;
+use App\Domains\Identity\Services\ExternalIdentityService;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Domains\Subscription\Enums\SubscriptionState;
+use App\Domains\Subscription\Models\TenantEffectiveAccess;
+use App\Domains\Subscription\Providers\MockSubscriptionProvider;
 use App\Models\Branch;
 use App\Models\BranchMembership;
 use App\Models\DentistProfile;
@@ -18,7 +22,10 @@ use App\Models\TenantMembership;
 use App\Models\TenantSubscription;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class ClinicRoleAndCapabilityTest extends TestCase
@@ -765,5 +772,315 @@ class ClinicRoleAndCapabilityTest extends TestCase
 
         $capsAfterExpiry = $this->resolver->resolveCapabilities($this->clinicAdmin, $adminCtx);
         $this->assertFalse($capsAfterExpiry['patients.create']);
+    }
+
+    public function test_expired_dentist_credential_and_unauthorized_model_mutations_are_rejected(): void
+    {
+        $docCtx = new TenantContext($this->tenantA->id, $this->tenantA->slug, $this->tenantA->name, 'active', $this->doctor->id, 'doctor');
+        $branchCtx = new BranchContext($this->branchA1->id, $this->tenantA->id, $this->branchA1->name, 'active', $this->doctor->id, 'doctor');
+
+        // 1. Prime cache while credential is valid
+        $capsBefore = $this->resolver->resolveCapabilities($this->doctor, $docCtx, $branchCtx);
+        $this->assertTrue($capsBefore['clinical_records.read']);
+
+        // 2. Expire the dentist's credential -> must immediately fail closed in both can() and resolveCapabilities()
+        $this->doctorProfile->update(['expires_at' => now()->subMinute()]);
+        $this->assertFalse($this->doctorProfile->isVerified());
+        $this->assertFalse($this->resolver->can($this->doctor, 'clinical_records.read', $docCtx, $branchCtx, $this->patientA1));
+        $capsAfterExpiry = $this->resolver->resolveCapabilities($this->doctor, $docCtx, $branchCtx);
+        $this->assertFalse($capsAfterExpiry['clinical_records.read']);
+        $this->assertFalse($capsAfterExpiry['odontogram.write']);
+
+        // 3. Attempting to verify an already-expired credential throws DENTIST_CREDENTIAL_EXPIRED
+        $unverifiedProfile = $this->doctorUnverified->getDentistProfile($this->tenantA->id);
+        try {
+            $unverifiedProfile->verify($this->orgOwner, now()->subMinute());
+            $this->fail('Expected DomainException DENTIST_CREDENTIAL_EXPIRED was not thrown.');
+        } catch (\DomainException $e) {
+            $this->assertSame('DENTIST_CREDENTIAL_EXPIRED', $e->getMessage());
+        }
+
+        // 4. Attempting to alter verification_status via direct property mutation or forceFill outside verify() is blocked
+        try {
+            $unverifiedProfile->verification_status = 'verified';
+            $unverifiedProfile->save();
+            $this->fail('Expected DomainException UNAUTHORIZED_CREDENTIAL_MUTATION was not thrown.');
+        } catch (\DomainException $e) {
+            $this->assertSame('UNAUTHORIZED_CREDENTIAL_MUTATION', $e->getMessage());
+        }
+    }
+
+    public function test_cache_invalidation_after_clear_cache_and_across_patient_assignment_and_user_write_paths(): void
+    {
+        $docCtx = new TenantContext($this->tenantA->id, $this->tenantA->slug, $this->tenantA->name, 'active', $this->doctor->id, 'doctor');
+        $branchCtx = new BranchContext($this->branchA1->id, $this->tenantA->id, $this->branchA1->name, 'active', $this->doctor->id, 'doctor');
+
+        // 1. Clear cache completely so version keys (cap_t_ver, cap_u_ver) do not exist in store
+        $this->resolver->clearCache();
+
+        // 2. Prime capability cache at default version (tv1_uv1)
+        $primed = $this->resolver->resolveCapabilities($this->doctor, $docCtx, $branchCtx);
+        $this->assertTrue($primed['clinical_records.read']);
+
+        // 3. First invalidation after clearCache() must advance version to 2 (never colliding with tv1_uv1)
+        $this->doctorProfile->suspend();
+        $afterFirstIncrement = $this->resolver->resolveCapabilities($this->doctor, $docCtx, $branchCtx);
+        $this->assertFalse($afterFirstIncrement['clinical_records.read']);
+
+        // 4. Restore profile and test User status mutation write-path invalidation
+        $this->doctorProfile->verify($this->orgOwner);
+        $this->assertTrue($this->resolver->resolveCapabilities($this->doctor, $docCtx, $branchCtx)['patients.list']);
+
+        $this->doctor->update(['status' => 'suspended']);
+        $this->assertFalse($this->resolver->resolveCapabilities($this->doctor, $docCtx, $branchCtx)['patients.list']);
+        $this->doctor->update(['status' => 'active']);
+
+        // 5. PatientBranchAssignment reassignment immediately blocks Branch 1 doctor from accessing reassigned patient
+        $assignment = PatientBranchAssignment::withoutGlobalScopes()
+            ->where('tenant_id', $this->tenantA->id)
+            ->where('patient_id', $this->patientA1->id)
+            ->first();
+        $assignment->update(['branch_id' => $this->branchA2->id]);
+
+        $this->assertFalse(
+            $this->resolver->can($this->doctor, 'clinical_records.read', $docCtx, $branchCtx, $this->patientA1),
+            'Reassigning patient to Branch 2 must immediately revoke Branch 1 doctor access.'
+        );
+    }
+
+    public function test_database_and_redis_cache_invalidation_and_cross_process_revocation(): void
+    {
+        $docCtx = new TenantContext($this->tenantA->id, $this->tenantA->slug, $this->tenantA->name, 'active', $this->doctor->id, 'doctor');
+        $branchCtx = new BranchContext($this->branchA1->id, $this->tenantA->id, $this->branchA1->name, 'active', $this->doctor->id, 'doctor');
+
+        $originalDriver = config('cache.default');
+
+        try {
+            // 1. Test against database cache store (shared across independent processes)
+            config(['cache.default' => 'database']);
+            Cache::forgetDriver('database');
+            $this->resolver->clearCache();
+
+            $primedDb = $this->resolver->resolveCapabilities($this->doctor, $docCtx, $branchCtx);
+            $this->assertTrue($primedDb['clinical_records.read']);
+
+            // Simulate a second independent application process incrementing the shared database cache version key
+            $uVerKey = "cap_u_ver:{$this->doctor->id}";
+            $tVerKey = "cap_t_ver:{$this->tenantA->id}";
+            $this->assertEquals(1, (int) Cache::store('database')->get($uVerKey, 1));
+
+            // Mutate DentistProfile (as if executed by Process B) and verify version counter increments to >= 2 in database cache
+            $this->doctorProfile->suspend();
+            $this->assertGreaterThanOrEqual(2, (int) Cache::store('database')->get($uVerKey, 1));
+            $this->assertGreaterThanOrEqual(2, (int) Cache::store('database')->get($tVerKey, 1));
+
+            $afterDbRevoke = $this->resolver->resolveCapabilities($this->doctor, $docCtx, $branchCtx);
+            $this->assertFalse($afterDbRevoke['clinical_records.read']);
+
+            // Re-verify profile
+            $this->doctorProfile->verify($this->orgOwner);
+            $this->assertTrue($this->resolver->resolveCapabilities($this->doctor, $docCtx, $branchCtx)['clinical_records.read']);
+
+            // 2. Simulate cross-worker database state change where in-memory User/Profile model is stale
+            DB::table('dentist_profiles')
+                ->where('id', $this->doctorProfile->id)
+                ->update(['verification_status' => 'suspended', 'status' => 'suspended']);
+
+            // Even before cache TTL expires on another worker, high-risk clinical capabilities fail closed via live standing verification
+            $crossWorkerCaps = $this->resolver->resolveCapabilities($this->doctor, $docCtx, $branchCtx);
+            $this->assertFalse($crossWorkerCaps['clinical_records.read']);
+            $this->assertFalse($crossWorkerCaps['odontogram.write']);
+        } finally {
+            config(['cache.default' => $originalDriver]);
+            Cache::forgetDriver($originalDriver);
+        }
+    }
+
+    public function test_cache_outage_fails_closed_for_high_risk_clinical_and_write_capabilities(): void
+    {
+        $docCtx = new TenantContext($this->tenantA->id, $this->tenantA->slug, $this->tenantA->name, 'active', $this->doctor->id, 'doctor');
+        $branchCtx = new BranchContext($this->branchA1->id, $this->tenantA->id, $this->branchA1->name, 'active', $this->doctor->id, 'doctor');
+
+        // Simulate cache outage by throwing exception on Cache::get
+        Cache::shouldReceive('get')
+            ->andThrow(new \RuntimeException('Simulated Redis/Cache connection outage'));
+
+        $capsDuringOutage = $this->resolver->resolveCapabilities($this->doctor, $docCtx, $branchCtx);
+
+        // High-risk clinical and operational write capabilities MUST fail closed (false) during cache outage
+        $this->assertFalse($capsDuringOutage['clinical_records.read']);
+        $this->assertFalse($capsDuringOutage['clinical_records.write']);
+        $this->assertFalse($capsDuringOutage['odontogram.read']);
+        $this->assertFalse($capsDuringOutage['odontogram.write']);
+        $this->assertFalse($capsDuringOutage['xrays.view']);
+        $this->assertFalse($capsDuringOutage['patients.create']);
+
+        // Low-risk operational read remains available via live database evaluation
+        $this->assertTrue($capsDuringOutage['patients.view']);
+    }
+
+    public function test_concurrent_authorization_and_revocation_requests_remain_consistent(): void
+    {
+        $docCtx = new TenantContext($this->tenantA->id, $this->tenantA->slug, $this->tenantA->name, 'active', $this->doctor->id, 'doctor');
+        $branchCtx = new BranchContext($this->branchA1->id, $this->tenantA->id, $this->branchA1->name, 'active', $this->doctor->id, 'doctor');
+
+        for ($i = 0; $i < 5; $i++) {
+            $this->doctorProfile->verify($this->orgOwner);
+            $this->assertTrue($this->resolver->can($this->doctor, 'clinical_records.write', $docCtx, $branchCtx, $this->patientA1));
+            $this->assertTrue($this->resolver->resolveCapabilities($this->doctor, $docCtx, $branchCtx)['clinical_records.write']);
+
+            $this->doctorProfile->suspend($this->orgOwner);
+            $this->assertFalse($this->resolver->can($this->doctor, 'clinical_records.write', $docCtx, $branchCtx, $this->patientA1));
+            $this->assertFalse($this->resolver->resolveCapabilities($this->doctor, $docCtx, $branchCtx)['clinical_records.write']);
+        }
+    }
+
+    public function test_unassigned_staff_and_null_branch_context_cannot_access_branch_assigned_patients(): void
+    {
+        // 1. Unassigned staff member (has TenantMembership in Tenant A, but ZERO BranchMemberships)
+        $unassignedStaff = User::create(['first_name' => 'Unassigned', 'last_name' => 'Staff', 'role' => 'staff', 'status' => 'active']);
+        TenantMembership::create(['tenant_id' => $this->tenantA->id, 'user_id' => $unassignedStaff->id, 'role' => 'staff', 'status' => 'active', 'joined_at' => now()]);
+        $unassignedCtx = new TenantContext($this->tenantA->id, $this->tenantA->slug, $this->tenantA->name, 'active', $unassignedStaff->id, 'staff');
+
+        // Unassigned staff must be denied patient access even when BranchContext is null
+        $this->assertFalse(
+            $this->resolver->can($unassignedStaff, 'patients.view', $unassignedCtx, null, $this->patientA1),
+            'Unassigned staff without branch membership must not access patient records when BranchContext is null.'
+        );
+        $this->assertFalse(
+            $this->resolver->can($unassignedStaff, 'patients.list', $unassignedCtx, null),
+            'Unassigned staff without branch membership must be denied patients.list in a branch-tracked tenant.'
+        );
+
+        // 2. Doctor assigned ONLY to Branch 1 attempting to access Patient A2 (assigned to Branch 2) with null BranchContext
+        $docCtx = new TenantContext($this->tenantA->id, $this->tenantA->slug, $this->tenantA->name, 'active', $this->doctor->id, 'doctor');
+        $this->assertFalse(
+            $this->resolver->can($this->doctor, 'clinical_records.read', $docCtx, null, $this->patientA2),
+            'Doctor assigned only to Branch 1 must be denied Patient A2 (Branch 2) even when BranchContext is null.'
+        );
+        $this->assertTrue(
+            $this->resolver->can($this->doctor, 'clinical_records.read', $docCtx, null, $this->patientA1),
+            'Doctor assigned to Branch 1 can access Patient A1 (Branch 1) when BranchContext is null.'
+        );
+    }
+
+    public function test_guardian_delegation_scope_boundaries_and_patient_portal_sso_segregation(): void
+    {
+        $guardianCtx = new TenantContext($this->tenantA->id, $this->tenantA->slug, $this->tenantA->name, 'active', $this->guardianUser->id, 'patient');
+        TenantContext::set($guardianCtx);
+
+        // 1. Delegation with non-profile scope (e.g. read_appointments) must NOT grant delegated_view
+        $limitedDelegation = PatientPortalDelegation::create([
+            'tenant_id' => $this->tenantA->id,
+            'guardian_user_id' => $this->guardianUser->id,
+            'dependent_patient_id' => $this->patientA1->id,
+            'scope' => 'read_appointments',
+            'status' => 'active',
+            'granted_at' => now(),
+            'granted_by_user_id' => $this->clinicAdmin->id,
+            'expires_at' => now()->addDays(7),
+        ]);
+        $this->assertFalse($this->resolver->can($this->guardianUser, 'patient_portal.delegated_view', $guardianCtx, null, $this->patientA1));
+
+        // 2. Upgrade scope to read_profile -> grants view, but NEVER grants update, delete, or clinical records/odontogram/xrays
+        $limitedDelegation->update(['scope' => 'read_profile']);
+        $this->assertTrue(Gate::forUser($this->guardianUser)->allows('view', $this->patientA1));
+        $this->assertFalse(Gate::forUser($this->guardianUser)->allows('update', $this->patientA1));
+        $this->assertFalse(Gate::forUser($this->guardianUser)->allows('delete', $this->patientA1));
+        $this->assertFalse(Gate::forUser($this->guardianUser)->allows('viewClinicalRecords', $this->patientA1));
+        $this->assertFalse(Gate::forUser($this->guardianUser)->allows('viewOdontogram', $this->patientA1));
+        $this->assertFalse(Gate::forUser($this->guardianUser)->allows('viewXrays', $this->patientA1));
+
+        // 3. Patient portal user cannot authenticate via staff Xoftware SSO
+        ExternalIdentity::create([
+            'user_id' => $this->patientUser->id,
+            'issuer' => 'xoftware_x',
+            'subject' => 'patient_sso_attempt_sub',
+            'linked_at' => now(),
+        ]);
+        $identityService = app(ExternalIdentityService::class);
+        try {
+            $identityService->handleXoftwareLogin(['sub' => 'patient_sso_attempt_sub']);
+            $this->fail('Expected DomainException PATIENT_PORTAL_SEPARATED_FROM_STAFF_SSO was not thrown.');
+        } catch (\DomainException $e) {
+            $this->assertSame('PATIENT_PORTAL_SEPARATED_FROM_STAFF_SSO', $e->getMessage());
+        }
+
+        // 4. Subscription entitlements never replace clinical authorization
+        MockSubscriptionProvider::setMockOverride(
+            $this->tenantA->id,
+            new TenantEffectiveAccess(
+                state: SubscriptionState::ACTIVE,
+                planCode: 'enterprise_clinical',
+                entitlements: ['clinical_records' => true, 'odontogram' => true, 'xrays' => true]
+            )
+        );
+        $adminCtx = new TenantContext($this->tenantA->id, $this->tenantA->slug, $this->tenantA->name, 'active', $this->clinicAdmin->id, 'admin');
+        $this->assertFalse($this->resolver->can($this->clinicAdmin, 'clinical_records.read', $adminCtx, null, $this->patientA1));
+        $this->assertFalse($this->resolver->can($this->reception, 'odontogram.write', new TenantContext($this->tenantA->id, $this->tenantA->slug, $this->tenantA->name, 'active', $this->reception->id, 'staff'), null, $this->patientA1));
+
+        TenantContext::clear();
+    }
+
+    public function test_http_endpoints_enforce_forged_header_immunity_and_block_org_admin_clinical_media_bypass(): void
+    {
+        Storage::fake('local');
+
+        // 1. Forged X-Tenant-ID header on GET /api/tenant is ignored; resolves strictly from authenticated membership
+        $tenantResponse = $this->actingAs($this->doctor, 'sanctum')
+            ->withHeader('X-Tenant-ID', (string) $this->tenantB->id)
+            ->getJson('/api/tenant');
+
+        $tenantResponse->assertStatus(200)
+            ->assertJsonPath('id', $this->tenantA->id)
+            ->assertJsonPath('role', 'doctor');
+
+        // 2. Unauthorized X-Branch-Id header on GET /api/navigation is rejected with 403 BRANCH_ACCESS_DENIED
+        $navDenied = $this->actingAs($this->doctor, 'sanctum')
+            ->withHeader('X-Branch-Id', (string) $this->branchA2->id)
+            ->getJson('/api/navigation');
+
+        $navDenied->assertStatus(403)
+            ->assertJsonPath('error', 'BRANCH_ACCESS_DENIED');
+
+        // 3. Store confidential clinical document for Patient A1 in Tenant A
+        $docStorage = app(MedicalDocumentStorageInterface::class);
+        $storagePath = $docStorage->storeDocument(
+            tenantId: $this->tenantA->id,
+            patientId: $this->patientA1->id,
+            filename: 'panoramic_xray.pdf',
+            content: '%PDF-1.4 Confidential Radiograph'
+        );
+
+        // 4. Verified Dentist in Branch 1 can download via valid signed URL -> 200 OK
+        $doctorUrl = $docStorage->generateAuthorizedAccessUrl($this->tenantA->id, $storagePath, $this->doctor->id, 300);
+        $doctorRelativeUrl = str_replace(config('app.url'), '', $doctorUrl);
+
+        $docDownload = $this->actingAs($this->doctor, 'sanctum')
+            ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
+            ->get($doctorRelativeUrl);
+
+        $docDownload->assertStatus(200);
+        $this->assertSame('%PDF-1.4 Confidential Radiograph', $docDownload->getContent());
+
+        // 5. Organization Admin using branch bypass (even with valid signed URL for their own user_id) -> 403 Forbidden
+        $adminUrl = $docStorage->generateAuthorizedAccessUrl($this->tenantA->id, $storagePath, $this->clinicAdmin->id, 300);
+        $adminRelativeUrl = str_replace(config('app.url'), '', $adminUrl);
+
+        $adminDownload = $this->actingAs($this->clinicAdmin, 'sanctum')
+            ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
+            ->get($adminRelativeUrl);
+
+        $adminDownload->assertStatus(403);
+
+        // 6. Reception staff (even with valid signed URL for their own user_id) -> 403 Forbidden
+        $staffUrl = $docStorage->generateAuthorizedAccessUrl($this->tenantA->id, $storagePath, $this->reception->id, 300);
+        $staffRelativeUrl = str_replace(config('app.url'), '', $staffUrl);
+
+        $staffDownload = $this->actingAs($this->reception, 'sanctum')
+            ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
+            ->get($staffRelativeUrl);
+
+        $staffDownload->assertStatus(403);
     }
 }

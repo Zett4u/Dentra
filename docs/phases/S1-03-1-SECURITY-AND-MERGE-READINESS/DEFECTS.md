@@ -1,53 +1,25 @@
 # DENTRA V2 — S1-03.1 Security Review, Corrections and Merge Readiness: Defects and Remediation
 
 **Phase Document ID:** `PHASE-S1-03.1-DEFECTS`  
-**Date:** 2026-10-28  
-**Author:** Application Security Lead, QA Lead  
+**Date:** 2026-10-29  
+**Author:** Application Security Engineer, QA Lead  
 **Working Repository:** `/home/zendrick/projects/Clinic`  
 **Feature Branch:** `feature/s1-03-clinic-capabilities`  
 
 ---
 
-## 1. Summary of Identified Defects & Root Causes
+## 1. Verified Security Defects & Remediations
 
-During the S1-03.1 security audit, six defects and security risks were identified, diagnosed, and remediated:
+Nine security defects were identified across S1-03 (`76b3b79`) and remediated within `feature/s1-03-clinic-capabilities`:
 
-| Defect ID | Severity | Category | Description | Remediation Applied |
+| Defect ID | Severity | Component | Vulnerability / Root Cause | Remediation & Regression Test |
 |---|---|---|---|---|
-| **SEC-01** | **High** | Privilege Escalation | Dentist self-verification: dentists could verify their own credentials by calling `$profile->verify($dentist)`. | Enforced `DENTIST_CANNOT_SELF_VERIFY` check throwing `DomainException`. |
-| **SEC-02** | **High** | Privilege Escalation | Platform operator bypass: platform admins (`role = 'system'`) could directly credential dentists. | Enforced `PLATFORM_ADMIN_CANNOT_VERIFY_DENTIST` throwing `DomainException`. |
-| **SEC-03** | **Medium** | Authorization Bypass | Cross-tenant credentialing: clinic admins from Tenant B could credential dentists in Tenant A. | Enforced `UNAUTHORIZED_CREDENTIALER` verifying verifier holds active admin standing in the target tenant. |
-| **SEC-04** | **High** | Mass-Assignment | `DentistProfile::$fillable` contained `verification_status` and audit fields, enabling parameter tampering via HTTP requests. | Removed sensitive attributes from `$fillable`; enforced `forceFill()` inside domain methods only. |
-| **SEC-05** | **Medium** | Audit Deficit | Dentist credential revocation did not record audit timestamps or revoker foreign keys. | Added `revoked_at` and `revoked_by_user_id` to schema and model; updated `revoke()` method. |
-| **SEC-06** | **High** | Authorization Flaw | Branch membership bypass: when a staff member's only branch membership was deleted, `$user->branchMemberships()->exists()` evaluated to `false`, causing branch scoping checks to be skipped and incorrectly granting access. | Updated check to evaluate whether the tenant tracks branch memberships (`BranchMembership::where('tenant_id', ...)->exists()`), failing closed if the user has no active branch membership. |
-
----
-
-## 2. Invalidation & Cache Synchronization Defect Analysis
-
-### Root Cause of SEC-06 (Branch Membership Bypass)
-In initial S1-03 implementation:
-```php
-if ($user->branchMemberships()->exists()) {
-    $branchMembership = $user->getActiveBranchMembership($tenantCtx->getTenantId(), $branchCtx->getBranchId());
-    if ($branchMembership === null) {
-        return false;
-    }
-}
-```
-If a user was assigned to Branch 1 and subsequently had that membership revoked/deleted:
-1. The user now had 0 branch memberships in the database.
-2. `$user->branchMemberships()->exists()` evaluated to `false`.
-3. The branch scoping block was completely bypassed.
-4. The resolver evaluated the general role permission (`queue.manage`), granting full access to Branch 1.
-
-### Corrective Resolution
-```php
-if (BranchMembership::withoutGlobalScopes()->where('tenant_id', $tenantCtx->getTenantId())->exists()) {
-    $branchMembership = $user->getActiveBranchMembership($tenantCtx->getTenantId(), $branchCtx->getBranchId());
-    if ($branchMembership === null) {
-        return false;
-    }
-}
-```
-If the clinic configures branch memberships, any user lacking an active membership in the target branch is immediately rejected (`fail-closed`).
+| **SEC-01** | **High** | `DentistProfile::verify()` | Dentist self-verification, reception verification, platform-admin (`system`) verification, and cross-tenant verification were not guarded by domain invariants, nor was target user `doctor` membership or non-empty `license_number` verified. | Enforced `DENTIST_CANNOT_SELF_VERIFY`, `PLATFORM_ADMIN_CANNOT_VERIFY_DENTIST`, `UNAUTHORIZED_CREDENTIALER`, `DENTIST_TENANT_MEMBERSHIP_REQUIRED`, and `DENTIST_LICENSE_NUMBER_REQUIRED`. Verified by dedicated tests in `ClinicRoleAndCapabilityTest`. |
+| **SEC-02** | **High** | `DentistProfile` (`$fillable` & `saving` hook) | Sensitive credentialing attributes could be altered via mass assignment or direct model property assignment / `forceFill()` bypassing `verify()`. | Excluded credentialing/audit fields from `$fillable` and enforced `static::saving` invariant (`UNAUTHORIZED_CREDENTIAL_MUTATION`) requiring transitions through `verify()`, `revoke()`, or `suspend()`. |
+| **SEC-03** | **High** | `DentistProfile::isVerified()` & Schema | `dentist_profiles` lacked `expires_at`, `revoked_at`, and `revoked_by_user_id`; expired credentials retained clinical standing and revocations lacked non-repudiable actor attribution. | Added `expires_at`, `revoked_at`, and `revoked_by_user_id` to migration 34; `isVerified()` fails closed when `expires_at->isPast()`, `verified_by_user_id === null`, or `verified_by_user_id === user_id`. |
+| **SEC-04** | **High** | `CapabilityResolverService` (`invalidateUser` / `invalidateTenant`) | **First-Increment Version Collision & `DatabaseStore` Failure:** `resolveCapabilities()` defaulted missing version keys to `1`, while `Cache::increment()` on a missing key initialized it to `1` in `ArrayStore`/`RedisStore` (reusing `tv1_uv1` after first revocation!) and returned `false` without inserting a row in `DatabaseStore`. | Implemented `incrementVersionKey()` using `Cache::add($key, 2, 86400 * 30)` then `Cache::increment($key)` with `Cache::put` fallback. Verified after `clearCache()` and on `database` cache store. |
+| **SEC-05** | **High** | `CapabilityResolverService` & `routes/api.php` | **Unassigned Staff & Null `BranchContext` Bypass:** Removing a staff member's only branch membership or calling `can()` with `BranchContext = null` bypassed Factor 3 and Factor 5 branch isolation checks; `withoutGlobalScopes()` on `branchAssignments()` omitted `->where('tenant_id', $tenantId)`. | Checked `BranchMembership` existence at tenant level; required active branch membership even when `BranchContext` is `null`; matched patient `branchAssignments` against user `branchMemberships` with explicit `tenant_id` scope. |
+| **SEC-06** | **High** | `routes/api.php` (`/api/documents/download`) & `CapabilityResolverService` | **Org Admin Clinical Media Bypass:** `/api/documents/download` verified URL signature and `user_id` but did not run `branch.context` or `CapabilityResolver`, allowing an organization administrator or staff user with a signed URL to download confidential clinical media. | Added `'branch.context'` to API group; explicitly blocked `$branchCtx->isOrgAdminBypass()` for `CLINICAL_CAPABILITIES` and `/api/documents/download`; enforced `CapabilityResolver` check on `/api/documents/download`. |
+| **SEC-07** | **Medium** | Model Write Paths & `PatientPortalService` | `User`, `Tenant`, `Branch`, `Patient`, and `PatientBranchAssignment` lacked cache invalidation hooks; `BranchMembership` did not invalidate tenant version; `PatientPortalService::unlinkUser()` used mass `update()` bypassing model events. | Wired `saved`/`deleted` invalidation hooks across all 10 models and added explicit user/guardian/tenant cache invalidation in `PatientPortalService::unlinkUser()`. |
+| **SEC-08** | **Medium** | `CapabilityResolverService::resolveCapabilities()` | **Cache Outage Handling:** Cache backend exceptions were unhandled in `resolveCapabilities()`, and stale cached clinical capabilities lacked a live standing check across workers. | Added `try / catch (\Throwable)` failing closed (`false`) for all `CLINICAL_CAPABILITIES` and `WRITE_CAPABILITIES` during cache outages, plus live `isVerifiedDentist()` check on `CLINICAL_CAPABILITIES`. |
+| **SEC-09** | **Medium** | `CapabilityResolverService::resolveDelegatedView()` & `ExternalIdentityService` | `resolveDelegatedView()` did not check delegation `scope` (`read_profile` vs `read_appointments`), and `ExternalIdentityService::handleXoftwareLogin()` did not block `patient` portal users from authenticating via staff SSO. | Enforced `$delegation->hasScope('read_profile') \|\| $delegation->hasScope('full_portal')` and `PATIENT_PORTAL_SEPARATED_FROM_STAFF_SSO`. |

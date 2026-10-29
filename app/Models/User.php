@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Services\Crypto\CryptoService;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -43,6 +44,21 @@ class User extends Authenticatable
         'updated_at' => 'datetime',
         'deleted_at' => 'datetime',
     ];
+
+    protected static function booted(): void
+    {
+        static::saved(function (User $user): void {
+            if (app()->bound(CapabilityResolver::class)) {
+                app(CapabilityResolver::class)->invalidateUser((int) $user->id);
+            }
+        });
+
+        static::deleted(function (User $user): void {
+            if (app()->bound(CapabilityResolver::class)) {
+                app(CapabilityResolver::class)->invalidateUser((int) $user->id);
+            }
+        });
+    }
 
     public function externalIdentities(): HasMany
     {

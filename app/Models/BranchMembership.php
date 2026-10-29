@@ -29,12 +29,14 @@ class BranchMembership extends Model
         static::saved(function (BranchMembership $bm): void {
             if (app()->bound(CapabilityResolver::class)) {
                 app(CapabilityResolver::class)->invalidateUser((int) $bm->user_id);
+                app(CapabilityResolver::class)->invalidateTenant((int) $bm->tenant_id);
             }
         });
 
         static::deleted(function (BranchMembership $bm): void {
             if (app()->bound(CapabilityResolver::class)) {
                 app(CapabilityResolver::class)->invalidateUser((int) $bm->user_id);
+                app(CapabilityResolver::class)->invalidateTenant((int) $bm->tenant_id);
             }
         });
     }

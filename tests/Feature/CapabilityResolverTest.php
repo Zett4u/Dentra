@@ -21,6 +21,15 @@ class CapabilityResolverTest extends TestCase
 
         $tenant = Tenant::create(['name' => 'Metro Clinic', 'slug' => 'metro', 'status' => 'active']);
 
+        $admin = User::create(['first_name' => 'Clinic', 'last_name' => 'Owner', 'role' => 'admin', 'status' => 'active']);
+        TenantMembership::create([
+            'tenant_id' => $tenant->id,
+            'user_id' => $admin->id,
+            'role' => 'org_owner',
+            'status' => 'active',
+            'joined_at' => now(),
+        ]);
+
         $doctor = User::create(['first_name' => 'Doc', 'last_name' => 'Watson', 'role' => 'doctor', 'status' => 'active']);
         $doctorMembership = TenantMembership::create([
             'tenant_id' => $tenant->id,
@@ -30,15 +39,12 @@ class CapabilityResolverTest extends TestCase
             'joined_at' => now(),
         ]);
 
-        (new DentistProfile([
+        $profile = DentistProfile::create([
             'tenant_id' => $tenant->id,
             'user_id' => $doctor->id,
             'license_number' => 'DENT-12345',
-        ]))->forceFill([
-            'verification_status' => 'verified',
-            'status' => 'active',
-            'verified_at' => now(),
-        ])->save();
+        ]);
+        $profile->verify($admin);
 
         $staff = User::create(['first_name' => 'Sam', 'last_name' => 'Staff', 'role' => 'staff', 'status' => 'active']);
         $staffMembership = TenantMembership::create([
