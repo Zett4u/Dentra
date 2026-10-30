@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Auth\XoftwareOAuthController;
+use App\Http\Controllers\Web\AppointmentCalendarController;
 use App\Http\Controllers\Web\FrontendFoundationController;
 use App\Http\Controllers\Web\PatientDirectoryController;
 use App\Http\Controllers\Web\PatientRegistrationController;
@@ -27,4 +28,9 @@ Route::middleware(['auth', 'tenant.context', 'branch.context'])->prefix('app')->
     Route::get('/patients/{patient}', [PatientDirectoryController::class, 'show'])->name('app.patients.show');
     Route::patch('/patients/{patient}', [PatientDirectoryController::class, 'update'])->name('app.patients.update');
     Route::post('/patients', [PatientRegistrationController::class, 'store'])->name('app.patients.store');
+
+    // S1-07.1 Appointment Scheduling & Calendar
+    Route::get('/calendar', [AppointmentCalendarController::class, 'index'])->name('app.calendar.index');
+    Route::get('/calendar/slots', [AppointmentCalendarController::class, 'slots'])->name('app.calendar.slots');
+    Route::post('/appointments', [AppointmentCalendarController::class, 'store'])->name('app.appointments.store');
 });

@@ -1,19 +1,20 @@
 import React, { useState } from 'react';
-import { Link } from '@inertiajs/react';
+import { Link, usePage } from '@inertiajs/react';
 import type {
     AuthenticatedUser,
     BranchSharedContext,
     NavigationModel,
+    SharedInertiaProps,
     TenantSharedContext,
 } from '@/types/inertia';
 import { AlertBanner } from './StateFeedback';
 
 export interface AppShellLayoutProps {
-    user: AuthenticatedUser | null;
-    tenant: TenantSharedContext | null;
-    branch: BranchSharedContext | null;
-    navigation: NavigationModel | null;
-    activeSection: 'foundation' | 'patients';
+    user?: AuthenticatedUser | null;
+    tenant?: TenantSharedContext | null;
+    branch?: BranchSharedContext | null;
+    navigation?: NavigationModel | null;
+    activeSection: 'foundation' | 'patients' | 'calendar';
     children: React.ReactNode;
 }
 
@@ -25,15 +26,20 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
     activeSection,
     children,
 }) => {
+    const page = usePage<SharedInertiaProps>();
+    const resolvedUser = user !== undefined ? user : (page.props.auth?.user ?? null);
+    const resolvedTenant = tenant !== undefined ? tenant : (page.props.tenant ?? null);
+    const resolvedBranch = branch !== undefined ? branch : (page.props.branch ?? null);
+    const resolvedNavigation = navigation !== undefined ? navigation : (page.props.navigation ?? null);
     const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
     const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
 
-    const banner = navigation?.banner ?? null;
+    const banner = resolvedNavigation?.banner ?? null;
 
-    const brandName = tenant?.name ?? 'Dominguez Dental Aesthetics';
+    const brandName = resolvedTenant?.name ?? 'Dominguez Dental Aesthetics';
     const brandSubtitle = 'Dental operations';
-    const userName = user?.name ?? 'Signed-in user';
-    const effectiveRole = tenant?.role ?? branch?.role ?? 'staff';
+    const userName = resolvedUser?.name ?? 'Signed-in user';
+    const effectiveRole = resolvedTenant?.role ?? resolvedBranch?.role ?? 'staff';
     const userRole = effectiveRole.charAt(0).toUpperCase() + effectiveRole.slice(1);
     const userInitial = userName.charAt(0).toUpperCase() || 'U';
 
@@ -50,11 +56,10 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
         {
             id: 'calendar',
             label: 'Calendar',
-            href: '#calendar',
+            href: '/app/calendar',
             icon: 'bi-calendar-week',
-            active: false,
-            implemented: false,
-            badge: 'S1-08',
+            active: activeSection === 'calendar',
+            implemented: true,
         },
         {
             id: 'patient-records',
@@ -276,22 +281,22 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
 
                         {/* Topbar Right Meta: Enterprise Context Badges */}
                         <div className="flex items-center gap-2 sm:gap-3">
-                            {tenant && (
+                            {resolvedTenant && (
                                 <span
                                     data-testid="tenant-context-badge"
                                     className="hidden sm:inline-flex items-center gap-1.5 rounded-full bg-slate-100 border border-slate-200 px-3 py-1 text-xs font-semibold text-slate-700"
                                 >
                                     <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
-                                    <span>Tenant: {tenant.name}</span>
+                                    <span>Tenant: {resolvedTenant.name}</span>
                                 </span>
                             )}
-                            {branch && (
+                            {resolvedBranch && (
                                 <span
                                     data-testid="branch-context-badge"
                                     className="hidden md:inline-flex items-center gap-1.5 rounded-full bg-amber-50 border border-amber-200 px-3 py-1 text-xs font-semibold text-amber-800"
                                 >
                                     <i className="bi bi-geo-alt-fill text-amber-600 text-[11px]" />
-                                    <span>Branch: {branch.name}</span>
+                                    <span>Branch: {resolvedBranch.name}</span>
                                 </span>
                             )}
                             <span
