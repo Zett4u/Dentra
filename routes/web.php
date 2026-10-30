@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Auth\XoftwareOAuthController;
 use App\Http\Controllers\Web\FrontendFoundationController;
+use App\Http\Controllers\Web\PatientDirectoryController;
 use App\Http\Controllers\Web\PatientRegistrationController;
 use Illuminate\Support\Facades\Route;
 
@@ -18,9 +19,11 @@ Route::get('/login', [FrontendFoundationController::class, 'loginNotice'])->name
 // Non-Production Development Session Helper (Hard-blocked with 404 outside local/testing)
 Route::post('/dev/session-login', [FrontendFoundationController::class, 'establishDevSession'])->name('dev.session.login');
 
-// Authenticated Clinic Frontend Shell (S1-05 Foundation & S1-06 Patient Registry UI Shell)
+// Authenticated Clinic Frontend Shell & Clinical Operations
 Route::middleware(['auth', 'tenant.context', 'branch.context'])->prefix('app')->group(function () {
     Route::get('/foundation', [FrontendFoundationController::class, 'foundation'])->name('app.foundation');
     Route::get('/patients-shell', [FrontendFoundationController::class, 'patientRegistryShell'])->name('app.patients.shell');
+    Route::get('/patients', [PatientDirectoryController::class, 'index'])->name('app.patients.index');
+    Route::get('/patients/{patient}', [PatientDirectoryController::class, 'show'])->name('app.patients.show');
     Route::post('/patients', [PatientRegistrationController::class, 'store'])->name('app.patients.store');
 });

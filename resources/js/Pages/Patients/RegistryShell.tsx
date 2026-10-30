@@ -1,6 +1,9 @@
-import React, { useMemo, useState } from 'react';
-import { Head, useForm, usePage } from '@inertiajs/react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Head, router, useForm, usePage } from '@inertiajs/react';
 import type {
+    DirectoryPatientRecord,
+    PaginatedResponse,
+    PatientProfileRecord,
     PatientRegistryPermissions,
     SharedInertiaProps,
     SyntheticPatientRecord,
@@ -23,10 +26,14 @@ export interface RegistryShellPageProps extends SharedInertiaProps {
         notice: string;
     };
     permissions: PatientRegistryPermissions;
+    patients?: PaginatedResponse<DirectoryPatientRecord>;
+    filters?: {
+        search?: string;
+    };
 }
 
 /**
- * Synthetic Demonstration Dataset for Patient Registry Display.
+ * Synthetic Demonstration Dataset for Patient Registry Display (Fallback / PoC).
  * Marked with SYNTH-2026-* chart numbers so it can never be mistaken for live clinical records.
  */
 export const SYNTHETIC_PATIENTS: SyntheticPatientRecord[] = [
@@ -96,6 +103,8 @@ export const SYNTHETIC_PATIENTS: SyntheticPatientRecord[] = [
 type ViewMode = 'normal' | 'loading' | 'empty' | 'error';
 type ProfileTab = 'overview' | 'appointments' | 'clinical' | 'billing';
 
+type TablePatientRow = (DirectoryPatientRecord & { __type: 'live' }) | (SyntheticPatientRecord & { __type: 'synthetic' });
+
 export default function RegistryShell({
     auth,
     tenant,
@@ -103,16 +112,26 @@ export default function RegistryShell({
     navigation,
     shellMetadata,
     permissions,
+    patients,
+    filters,
     flash: directFlash,
 }: RegistryShellPageProps) {
     const page = usePage<RegistryShellPageProps>();
     const flash = directFlash ?? page?.props?.flash;
 
-    const [searchQuery, setSearchQuery] = useState('');
+    const isLiveMode = Boolean(patients && !shellMetadata?.isSyntheticShell);
+
+    const [searchQuery, setSearchQuery] = useState(filters?.search ?? '');
     const [viewMode, setViewMode] = useState<ViewMode>('normal');
-    const [selectedPatient, setSelectedPatient] = useState<SyntheticPatientRecord | null>(null);
     const [activeProfileTab, setActiveProfileTab] = useState<ProfileTab>('overview');
     const [registrationDrawerOpen, setRegistrationDrawerOpen] = useState(false);
+
+    // Profile Drawer State
+    const [selectedLiveProfile, setSelectedLiveProfile] = useState<PatientProfileRecord | null>(null);
+    const [selectedSyntheticPatient, setSelectedSyntheticPatient] = useState<SyntheticPatientRecord | null>(null);
+    const [isProfileDrawerOpen, setIsProfileDrawerOpen] = useState(false);
+    const [isProfileLoading, setIsProfileLoading] = useState(false);
+    const [profileError, setProfileError] = useState<string | null>(null);
 
     // Real Patient Registration Form via Inertia v2
     const {
@@ -141,77 +160,186 @@ export default function RegistryShell({
     const isReadOnly = navigation?.is_read_only ?? false;
     const canCreatePatient = permissions.canCreatePatient && !isReadOnly;
 
-    const filteredPatients = useMemo(() => {
+    // Debounced search for live mode
+    const searchTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+    const isFirstRender = useRef(true);
+
+    useEffect(() => {
+        if (isFirstRender.current) {
+            isFirstRender.current = false;
+            return;
+        }
+
+        if (!isLiveMode) {
+            return;
+        }
+
+        if (searchTimeoutRef.current) {
+            clearTimeout(searchTimeoutRef.current);
+        }
+
+        searchTimeoutRef.current = setTimeout(() => {
+            router.get(
+                '/app/patients',
+                { search: searchQuery || undefined },
+                {
+                    preserveState: true,
+                    replace: true,
+                    only: ['patients', 'filters'],
+                }
+            );
+        }, 350);
+
+        return () => {
+            if (searchTimeoutRef.current) {
+                clearTimeout(searchTimeoutRef.current);
+            }
+        };
+    }, [searchQuery, isLiveMode]);
+
+    // Format rows for the table
+    const tableData: TablePatientRow[] = useMemo(() => {
         if (viewMode === 'empty') {
             return [];
         }
+
+        if (isLiveMode && patients) {
+            return patients.data.map((pt) => ({
+                ...pt,
+                __type: 'live' as const,
+            }));
+        }
+
+        // Fallback synthetic filtering
         const q = searchQuery.trim().toLowerCase();
         if (!q) {
-            return SYNTHETIC_PATIENTS;
+            return SYNTHETIC_PATIENTS.map((pt) => ({ ...pt, __type: 'synthetic' as const }));
         }
+
         return SYNTHETIC_PATIENTS.filter(
             (pt) =>
                 pt.fullNameFormatted.toLowerCase().includes(q) ||
                 pt.chartNumber.toLowerCase().includes(q) ||
                 pt.maskedMobile.toLowerCase().includes(q)
-        );
-    }, [searchQuery, viewMode]);
+        ).map((pt) => ({ ...pt, __type: 'synthetic' as const }));
+    }, [isLiveMode, patients, searchQuery, viewMode]);
 
-    const columns: DataTableColumn<SyntheticPatientRecord>[] = [
+    // Open Profile Handler
+    const handleOpenProfile = async (row: TablePatientRow) => {
+        setActiveProfileTab('overview');
+        setIsProfileDrawerOpen(true);
+
+        if (row.__type === 'synthetic') {
+            setSelectedLiveProfile(null);
+            setSelectedSyntheticPatient(row);
+            setIsProfileLoading(false);
+            setProfileError(null);
+            return;
+        }
+
+        // Live Mode: fetch profile from /app/patients/{id}
+        setSelectedSyntheticPatient(null);
+        setSelectedLiveProfile(null);
+        setIsProfileLoading(true);
+        setProfileError(null);
+
+        try {
+            const response = await fetch(`/app/patients/${row.id}`, {
+                headers: {
+                    Accept: 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
+            });
+
+            if (!response.ok) {
+                const errJson = await response.json().catch(() => ({}));
+                throw new Error(errJson.message || `Unable to load patient profile (HTTP ${response.status})`);
+            }
+
+            const resData = await response.json();
+            setSelectedLiveProfile(resData.patient);
+        } catch (err: unknown) {
+            setProfileError(err instanceof Error ? err.message : 'Error fetching patient profile.');
+        } finally {
+            setIsProfileLoading(false);
+        }
+    };
+
+    const handleCloseProfile = () => {
+        setIsProfileDrawerOpen(false);
+        setSelectedLiveProfile(null);
+        setSelectedSyntheticPatient(null);
+        setProfileError(null);
+    };
+
+    const columns: DataTableColumn<TablePatientRow>[] = [
         {
             key: 'chartNumber',
             header: 'Chart No.',
             render: (pt) => (
                 <span className="font-mono text-xs font-semibold text-teal-800">
-                    {pt.chartNumber}
+                    {pt.__type === 'live' ? pt.chart_number : pt.chartNumber}
                 </span>
             ),
         },
         {
             key: 'fullNameFormatted',
             header: 'Patient Full Name',
-            render: (pt) => (
-                <div>
-                    <span className="font-semibold text-slate-900">{pt.fullNameFormatted}</span>
-                    {pt.isPediatric && (
-                        <span className="ml-2 inline-flex items-center rounded-sm bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-800">
-                            Pediatric
-                        </span>
-                    )}
-                </div>
-            ),
+            render: (pt) => {
+                const name = pt.__type === 'live' ? pt.full_name_formatted : pt.fullNameFormatted;
+                const isPediatric = pt.__type === 'live' ? pt.is_pediatric : pt.isPediatric;
+                return (
+                    <div>
+                        <span className="font-semibold text-slate-900">{name}</span>
+                        {isPediatric && (
+                            <span className="ml-2 inline-flex items-center rounded-sm bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-800">
+                                Pediatric
+                            </span>
+                        )}
+                    </div>
+                );
+            },
         },
         {
             key: 'dateOfBirth',
             header: 'DOB / Age',
-            render: (pt) => (
-                <span className="text-slate-600">
-                    {pt.dateOfBirth} ({pt.ageYears}y)
-                </span>
-            ),
+            render: (pt) => {
+                const dob = pt.__type === 'live' ? pt.date_of_birth : pt.dateOfBirth;
+                const age = pt.__type === 'live' ? pt.age_years : pt.ageYears;
+                return (
+                    <span className="text-slate-600">
+                        {dob} ({age !== null ? `${age}y` : 'N/A'})
+                    </span>
+                );
+            },
         },
         {
-            key: 'sexAtBirth',
-            header: 'Sex',
-            render: (pt) => (
-                <span className="capitalize text-slate-700">{pt.sexAtBirth}</span>
-            ),
+            key: 'gender',
+            header: 'Sex / Gender',
+            render: (pt) => {
+                const gender = pt.__type === 'live' ? pt.gender : pt.sexAtBirth;
+                return <span className="capitalize text-slate-700">{gender}</span>;
+            },
         },
         {
-            key: 'maskedMobile',
+            key: 'contact',
             header: 'Contact Mobile (Masked)',
-            render: (pt) => (
-                <span className="font-mono text-xs text-slate-600">{pt.maskedMobile}</span>
-            ),
+            render: (pt) => {
+                const mobile = pt.__type === 'live' ? pt.masked_phone : pt.maskedMobile;
+                return <span className="font-mono text-xs text-slate-600">{mobile}</span>;
+            },
         },
         {
-            key: 'branchCode',
+            key: 'branch',
             header: 'Home Branch',
-            render: (pt) => (
-                <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
-                    {pt.branchCode}
-                </span>
-            ),
+            render: (pt) => {
+                const branchCode = pt.__type === 'live' ? pt.branch_code : pt.branchCode;
+                return (
+                    <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
+                        {branchCode}
+                    </span>
+                );
+            },
         },
         {
             key: 'actions',
@@ -222,8 +350,7 @@ export default function RegistryShell({
                     size="sm"
                     onClick={(e) => {
                         e.stopPropagation();
-                        setSelectedPatient(pt);
-                        setActiveProfileTab('overview');
+                        handleOpenProfile(pt);
                     }}
                 >
                     Open Drawer
@@ -239,6 +366,9 @@ export default function RegistryShell({
             onSuccess: () => {
                 resetForm();
                 setRegistrationDrawerOpen(false);
+                if (isLiveMode) {
+                    router.reload({ only: ['patients'] });
+                }
             },
         });
     };
@@ -251,12 +381,12 @@ export default function RegistryShell({
             navigation={navigation}
             activeSection="patients"
         >
-            <Head title="Patient Registry & Registration (S1-06.1)" />
+            <Head title={`Patient Directory & Profile (${shellMetadata.phase})`} />
 
             <PageHeader
                 eyebrow={`${shellMetadata.phase} · Primary Branch: ${branch?.name ?? 'Clinic Branch'}`}
                 title="Patient Registry"
-                subtitle="Authorized front-desk patient intake with AES-256-GCM envelope encryption, atomic chart number generation, and primary branch assignment."
+                subtitle="Authorized front-desk patient intake and secure directory indexed via B-tree & HMAC blind indexes with masked contact privacy."
                 badge={
                     <span
                         data-testid="synthetic-shell-badge"
@@ -268,7 +398,7 @@ export default function RegistryShell({
                         ].join(' ')}
                     >
                         {shellMetadata.persistenceEnabled
-                            ? 'REAL PERSISTENCE ACTIVE — S1-06.1'
+                            ? `REAL PERSISTENCE ACTIVE — ${shellMetadata.phase}`
                             : 'SYNTHETIC UI SHELL — NON-PERSISTENT'}
                     </span>
                 }
@@ -311,11 +441,27 @@ export default function RegistryShell({
                                 {flash.registeredPatient.chart_number}
                             </span>
                         </div>
-                        <p className="text-xs text-emerald-800">
-                            Patient <strong>{flash.registeredPatient.display_name}</strong> has been allocated atomic chart number{' '}
-                            <strong className="font-mono">{flash.registeredPatient.chart_number}</strong> with primary branch assignment to{' '}
-                            <strong>{branch?.name ?? 'Current Branch'}</strong>. Encrypted record and security audit logged.
-                        </p>
+                        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                            <p className="text-xs text-emerald-800">
+                                Patient <strong>{flash.registeredPatient.display_name}</strong> has been allocated atomic chart number{' '}
+                                <strong className="font-mono">{flash.registeredPatient.chart_number}</strong> with primary branch assignment to{' '}
+                                <strong>{branch?.name ?? 'Current Branch'}</strong>. Encrypted record and security audit logged.
+                            </p>
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => {
+                                    const chart = flash?.registeredPatient?.chart_number ?? '';
+                                    setSearchQuery(chart);
+                                    if (isLiveMode) {
+                                        router.get('/app/patients', { search: chart }, { preserveState: true, replace: true });
+                                    }
+                                }}
+                                data-testid="search-registered-patient-button"
+                            >
+                                Search this patient
+                            </Button>
+                        </div>
                     </div>
                 )}
 
@@ -336,7 +482,7 @@ export default function RegistryShell({
                             value={searchQuery}
                             onChange={setSearchQuery}
                             placeholder="Search by chart no., last name, or mobile..."
-                            helperText="Searches execute deterministic HMAC-SHA256 blind-index lookups."
+                            helperText="Searches execute indexed B-tree prefix matches and deterministic HMAC-SHA256 blind-index lookups."
                         />
                     </div>
 
@@ -366,12 +512,9 @@ export default function RegistryShell({
                 <DataTable
                     caption="Patient Registry Directory"
                     columns={columns}
-                    data={filteredPatients}
-                    getRowKey={(pt) => pt.id}
-                    onRowClick={(pt) => {
-                        setSelectedPatient(pt);
-                        setActiveProfileTab('overview');
-                    }}
+                    data={tableData}
+                    getRowKey={(pt) => (pt.__type === 'live' ? `live-${pt.id}` : `synth-${pt.id}`)}
+                    onRowClick={(pt) => handleOpenProfile(pt)}
                     isLoading={viewMode === 'loading'}
                     error={
                         viewMode === 'error'
@@ -396,7 +539,53 @@ export default function RegistryShell({
                         },
                         actionDisabled: !canCreatePatient,
                     }}
-                    footerSummary={`Displaying ${filteredPatients.length} patient directory entries · Masked contact fields enforced for list views.`}
+                    footerSummary={
+                        <div className="space-y-3">
+                            <p>
+                                Displaying {tableData.length}{' '}
+                                {isLiveMode && patients ? `of ${patients.total}` : ''} patient directory entries · Masked contact fields enforced for list views.
+                            </p>
+
+                            {/* Bounded Pagination Controls (Live Mode) */}
+                            {isLiveMode && patients && patients.links && patients.links.length > 3 && (
+                                <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2 border-t border-slate-200">
+                                    <span className="text-xs text-slate-600">
+                                        Page {patients.current_page} of {patients.last_page} ({patients.total} total patients)
+                                    </span>
+                                    <div className="flex items-center gap-1">
+                                        {patients.links.map((link, idx) => {
+                                            const isPrev = link.label.includes('Previous') || link.label.includes('&laquo;');
+                                            const isNext = link.label.includes('Next') || link.label.includes('&raquo;');
+                                            const displayLabel = isPrev ? '« Prev' : isNext ? 'Next »' : link.label;
+
+                                            return (
+                                                <button
+                                                    key={idx}
+                                                    type="button"
+                                                    disabled={!link.url || link.active}
+                                                    onClick={() => {
+                                                        if (link.url) {
+                                                            router.get(link.url, {}, { preserveState: true, replace: true });
+                                                        }
+                                                    }}
+                                                    className={[
+                                                        'px-2.5 py-1 text-xs rounded-md border font-medium transition-colors',
+                                                        link.active
+                                                            ? 'bg-teal-700 text-white border-teal-700 font-bold'
+                                                            : link.url
+                                                            ? 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                                                            : 'bg-slate-50 text-slate-400 border-slate-200 cursor-not-allowed',
+                                                    ].join(' ')}
+                                                >
+                                                    {displayLabel}
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    }
                 />
             </div>
 
@@ -407,7 +596,7 @@ export default function RegistryShell({
                 title={
                     shellMetadata.isSyntheticShell
                         ? 'Register New Patient (S1-06 UI Shell)'
-                        : 'Register New Patient (S1-06.1)'
+                        : `Register New Patient (${shellMetadata.phase})`
                 }
                 subtitle={`Primary Clinic Branch: ${branch?.name ?? 'Assigned Branch'} · Encrypted AES-256-GCM Storage`}
                 widthClass="max-w-2xl"
@@ -648,12 +837,18 @@ export default function RegistryShell({
 
             {/* 2. Patient Profile Quick-View Slide-Over Drawer */}
             <Drawer
-                isOpen={selectedPatient !== null}
-                onClose={() => setSelectedPatient(null)}
-                title={selectedPatient?.fullNameFormatted ?? 'Patient Profile'}
+                isOpen={isProfileDrawerOpen}
+                onClose={handleCloseProfile}
+                title={
+                    selectedLiveProfile
+                        ? selectedLiveProfile.full_name_formatted
+                        : selectedSyntheticPatient?.fullNameFormatted ?? 'Patient Profile'
+                }
                 subtitle={
-                    selectedPatient
-                        ? `Chart ${selectedPatient.chartNumber} · ${selectedPatient.branchName}`
+                    selectedLiveProfile
+                        ? `Chart ${selectedLiveProfile.chart_number} · ${selectedLiveProfile.primary_branch?.name ?? 'Assigned Branch'}`
+                        : selectedSyntheticPatient
+                        ? `Chart ${selectedSyntheticPatient.chartNumber} · ${selectedSyntheticPatient.branchName}`
                         : undefined
                 }
                 widthClass="max-w-2xl"
@@ -662,13 +857,26 @@ export default function RegistryShell({
                         <span className="text-xs text-slate-500">
                             Patient Profile Details · Encrypted Storage
                         </span>
-                        <Button variant="outline" onClick={() => setSelectedPatient(null)}>
+                        <Button variant="outline" onClick={handleCloseProfile}>
                             Close Profile
                         </Button>
                     </div>
                 }
             >
-                {selectedPatient && (
+                {isProfileLoading && (
+                    <div className="py-12 text-center text-sm text-slate-500">
+                        <div className="inline-block h-6 w-6 animate-spin rounded-full border-2 border-teal-700 border-t-transparent mb-2"></div>
+                        <p>Loading decrypted patient profile...</p>
+                    </div>
+                )}
+
+                {profileError && (
+                    <AlertBanner tone="danger" title="Unable to Load Profile">
+                        {profileError}
+                    </AlertBanner>
+                )}
+
+                {!isProfileLoading && !profileError && (selectedLiveProfile || selectedSyntheticPatient) && (
                     <div className="space-y-5">
                         {/* RA 10173 SPI Medical Alert Banner (Gated by clinical_records.read_limited) */}
                         {permissions.canViewMedicalAlerts ? (
@@ -686,10 +894,10 @@ export default function RegistryShell({
                                     </span>
                                 </div>
                                 <p className="text-sm font-semibold">
-                                    Allergies: {selectedPatient.allergiesSummary}
+                                    Allergies: {selectedSyntheticPatient?.allergiesSummary ?? 'Recorded in Clinical Chart'}
                                 </p>
                                 <p className="text-xs text-rose-900">
-                                    Medical Alert: {selectedPatient.medicalAlertsSummary}
+                                    Medical Alert: {selectedSyntheticPatient?.medicalAlertsSummary ?? 'Controlled clinical chart data under S1-08.'}
                                 </p>
                             </div>
                         ) : (
@@ -736,42 +944,106 @@ export default function RegistryShell({
                         </div>
 
                         {activeProfileTab === 'overview' ? (
-                            <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 text-xs">
-                                <div className="rounded-lg border border-slate-200 p-3">
-                                    <dt className="text-slate-500">Immutable Chart Number</dt>
-                                    <dd className="mt-1 font-mono font-semibold text-slate-900">
-                                        {selectedPatient.chartNumber}
-                                    </dd>
-                                </div>
-                                <div className="rounded-lg border border-slate-200 p-3">
-                                    <dt className="text-slate-500">Date of Birth / Age</dt>
-                                    <dd className="mt-1 font-semibold text-slate-900">
-                                        {selectedPatient.dateOfBirth} ({selectedPatient.ageYears} years)
-                                    </dd>
-                                </div>
-                                <div className="rounded-lg border border-slate-200 p-3">
-                                    <dt className="text-slate-500">Masked Mobile / Email</dt>
-                                    <dd className="mt-1 font-mono text-slate-900">
-                                        {selectedPatient.maskedMobile} · {selectedPatient.maskedEmail}
-                                    </dd>
-                                </div>
-                                <div className="rounded-lg border border-slate-200 p-3">
-                                    <dt className="text-slate-500">Assigned Home Branch</dt>
-                                    <dd className="mt-1 font-semibold text-slate-900">
-                                        {selectedPatient.branchName} ({selectedPatient.branchCode})
-                                    </dd>
-                                </div>
-                                {selectedPatient.guardianSummary && (
-                                    <div className="rounded-lg border border-amber-200 bg-amber-50/60 p-3 sm:col-span-2">
-                                        <dt className="text-amber-800 font-semibold">
-                                            Guardian / Dependent Relationship
-                                        </dt>
-                                        <dd className="mt-1 text-amber-950">
-                                            {selectedPatient.guardianSummary}
+                            selectedLiveProfile ? (
+                                <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 text-xs">
+                                    <div className="rounded-lg border border-slate-200 p-3">
+                                        <dt className="text-slate-500">Immutable Chart Number</dt>
+                                        <dd className="mt-1 font-mono font-semibold text-slate-900">
+                                            {selectedLiveProfile.chart_number}
                                         </dd>
                                     </div>
-                                )}
-                            </dl>
+                                    <div className="rounded-lg border border-slate-200 p-3">
+                                        <dt className="text-slate-500">Date of Birth / Age</dt>
+                                        <dd className="mt-1 font-semibold text-slate-900">
+                                            {selectedLiveProfile.date_of_birth} ({selectedLiveProfile.age_years ?? 'N/A'} years)
+                                        </dd>
+                                    </div>
+                                    <div className="rounded-lg border border-slate-200 p-3">
+                                        <dt className="text-slate-500">Decrypted Contact Mobile</dt>
+                                        <dd className="mt-1 font-mono font-semibold text-slate-900" data-testid="profile-decrypted-phone">
+                                            {selectedLiveProfile.phone}
+                                        </dd>
+                                    </div>
+                                    <div className="rounded-lg border border-slate-200 p-3">
+                                        <dt className="text-slate-500">Decrypted Email</dt>
+                                        <dd className="mt-1 font-mono text-slate-900" data-testid="profile-decrypted-email">
+                                            {selectedLiveProfile.email ?? '—'}
+                                        </dd>
+                                    </div>
+                                    <div className="rounded-lg border border-slate-200 p-3">
+                                        <dt className="text-slate-500">Residential Address</dt>
+                                        <dd className="mt-1 text-slate-900">
+                                            {selectedLiveProfile.address || '—'}
+                                        </dd>
+                                    </div>
+                                    <div className="rounded-lg border border-slate-200 p-3">
+                                        <dt className="text-slate-500">Primary Home Branch</dt>
+                                        <dd className="mt-1 font-semibold text-slate-900">
+                                            {selectedLiveProfile.primary_branch?.name ?? 'Unassigned'} ({selectedLiveProfile.primary_branch?.slug ?? 'N/A'})
+                                        </dd>
+                                    </div>
+                                    <div className="rounded-lg border border-slate-200 p-3 sm:col-span-2">
+                                        <dt className="text-slate-500">Emergency Contact</dt>
+                                        <dd className="mt-1 text-slate-900">
+                                            {selectedLiveProfile.emergency_contact_name
+                                                ? `${selectedLiveProfile.emergency_contact_name} · ${selectedLiveProfile.emergency_contact_phone ?? 'No phone'}`
+                                                : 'None recorded'}
+                                        </dd>
+                                    </div>
+                                    {selectedLiveProfile.branches && selectedLiveProfile.branches.length > 0 && (
+                                        <div className="rounded-lg border border-slate-200 p-3 sm:col-span-2">
+                                            <dt className="text-slate-500 font-semibold mb-1.5">Branch Assignments</dt>
+                                            <dd className="space-y-1">
+                                                {selectedLiveProfile.branches.map((b) => (
+                                                    <div key={b.id} className="flex items-center justify-between text-xs py-0.5 border-b border-slate-100 last:border-b-0">
+                                                        <span className="font-medium text-slate-800">{b.name} ({b.slug})</span>
+                                                        <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[10px] text-slate-600 capitalize">
+                                                            {b.assignment_type}
+                                                        </span>
+                                                    </div>
+                                                ))}
+                                            </dd>
+                                        </div>
+                                    )}
+                                </dl>
+                            ) : selectedSyntheticPatient ? (
+                                <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 text-xs">
+                                    <div className="rounded-lg border border-slate-200 p-3">
+                                        <dt className="text-slate-500">Immutable Chart Number</dt>
+                                        <dd className="mt-1 font-mono font-semibold text-slate-900">
+                                            {selectedSyntheticPatient.chartNumber}
+                                        </dd>
+                                    </div>
+                                    <div className="rounded-lg border border-slate-200 p-3">
+                                        <dt className="text-slate-500">Date of Birth / Age</dt>
+                                        <dd className="mt-1 font-semibold text-slate-900">
+                                            {selectedSyntheticPatient.dateOfBirth} ({selectedSyntheticPatient.ageYears} years)
+                                        </dd>
+                                    </div>
+                                    <div className="rounded-lg border border-slate-200 p-3">
+                                        <dt className="text-slate-500">Masked Mobile / Email</dt>
+                                        <dd className="mt-1 font-mono text-slate-900">
+                                            {selectedSyntheticPatient.maskedMobile} · {selectedSyntheticPatient.maskedEmail}
+                                        </dd>
+                                    </div>
+                                    <div className="rounded-lg border border-slate-200 p-3">
+                                        <dt className="text-slate-500">Assigned Home Branch</dt>
+                                        <dd className="mt-1 font-semibold text-slate-900">
+                                            {selectedSyntheticPatient.branchName} ({selectedSyntheticPatient.branchCode})
+                                        </dd>
+                                    </div>
+                                    {selectedSyntheticPatient.guardianSummary && (
+                                        <div className="rounded-lg border border-amber-200 bg-amber-50/60 p-3 sm:col-span-2">
+                                            <dt className="text-amber-800 font-semibold">
+                                                Guardian / Dependent Relationship
+                                            </dt>
+                                            <dd className="mt-1 text-amber-950">
+                                                {selectedSyntheticPatient.guardianSummary}
+                                            </dd>
+                                        </div>
+                                    )}
+                                </dl>
+                            ) : null
                         ) : (
                             <AlertBanner
                                 tone="notice"

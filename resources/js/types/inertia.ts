@@ -105,3 +105,85 @@ export interface SyntheticPatientRecord {
     medicalAlertsSummary: string;
 }
 
+export interface DirectoryPatientRecord {
+    id: number;
+    chart_number: string;
+    first_name: string;
+    middle_name: string | null;
+    last_name: string;
+    suffix: string | null;
+    full_name_formatted: string;
+    date_of_birth: string;
+    age_years: number | null;
+    gender: string;
+    masked_phone: string;
+    masked_email: string;
+    branch_name: string;
+    branch_code: string;
+    status: string;
+    is_pediatric: boolean;
+    created_at: string | null;
+}
+
+export interface PaginationLink {
+    url: string | null;
+    label: string;
+    active: boolean;
+}
+
+export interface PaginatedResponse<T> {
+    data: T[];
+    current_page: number;
+    first_page_url: string;
+    from: number | null;
+    last_page: number;
+    last_page_url: string;
+    links: PaginationLink[];
+    next_page_url: string | null;
+    path: string;
+    per_page: number;
+    prev_page_url: string | null;
+    to: number | null;
+    total: number;
+}
+
+export interface PatientProfileBranch {
+    id: number;
+    name: string;
+    slug: string;
+    assignment_type: string;
+    assigned_at: string | null;
+}
+
+export interface PatientProfileRecord {
+    id: number;
+    chart_number: string;
+    first_name: string;
+    middle_name: string | null;
+    last_name: string;
+    suffix: string | null;
+    full_name_formatted: string;
+    date_of_birth: string;
+    age_years: number | null;
+    gender: string;
+    phone: string;
+    email: string | null;
+    address: string | null;
+    emergency_contact_name: string | null;
+    emergency_contact_phone: string | null;
+    intake_source: string;
+    status: string;
+    is_pediatric: boolean;
+    created_at: string | null;
+    updated_at: string | null;
+    primary_branch: {
+        id: number;
+        name: string;
+        slug: string;
+    } | null;
+    branches: PatientProfileBranch[];
+    allergies_summary: string | null;
+    medical_alerts_summary: string | null;
+}
+
+
