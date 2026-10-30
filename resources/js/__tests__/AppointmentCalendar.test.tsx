@@ -161,7 +161,7 @@ describe('S1-07.1 Legacy-First Appointment Calendar & Scheduling UI', () => {
             />
         );
 
-        expect(screen.getByText('Makati Main Branch')).toBeInTheDocument();
+        expect(screen.getAllByText('Makati Main Branch').length).toBeGreaterThanOrEqual(1);
         expect(screen.getByText('Santos, Mateo M.')).toBeInTheDocument();
         expect(screen.getByText('09:00 AM')).toBeInTheDocument();
         expect(screen.getByRole('tab', { name: /Month/i })).toBeInTheDocument();
@@ -346,6 +346,61 @@ describe('S1-07.1 Legacy-First Appointment Calendar & Scheduling UI', () => {
             expect(screen.getByRole('heading', { name: 'Appointment Details' })).toBeInTheDocument();
             expect(screen.getByText('Dr. Dentist Cruz')).toBeInTheDocument();
             expect(screen.getByText(/View Patient Record/i)).toBeInTheDocument();
+        });
+
+        // Escape key closes quick-view
+        fireEvent.keyDown(window, { key: 'Escape' });
+        await waitFor(() => {
+            expect(screen.queryByRole('heading', { name: 'Appointment Details' })).not.toBeInTheDocument();
+        });
+    });
+
+    it('closes CreateAppointmentModal on Escape key press and pre-selects defaultSlot', async () => {
+        const onCloseMock = vi.fn();
+        render(
+            <CreateAppointmentModal
+                isOpen={true}
+                onClose={onCloseMock}
+                dentists={mockDentists}
+                patients={mockPatients}
+                defaultDentistId={10}
+                defaultDate="2026-11-04"
+                defaultSlot="10:00:00"
+                branchName="Makati Main Branch"
+            />
+        );
+
+        await waitFor(() => {
+            const slotSelect = screen.getByLabelText(/Appointment Time Slot/i) as HTMLSelectElement;
+            expect(slotSelect.value).toBe('10:00:00');
+        });
+
+        fireEvent.keyDown(window, { key: 'Escape' });
+        expect(onCloseMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('renders explicit error alert when slot availability endpoint returns 500', async () => {
+        global.fetch = vi.fn().mockResolvedValue({
+            ok: false,
+            status: 500,
+            json: () => Promise.resolve({}),
+        });
+
+        render(
+            <CreateAppointmentModal
+                isOpen={true}
+                onClose={vi.fn()}
+                dentists={mockDentists}
+                patients={mockPatients}
+                defaultDentistId={10}
+                defaultDate="2026-11-04"
+                branchName="Makati Main Branch"
+            />
+        );
+
+        await waitFor(() => {
+            expect(screen.getByTestId('staffCreateAppointmentModalError')).toBeInTheDocument();
+            expect(screen.getByText(/Unable to load practitioner availability/i)).toBeInTheDocument();
         });
     });
 });

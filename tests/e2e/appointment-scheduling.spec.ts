@@ -165,7 +165,7 @@ test.describe('DENTRA V2 S1-07.1A Premium Google Calendar-Style UI Verification'
 
         // 9. Test Appointment Quick-View Popover / Modal
         // Click on the newly created event chip in the calendar
-        const eventChip = page.getByText(testPatientLastName).first();
+        const eventChip = page.getByTestId('calendar-event-chip').filter({ hasText: testPatientLastName }).first();
         if (await eventChip.isVisible()) {
             await eventChip.click();
             const quickViewModal = page.getByRole('dialog', { name: /Appointment Details/i });

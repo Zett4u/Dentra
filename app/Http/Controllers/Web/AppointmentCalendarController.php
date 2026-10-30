@@ -256,6 +256,9 @@ class AppointmentCalendarController extends Controller
                     'dentist_user_id' => (int) $appt->dentist_user_id,
                     'dentist_name' => $dentistName,
                     'scheduling_type' => $appt->scheduling_type,
+                    'appointment_day' => $appt->appointment_day?->format('Y-m-d') ?? substr((string) $appt->scheduled_start_at, 0, 10),
+                    'scheduled_start_at' => $appt->scheduled_start_at?->format('Y-m-d H:i:s'),
+                    'scheduled_end_at' => $appt->scheduled_end_at?->format('Y-m-d H:i:s'),
                     'time_label' => $appt->scheduled_start_at ? $appt->scheduled_start_at->format('h:i A') : 'Queue',
                     'status' => $appt->status,
                     'notes' => $appt->notes,
@@ -320,17 +323,35 @@ class AppointmentCalendarController extends Controller
         );
 
         if ($request->wantsJson()) {
+            $appointment->loadMissing(['patient', 'dentist']);
+            $patient = $appointment->patient;
+            $dentist = $appointment->dentist;
+
+            $patientName = $patient
+                ? trim("{$patient->last_name}, {$patient->first_name}")
+                : 'Unknown Patient';
+
+            $dentistName = $dentist
+                ? trim("Dr. {$dentist->first_name} {$dentist->last_name}")
+                : 'Assigned Dentist';
+
             return response()->json([
                 'success' => true,
                 'message' => 'Appointment created successfully.',
                 'appointment' => [
                     'id' => (int) $appointment->id,
                     'patient_id' => (int) $appointment->patient_id,
+                    'patient_name' => $patientName,
+                    'patient_chart_number' => $patient?->chart_number,
                     'dentist_user_id' => (int) $appointment->dentist_user_id,
+                    'dentist_name' => $dentistName,
+                    'scheduling_type' => $appointment->scheduling_type,
                     'appointment_day' => $appointment->appointment_day?->format('Y-m-d'),
                     'scheduled_start_at' => $appointment->scheduled_start_at?->format('Y-m-d H:i:s'),
                     'scheduled_end_at' => $appointment->scheduled_end_at?->format('Y-m-d H:i:s'),
+                    'time_label' => $appointment->scheduled_start_at ? $appointment->scheduled_start_at->format('h:i A') : 'Queue',
                     'status' => $appointment->status,
+                    'notes' => $appointment->notes,
                 ],
             ], 201);
         }

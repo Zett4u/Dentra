@@ -41,54 +41,57 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
     onNewAppointment,
 }) => {
     return (
-        <div className="bg-white border-b border-slate-200 p-3 sm:p-4 flex flex-col gap-3">
-            {/* Top Row: Date Navigation & Primary Booking Action */}
-            <div className="flex items-center justify-between gap-2 w-full">
-                {/* Left: Navigation and Date Title */}
-                <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
+        <div className="bg-white border-b border-slate-200 p-2.5 sm:p-4 flex flex-col gap-2.5 sm:gap-3">
+            {/* Top Row: Date Navigation, Title & Primary Booking Action */}
+            <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 w-full">
+                {/* 1. Navigation Controls */}
+                <div className="order-1 flex items-center gap-1 sm:gap-2 shrink-0">
                     <button
                         type="button"
                         onClick={onToday}
-                        className="px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-full border border-slate-300 text-xs font-bold text-slate-700 bg-white hover:bg-slate-50 transition shadow-2xs cursor-pointer shrink-0"
+                        className="min-h-9 px-2.5 sm:px-3 py-1.5 rounded-full border border-slate-300 text-xs font-bold text-slate-700 bg-white hover:bg-slate-50 transition shadow-2xs cursor-pointer shrink-0"
                         title="Jump to current date"
                     >
                         Today
                     </button>
 
-                    <div className="inline-flex items-center gap-0.5 sm:gap-1 shrink-0">
+                    <div className="inline-flex items-center gap-1 shrink-0">
                         <button
                             type="button"
                             onClick={onPrev}
-                            className="w-7 sm:w-8 h-7 sm:h-8 rounded-lg border border-slate-200 flex items-center justify-center text-slate-600 hover:text-[#0e2238] hover:bg-slate-50 transition shadow-2xs cursor-pointer"
+                            className="w-9 h-9 rounded-lg border border-slate-200 flex items-center justify-center text-slate-700 hover:text-[#0e2238] hover:bg-slate-50 transition shadow-2xs cursor-pointer"
                             aria-label="Previous period"
                         >
-                            <i className="bi bi-chevron-left text-xs" />
+                            <i className="bi bi-chevron-left text-xs" aria-hidden="true" />
                         </button>
                         <button
                             type="button"
                             onClick={onNext}
-                            className="w-7 sm:w-8 h-7 sm:h-8 rounded-lg border border-slate-200 flex items-center justify-center text-slate-600 hover:text-[#0e2238] hover:bg-slate-50 transition shadow-2xs cursor-pointer"
+                            className="w-9 h-9 rounded-lg border border-slate-200 flex items-center justify-center text-slate-700 hover:text-[#0e2238] hover:bg-slate-50 transition shadow-2xs cursor-pointer"
                             aria-label="Next period"
                         >
-                            <i className="bi bi-chevron-right text-xs" />
+                            <i className="bi bi-chevron-right text-xs" aria-hidden="true" />
                         </button>
                     </div>
+                </div>
 
+                {/* 2. Active Period Title (full-width second line on <768px, inline center-left on >=768px) */}
+                <div className="order-3 md:order-2 w-full md:w-auto md:flex-1 min-w-0 flex items-center justify-between md:justify-start gap-2 pt-0.5 md:pt-0">
                     <h2
                         data-testid="calendar-header-title"
-                        className="text-sm sm:text-xl font-extrabold text-[#0e2238] tracking-tight truncate ml-1"
+                        className="text-base sm:text-xl font-extrabold text-[#0e2238] tracking-tight truncate w-full md:w-auto"
                     >
                         {title}
                     </h2>
                 </div>
 
-                {/* Right: Branch badge & New Appointment Button */}
-                <div className="flex items-center gap-2 shrink-0">
+                {/* 3. Right: Branch badge (xl+) & New Appointment Button */}
+                <div className="order-2 md:order-3 flex items-center gap-2 shrink-0">
                     <span
-                        className="hidden lg:inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-700"
+                        className="hidden xl:inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-700"
                         title={`Authoritative Clinic Timezone: ${timezone}`}
                     >
-                        <i className="bi bi-geo-alt-fill text-amber-600 text-[11px]" />
+                        <i className="bi bi-geo-alt-fill text-amber-700 text-[11px]" aria-hidden="true" />
                         <span>{branchName}</span>
                     </span>
 
@@ -97,11 +100,10 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
                             type="button"
                             onClick={onNewAppointment}
                             data-testid="btnNewAppointment"
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#c5a059] hover:bg-[#b08c46] text-white text-xs font-bold shadow-xs transition hover:scale-[1.01] active:scale-[0.99] cursor-pointer"
+                            className="min-h-9 inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-[#c5a059] hover:bg-[#b89249] text-slate-950 text-xs font-bold shadow-xs transition cursor-pointer"
                         >
-                            <i className="bi bi-plus-lg text-sm" />
-                            <span className="hidden sm:inline">New Appointment</span>
-                            <span className="sm:hidden">New</span>
+                            <i className="bi bi-plus-lg text-sm" aria-hidden="true" />
+                            <span>New Appointment</span>
                         </button>
                     )}
                 </div>
@@ -120,10 +122,10 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
                         role="tab"
                         aria-selected={currentView === 'dayGridMonth'}
                         onClick={() => onViewChange('dayGridMonth')}
-                        className={`flex-1 sm:flex-initial px-3 py-1 rounded-lg transition text-center cursor-pointer ${
+                        className={`min-h-8 flex-1 sm:flex-initial px-2.5 sm:px-3.5 py-1.5 rounded-lg transition text-center cursor-pointer ${
                             currentView === 'dayGridMonth'
                                 ? 'bg-[#122a50] text-white font-bold shadow-2xs'
-                                : 'text-slate-600 hover:text-[#122a50] hover:bg-slate-200/50'
+                                : 'text-slate-700 hover:text-[#122a50] hover:bg-slate-200/60'
                         }`}
                     >
                         Month
@@ -133,10 +135,10 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
                         role="tab"
                         aria-selected={currentView === 'timeGridWeek'}
                         onClick={() => onViewChange('timeGridWeek')}
-                        className={`flex-1 sm:flex-initial px-3 py-1 rounded-lg transition text-center cursor-pointer ${
+                        className={`min-h-8 flex-1 sm:flex-initial px-2.5 sm:px-3.5 py-1.5 rounded-lg transition text-center cursor-pointer ${
                             currentView === 'timeGridWeek'
                                 ? 'bg-[#122a50] text-white font-bold shadow-2xs'
-                                : 'text-slate-600 hover:text-[#122a50] hover:bg-slate-200/50'
+                                : 'text-slate-700 hover:text-[#122a50] hover:bg-slate-200/60'
                         }`}
                     >
                         Week
@@ -146,10 +148,10 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
                         role="tab"
                         aria-selected={currentView === 'timeGridDay'}
                         onClick={() => onViewChange('timeGridDay')}
-                        className={`flex-1 sm:flex-initial px-3 py-1 rounded-lg transition text-center cursor-pointer ${
+                        className={`min-h-8 flex-1 sm:flex-initial px-2.5 sm:px-3.5 py-1.5 rounded-lg transition text-center cursor-pointer ${
                             currentView === 'timeGridDay'
                                 ? 'bg-[#122a50] text-white font-bold shadow-2xs'
-                                : 'text-slate-600 hover:text-[#122a50] hover:bg-slate-200/50'
+                                : 'text-slate-700 hover:text-[#122a50] hover:bg-slate-200/60'
                         }`}
                     >
                         Day
@@ -159,10 +161,10 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
                         role="tab"
                         aria-selected={currentView === 'listWeek'}
                         onClick={() => onViewChange('listWeek')}
-                        className={`flex-1 sm:flex-initial px-3 py-1 rounded-lg transition text-center cursor-pointer ${
+                        className={`min-h-8 flex-1 sm:flex-initial px-2.5 sm:px-3.5 py-1.5 rounded-lg transition text-center cursor-pointer ${
                             currentView === 'listWeek'
                                 ? 'bg-[#122a50] text-white font-bold shadow-2xs'
-                                : 'text-slate-600 hover:text-[#122a50] hover:bg-slate-200/50'
+                                : 'text-slate-700 hover:text-[#122a50] hover:bg-slate-200/60'
                         }`}
                     >
                         Agenda
@@ -170,8 +172,8 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
                 </div>
 
                 {/* Practitioner Filter Dropdown */}
-                <div className="flex items-center gap-2 w-full sm:w-auto">
-                    <label htmlFor="calendarDentistFilter" className="text-xs font-semibold text-slate-600 shrink-0">
+                <div className="flex items-center gap-2 w-full sm:w-auto min-w-0">
+                    <label htmlFor="calendarDentistFilter" className="text-xs font-semibold text-slate-700 shrink-0">
                         Practitioner:
                     </label>
                     <select
@@ -179,7 +181,7 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
                         data-testid="calendarDentistFilter"
                         value={selectedDentistId}
                         onChange={(e) => onDentistChange(Number(e.target.value))}
-                        className="text-xs font-medium text-slate-800 bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-[#122a50] focus:border-transparent transition flex-1 sm:flex-initial"
+                        className="min-h-9 min-w-0 text-xs font-medium text-slate-800 bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-[#122a50] focus:border-transparent transition flex-1 sm:flex-initial sm:max-w-[260px] truncate"
                     >
                         <option value={0}>All Practitioners</option>
                         {dentists.map((d) => (

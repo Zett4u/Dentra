@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, usePage } from '@inertiajs/react';
 import type {
     AuthenticatedUser,
@@ -33,6 +33,17 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
     const resolvedNavigation = navigation !== undefined ? navigation : (page.props.navigation ?? null);
     const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
     const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
+
+    useEffect(() => {
+        if (!mobileSidebarOpen) return;
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') {
+                setMobileSidebarOpen(false);
+            }
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [mobileSidebarOpen]);
 
     const banner = resolvedNavigation?.banner ?? null;
 
@@ -301,7 +312,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                             )}
                             <span
                                 data-testid="role-context-badge"
-                                className="inline-flex items-center rounded-full bg-slate-100 border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600"
+                                className="hidden sm:inline-flex items-center rounded-full bg-slate-100 border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600"
                             >
                                 Role: {effectiveRole}
                             </span>
@@ -335,7 +346,14 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                     )}
 
                     {/* Main Workspace Body */}
-                    <main id="main-clinical-workspace" className="flex-1 p-4 sm:p-6 lg:p-8">
+                    <main
+                        id="main-clinical-workspace"
+                        className={
+                            activeSection === 'calendar'
+                                ? 'flex-1 p-2 sm:p-4 lg:p-6 flex flex-col min-w-0'
+                                : 'flex-1 p-4 sm:p-6 lg:p-8'
+                        }
+                    >
                         {children}
                     </main>
                 </div>
