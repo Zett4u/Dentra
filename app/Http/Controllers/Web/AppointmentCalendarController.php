@@ -107,14 +107,21 @@ class AppointmentCalendarController extends Controller
         $timezone = $branch?->getTimezone() ?? 'Asia/Manila';
 
         $monthParam = $request->input('month', now($timezone)->format('Y-m'));
-        $startOfMonth = Carbon::parse($monthParam.'-01', $timezone)->startOfMonth()->format('Y-m-d 00:00:00');
-        $endOfMonth = Carbon::parse($monthParam.'-01', $timezone)->endOfMonth()->format('Y-m-d 23:59:59');
+
+        if ($request->filled('start') && $request->filled('end')) {
+            $rangeStart = Carbon::parse($request->input('start'), $timezone)->format('Y-m-d 00:00:00');
+            $rangeEnd = Carbon::parse($request->input('end'), $timezone)->format('Y-m-d 23:59:59');
+        } else {
+            // Buffer 7 days prior and 7 days after so cross-month days in FullCalendar grid render smoothly
+            $rangeStart = Carbon::parse($monthParam.'-01', $timezone)->startOfMonth()->subDays(7)->format('Y-m-d 00:00:00');
+            $rangeEnd = Carbon::parse($monthParam.'-01', $timezone)->endOfMonth()->addDays(7)->format('Y-m-d 23:59:59');
+        }
 
         // 4. Appointments query
         $appointmentsQuery = Appointment::where('tenant_id', $tenantId)
             ->where('branch_id', $branchId)
             ->active()
-            ->whereBetween('scheduled_start_at', [$startOfMonth, $endOfMonth])
+            ->whereBetween('scheduled_start_at', [$rangeStart, $rangeEnd])
             ->with(['patient', 'dentist']);
 
         if ($selectedDentistId > 0) {
@@ -169,6 +176,95 @@ class AppointmentCalendarController extends Controller
             'canCreate' => $canCreate && ! $isReadOnly,
             'isReadOnly' => $isReadOnly,
         ]);
+    }
+
+    /**
+     * Return FullCalendar events feed via JSON.
+     */
+    public function events(Request $request): JsonResponse
+    {
+        $tenantContext = TenantContext::current();
+        $branchContext = BranchContext::current();
+
+        if (! $tenantContext || ! $branchContext) {
+            return response()->json(['success' => false, 'message' => 'Context missing.'], 403);
+        }
+
+        $tenantId = (int) $tenantContext->getTenantId();
+        $branchId = (int) $branchContext->getBranchId();
+        $user = $request->user();
+
+        $canView = $this->capabilityResolver->can($user, 'appointments.view', $tenantContext, $branchContext);
+        if (! $canView) {
+            return response()->json(['success' => false, 'message' => 'Unauthorized.'], 403);
+        }
+
+        $branch = Branch::where('tenant_id', $tenantId)->where('id', $branchId)->first();
+        $timezone = $branch?->getTimezone() ?? 'Asia/Manila';
+
+        $startInput = (string) $request->input('start', now($timezone)->startOfMonth()->subDays(7)->format('Y-m-d'));
+        $endInput = (string) $request->input('end', now($timezone)->endOfMonth()->addDays(7)->format('Y-m-d'));
+
+        $rangeStart = Carbon::parse($startInput, $timezone)->startOfDay()->format('Y-m-d H:i:s');
+        $rangeEnd = Carbon::parse($endInput, $timezone)->endOfDay()->format('Y-m-d H:i:s');
+
+        $query = Appointment::where('tenant_id', $tenantId)
+            ->where('branch_id', $branchId)
+            ->active()
+            ->whereBetween('scheduled_start_at', [$rangeStart, $rangeEnd])
+            ->with(['patient', 'dentist']);
+
+        $selectedDentistId = (int) $request->input('dentist_id', 0);
+        if ($selectedDentistId > 0) {
+            $query->where('dentist_user_id', $selectedDentistId);
+        }
+
+        $events = $query->orderBy('scheduled_start_at')->get()->map(function ($appt) {
+            $patient = $appt->patient;
+            $dentist = $appt->dentist;
+
+            $patientName = $patient
+                ? trim("{$patient->last_name}, {$patient->first_name}")
+                : 'Unknown Patient';
+
+            $dentistName = $dentist
+                ? trim("Dr. {$dentist->first_name} {$dentist->last_name}")
+                : 'Assigned Dentist';
+
+            $colorPalette = match ($appt->status) {
+                'confirmed' => ['bg' => '#e7f5f9', 'border' => '#2897b3', 'text' => '#0e4b5c'],
+                'in_progress' => ['bg' => '#fef9c3', 'border' => '#c5a059', 'text' => '#785312'],
+                'completed' => ['bg' => '#d1fae5', 'border' => '#10b981', 'text' => '#065f46'],
+                'cancelled' => ['bg' => '#f3f4f6', 'border' => '#9ca3af', 'text' => '#6b7280'],
+                'no_show' => ['bg' => '#fee2e2', 'border' => '#f43f5e', 'text' => '#9f1239'],
+                default => ['bg' => '#f1f5f9', 'border' => '#354a78', 'text' => '#122a50'],
+            };
+
+            return [
+                'id' => (string) $appt->id,
+                'title' => "{$patientName} ({$dentistName})",
+                'start' => $appt->scheduled_start_at?->format('Y-m-d\TH:i:s'),
+                'end' => $appt->scheduled_end_at?->format('Y-m-d\TH:i:s'),
+                'backgroundColor' => $colorPalette['bg'],
+                'borderColor' => $colorPalette['border'],
+                'textColor' => $colorPalette['text'],
+                'extendedProps' => [
+                    'id' => (int) $appt->id,
+                    'patient_id' => (int) $appt->patient_id,
+                    'patient_name' => $patientName,
+                    'patient_chart_number' => $patient?->chart_number,
+                    'dentist_user_id' => (int) $appt->dentist_user_id,
+                    'dentist_name' => $dentistName,
+                    'scheduling_type' => $appt->scheduling_type,
+                    'time_label' => $appt->scheduled_start_at ? $appt->scheduled_start_at->format('h:i A') : 'Queue',
+                    'status' => $appt->status,
+                    'notes' => $appt->notes,
+                ],
+            ];
+        });
+
+        return response()->json($events)
+            ->header('Cache-Control', 'no-store, private');
     }
 
     /**

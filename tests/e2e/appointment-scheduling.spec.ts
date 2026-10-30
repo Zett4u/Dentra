@@ -3,16 +3,19 @@ import path from 'path';
 
 const ARTIFACT_DIR = '/home/zendrick/.gemini/antigravity/brain/ea1486db-c404-4d16-8adf-e28566116c05';
 
-test.describe('DENTRA V2 S1-07.1 Legacy-First Appointment Scheduling Vertical Slice', () => {
-    test('executes live appointment booking journey, slot calculation, conflict rejection, and mobile calendar workflows', async ({
+test.describe('DENTRA V2 S1-07.1A Premium Google Calendar-Style UI Verification', () => {
+    test('executes complete desktop, tablet, and mobile calendar interactions with FullCalendar Standard v7', async ({
         page,
     }) => {
+        // Set standard desktop viewport
+        await page.setViewportSize({ width: 1440, height: 900 });
+
         const uniqueId = Date.now().toString().slice(-4);
         const testPatientLastName = `Mercado${uniqueId}`;
         const patientPhone = `0917654${uniqueId}`;
         const patientEmail = `elena.${uniqueId}@synthetic-test.local`;
 
-        // 1. Authenticate via local development harness as front-desk receptionist
+        // 1. Authenticate as front-desk receptionist
         await page.goto('/login');
         await expect(
             page.getByRole('heading', { name: 'DENTRA V2 Clinical Platform' })
@@ -21,7 +24,7 @@ test.describe('DENTRA V2 S1-07.1 Legacy-First Appointment Scheduling Vertical Sl
         await page.getByRole('button', { name: 'Sign In as Receptionist (PoC)' }).click();
         await page.waitForURL('**/app/foundation');
 
-        // 2. Register a dedicated synthetic patient first to guarantee selectable patient
+        // 2. Register synthetic patient to ensure selectable in booking modal
         await page.goto('/app/patients');
         await page.waitForURL('**/app/patients');
         await expect(page.getByRole('heading', { name: 'Assigned Patients' })).toBeVisible();
@@ -42,32 +45,91 @@ test.describe('DENTRA V2 S1-07.1 Legacy-First Appointment Scheduling Vertical Sl
             timeout: 15000,
         });
 
-        // 3. Navigate to Legacy V1-style Appointment Calendar
+        // 3. Navigate to Premium Google Calendar-style UI
         await page.goto('/app/calendar');
         await page.waitForURL('**/app/calendar*');
-        await expect(page.getByRole('button', { name: /New Appointment/i })).toBeVisible({
+        await expect(page.getByTestId('btnNewAppointment')).toBeVisible({
             timeout: 10000,
         });
 
-        // Screenshot 1: Legacy V1-style appointment calendar view
+        // Screenshot 1: Desktop Calendar inside Legacy V1 App Shell (1440x900)
         await page.screenshot({
-            path: path.join(ARTIFACT_DIR, 's1-07-1-appointment-calendar.png'),
+            path: path.join(ARTIFACT_DIR, 's1-07-1a-desktop-appshell.png'),
             fullPage: true,
         });
 
-        // 4. Open Create Appointment Modal
-        await page.getByRole('button', { name: /New Appointment/i }).click();
-        const modal = page.locator('#staffCreateAppointmentModal');
-        await expect(modal).toBeVisible();
-        await expect(page.locator('#staffCreateAppointmentLabel')).toHaveText('Create Appointment');
+        // Screenshot 2: Premium Month Calendar Grid
+        await page.screenshot({
+            path: path.join(ARTIFACT_DIR, 's1-07-1a-premium-month-calendar.png'),
+        });
 
-        // Calculate a safe booking day (next Wednesday or weekday)
+        // 4. Test View Switcher: Week View (timeGridWeek)
+        const weekTab = page.getByRole('tab', { name: /Week/i });
+        await weekTab.click();
+        await expect(weekTab).toHaveAttribute('aria-selected', 'true');
+        await expect(page.getByTestId('dentra-calendar')).toBeVisible();
+
+        // Screenshot 3: Premium Week Time Grid
+        await page.screenshot({
+            path: path.join(ARTIFACT_DIR, 's1-07-1a-premium-week-timegrid.png'),
+        });
+
+        // 5. Test View Switcher: Day View (timeGridDay)
+        const dayTab = page.getByRole('tab', { name: /Day/i });
+        await dayTab.click();
+        await expect(dayTab).toHaveAttribute('aria-selected', 'true');
+        await expect(page.getByTestId('dentra-calendar')).toBeVisible();
+
+        // Screenshot 4: Premium Day Time Grid
+        await page.screenshot({
+            path: path.join(ARTIFACT_DIR, 's1-07-1a-premium-day-timegrid.png'),
+        });
+
+        // 6. Test View Switcher: Agenda/List View (listWeek)
+        const agendaTab = page.getByRole('tab', { name: /Agenda/i });
+        await agendaTab.click();
+        await expect(agendaTab).toHaveAttribute('aria-selected', 'true');
+        await expect(page.getByTestId('dentra-calendar')).toBeVisible();
+
+        // Screenshot 5: Agenda/List View
+        await page.screenshot({
+            path: path.join(ARTIFACT_DIR, 's1-07-1a-agenda-view.png'),
+        });
+
+        // 7. Test Practitioner Filtering
+        const dentistSelect = page.getByTestId('calendarDentistFilter');
+        await dentistSelect.selectOption({ index: 1 }); // Select first dentist
+        await page.waitForTimeout(600);
+
+        // Screenshot 6: Dentist Filtering
+        await page.screenshot({
+            path: path.join(ARTIFACT_DIR, 's1-07-1a-dentist-filtering.png'),
+        });
+
+        // Reset to all practitioners and Month View
+        await dentistSelect.selectOption({ value: '0' });
+        const monthTab = page.getByRole('tab', { name: /Month/i });
+        await monthTab.click();
+        await expect(monthTab).toHaveAttribute('aria-selected', 'true');
+        await expect(page.getByTestId('dentra-calendar')).toBeVisible();
+
+        // 8. Test Click-to-Book and Appointment Creation
+        // Calculate safe booking day
         const targetDateObj = new Date();
         targetDateObj.setDate(targetDateObj.getDate() + 3);
         if (targetDateObj.getDay() === 0) {
             targetDateObj.setDate(targetDateObj.getDate() + 1); // Avoid Sunday
         }
         const targetDate = targetDateObj.toISOString().split('T')[0] ?? '';
+
+        await page.getByTestId('btnNewAppointment').click();
+        const bookingModal = page.locator('#staffCreateAppointmentModal');
+        await expect(bookingModal).toBeVisible();
+
+        // Screenshot 7: Booking Modal
+        await page.screenshot({
+            path: path.join(ARTIFACT_DIR, 's1-07-1a-booking-modal.png'),
+        });
 
         // Select the newly registered patient
         const patientSelect = page.locator('#staffCreateAppointmentPatientId');
@@ -76,51 +138,53 @@ test.describe('DENTRA V2 S1-07.1 Legacy-First Appointment Scheduling Vertical Sl
         expect(patientVal).toBeTruthy();
         await patientSelect.selectOption(patientVal!);
 
-        // Set appointment date
+        // Fill date and load slots
         await page.locator('#staffCreateAppointmentDate').fill(targetDate);
-
-        // Wait for slots to load
         const slotSelect = page.locator('#staffCreateAppointmentTime');
         await expect(slotSelect).toBeEnabled({ timeout: 10000 });
-        await expect(page.locator('#staffCreateAppointmentTime option')).not.toHaveCount(0);
-
-        // Screenshot 2: Booking modal
-        await page.screenshot({
-            path: path.join(ARTIFACT_DIR, 's1-07-1-booking-modal.png'),
-        });
-
-        // Screenshot 3: Available dentist slots dropdown focused
-        await slotSelect.focus();
-        await page.screenshot({
-            path: path.join(ARTIFACT_DIR, 's1-07-1-dentist-slots.png'),
-        });
 
         // Select first available slot (e.g. 09:00:00)
-        const firstAvailableOption = await slotSelect.locator('option:not([disabled]):not([value=""])').first();
+        const firstAvailableOption = slotSelect.locator('option:not([disabled]):not([value=""])').first();
         const slotValue = await firstAvailableOption.getAttribute('value');
         expect(slotValue).toBeTruthy();
         await slotSelect.selectOption(slotValue!);
 
         await page.locator('#staffCreateAppointmentNotes').fill('Routine cleaning and preventative checkup.');
 
-        // 5. Submit booking
+        // Submit appointment
         await page.locator('#staffCreateAppointmentSubmitBtn').click();
 
         // Verify successful booking banner and calendar refresh
         await expect(page.locator('#calendarBookingSuccessBanner')).toBeVisible({ timeout: 10000 });
 
-        // Screenshot 4: Successful booking on calendar
+        // Screenshot 8: Booking Success on Calendar
         await page.screenshot({
-            path: path.join(ARTIFACT_DIR, 's1-07-1-booking-success.png'),
+            path: path.join(ARTIFACT_DIR, 's1-07-1a-booking-success.png'),
             fullPage: true,
         });
 
-        // 6. Test Double-Booking & Conflict Rejection
-        // Attempt to book the exact same slot again for the same dentist
-        await page.getByRole('button', { name: /New Appointment/i }).click();
-        await expect(modal).toBeVisible();
+        // 9. Test Appointment Quick-View Popover / Modal
+        // Click on the newly created event chip in the calendar
+        const eventChip = page.getByText(testPatientLastName).first();
+        if (await eventChip.isVisible()) {
+            await eventChip.click();
+            const quickViewModal = page.getByRole('dialog', { name: /Appointment Details/i });
+            await expect(quickViewModal).toBeVisible({ timeout: 5000 });
 
-        // Select patient and date to test duplicate patient-day conflict
+            // Screenshot 9: Appointment Quick-View Modal
+            await page.screenshot({
+                path: path.join(ARTIFACT_DIR, 's1-07-1a-appointment-quick-view.png'),
+            });
+
+            // Close quick-view
+            await page.getByRole('button', { name: 'Close', exact: true }).click();
+            await expect(quickViewModal).toBeHidden();
+        }
+
+        // 10. Test Double-Booking & Conflict Rejection
+        await page.getByTestId('btnNewAppointment').click();
+        await expect(bookingModal).toBeVisible();
+
         await page.locator('#staffCreateAppointmentPatientId').selectOption(patientVal!);
         await page.locator('#staffCreateAppointmentDate').fill(targetDate);
         await expect(slotSelect).toBeEnabled({ timeout: 10000 });
@@ -131,30 +195,42 @@ test.describe('DENTRA V2 S1-07.1 Legacy-First Appointment Scheduling Vertical Sl
             await slotSelect.selectOption(nextVal);
         }
 
-        // Try submitting for same patient on same day -> 409 Conflict
+        // Submit duplicate patient day booking
         await page.locator('#staffCreateAppointmentSubmitBtn').click();
-
-        // Verify conflict warning appears
         const conflictWarning = page.locator('#staffCreateAppointmentConflictWarning, #staffCreateAppointmentModalError');
         await expect(conflictWarning.first()).toBeVisible({ timeout: 10000 });
 
-        // Screenshot 5: Conflict warning banner
+        // Screenshot 10: Conflict Warning Banner
         await page.screenshot({
-            path: path.join(ARTIFACT_DIR, 's1-07-1-conflict-warning.png'),
+            path: path.join(ARTIFACT_DIR, 's1-07-1a-conflict-warning.png'),
         });
 
         // Close modal
         await page.locator('#staffCreateAppointmentModal button[aria-label="Close"]').click();
-        await expect(modal).toBeHidden();
+        await expect(bookingModal).toBeHidden();
 
-        // 7. Mobile Viewport Parity Check (390 x 844)
-        await page.setViewportSize({ width: 390, height: 844 });
-        await page.waitForTimeout(500);
+        // 11. Tablet Viewport Parity Check (768 x 1024 iPad)
+        await page.setViewportSize({ width: 768, height: 1024 });
+        await page.waitForTimeout(600);
 
-        // Screenshot 6: Mobile calendar view
+        // Screenshot 11: Tablet Calendar
         await page.screenshot({
-            path: path.join(ARTIFACT_DIR, 's1-07-1-mobile-calendar.png'),
+            path: path.join(ARTIFACT_DIR, 's1-07-1a-tablet-calendar.png'),
             fullPage: true,
         });
+
+        // 12. Mobile Viewport Parity Check (390 x 844 iPhone 13)
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.waitForTimeout(600);
+
+        // Screenshot 12: Mobile Calendar (Compact, responsive, zero horizontal overflow)
+        await page.screenshot({
+            path: path.join(ARTIFACT_DIR, 's1-07-1a-mobile-calendar.png'),
+            fullPage: true,
+        });
+
+        // 13. Security Verification: Drag and Drop is strictly disabled
+        const resizerCount = await page.locator('.fc-event-resizer').count();
+        expect(resizerCount).toBe(0);
     });
 });

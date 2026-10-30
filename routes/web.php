@@ -29,8 +29,9 @@ Route::middleware(['auth', 'tenant.context', 'branch.context'])->prefix('app')->
     Route::patch('/patients/{patient}', [PatientDirectoryController::class, 'update'])->name('app.patients.update');
     Route::post('/patients', [PatientRegistrationController::class, 'store'])->name('app.patients.store');
 
-    // S1-07.1 Appointment Scheduling & Calendar
+    // S1-07.1 / S1-07.1A Appointment Scheduling & Calendar
     Route::get('/calendar', [AppointmentCalendarController::class, 'index'])->name('app.calendar.index');
+    Route::get('/calendar/events', [AppointmentCalendarController::class, 'events'])->name('app.calendar.events');
     Route::get('/calendar/slots', [AppointmentCalendarController::class, 'slots'])->name('app.calendar.slots');
     Route::post('/appointments', [AppointmentCalendarController::class, 'store'])->name('app.appointments.store');
 });

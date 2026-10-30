@@ -161,11 +161,13 @@ describe('S1-07.1 Legacy-First Appointment Calendar & Scheduling UI', () => {
             />
         );
 
-        expect(screen.getByText('November 2026')).toBeInTheDocument();
-        expect(screen.getByText(/Metro Dental Aesthetics — Makati Main Branch/)).toBeInTheDocument();
+        expect(screen.getByText('Makati Main Branch')).toBeInTheDocument();
         expect(screen.getByText('Santos, Mateo M.')).toBeInTheDocument();
         expect(screen.getByText('09:00 AM')).toBeInTheDocument();
-        expect(screen.getByText('confirmed')).toBeInTheDocument();
+        expect(screen.getByRole('tab', { name: /Month/i })).toBeInTheDocument();
+        expect(screen.getByRole('tab', { name: /Week/i })).toBeInTheDocument();
+        expect(screen.getByRole('tab', { name: /Day/i })).toBeInTheDocument();
+        expect(screen.getByRole('tab', { name: /Agenda/i })).toBeInTheDocument();
     });
 
     it('opens CreateAppointmentModal when New Appointment button is clicked', () => {
@@ -267,6 +269,83 @@ describe('S1-07.1 Legacy-First Appointment Calendar & Scheduling UI', () => {
             expect(
                 screen.getByText('The selected time overlaps an existing appointment. Please choose a different time.')
             ).toBeInTheDocument();
+        });
+    });
+
+    it('allows switching views between Month, Week, Day, and Agenda', () => {
+        render(
+            <CalendarPage
+                tenant={{ id: 1, name: 'Metro Dental Aesthetics' }}
+                branch={{ id: 1, name: 'Makati Main Branch', timezone: 'Asia/Manila' }}
+                dentists={mockDentists}
+                patients={mockPatients}
+                selectedDentistId={10}
+                currentMonth="2026-11"
+                currentDate="2026-11-04"
+                appointments={mockAppointments}
+                canCreate={true}
+                isReadOnly={false}
+            />
+        );
+
+        const weekBtn = screen.getByRole('tab', { name: /Week/i });
+        fireEvent.click(weekBtn);
+        expect(weekBtn).toHaveAttribute('aria-selected', 'true');
+
+        const dayBtn = screen.getByRole('tab', { name: /Day/i });
+        fireEvent.click(dayBtn);
+        expect(dayBtn).toHaveAttribute('aria-selected', 'true');
+
+        const agendaBtn = screen.getByRole('tab', { name: /Agenda/i });
+        fireEvent.click(agendaBtn);
+        expect(agendaBtn).toHaveAttribute('aria-selected', 'true');
+    });
+
+    it('filters appointments by practitioner dropdown', () => {
+        render(
+            <CalendarPage
+                tenant={{ id: 1, name: 'Metro Dental Aesthetics' }}
+                branch={{ id: 1, name: 'Makati Main Branch', timezone: 'Asia/Manila' }}
+                dentists={mockDentists}
+                patients={mockPatients}
+                selectedDentistId={0}
+                currentMonth="2026-11"
+                currentDate="2026-11-04"
+                appointments={mockAppointments}
+                canCreate={true}
+                isReadOnly={false}
+            />
+        );
+
+        const filterSelect = screen.getByTestId('calendarDentistFilter');
+        expect(filterSelect).toBeInTheDocument();
+        fireEvent.change(filterSelect, { target: { value: '10' } });
+        expect(filterSelect).toHaveValue('10');
+    });
+
+    it('opens appointment quick-view when an appointment event is clicked', async () => {
+        render(
+            <CalendarPage
+                tenant={{ id: 1, name: 'Metro Dental Aesthetics' }}
+                branch={{ id: 1, name: 'Makati Main Branch', timezone: 'Asia/Manila' }}
+                dentists={mockDentists}
+                patients={mockPatients}
+                selectedDentistId={10}
+                currentMonth="2026-11"
+                currentDate="2026-11-04"
+                appointments={mockAppointments}
+                canCreate={true}
+                isReadOnly={false}
+            />
+        );
+
+        const eventElem = screen.getByText('Santos, Mateo M.');
+        fireEvent.click(eventElem);
+
+        await waitFor(() => {
+            expect(screen.getByRole('heading', { name: 'Appointment Details' })).toBeInTheDocument();
+            expect(screen.getByText('Dr. Dentist Cruz')).toBeInTheDocument();
+            expect(screen.getByText(/View Patient Record/i)).toBeInTheDocument();
         });
     });
 });

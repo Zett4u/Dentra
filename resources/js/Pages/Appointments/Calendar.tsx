@@ -1,27 +1,31 @@
-import React, { useMemo, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Head, router } from '@inertiajs/react';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
-import { Button } from '@/Components/ui/Button';
 import {
     CreateAppointmentModal,
     DentistOption,
     PatientOption,
 } from '@/Pages/Appointments/CreateAppointmentModal';
+import {
+    ClinicCalendar,
+    CalendarHandle,
+} from '@/Pages/Appointments/Components/ClinicCalendar';
+import {
+    CalendarToolbar,
+    CalendarViewType,
+} from '@/Pages/Appointments/Components/CalendarToolbar';
+import {
+    AppointmentQuickView,
+} from '@/Pages/Appointments/Components/AppointmentQuickView';
+import {
+    CalendarLegend,
+} from '@/Pages/Appointments/Components/CalendarLegend';
+import {
+    CalendarEventProps,
+} from '@/Pages/Appointments/Components/AppointmentEvent';
 
-export interface CalendarAppointment {
-    id: number;
-    patient_id: number;
-    patient_name: string;
-    patient_chart_number?: string;
-    dentist_user_id: number;
-    dentist_name: string;
-    scheduling_type: string;
+export interface CalendarAppointment extends CalendarEventProps {
     appointment_day: string;
-    scheduled_start_at?: string;
-    scheduled_end_at?: string;
-    time_label: string;
-    status: string;
-    notes?: string;
 }
 
 export interface CalendarPageProps {
@@ -55,14 +59,19 @@ export default function CalendarPage({
     dentists,
     patients,
     selectedDentistId,
-    currentMonth,
     currentDate,
     appointments,
     canCreate,
     isReadOnly,
     flash,
 }: CalendarPageProps) {
-    const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+    const calendarRef = useRef<CalendarHandle>(null);
+
+    const [currentView, setCurrentView] = useState<CalendarViewType>('dayGridMonth');
+    const [title, setTitle] = useState<string>('Calendar');
+    const [dentistFilter, setDentistFilter] = useState<number>(selectedDentistId);
+    const [selectedAppointment, setSelectedAppointment] = useState<CalendarEventProps | null>(null);
+    const [isCreateModalOpen, setIsCreateModalOpen] = useState<boolean>(false);
     const [modalDefaultDate, setModalDefaultDate] = useState<string>(currentDate);
     const [modalDefaultDentistId, setModalDefaultDentistId] = useState<number>(
         selectedDentistId || dentists[0]?.id || 0
@@ -71,319 +80,177 @@ export default function CalendarPage({
         flash?.message || null
     );
 
-    // Parse Year and Month
-    const parts = currentMonth.split('-');
-    const currentYear = parseInt(parts[0] ?? '2026', 10);
-    const currentMonthNum = parseInt(parts[1] ?? '11', 10); // 1-12
-
-    const monthName = useMemo(() => {
-        const dateObj = new Date(currentYear, currentMonthNum - 1, 1);
-        return dateObj.toLocaleString('en-US', { month: 'long', year: 'numeric' });
-    }, [currentYear, currentMonthNum]);
-
-    // Build Calendar Grid Days
-    const calendarDays = useMemo(() => {
-        const firstDayOfMonth = new Date(currentYear, currentMonthNum - 1, 1).getDay(); // 0 (Sun) - 6 (Sat)
-        const daysInMonth = new Date(currentYear, currentMonthNum, 0).getDate();
-
-        const days: Array<{
-            dateStr: string;
-            dayNumber: number;
-            isCurrentMonth: boolean;
-            isToday: boolean;
-        }> = [];
-
-        // Previous month filler days
-        const prevMonthLastDay = new Date(currentYear, currentMonthNum - 1, 0).getDate();
-        for (let i = firstDayOfMonth - 1; i >= 0; i--) {
-            const dayNum = prevMonthLastDay - i;
-            const prevMonthDate = new Date(currentYear, currentMonthNum - 2, dayNum);
-            const y = prevMonthDate.getFullYear();
-            const m = String(prevMonthDate.getMonth() + 1).padStart(2, '0');
-            const d = String(prevMonthDate.getDate()).padStart(2, '0');
-            const dateStr = `${y}-${m}-${d}`;
-            days.push({
-                dateStr,
-                dayNumber: dayNum,
-                isCurrentMonth: false,
-                isToday: dateStr === currentDate,
-            });
-        }
-
-        // Current month days
-        for (let i = 1; i <= daysInMonth; i++) {
-            const dateStr = `${currentYear}-${String(currentMonthNum).padStart(2, '0')}-${String(i).padStart(2, '0')}`;
-            days.push({
-                dateStr,
-                dayNumber: i,
-                isCurrentMonth: true,
-                isToday: dateStr === currentDate,
-            });
-        }
-
-        // Next month filler days to complete 35 or 42 grid
-        const remaining = (7 - (days.length % 7)) % 7;
-        for (let i = 1; i <= remaining; i++) {
-            const nextMonthDate = new Date(currentYear, currentMonthNum, i);
-            const y = nextMonthDate.getFullYear();
-            const m = String(nextMonthDate.getMonth() + 1).padStart(2, '0');
-            const d = String(nextMonthDate.getDate()).padStart(2, '0');
-            const dateStr = `${y}-${m}-${d}`;
-            days.push({
-                dateStr,
-                dayNumber: i,
-                isCurrentMonth: false,
-                isToday: dateStr === currentDate,
-            });
-        }
-
-        return days;
-    }, [currentYear, currentMonthNum, currentDate]);
-
-    // Group appointments by appointment_day
-    const appointmentsByDay = useMemo(() => {
-        const map: Record<string, CalendarAppointment[]> = {};
-        for (const appt of appointments) {
-            const day = appt.appointment_day;
-            if (!map[day]) {
-                map[day] = [];
-            }
-            map[day].push(appt);
-        }
-        return map;
-    }, [appointments]);
-
-    // Month Navigation
-    const handlePrevMonth = () => {
-        const prev = new Date(currentYear, currentMonthNum - 2, 1);
-        const y = prev.getFullYear();
-        const m = String(prev.getMonth() + 1).padStart(2, '0');
-        router.visit(`/app/calendar?month=${y}-${m}&dentist_id=${selectedDentistId}`);
+    // View Switching
+    const handleViewChange = (newView: CalendarViewType) => {
+        setCurrentView(newView);
+        calendarRef.current?.changeView(newView);
     };
 
-    const handleNextMonth = () => {
-        const next = new Date(currentYear, currentMonthNum, 1);
-        const y = next.getFullYear();
-        const m = String(next.getMonth() + 1).padStart(2, '0');
-        router.visit(`/app/calendar?month=${y}-${m}&dentist_id=${selectedDentistId}`);
+    // Navigation
+    const handlePrev = () => {
+        calendarRef.current?.prev();
+    };
+
+    const handleNext = () => {
+        calendarRef.current?.next();
     };
 
     const handleToday = () => {
-        const todayMonth = currentDate.substring(0, 7);
-        router.visit(`/app/calendar?month=${todayMonth}&dentist_id=${selectedDentistId}`);
+        calendarRef.current?.today();
     };
 
-    const handleDentistChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
-        const newDocId = e.target.value;
-        router.visit(`/app/calendar?month=${currentMonth}&dentist_id=${newDocId}`);
+    // Dentist Filter: update state and request updated appointments through Inertia
+    const handleDentistChange = (dentistId: number) => {
+        setDentistFilter(dentistId);
+        setModalDefaultDentistId(dentistId > 0 ? dentistId : (dentists[0]?.id || 0));
+        router.reload({
+            data: { dentist_id: dentistId },
+            only: ['appointments', 'selectedDentistId'],
+        });
     };
 
-    const handleOpenCreateModal = (date?: string) => {
-        if (isReadOnly || !canCreate) return;
-        setModalDefaultDate(date || currentDate);
-        setModalDefaultDentistId(selectedDentistId || dentists[0]?.id || 0);
+    // Click-to-book on date/slot
+    const handleDateSelect = (dateStr: string) => {
+        if (!canCreate || isReadOnly) {
+            return;
+        }
+
+        // If dateStr has ISO time (e.g., 2026-11-05T10:00:00), extract YYYY-MM-DD
+        const targetDate = dateStr.includes('T') ? dateStr.split('T')[0] : dateStr;
+        if (targetDate) {
+            setModalDefaultDate(targetDate);
+        }
         setIsCreateModalOpen(true);
     };
 
+    // Click on existing event to open quick-view
+    const handleEventSelect = (appointment: CalendarEventProps) => {
+        setSelectedAppointment(appointment);
+    };
+
+    // Appointment successfully created
+    const handleAppointmentCreated = (newAppt: Record<string, unknown>) => {
+        setIsCreateModalOpen(false);
+        const patientName = String(newAppt.patient_name || 'Patient');
+        const apptDate = String(newAppt.appointment_day || '');
+        const timeLabel = String(newAppt.time_label || '');
+
+        setSuccessBanner(
+            `Appointment scheduled successfully for ${patientName} on ${apptDate} (${timeLabel}).`
+        );
+
+        // Reload events smoothly
+        router.reload({
+            only: ['appointments'],
+        });
+    };
+
+    // Filter appointments client-side as well for immediate responsiveness
+    const visibleAppointments = dentistFilter > 0
+        ? appointments.filter((a) => a.dentist_user_id === dentistFilter)
+        : appointments;
+
     return (
         <AppShellLayout activeSection="calendar">
-            <Head title="Appointment Calendar" />
+            <Head title={`Clinic Calendar - ${branch.name} | ${tenant.name}`} />
 
-            <div className="flex flex-col h-full bg-[#f8fafc]">
-                {/* Calendar Header Bar */}
-                <div className="bg-white border-b border-slate-200 px-6 py-4 flex flex-wrap items-center justify-between gap-4">
-                    {/* Left: Month Title & Navigation */}
-                    <div className="flex items-center gap-3">
-                        <div className="flex items-center rounded-lg border border-slate-300 bg-white shadow-2xs overflow-hidden">
-                            <button
-                                type="button"
-                                onClick={handlePrevMonth}
-                                aria-label="Previous Month"
-                                className="px-2.5 py-1.5 text-slate-600 hover:bg-slate-50 border-r border-slate-200 transition-colors"
-                            >
-                                <i className="bi bi-chevron-left text-sm" />
-                            </button>
-                            <button
-                                type="button"
-                                onClick={handleToday}
-                                className="px-3 py-1.5 text-xs font-semibold text-[#122a50] hover:bg-slate-50 transition-colors"
-                            >
-                                Today
-                            </button>
-                            <button
-                                type="button"
-                                onClick={handleNextMonth}
-                                aria-label="Next Month"
-                                className="px-2.5 py-1.5 text-slate-600 hover:bg-slate-50 border-l border-slate-200 transition-colors"
-                            >
-                                <i className="bi bi-chevron-right text-sm" />
-                            </button>
-                        </div>
-                        <h2 className="text-xl font-bold text-[#122a50] tracking-tight">
-                            {monthName}
-                        </h2>
-                        <span className="hidden md:inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700">
-                            {tenant.name} — {branch.name}
-                        </span>
-                    </div>
-
-                    {/* Right: Dentist Filter & New Appointment Button */}
-                    <div className="flex items-center gap-3">
-                        {/* Dentist Filter */}
+            <div className="flex-1 flex flex-col min-h-0 bg-[#f4f7fb] overflow-x-hidden">
+                {/* Read-Only Subscription Warning Banner */}
+                {isReadOnly && (
+                    <div
+                        data-testid="calendarReadOnlyBanner"
+                        className="bg-amber-500 text-white px-4 py-2.5 text-xs font-semibold flex items-center justify-between shadow-xs"
+                    >
                         <div className="flex items-center gap-2">
-                            <label htmlFor="calendarDentistFilter" className="text-xs font-semibold text-slate-600 hidden sm:inline">
-                                Dentist:
-                            </label>
-                            <select
-                                id="calendarDentistFilter"
-                                value={selectedDentistId}
-                                onChange={handleDentistChange}
-                                className="text-xs font-medium bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#122a50]"
-                            >
-                                <option value="0">All Verified Dentists</option>
-                                {dentists.map((d) => (
-                                    <option key={d.id} value={d.id}>
-                                        {d.name} ({d.specialization})
-                                    </option>
-                                ))}
-                            </select>
+                            <i className="bi bi-shield-exclamation text-base" aria-hidden="true" />
+                            <span>
+                                Subscription in Read-Only Mode. Appointment booking is disabled.
+                            </span>
                         </div>
-
-                        {/* New Appointment Button */}
-                        {canCreate && !isReadOnly && (
-                            <Button
-                                id="btnOpenCreateAppointmentModal"
-                                variant="primary"
-                                onClick={() => handleOpenCreateModal()}
-                                className="bg-[#122a50] hover:bg-[#354a78] text-white shadow-xs text-xs font-semibold px-4 py-2"
-                                leftIcon={<i className="bi bi-calendar-plus" />}
-                            >
-                                New Appointment
-                            </Button>
-                        )}
                     </div>
-                </div>
+                )}
 
-                {/* Success Banner if flash / created */}
+                {/* Booking Success Banner */}
                 {successBanner && (
                     <div
                         id="calendarBookingSuccessBanner"
-                        className="mx-6 mt-4 p-3.5 bg-emerald-50 border border-emerald-200 rounded-lg flex items-center justify-between text-sm text-emerald-900"
+                        data-testid="calendarBookingSuccessBanner"
+                        className="bg-emerald-600 text-white px-4 py-3 text-xs font-semibold flex items-center justify-between shadow-sm animate-in fade-in duration-200"
                     >
-                        <div className="flex items-center gap-2.5">
-                            <i className="bi bi-check-circle-fill text-emerald-600 text-base" />
-                            <span className="font-medium">{successBanner}</span>
+                        <div className="flex items-center gap-2">
+                            <i className="bi bi-check-circle-fill text-base" aria-hidden="true" />
+                            <span>{successBanner}</span>
                         </div>
                         <button
                             type="button"
                             onClick={() => setSuccessBanner(null)}
-                            className="text-emerald-700 hover:text-emerald-900"
+                            className="text-emerald-100 hover:text-white transition"
+                            aria-label="Dismiss success message"
                         >
-                            <i className="bi bi-x-lg text-xs" />
+                            <i className="bi bi-x-lg text-sm" />
                         </button>
                     </div>
                 )}
 
-                {/* Read-Only Subscription Notice */}
-                {isReadOnly && (
-                    <div className="mx-6 mt-4 p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs font-medium text-amber-900 flex items-center gap-2">
-                        <i className="bi bi-exclamation-triangle-fill text-amber-600" />
-                        <span>System is operating in Read-Only Mode. Appointment creation and modifications are disabled.</span>
-                    </div>
-                )}
+                {/* Main Calendar Card */}
+                <div className="flex-1 p-3 sm:p-5 flex flex-col min-h-0">
+                    <div className="flex-1 bg-white rounded-xl shadow-xs border border-[#dfe6e8] flex flex-col overflow-hidden">
+                        {/* Google Calendar-Style Toolbar */}
+                        <CalendarToolbar
+                            title={title}
+                            currentView={currentView}
+                            onViewChange={handleViewChange}
+                            onPrev={handlePrev}
+                            onNext={handleNext}
+                            onToday={handleToday}
+                            dentists={dentists}
+                            selectedDentistId={dentistFilter}
+                            onDentistChange={handleDentistChange}
+                            branchName={branch.name}
+                            timezone={branch.timezone}
+                            canCreate={canCreate && !isReadOnly}
+                            onNewAppointment={() => setIsCreateModalOpen(true)}
+                        />
 
-                {/* Calendar Grid Container */}
-                <div className="flex-1 overflow-auto p-6">
-                    <div className="bg-white rounded-xl shadow-xs border border-slate-200 overflow-hidden">
-                        {/* Day Header Row */}
-                        <div className="grid grid-cols-7 border-b border-slate-200 bg-[#f8fafc] text-center text-xs font-bold text-slate-600 uppercase tracking-wider py-2.5">
-                            <div>Sun</div>
-                            <div>Mon</div>
-                            <div>Tue</div>
-                            <div>Wed</div>
-                            <div>Thu</div>
-                            <div>Fri</div>
-                            <div>Sat</div>
+                        {/* FullCalendar React v7 Engine */}
+                        <div className="flex-1 p-2 sm:p-4 min-h-[550px] flex flex-col">
+                            <ClinicCalendar
+                                ref={calendarRef}
+                                initialDate={currentDate}
+                                initialView={currentView}
+                                events={visibleAppointments}
+                                onDateSelect={handleDateSelect}
+                                onEventSelect={handleEventSelect}
+                                onDatesSet={(viewTitle) => setTitle(viewTitle)}
+                            />
                         </div>
 
-                        {/* Calendar Grid Days */}
-                        <div className="grid grid-cols-7 divide-x divide-y divide-slate-200 bg-slate-100">
-                            {calendarDays.map((day, idx) => {
-                                const dayAppts = appointmentsByDay[day.dateStr] || [];
-
-                                return (
-                                    <div
-                                        key={`${day.dateStr}-${idx}`}
-                                        onClick={() => day.isCurrentMonth && handleOpenCreateModal(day.dateStr)}
-                                        className={`min-h-[120px] p-2 transition-colors flex flex-col justify-between ${
-                                            !day.isCurrentMonth
-                                                ? 'bg-slate-50 text-slate-400 opacity-60'
-                                                : day.isToday
-                                                ? 'bg-blue-50/40 hover:bg-blue-50/70'
-                                                : 'bg-white hover:bg-slate-50'
-                                        } ${canCreate && !isReadOnly && day.isCurrentMonth ? 'cursor-pointer' : ''}`}
-                                    >
-                                        {/* Day Header */}
-                                        <div className="flex items-center justify-between mb-1.5">
-                                            <span
-                                                className={`text-xs font-bold px-1.5 py-0.5 rounded-md ${
-                                                    day.isToday
-                                                        ? 'bg-[#122a50] text-white shadow-2xs'
-                                                        : 'text-slate-700'
-                                                }`}
-                                            >
-                                                {day.dayNumber}
-                                            </span>
-                                            {dayAppts.length > 0 && (
-                                                <span className="text-[10px] font-semibold text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded-full">
-                                                    {dayAppts.length} {dayAppts.length === 1 ? 'appt' : 'appts'}
-                                                </span>
-                                            )}
-                                        </div>
-
-                                        {/* Appointment Chips List */}
-                                        <div className="flex-1 space-y-1 overflow-y-auto max-h-[85px]">
-                                            {dayAppts.map((appt) => (
-                                                <div
-                                                    key={appt.id}
-                                                    title={`${appt.patient_name} - ${appt.time_label} with ${appt.dentist_name}`}
-                                                    className="p-1 rounded bg-[#122a50]/5 border border-[#122a50]/15 hover:bg-[#122a50]/10 transition-colors text-[11px] leading-tight text-[#122a50] flex flex-col"
-                                                >
-                                                    <div className="flex items-center justify-between gap-1 font-semibold">
-                                                        <span className="truncate">{appt.time_label}</span>
-                                                        <span className="text-[9px] px-1 py-0.2 rounded bg-emerald-100 text-emerald-800 uppercase font-bold shrink-0">
-                                                            {appt.status}
-                                                        </span>
-                                                    </div>
-                                                    <span className="truncate text-slate-700 font-medium text-[10px]">
-                                                        {appt.patient_name}
-                                                    </span>
-                                                    <span className="truncate text-slate-400 text-[9px]">
-                                                        {appt.dentist_name}
-                                                    </span>
-                                                </div>
-                                            ))}
-                                        </div>
-                                    </div>
-                                );
-                            })}
-                        </div>
+                        {/* Status Legend Footer */}
+                        <CalendarLegend />
                     </div>
                 </div>
 
-                {/* Create Appointment Modal */}
-                <CreateAppointmentModal
-                    isOpen={isCreateModalOpen}
-                    onClose={() => setIsCreateModalOpen(false)}
-                    dentists={dentists}
-                    patients={patients}
-                    defaultDentistId={modalDefaultDentistId}
-                    defaultDate={modalDefaultDate}
+                {/* Quick-View Event Popover / Modal */}
+                <AppointmentQuickView
+                    isOpen={selectedAppointment !== null}
+                    appointment={selectedAppointment}
                     branchName={branch.name}
-                    onAppointmentCreated={() => {
-                        setSuccessBanner('Appointment scheduled successfully.');
-                    }}
+                    onClose={() => setSelectedAppointment(null)}
                 />
+
+                {/* Create Appointment Modal */}
+                {canCreate && !isReadOnly && (
+                    <CreateAppointmentModal
+                        isOpen={isCreateModalOpen}
+                        onClose={() => setIsCreateModalOpen(false)}
+                        dentists={dentists}
+                        patients={patients}
+                        defaultDentistId={modalDefaultDentistId}
+                        defaultDate={modalDefaultDate}
+                        branchName={branch.name}
+                        onAppointmentCreated={handleAppointmentCreated}
+                    />
+                )}
             </div>
         </AppShellLayout>
     );

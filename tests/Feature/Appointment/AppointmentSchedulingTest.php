@@ -838,6 +838,40 @@ class AppointmentSchedulingTest extends TestCase
         ]);
     }
 
+    public function test_calendar_events_endpoint_returns_json_feed(): void
+    {
+        $day = $this->getFutureWorkingDay();
+
+        // Create an appointment for that day
+        Appointment::create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $this->patientA1->id,
+            'dentist_user_id' => $this->dentistA1->id,
+            'scheduling_type' => 'fixed_one_hour',
+            'appointment_day' => $day,
+            'scheduled_start_at' => "{$day} 10:00:00",
+            'scheduled_end_at' => "{$day} 11:00:00",
+            'status' => 'confirmed',
+            'booked_by_user_id' => $this->receptionistA1->id,
+        ]);
+
+        $response = $this->actingAs($this->receptionistA1)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
+            ->getJson("/app/calendar/events?start={$day}&end={$day}&dentist_id={$this->dentistA1->id}");
+
+        $response->assertStatus(200);
+        $this->assertStringContainsString('no-store', (string) $response->headers->get('Cache-Control'));
+        $this->assertStringContainsString('private', (string) $response->headers->get('Cache-Control'));
+        $json = $response->json();
+        $this->assertIsArray($json);
+        $this->assertNotEmpty($json);
+        $this->assertSame("{$day}T10:00:00", $json[0]['start']);
+        $this->assertSame("{$day}T11:00:00", $json[0]['end']);
+        $this->assertSame('confirmed', $json[0]['extendedProps']['status']);
+    }
+
     public function test_concurrent_multi_worker_double_booking_prevention(): void
     {
         $day = $this->getFutureWorkingDay();
