@@ -128,6 +128,7 @@ test.describe('DENTRA V2 Legacy V1 Exact Visual Mirror Verification', () => {
 
         // Filter by registered patient
         const chartNumber = (await page.getByTestId('registered-chart-number').innerText()).trim();
+        expect(chartNumber).toMatch(/^[0-9]{4}-[0-9]{5}$/);
         await page.getByTestId('search-registered-patient-button').click();
 
         // Confirm patient row is visible
