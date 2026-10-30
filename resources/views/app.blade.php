@@ -4,12 +4,14 @@
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <title inertia>{{ config('app.name', 'DENTRA V2 Clinical Platform') }}</title>
+        <link rel="preconnect" href="https://fonts.googleapis.com">
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
         @viteReactRefresh
         @vite(['resources/css/app.css', 'resources/js/app.tsx'])
         @inertiaHead
     </head>
-    <body class="h-full font-sans text-slate-900 antialiased selection:bg-teal-700 selection:text-white">
+    <body class="h-full font-sans text-slate-900 antialiased selection:bg-[#C5A059] selection:text-slate-950">
         @inertia
     </body>
 </html>
-

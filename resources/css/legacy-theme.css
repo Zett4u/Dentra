@@ -1,0 +1,95 @@
+/* DENTRA V2 — Legacy V1 Reconstructed Design Tokens */
+:root {
+    /* Brand Navy & Sidebar Palette */
+    --legacy-navy-950: #0e2238;
+    --legacy-navy-900: #122a50;
+    --legacy-navy-850: #16304d;
+    --legacy-navy-800: #1a365d;
+    --legacy-navy-700: #354a78;
+    --legacy-navy-600: #465373;
+    --legacy-navy-border: #1a3352;
+
+    /* Brand Gold Palette */
+    --legacy-gold-500: #c5a059;
+    --legacy-gold-600: #b08c46;
+    --legacy-gold-100: #fef9c3;
+    --legacy-gold-shadow: rgba(197, 160, 89, 0.28);
+
+    /* Cyan Accent */
+    --legacy-cyan-600: #2897b3;
+    --legacy-cyan-500: #3091bb;
+    --legacy-cyan-100: #e7f5f9;
+
+    /* Surface & Background */
+    --legacy-page-bg: #f4f7fb;
+    --legacy-card-bg: #ffffff;
+    --legacy-card-border: #dfe6e8;
+    --legacy-header-bg: #ffffff;
+    --legacy-header-border: #e2e8f0;
+    --legacy-sidebar-bg: #0e2238;
+    --legacy-sidebar-border: #1a3352;
+
+    /* Typography */
+    --legacy-font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --legacy-text-primary: #122a50;
+    --legacy-text-muted: #64748b;
+    --legacy-text-light: #cbd5e1;
+
+    /* Status Colors */
+    --legacy-success: #198754;
+    --legacy-success-bg: #d1fae5;
+    --legacy-warning: #f59e0b;
+    --legacy-warning-bg: #fef3c7;
+    --legacy-danger: #dc3545;
+    --legacy-danger-bg: #fee2e2;
+    --legacy-info: #0d6efd;
+    --legacy-info-bg: #dbeafe;
+
+    /* Layout Dimensions */
+    --legacy-sidebar-width: 16rem;
+    --legacy-sidebar-collapsed-width: 4.5rem;
+    --legacy-header-height: 4rem;
+
+    /* Elevation & Shadows */
+    --legacy-shadow-sm: 0 1px 3px rgba(18, 42, 80, 0.06);
+    --legacy-shadow-md: 0 4px 12px rgba(18, 42, 80, 0.08);
+    --legacy-shadow-lg: 0 12px 30px rgba(18, 42, 80, 0.12);
+}
+
+/* Legacy Utility Classes */
+.legacy-card {
+    background-color: var(--legacy-card-bg);
+    border: 1px solid var(--legacy-card-border);
+    border-radius: 1rem;
+    box-shadow: var(--legacy-shadow-sm);
+}
+
+.legacy-btn-pill {
+    border-radius: 9999px;
+    font-weight: 600;
+    transition: all 150ms ease;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.legacy-table th {
+    background-color: #f8fafc;
+    color: #475569;
+    font-weight: 700;
+    font-size: 0.75rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    padding: 0.75rem 1rem;
+}
+
+.legacy-table td {
+    padding: 0.875rem 1rem;
+    border-top: 1px solid #e2e8f0;
+    color: #1e293b;
+    vertical-align: middle;
+}
+
+.legacy-table tr:hover td {
+    background-color: #f8fafc;
+}
