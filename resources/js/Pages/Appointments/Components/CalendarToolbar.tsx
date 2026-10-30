@@ -266,6 +266,7 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
                                 key={v.view}
                                 type="button"
                                 role="tab"
+                                data-testid={`calendar-view-${v.view}`}
                                 aria-selected={active}
                                 onClick={() => onViewChange(v.view)}
                                 className={[
