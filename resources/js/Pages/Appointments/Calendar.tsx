@@ -242,13 +242,14 @@ export default function CalendarPage({
         if (!el) return;
 
         let state: 'idle' | 'tracking' | 'horizontal' | 'vertical' = 'idle';
+        let isTransitioning = false;
         let startX = 0;
         let startY = 0;
         let lastX = 0;
         let startTime = 0;
 
         const onTouchStart = (e: TouchEvent) => {
-            if (window.innerWidth >= 768 || e.touches.length !== 1) {
+            if (window.innerWidth >= 768 || e.touches.length !== 1 || isTransitioning) {
                 state = 'idle';
                 return;
             }
@@ -262,7 +263,7 @@ export default function CalendarPage({
         };
 
         const onTouchMove = (e: TouchEvent) => {
-            if (state === 'idle' || state === 'vertical' || e.touches.length !== 1) return;
+            if (state === 'idle' || state === 'vertical' || isTransitioning || e.touches.length !== 1) return;
             const touch = e.touches[0];
             if (!touch) return;
             const curX = touch.clientX;
@@ -285,7 +286,7 @@ export default function CalendarPage({
 
             if (state === 'horizontal') {
                 lastX = curX;
-                // Pure 1:1 touch translation matching Legacy V1
+                // Pure 1:1 touch translation with physical follow-through
                 el.style.transform = `translate3d(${dx}px, 0, 0)`;
                 el.style.transition = 'none';
                 el.style.willChange = 'transform';
@@ -293,22 +294,44 @@ export default function CalendarPage({
         };
 
         const onTouchEnd = () => {
-            if (state === 'horizontal') {
+            if (state === 'horizontal' && !isTransitioning) {
                 const dx = lastX - startX;
                 const absX = Math.abs(dx);
                 const duration = Date.now() - startTime;
 
-                el.style.transform = '';
-                el.style.transition = '';
-                el.style.willChange = '';
-
                 // Threshold: at least 35px within 550ms
                 if (absX >= 35 && duration <= 550) {
-                    if (dx < 0) {
-                        handleNext();
-                    } else {
-                        handlePrev();
-                    }
+                    isTransitioning = true;
+                    const forward = dx < 0;
+
+                    // 1. Fluid momentum glide out in swipe direction (160ms)
+                    el.style.transition = 'transform 0.16s cubic-bezier(0.2, 0, 0.4, 1)';
+                    el.style.transform = forward ? 'translate3d(-100%, 0, 0)' : 'translate3d(100%, 0, 0)';
+
+                    setTimeout(() => {
+                        // 2. Advance calendar period
+                        if (forward) {
+                            handleNext();
+                        } else {
+                            handlePrev();
+                        }
+
+                        // 3. Stage incoming surface from opposite direction
+                        el.style.transition = 'none';
+                        el.style.transform = forward ? 'translate3d(100%, 0, 0)' : 'translate3d(-100%, 0, 0)';
+                        void el.offsetWidth; // Force CSS reflow
+
+                        // 4. Smooth glide in to center
+                        el.style.transition = 'transform 0.22s cubic-bezier(0.25, 1, 0.5, 1)';
+                        el.style.transform = 'translate3d(0, 0, 0)';
+
+                        setTimeout(() => {
+                            el.style.transform = '';
+                            el.style.transition = '';
+                            el.style.willChange = '';
+                            isTransitioning = false;
+                        }, 230);
+                    }, 160);
                 } else {
                     // Smoothly slide back to center if swipe didn't cross threshold
                     el.style.transition = 'transform 0.22s cubic-bezier(0.25, 1, 0.5, 1)';
@@ -316,6 +339,7 @@ export default function CalendarPage({
                     setTimeout(() => {
                         el.style.transform = '';
                         el.style.transition = '';
+                        el.style.willChange = '';
                     }, 230);
                 }
             }

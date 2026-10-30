@@ -96,6 +96,22 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
 
     const todayNum = new Date().getDate();
 
+    // Google Calendar & Legacy V1 Mobile Month Title (e.g. "Oct 2026", "Mar 2027")
+    const mobileDisplayTitle = React.useMemo(() => {
+        if (currentDate) {
+            const parts = currentDate.split('-');
+            if (parts.length >= 2) {
+                const year = parseInt(parts[0], 10);
+                const month = parseInt(parts[1], 10) - 1;
+                const d = new Date(year, month, parts[2] ? parseInt(parts[2], 10) : 1);
+                if (!isNaN(d.getTime())) {
+                    return d.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+                }
+            }
+        }
+        return title;
+    }, [currentDate, title]);
+
     return (
         <div
             className="relative flex h-[52px] min-h-[52px] shrink-0 items-center justify-between gap-1.5 border-b border-slate-200 bg-white px-2.5 md:h-auto md:gap-2 md:px-3 md:py-2 lg:gap-3.5 lg:px-5 lg:py-3"
@@ -160,7 +176,7 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
                     className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200/80 bg-slate-100/90 px-2.5 py-1 text-sm font-bold text-[#122a50] transition hover:bg-slate-200/80 active:scale-95 md:hidden"
                     aria-label="Toggle Month Picker"
                 >
-                    <span data-testid="calendar-header-title-mobile" className="truncate">{title}</span>
+                    <span data-testid="calendar-header-title-mobile" className="truncate">{mobileDisplayTitle}</span>
                     <i
                         className={`bi ${
                             mobilePickerOpen ? 'bi-caret-up-fill text-[#122a50]' : 'bi-caret-down-fill text-slate-500'

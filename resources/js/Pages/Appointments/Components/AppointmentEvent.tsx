@@ -88,6 +88,38 @@ export const getStatusColorClasses = (status: string) => {
     }
 };
 
+export const getStatusHexColor = (status?: string): string => {
+    switch (status) {
+        case 'confirmed':
+            return '#10b981';
+        case 'in_progress':
+        case 'checked_in':
+        case 'seated':
+            return '#f59e0b';
+        case 'completed':
+            return '#06b6d4';
+        case 'cancelled':
+            return '#ef4444';
+        case 'no_show':
+            return '#f43f5e';
+        case 'scheduled':
+        default:
+            return '#64748b';
+    }
+};
+
+export const getProcedureIconClass = (purpose?: string): string => {
+    const p = (purpose || '').toLowerCase();
+    if (p.includes('consult') || p.includes('initial')) return 'bi-clipboard2-pulse text-indigo-500';
+    if (p.includes('clean') || p.includes('prophy')) return 'bi-stars text-[#2897b3]';
+    if (p.includes('root') || p.includes('rct') || p.includes('canal')) return 'bi-activity text-rose-500';
+    if (p.includes('crown') || p.includes('bridge') || p.includes('veneer')) return 'bi-gem text-amber-500';
+    if (p.includes('extract') || p.includes('surg')) return 'bi-scissors text-rose-500';
+    if (p.includes('ortho') || p.includes('brace')) return 'bi-grid-3x3-gap text-cyan-600';
+    if (p.includes('whit')) return 'bi-brightness-high text-amber-500';
+    return 'bi-hospital text-slate-400';
+};
+
 export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
     event,
     viewType,
@@ -137,50 +169,75 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
         );
     }
 
-    // 2. Agenda / List View (listWeek): full-width horizontal clinical row
+    // 2. Agenda / List View (listWeek): Exact Legacy V1 Parity
+    // Clean hospital/clinic list row: 108px Time range on left + white content card with status left stripe
     if (viewType === 'listWeek') {
+        const isOpenTime = ext?.scheduling_type === 'open_time';
+        const statusColor = getStatusHexColor(status);
+        const procedureIcon = getProcedureIconClass(ext?.notes || dentistName);
+        const purposeText = ext?.notes || (dentistName ? `Dr. ${dentistName.replace(/^Dr\.\s*/i, '')}` : 'Dental Visit');
+
         return (
             <div
                 data-testid="calendar-event-chip"
                 data-view-type="listWeek"
-                className={`flex w-full cursor-pointer flex-col justify-between gap-1.5 rounded-lg px-3 py-2 shadow-2xs transition sm:flex-row sm:items-center sm:gap-4 ${styling.bg} ${styling.border}`}
+                className="flex w-full cursor-pointer items-center gap-3 bg-white px-3.5 py-3 transition-colors hover:bg-slate-50 md:px-4"
                 title={`${patientName} - ${dentistName} (${styling.label})`}
             >
-                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 sm:gap-3">
-                    <span className="inline-flex shrink-0 items-center gap-1.5 rounded border border-slate-200 bg-white/80 px-2 py-0.5 text-xs font-bold text-[#122a50]">
-                        <i className="bi bi-clock text-[11px]" aria-hidden="true" />
-                        <span>{timeLabel}</span>
-                    </span>
-
-                    <div className="min-w-0 flex-1">
-                        <div className="flex min-w-0 items-center gap-2">
-                            <span className={`truncate text-xs font-bold sm:text-sm ${styling.text}`}>
-                                {patientName}
-                            </span>
-                            {chartNumber && (
-                                <span className="hidden shrink-0 text-[11px] font-medium text-slate-600 md:inline-block">
-                                    #{chartNumber}
-                                </span>
-                            )}
-                        </div>
-                        {dentistName && (
-                            <div className="truncate text-xs font-medium text-slate-600">
-                                {dentistName}
-                            </div>
-                        )}
-                    </div>
+                {/* Left Column: Formatted Time (Legacy V1 .mobile-agenda-time) */}
+                <div className="w-[96px] shrink-0 text-left text-xs font-semibold text-[#475569] sm:w-[112px] sm:text-[13px]">
+                    {isOpenTime ? (
+                        <span className="text-sky-700">Open Time</span>
+                    ) : (
+                        timeLabel || 'All Day'
+                    )}
                 </div>
 
-                <div className="flex shrink-0 items-center justify-between gap-2 sm:justify-end">
-                    <span className="rounded border border-slate-200/80 bg-white/70 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-600">
-                        {ext?.scheduling_type === 'fixed_one_hour' ? 'Fixed 1-Hr' : 'Open Time'}
-                    </span>
-                    <span
-                        className={`inline-flex items-center gap-1 rounded-full border border-current bg-white/90 px-2.5 py-0.5 text-[11px] font-bold ${styling.text}`}
-                    >
-                        <span className={`h-1.5 w-1.5 rounded-full ${styling.dot}`} aria-hidden="true" />
-                        <span>{styling.label}</span>
-                    </span>
+                {/* Right Column: Status Accent Border & Content (Legacy V1 .mobile-agenda-content) */}
+                <div
+                    className="flex min-w-0 flex-1 flex-col justify-center rounded-xs pl-2.5"
+                    style={{ borderLeft: `3.5px solid ${statusColor}` }}
+                >
+                    {/* Top Row: Status Dot + Bold Patient Name + Open Time Badge */}
+                    <div className="flex items-center flex-wrap gap-1.5 leading-tight">
+                        <span
+                            className="text-[10px] leading-none select-none"
+                            style={{ color: statusColor }}
+                            aria-hidden="true"
+                        >
+                            ●
+                        </span>
+                        <span className="text-sm font-bold text-[#0f172a] truncate">
+                            {patientName}
+                        </span>
+                        {chartNumber && (
+                            <span className="hidden text-[11px] font-medium text-slate-500 sm:inline">
+                                #{chartNumber}
+                            </span>
+                        )}
+                        {isOpenTime && (
+                            <span className="rounded-full border border-sky-200 bg-sky-50 px-1.5 py-0.2 text-[10px] font-bold text-sky-700">
+                                Open Time
+                            </span>
+                        )}
+                        {/* Status Label on right side on desktop screens */}
+                        <span className="ml-auto hidden items-center gap-1 text-[11px] font-medium text-slate-400 sm:inline-flex">
+                            {styling.label}
+                        </span>
+                    </div>
+
+                    {/* Bottom Row: Procedure Icon + Purpose / Doctor */}
+                    <div className="mt-1 flex items-center gap-1.5 text-xs text-[#64748b]">
+                        <i className={`bi ${procedureIcon} text-xs`} aria-hidden="true" />
+                        <span className="truncate max-w-[260px] sm:max-w-[400px]">
+                            {purposeText}
+                        </span>
+                        {dentistName && ext?.notes && (
+                            <span className="hidden text-[11px] text-slate-400 sm:inline">
+                                • {dentistName}
+                            </span>
+                        )}
+                    </div>
                 </div>
             </div>
         );

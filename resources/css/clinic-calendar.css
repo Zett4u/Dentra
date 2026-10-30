@@ -263,20 +263,73 @@
     background: #ffffff !important;
 }
 
-/* Agenda / List View Day Headers & Empty State */
+/* Agenda / List View Day Headers & Rows (Legacy V1 Parity) */
+.dentra-calendar-container .fc-dentra-view-listWeek {
+    background: #ffffff !important;
+    border: none !important;
+}
+
 .dentra-calendar-container .fc-dentra-list-day-header {
-    background: #f8fafc !important;
-    padding: 8px 14px !important;
+    background: #f1f5f9 !important;
+    color: #0f172a !important;
     font-weight: 700 !important;
-    font-size: 0.8125rem !important;
+    font-size: 0.95rem !important;
+    padding: 10px 16px !important;
+    border-bottom: 1px solid #e2e8f0 !important;
+    letter-spacing: -0.01em !important;
+    position: sticky !important;
+    top: 0 !important;
+    z-index: 10 !important;
+    display: flex !important;
+    justify-content: flex-start !important;
+    align-items: center !important;
+    gap: 0.5rem !important;
+}
+
+.dentra-calendar-container .fc-dentra-list-day-header a,
+.dentra-calendar-container .fc-dentra-list-day-header [role="link"],
+.dentra-calendar-container .fc-dentra-list-day-header > * {
+    text-decoration: none !important;
+}
+
+.dentra-calendar-container .fc-dentra-list-day-header > :first-child {
+    font-weight: 700 !important;
     color: #122a50 !important;
 }
 
+.dentra-calendar-container .fc-dentra-list-day-header > :last-child {
+    font-weight: 600 !important;
+    color: #64748b !important;
+}
+
+.dentra-calendar-container .fc-dentra-view-listWeek .fc-dentra-event {
+    padding: 0 !important;
+    margin: 0 !important;
+    border: none !important;
+    border-bottom: 1px solid #f1f5f9 !important;
+    background: #ffffff !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    transition: background-color 0.12s ease !important;
+}
+
+.dentra-calendar-container .fc-dentra-view-listWeek .fc-dentra-event:hover {
+    background-color: #f8fafc !important;
+}
+
+.dentra-calendar-container .fc-dentra-view-listWeek .fc-dentra-event-inner {
+    padding: 0 !important;
+    margin: 0 !important;
+    width: 100% !important;
+}
+
 .dentra-calendar-container .fc-dentra-no-events {
-    padding: 48px 16px !important;
+    padding: 56px 16px !important;
     color: #475569 !important;
     font-weight: 600 !important;
     font-size: 0.875rem !important;
+    text-align: center !important;
+    background: #ffffff !important;
 }
 
 /* Now Indicator Line */

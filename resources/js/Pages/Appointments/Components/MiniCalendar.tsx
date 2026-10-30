@@ -73,25 +73,35 @@ export const MiniCalendar: React.FC<MiniCalendarProps> = ({
             const absX = Math.abs(dx);
             const duration = Date.now() - startTime;
 
-            grid.style.transform = '';
-            grid.style.transition = '';
-
             if (absX >= 35 && duration <= 500) {
-                if (dx < 0) {
-                    // Swipe left -> Next month
-                    const nextDate = new Date(currentYear, currentMonth + 1, 1);
-                    setViewDate(nextDate);
-                    if (onMonthChange) {
-                        onMonthChange(nextDate.getFullYear(), nextDate.getMonth());
+                const forward = dx < 0;
+                grid.style.transition = 'transform 0.15s cubic-bezier(0.2, 0, 0.4, 1)';
+                grid.style.transform = forward ? 'translate3d(-100%, 0, 0)' : 'translate3d(100%, 0, 0)';
+
+                setTimeout(() => {
+                    if (forward) {
+                        const nextDate = new Date(currentYear, currentMonth + 1, 1);
+                        setViewDate(nextDate);
+                        if (onMonthChange) {
+                            onMonthChange(nextDate.getFullYear(), nextDate.getMonth());
+                        }
+                    } else {
+                        const prevDate = new Date(currentYear, currentMonth - 1, 1);
+                        setViewDate(prevDate);
+                        if (onMonthChange) {
+                            onMonthChange(prevDate.getFullYear(), prevDate.getMonth());
+                        }
                     }
-                } else {
-                    // Swipe right -> Prev month
-                    const prevDate = new Date(currentYear, currentMonth - 1, 1);
-                    setViewDate(prevDate);
-                    if (onMonthChange) {
-                        onMonthChange(prevDate.getFullYear(), prevDate.getMonth());
-                    }
-                }
+                    grid.style.transition = 'none';
+                    grid.style.transform = forward ? 'translate3d(100%, 0, 0)' : 'translate3d(-100%, 0, 0)';
+                    void grid.offsetWidth;
+                    grid.style.transition = 'transform 0.20s cubic-bezier(0.25, 1, 0.5, 1)';
+                    grid.style.transform = 'translate3d(0, 0, 0)';
+                    setTimeout(() => {
+                        grid.style.transform = '';
+                        grid.style.transition = '';
+                    }, 210);
+                }, 150);
             } else {
                 grid.style.transition = 'transform 0.22s cubic-bezier(0.25, 1, 0.5, 1)';
                 grid.style.transform = 'translate3d(0, 0, 0)';
