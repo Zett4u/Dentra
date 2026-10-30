@@ -253,14 +253,126 @@
     color: #0e2238 !important;
 }
 
-/* Overflow Popover (+N more popover) */
-.dentra-calendar-container .fc-dentra-popover {
-    z-index: 45 !important;
-    max-width: calc(100vw - 24px) !important;
-    border-radius: 10px !important;
+/* Overflow Popover (+N more popover in Month View) */
+.dentra-calendar-container .fc-popover,
+.dentra-calendar-container .fc-dentra-popover,
+.fc-popover,
+.fc-dentra-popover,
+div[role="dialog"][data-date] {
+    z-index: 50 !important;
+    max-width: 340px !important;
+    width: 320px !important;
+    max-height: min(480px, calc(100vh - 120px)) !important;
+    border-radius: 12px !important;
     border: 1px solid #cbd5e1 !important;
-    box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.18) !important;
+    box-shadow: 0 16px 36px rgba(18, 42, 80, 0.22), 0 2px 8px rgba(0, 0, 0, 0.08) !important;
     background: #ffffff !important;
+    display: flex !important;
+    flex-direction: column !important;
+    overflow: hidden !important;
+}
+
+/* Popover Header */
+.dentra-calendar-container .fc-popover > div:nth-child(2),
+.dentra-calendar-container .fc-dentra-popover > div:nth-child(2),
+.fc-popover > div:nth-child(2),
+.fc-dentra-popover > div:nth-child(2),
+div[role="dialog"][data-date] > div:nth-child(2) {
+    flex-shrink: 0 !important;
+    background: #f8fafc !important;
+    border-bottom: 1px solid #e2e8f0 !important;
+    padding: 8px 12px !important;
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    font-weight: 700 !important;
+    font-size: 0.82rem !important;
+    color: #122a50 !important;
+}
+
+/* Popover Close Button */
+.dentra-calendar-container .fc-dentra-popover-close,
+.fc-dentra-popover-close,
+.fc-popover-close,
+div[role="dialog"][data-date] button[aria-label] {
+    width: 24px !important;
+    height: 24px !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    border-radius: 6px !important;
+    color: #64748b !important;
+    background: transparent !important;
+    border: none !important;
+    font-size: 14px !important;
+    cursor: pointer !important;
+    transition: background 0.15s ease, color 0.15s ease !important;
+}
+
+.dentra-calendar-container .fc-dentra-popover-close:hover,
+.fc-dentra-popover-close:hover,
+.fc-popover-close:hover,
+div[role="dialog"][data-date] button[aria-label]:hover {
+    background: #e2e8f0 !important;
+    color: #0f172a !important;
+}
+
+/* Popover Body / Container */
+.dentra-calendar-container .fc-popover > div:nth-child(3),
+.dentra-calendar-container .fc-dentra-popover > div:nth-child(3),
+.fc-popover > div:nth-child(3),
+.fc-dentra-popover > div:nth-child(3),
+div[role="dialog"][data-date] > div:nth-child(3) {
+    flex: 1 1 auto !important;
+    min-height: 0 !important;
+    display: flex !important;
+    flex-direction: column !important;
+    overflow: hidden !important;
+}
+
+/* Popover List with Vertical Scrollbar */
+.dentra-calendar-container .fc-popover [role="list"],
+.dentra-calendar-container .fc-dentra-popover [role="list"],
+.fc-popover [role="list"],
+.fc-dentra-popover [role="list"],
+div[role="dialog"][data-date] [role="list"] {
+    flex: 1 1 auto !important;
+    min-height: 0 !important;
+    max-height: min(400px, calc(100vh - 180px)) !important;
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+    padding: 6px 8px !important;
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 4px !important;
+    scrollbar-width: thin !important;
+    scrollbar-color: #cbd5e1 transparent !important;
+}
+
+.dentra-calendar-container .fc-popover [role="list"]::-webkit-scrollbar,
+.dentra-calendar-container .fc-dentra-popover [role="list"]::-webkit-scrollbar,
+.fc-popover [role="list"]::-webkit-scrollbar,
+.fc-dentra-popover [role="list"]::-webkit-scrollbar,
+div[role="dialog"][data-date] [role="list"]::-webkit-scrollbar {
+    width: 6px !important;
+}
+
+.dentra-calendar-container .fc-popover [role="list"]::-webkit-scrollbar-thumb,
+.dentra-calendar-container .fc-dentra-popover [role="list"]::-webkit-scrollbar-thumb,
+.fc-popover [role="list"]::-webkit-scrollbar-thumb,
+.fc-dentra-popover [role="list"]::-webkit-scrollbar-thumb,
+div[role="dialog"][data-date] [role="list"]::-webkit-scrollbar-thumb {
+    background: #cbd5e1 !important;
+    border-radius: 999px !important;
+}
+
+.dentra-calendar-container .fc-popover [role="list"]::-webkit-scrollbar-thumb:hover,
+.dentra-calendar-container .fc-popover [role="list"]::-webkit-scrollbar-thumb:hover,
+.fc-popover [role="list"]::-webkit-scrollbar-thumb:hover,
+.fc-dentra-popover [role="list"]::-webkit-scrollbar-thumb:hover,
+div[role="dialog"][data-date] [role="list"]::-webkit-scrollbar-thumb:hover {
+    background: #94a3b8 !important;
 }
 
 /* Agenda / List View Day Headers & Rows (Legacy V1 Parity) */

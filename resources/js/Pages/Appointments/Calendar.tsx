@@ -394,17 +394,23 @@ export default function CalendarPage({
         });
     };
 
+    // Drill down to Day view for a specific date (Legacy V1 / Google Calendar UX)
+    const handleDrillToDay = (dateStr: string) => {
+        shouldFetchRangeRef.current = true;
+        const cleanDate = dateStr.includes('T') ? dateStr.split('T')[0]! : dateStr;
+        setActiveDate(cleanDate);
+        handleViewChange('timeGridDay');
+        calendarRef.current?.gotoDate(cleanDate);
+    };
+
     // Click-to-book on date/slot
     const handleDateSelect = (dateStr: string) => {
-        // Google Calendar Mobile UX: On narrow screens (< 768px), tapping a date cell in Month view
-        // drills down to Day View for that date, rather than popping up the creation drawer.
-        const isMobileScreen = typeof window !== 'undefined' && window.innerWidth < 768;
-        if (isMobileScreen && currentView === 'dayGridMonth') {
-            const cleanDate = dateStr.includes('T') ? dateStr.split('T')[0] : dateStr;
+        // Month view drill-down (both desktop and mobile): tapping a day cell or date drills directly
+        // into Day View for that date, rather than popping up the creation modal.
+        if (currentView === 'dayGridMonth') {
+            const cleanDate = dateStr.includes('T') ? dateStr.split('T')[0]! : dateStr;
             if (cleanDate) {
-                setActiveDate(cleanDate);
-                handleViewChange('timeGridDay');
-                calendarRef.current?.gotoDate(cleanDate);
+                handleDrillToDay(cleanDate);
             }
             return;
         }
@@ -762,6 +768,7 @@ export default function CalendarPage({
                                     events={visibleAppointments}
                                     canEdit={canCreate && !isReadOnly}
                                     onDateSelect={handleDateSelect}
+                                    onDrillToDay={handleDrillToDay}
                                     onEventSelect={handleEventSelect}
                                     onEventDrop={handleEventDrop}
                                     onDatesSet={handleDatesSet}

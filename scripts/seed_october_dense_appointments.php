@@ -131,21 +131,44 @@ $procedures = [
     'Occlusal adjustment and night guard fitting.'
 ];
 
-// 4. Generate appointments: 3 per hour from 9am to 8pm (09:00 to 20:00)
-// Hours: 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20 (12 slots per day * 3 dentists = 36 appts/day)
+// 4. Generate appointments: 3 per hour from 9am to 8pm (09:00 to 20:00) PLUS 2 Open-Time appointments daily
 $hours = [9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
 $newAppointments = [];
 $totalAppts = 0;
 
 for ($day = 1; $day <= 31; $day++) {
     $dayStr = sprintf('2026-10-%02d', $day);
-    $dateObj = Carbon::parse($dayStr);
-    $isSunday = $dateObj->isSunday();
 
-    // In many dental clinics, Sunday is light/closed or half-day. Let's seed Monday to Saturday full, and Sunday 9am-1pm (or full if user wants entire month)
-    // The user requested: "add data in months add 3 per hr patient from 9am-8pm in oct"
-    // Let's seed every single day (1-31) full from 9am-8pm!
-    
+    // A. 2 Open-Time appointments daily (walk-ins / triage / suture removal)
+    $openTimeConfigs = [
+        ['d' => $dentistIds[0], 'note' => 'Emergency walk-in toothache triage & evaluation.'],
+        ['d' => $dentistIds[1], 'note' => 'Post-operative suture removal & healing check.'],
+    ];
+
+    foreach ($openTimeConfigs as $oIndex => $ot) {
+        $patientIndex = ($day * 5 + $oIndex + 17) % count($patientIds);
+        $patientId = $patientIds[$patientIndex];
+        $st = ($day < 30) ? 'completed' : (($day === 30 && $oIndex === 0) ? 'seated' : 'confirmed');
+
+        $newAppointments[] = [
+            'tenant_id' => $tenant->id,
+            'branch_id' => $branch->id,
+            'patient_id' => $patientId,
+            'dentist_user_id' => $ot['d'],
+            'scheduling_type' => 'open_time',
+            'appointment_day' => $dayStr,
+            'scheduled_start_at' => $dayStr . ' 08:00:00',
+            'scheduled_end_at' => $dayStr . ' 17:00:00',
+            'status' => $st,
+            'notes' => $ot['note'],
+            'booked_by_user_id' => $user->id,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ];
+        $totalAppts++;
+    }
+
+    // B. Hourly fixed appointments: 3 per hour (one per dentist)
     foreach ($hours as $hIndex => $hour) {
         $startStr = sprintf('%s %02d:00:00', $dayStr, $hour);
         $endStr = sprintf('%s %02d:00:00', $dayStr, $hour + 1);

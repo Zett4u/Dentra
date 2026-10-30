@@ -121,6 +121,7 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
             <div className="flex min-w-0 items-center gap-1.5 md:gap-1.5 lg:gap-3">
                 <button
                     type="button"
+                    data-testid="btnSidebarToggle"
                     onClick={onToggleSidebar}
                     className={iconBtn}
                     aria-label="Toggle Sidebar Menu"

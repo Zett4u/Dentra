@@ -139,12 +139,13 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
     // 1. Month View (dayGridMonth): Google Calendar mobile dot + truncated surname on mobile (< 768px),
     // and full pastel card with left status border on desktop (>= 768px)
     if (viewType === 'dayGridMonth') {
+        const isOpenTime = ext?.scheduling_type === 'open_time';
         return (
             <div
                 data-testid="calendar-event-chip"
                 data-view-type="dayGridMonth"
                 className="flex w-full cursor-pointer items-center overflow-hidden py-0.5 select-none"
-                title={`${patientName} (${dentistName}) - ${styling.label}`}
+                title={`${patientName} (${dentistName}) - ${styling.label}${isOpenTime ? ' [Open Time]' : ''}`}
             >
                 {/* Mobile View (< 768px): Google Calendar dot indicator + truncated surname (Screenshot 4) */}
                 <div className="flex w-full items-center gap-1 overflow-hidden md:hidden">
@@ -152,15 +153,26 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
                     <span className="truncate text-[11px] font-medium leading-tight text-slate-800">
                         {patientName.split(',')[0] || patientName}
                     </span>
+                    {isOpenTime && (
+                        <span className="shrink-0 rounded bg-sky-100 px-1 text-[8px] font-bold text-sky-700">
+                            Open
+                        </span>
+                    )}
                 </div>
 
                 {/* Desktop View (>= 768px): Pastel card with status left border */}
                 <div
                     className={`hidden w-full items-center gap-1 overflow-hidden rounded px-1.5 py-0.5 shadow-2xs md:flex ${styling.bg} ${styling.border}`}
                 >
-                    <span className="shrink-0 truncate text-[11px] font-bold leading-tight text-slate-800">
-                        {timeLabel}
-                    </span>
+                    {isOpenTime ? (
+                        <span className="shrink-0 rounded bg-sky-100 px-1 py-0.2 text-[9px] font-bold text-sky-700">
+                            Open
+                        </span>
+                    ) : (
+                        <span className="shrink-0 truncate text-[11px] font-bold leading-tight text-slate-800">
+                            {timeLabel}
+                        </span>
+                    )}
                     <span className={`truncate text-[11px] font-semibold leading-tight ${styling.text}`}>
                         {patientName}
                     </span>
@@ -244,6 +256,9 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
     }
 
     // 3. TimeGrid Week / Day View: Legacy V1 hourly slot card + concurrent "+N more" slot overflow pill
+    const isOpenTime = ext?.scheduling_type === 'open_time';
+    const effectiveTimeLabel = isOpenTime ? 'Open Time' : timeLabel;
+
     return (
         <div
             data-testid="calendar-event-chip"
@@ -261,7 +276,7 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
                         {patientName.split(',')[0] || patientName}
                     </span>
                     <span className="hidden truncate text-[10px] font-bold text-slate-800 sm:inline sm:text-[11px]">
-                        {timeLabel}
+                        {effectiveTimeLabel}
                     </span>
                     <div className="flex shrink-0 items-center gap-1">
                         {remainingCount > 0 && (
@@ -272,11 +287,11 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
                                     e.stopPropagation();
                                     e.preventDefault();
                                     if (onOpenConcurrentPopover) {
-                                        onOpenConcurrentPopover(e, allConcurrent, timeLabel);
+                                        onOpenConcurrentPopover(e, allConcurrent, effectiveTimeLabel);
                                     }
                                 }}
                                 className="inline-flex cursor-pointer items-center justify-center rounded-full bg-[#122a50] px-1 py-px text-[9px] font-extrabold leading-tight text-white shadow-2xs transition hover:bg-[#0e2238] md:hidden"
-                                aria-label={`Show all ${allConcurrent.length} appointments at ${timeLabel}`}
+                                aria-label={`Show all ${allConcurrent.length} appointments at ${effectiveTimeLabel}`}
                             >
                                 +{remainingCount}
                             </button>
@@ -289,7 +304,7 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
                 </div>
                 {/* On mobile screens, show compact time */}
                 <div className="truncate text-[9px] font-medium leading-tight text-slate-500 sm:hidden">
-                    {compactTime || timeLabel}
+                    {isOpenTime ? 'Open' : (compactTime || timeLabel)}
                 </div>
                 {dentistName && remainingCount === 0 && (
                     <div className="mt-0.5 hidden truncate text-[11px] font-medium leading-tight text-slate-600 sm:block">
@@ -307,11 +322,11 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
                         e.stopPropagation();
                         e.preventDefault();
                         if (onOpenConcurrentPopover) {
-                            onOpenConcurrentPopover(e, allConcurrent, timeLabel);
+                            onOpenConcurrentPopover(e, allConcurrent, effectiveTimeLabel);
                         }
                     }}
                     className="hidden w-full shrink-0 cursor-pointer items-center justify-between rounded border border-slate-200/90 bg-white/95 px-2 py-0.5 text-left text-[10px] font-bold text-[#122a50] shadow-2xs transition hover:border-[#122a50]/40 hover:bg-[#e9effd] md:inline-flex"
-                    aria-label={`View all ${allConcurrent.length} concurrent appointments at ${timeLabel}`}
+                    aria-label={`View all ${allConcurrent.length} concurrent appointments at ${effectiveTimeLabel}`}
                 >
                     <span>+{remainingCount} more</span>
                     <i className="bi bi-layers-fill text-[9px] text-[#c5a059]" aria-hidden="true" />

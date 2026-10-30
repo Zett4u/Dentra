@@ -24,6 +24,7 @@ interface ClinicCalendarProps {
     events: CalendarEventProps[];
     canEdit?: boolean;
     onDateSelect: (dateStr: string) => void;
+    onDrillToDay?: (dateStr: string) => void;
     onEventSelect: (event: CalendarEventProps) => void;
     onEventDrop?: (
         event: CalendarEventProps,
@@ -59,6 +60,7 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
             events,
             canEdit = true,
             onDateSelect,
+            onDrillToDay,
             onEventSelect,
             onEventDrop,
             onDatesSet,
@@ -151,6 +153,7 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
 
             if (!isTimeGrid) {
                 return events.map((appt) => {
+                    const isOpenTime = appt.scheduling_type === 'open_time';
                     const startStr = appt.scheduled_start_at
                         ? appt.scheduled_start_at.replace(' ', 'T')
                         : `${appt.appointment_day}T09:00:00`;
@@ -161,8 +164,9 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                     return {
                         id: String(appt.id),
                         title: `${appt.patient_name} (${appt.dentist_name})`,
-                        start: startStr,
-                        end: endStr,
+                        start: isOpenTime ? (appt.appointment_day || startStr.slice(0, 10)) : startStr,
+                        end: isOpenTime ? undefined : endStr,
+                        allDay: isOpenTime,
                         extendedProps: {
                             ...appt,
                             _remainingCount: 0,
@@ -172,9 +176,23 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                 });
             }
 
-            // Bucket fixed-slot appointments by (YYYY-MM-DD, HH)
+            // In TimeGrid (Week & Day views):
+            // 1. Group daily Open-Time appointments into the top All-Day lane
+            // 2. Bucket hourly Fixed-Slot appointments by (YYYY-MM-DDTHH)
+            const openTimeBuckets = new Map<string, CalendarEventProps[]>();
             const slotBuckets = new Map<string, CalendarEventProps[]>();
+
             for (const appt of events) {
+                if (appt.scheduling_type === 'open_time') {
+                    const dayKey =
+                        appt.appointment_day ||
+                        (appt.scheduled_start_at ? appt.scheduled_start_at.slice(0, 10) : '');
+                    const bucket = openTimeBuckets.get(dayKey) ?? [];
+                    bucket.push(appt);
+                    openTimeBuckets.set(dayKey, bucket);
+                    continue;
+                }
+
                 const startStr = appt.scheduled_start_at
                     ? appt.scheduled_start_at.replace(' ', 'T')
                     : `${appt.appointment_day}T09:00:00`;
@@ -185,6 +203,26 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
             }
 
             const bucketedOutput = [];
+
+            // A. Open-Time slots (All-Day lane)
+            for (const [dayKey, group] of openTimeBuckets.entries()) {
+                const primary = group[0];
+                if (!primary) continue;
+
+                bucketedOutput.push({
+                    id: String(primary.id),
+                    title: `${primary.patient_name} (${primary.dentist_name})`,
+                    start: dayKey,
+                    allDay: true,
+                    extendedProps: {
+                        ...primary,
+                        _remainingCount: group.length - 1,
+                        _allAppointments: group,
+                    },
+                });
+            }
+
+            // B. Hourly fixed-slot slots
             for (const [, group] of slotBuckets.entries()) {
                 const primary = group[0];
                 if (!primary) continue;
@@ -201,6 +239,7 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                     title: `${primary.patient_name} (${primary.dentist_name})`,
                     start: startStr,
                     end: endStr,
+                    allDay: false,
                     extendedProps: {
                         ...primary,
                         _remainingCount: group.length - 1,
@@ -306,6 +345,7 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                     eventBeforeClass="fc-dentra-event-dot"
                     moreLinkClass="fc-dentra-more-link"
                     popoverClass="fc-dentra-popover"
+                    popoverCloseClass="fc-dentra-popover-close"
                     listDayHeaderClass="fc-dentra-list-day-header"
                     noEventsClass="fc-dentra-no-events"
                     nowIndicatorLineClass="fc-dentra-now-line"
@@ -322,11 +362,31 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                         const y = date.getFullYear();
                         const m = String(date.getMonth() + 1).padStart(2, '0');
                         const d = String(date.getDate()).padStart(2, '0');
-                        onDateSelect(`${y}-${m}-${d}`);
+                        const dateStr = `${y}-${m}-${d}`;
+                        if (onDrillToDay) {
+                            onDrillToDay(dateStr);
+                        } else {
+                            const cal = calendarRef.current?.getApi();
+                            cal?.gotoDate(date);
+                            cal?.changeView('timeGridDay');
+                        }
                     }}
                     dateClick={(arg) => {
                         setConcurrentPopover(null);
-                        onDateSelect(arg.dateStr);
+                        if (arg.view.type === 'dayGridMonth') {
+                            // In Month View: clicking on a day cell or date drills directly into Day View (matches Google Calendar & Legacy V1)
+                            const dateStr = arg.dateStr.split('T')[0];
+                            if (onDrillToDay) {
+                                onDrillToDay(dateStr);
+                            } else {
+                                const cal = calendarRef.current?.getApi();
+                                cal?.gotoDate(arg.date);
+                                cal?.changeView('timeGridDay');
+                            }
+                        } else {
+                            // In TimeGrid (Week or Day View): clicking an hourly time slot opens the booking modal for that slot
+                            onDateSelect(arg.dateStr);
+                        }
                     }}
                     eventClick={(info) => {
                         const targetEl = info.jsEvent?.target as HTMLElement | null;
@@ -351,8 +411,11 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                                 const y = eventStart.getFullYear();
                                 const m = String(eventStart.getMonth() + 1).padStart(2, '0');
                                 const d = String(eventStart.getDate()).padStart(2, '0');
-                                onDateSelect(`${y}-${m}-${d}`);
-                                return;
+                                const dateStr = `${y}-${m}-${d}`;
+                                if (onDrillToDay) {
+                                    onDrillToDay(dateStr);
+                                    return;
+                                }
                             }
                         }
 
