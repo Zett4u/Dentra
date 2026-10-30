@@ -104,22 +104,35 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
     const remainingCount = ext?._remainingCount ?? 0;
     const allConcurrent = ext?._allAppointments ?? [];
 
-    // 1. Month View (dayGridMonth): compact single-line chip on desktop, ultra-clean time + surname chip on narrow mobile
+    // 1. Month View (dayGridMonth): Google Calendar mobile dot + truncated surname on mobile (< 768px),
+    // and full pastel card with left status border on desktop (>= 768px)
     if (viewType === 'dayGridMonth') {
         return (
             <div
                 data-testid="calendar-event-chip"
                 data-view-type="dayGridMonth"
-                className={`flex w-full cursor-pointer flex-col gap-0.5 overflow-hidden rounded px-1 py-0.5 shadow-2xs transition sm:flex-row sm:items-center sm:gap-1 sm:px-1.5 ${styling.bg} ${styling.border}`}
+                className="flex w-full cursor-pointer items-center overflow-hidden py-0.5 select-none"
                 title={`${patientName} (${dentistName}) - ${styling.label}`}
             >
-                <span className="shrink-0 truncate text-[10px] font-bold leading-tight text-slate-800 sm:text-[11px]">
-                    <span className="sm:hidden">{compactTime}</span>
-                    <span className="hidden sm:inline">{timeLabel}</span>
-                </span>
-                <span className={`truncate text-[10px] font-semibold leading-tight sm:text-[11px] ${styling.text}`}>
-                    {patientName}
-                </span>
+                {/* Mobile View (< 768px): Google Calendar dot indicator + truncated surname (Screenshot 4) */}
+                <div className="flex w-full items-center gap-1 overflow-hidden md:hidden">
+                    <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${styling.dot}`} />
+                    <span className="truncate text-[11px] font-medium leading-tight text-slate-800">
+                        {patientName.split(',')[0] || patientName}
+                    </span>
+                </div>
+
+                {/* Desktop View (>= 768px): Pastel card with status left border */}
+                <div
+                    className={`hidden w-full items-center gap-1 overflow-hidden rounded px-1.5 py-0.5 shadow-2xs md:flex ${styling.bg} ${styling.border}`}
+                >
+                    <span className="shrink-0 truncate text-[11px] font-bold leading-tight text-slate-800">
+                        {timeLabel}
+                    </span>
+                    <span className={`truncate text-[11px] font-semibold leading-tight ${styling.text}`}>
+                        {patientName}
+                    </span>
+                </div>
             </div>
         );
     }

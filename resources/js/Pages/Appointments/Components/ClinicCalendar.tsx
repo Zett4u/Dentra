@@ -275,6 +275,14 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                                 </div>
                             );
                         }
+                        if (arg.view.type === 'dayGridMonth') {
+                            const shortName = arg.date.toLocaleDateString('en-US', { weekday: 'short' }).toUpperCase();
+                            return (
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 select-none">
+                                    {shortName}
+                                </span>
+                            );
+                        }
                         return arg.text;
                     }}
                     // Deterministic FullCalendar v7 Class Hooks
@@ -308,7 +316,14 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                     eventStartEditable={canEdit}
                     eventDurationEditable={false}
                     eventResizableFromStart={false}
-                    // Interactive Click & Drag Handlers
+                    // Navigation links & date/event click handlers
+                    navLinks={true}
+                    navLinkDayClick={(date) => {
+                        const y = date.getFullYear();
+                        const m = String(date.getMonth() + 1).padStart(2, '0');
+                        const d = String(date.getDate()).padStart(2, '0');
+                        onDateSelect(`${y}-${m}-${d}`);
+                    }}
                     dateClick={(arg) => {
                         setConcurrentPopover(null);
                         onDateSelect(arg.dateStr);
@@ -324,6 +339,23 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                         }
                         info.jsEvent.preventDefault();
                         setConcurrentPopover(null);
+
+                        // Legacy V1 Google Calendar Mobile UX: on mobile Month View, clicking any event drills down to Day View
+                        if (
+                            typeof window !== 'undefined' &&
+                            window.innerWidth < 768 &&
+                            info.view.type === 'dayGridMonth'
+                        ) {
+                            const eventStart = info.event.start;
+                            if (eventStart) {
+                                const y = eventStart.getFullYear();
+                                const m = String(eventStart.getMonth() + 1).padStart(2, '0');
+                                const d = String(eventStart.getDate()).padStart(2, '0');
+                                onDateSelect(`${y}-${m}-${d}`);
+                                return;
+                            }
+                        }
+
                         const ext = info.event.extendedProps as CalendarEventProps;
                         onEventSelect(ext);
                     }}

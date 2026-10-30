@@ -91,6 +91,7 @@ export default function CalendarPage({
     const [selectedAppointment, setSelectedAppointment] = useState<CalendarEventProps | null>(null);
     const [reschedulingAppointment, setReschedulingAppointment] = useState<CalendarEventProps | null>(null);
     const [isCreateModalOpen, setIsCreateModalOpen] = useState<boolean>(false);
+    const [activeDate, setActiveDate] = useState<string>(currentDate);
     const [modalDefaultDate, setModalDefaultDate] = useState<string>(currentDate);
     const [modalDefaultSlot, setModalDefaultSlot] = useState<string>('');
     const [modalDefaultDentistId, setModalDefaultDentistId] = useState<number>(
@@ -184,6 +185,7 @@ export default function CalendarPage({
 
     const handleJumpToDate = (dateStr: string) => {
         shouldFetchRangeRef.current = true;
+        setActiveDate(dateStr);
         calendarRef.current?.gotoDate(dateStr);
     };
 
@@ -218,6 +220,107 @@ export default function CalendarPage({
         applyDentistSelection([]);
     };
 
+    // Mobile Horizontal Swipe Gesture Recognizer (Legacy V1 / Google Calendar UX)
+    const swipeContainerRef = useRef<HTMLDivElement | null>(null);
+    const touchStartXRef = useRef<number>(0);
+    const touchStartYRef = useRef<number>(0);
+    const touchLastXRef = useRef<number>(0);
+    const touchStartTimeRef = useRef<number>(0);
+    const touchLockRef = useRef<'idle' | 'vertical' | 'horizontal'>('idle');
+
+    const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+        if (e.touches.length !== 1) {
+            touchLockRef.current = 'idle';
+            return;
+        }
+        const touch = e.touches[0];
+        if (!touch) return;
+        touchStartXRef.current = touch.clientX;
+        touchStartYRef.current = touch.clientY;
+        touchLastXRef.current = touch.clientX;
+        touchStartTimeRef.current = Date.now();
+        touchLockRef.current = 'idle';
+    };
+
+    const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+        if (touchLockRef.current === 'vertical' || e.touches.length !== 1) {
+            return;
+        }
+        const touch = e.touches[0];
+        if (!touch) return;
+
+        const curX = touch.clientX;
+        const curY = touch.clientY;
+        const dx = curX - touchStartXRef.current;
+        const dy = curY - touchStartYRef.current;
+        const absX = Math.abs(dx);
+        const absY = Math.abs(dy);
+
+        if (touchLockRef.current === 'idle') {
+            // Strict direction lock from Legacy V1: if vertical distance is greater, immediately lock vertical
+            // so native browser scrolling of the timegrid/appointments list is uninterrupted.
+            if (absY > 8 && absY > absX) {
+                touchLockRef.current = 'vertical';
+                return;
+            } else if (absX >= 12 && absX > absY * 1.25) {
+                touchLockRef.current = 'horizontal';
+            }
+        }
+
+        if (touchLockRef.current === 'horizontal') {
+            touchLastXRef.current = curX;
+            if (swipeContainerRef.current) {
+                swipeContainerRef.current.style.transform = `translate3d(${dx * 0.3}px, 0, 0)`;
+                swipeContainerRef.current.style.transition = 'none';
+            }
+        }
+    };
+
+    const handleTouchEnd = () => {
+        if (swipeContainerRef.current) {
+            swipeContainerRef.current.style.transition = 'transform 0.22s cubic-bezier(0.25, 1, 0.5, 1)';
+            swipeContainerRef.current.style.transform = 'translate3d(0, 0, 0)';
+            window.setTimeout(() => {
+                if (swipeContainerRef.current) {
+                    swipeContainerRef.current.style.transform = '';
+                    swipeContainerRef.current.style.transition = '';
+                }
+            }, 230);
+        }
+
+        if (touchLockRef.current === 'horizontal') {
+            const dx = touchLastXRef.current - touchStartXRef.current;
+            const absX = Math.abs(dx);
+            const duration = Date.now() - touchStartTimeRef.current;
+
+            // Threshold: at least 40px swipe within 600ms
+            if (absX >= 40 && duration <= 600) {
+                if (dx < 0) {
+                    // Swiped Left -> Advance to next period (day / week / month)
+                    handleNext();
+                } else {
+                    // Swiped Right -> Go to previous period (day / week / month)
+                    handlePrev();
+                }
+            }
+        }
+        touchLockRef.current = 'idle';
+    };
+
+    const handleTouchCancel = () => {
+        if (swipeContainerRef.current) {
+            swipeContainerRef.current.style.transition = 'transform 0.22s cubic-bezier(0.25, 1, 0.5, 1)';
+            swipeContainerRef.current.style.transform = 'translate3d(0, 0, 0)';
+            window.setTimeout(() => {
+                if (swipeContainerRef.current) {
+                    swipeContainerRef.current.style.transform = '';
+                    swipeContainerRef.current.style.transition = '';
+                }
+            }, 230);
+        }
+        touchLockRef.current = 'idle';
+    };
+
     const handleToggleDentist = (dentistId: number) => {
         // Legacy V1: ticking a specific doctor un-ticks "All Doctors"; clearing all returns to "All"
         const next = selectedDentistIds.includes(dentistId)
@@ -244,6 +347,19 @@ export default function CalendarPage({
 
     // Click-to-book on date/slot
     const handleDateSelect = (dateStr: string) => {
+        // Google Calendar Mobile UX: On narrow screens (< 768px), tapping a date cell in Month view
+        // drills down to Day View for that date, rather than popping up the creation drawer.
+        const isMobileScreen = typeof window !== 'undefined' && window.innerWidth < 768;
+        if (isMobileScreen && currentView === 'dayGridMonth') {
+            const cleanDate = dateStr.includes('T') ? dateStr.split('T')[0] : dateStr;
+            if (cleanDate) {
+                setActiveDate(cleanDate);
+                handleViewChange('timeGridDay');
+                calendarRef.current?.gotoDate(cleanDate);
+            }
+            return;
+        }
+
         if (!canCreate || isReadOnly) {
             return;
         }
@@ -522,7 +638,7 @@ export default function CalendarPage({
                             setModalDefaultSlot('');
                             setIsCreateModalOpen(true);
                         }}
-                        currentDate={currentDate}
+                        currentDate={activeDate}
                         appointmentDates={appointmentDays}
                         onSelectDate={handleJumpToDate}
                     />
@@ -551,24 +667,66 @@ export default function CalendarPage({
                             selectedStatuses={selectedStatuses}
                             onToggleStatus={handleToggleStatus}
                             summary={todaySummary}
-                            currentDate={currentDate}
+                            currentDate={activeDate}
                             appointmentDates={appointmentDays}
                             onSelectDate={handleJumpToDate}
                         />
 
-                        {/* FullCalendar React v7 Engine */}
+                        {/* Calendar Main Display Column */}
                         <div className="flex min-w-0 min-h-0 flex-1 flex-col overflow-hidden">
-                            <ClinicCalendar
-                                ref={calendarRef}
-                                initialDate={currentDate}
-                                initialView={currentView}
-                                events={visibleAppointments}
-                                canEdit={canCreate && !isReadOnly}
-                                onDateSelect={handleDateSelect}
-                                onEventSelect={handleEventSelect}
-                                onEventDrop={handleEventDrop}
-                                onDatesSet={handleDatesSet}
-                            />
+                            {/* Mobile Day View Subheader (Google Calendar & Legacy V1 Daily Summary Bar) */}
+                            {currentView === 'timeGridDay' && (
+                                <div
+                                    data-testid="mobileDaySubheader"
+                                    className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-[#f8fafc] px-3.5 py-2 md:hidden"
+                                >
+                                    <div className="flex items-center gap-2">
+                                        <button
+                                            type="button"
+                                            onClick={() => handleViewChange('dayGridMonth')}
+                                            title="Return to Month View"
+                                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-xs font-bold text-[#122a50] shadow-2xs transition hover:bg-slate-50 active:scale-95"
+                                        >
+                                            <i className="bi bi-chevron-left text-[10px] text-[#c5a059]" aria-hidden="true" />
+                                            <span>
+                                                {visibleAppointments.filter((a) => {
+                                                    const startDay = a.scheduled_start_at
+                                                        ? a.scheduled_start_at.slice(0, 10)
+                                                        : a.appointment_day;
+                                                    return startDay === activeDate;
+                                                }).length}{' '}
+                                                Appointments
+                                            </span>
+                                        </button>
+                                    </div>
+                                    <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+                                        <i className="bi bi-arrow-left-right text-[#c5a059]" aria-hidden="true" />
+                                        <span>Swipe to change day</span>
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* FullCalendar React v7 Engine with Touch Swipe Support */}
+                            <div
+                                ref={swipeContainerRef}
+                                onTouchStart={handleTouchStart}
+                                onTouchMove={handleTouchMove}
+                                onTouchEnd={handleTouchEnd}
+                                onTouchCancel={handleTouchCancel}
+                                className="flex min-w-0 min-h-0 flex-1 flex-col overflow-hidden"
+                            >
+                                <ClinicCalendar
+                                    ref={calendarRef}
+                                    initialDate={currentDate}
+                                    initialView={currentView}
+                                    events={visibleAppointments}
+                                    canEdit={canCreate && !isReadOnly}
+                                    onDateSelect={handleDateSelect}
+                                    onEventSelect={handleEventSelect}
+                                    onEventDrop={handleEventDrop}
+                                    onDatesSet={handleDatesSet}
+                                />
+                            </div>
                         </div>
                     </div>
 

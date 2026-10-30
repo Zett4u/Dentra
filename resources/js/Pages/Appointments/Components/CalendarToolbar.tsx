@@ -53,6 +53,27 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
     const [mobileSearchOpen, setMobileSearchOpen] = React.useState(false);
     const [mobilePickerOpen, setMobilePickerOpen] = React.useState(false);
 
+    // Close mobile month picker drawer on tap outside
+    React.useEffect(() => {
+        if (!mobilePickerOpen) return;
+        const handleOutsideClick = (e: MouseEvent | TouchEvent) => {
+            const target = e.target as HTMLElement | null;
+            if (
+                target?.closest('#mobileMonthPickerDrawer') ||
+                target?.closest('[data-testid="mobileMonthDropdownToggle"]')
+            ) {
+                return;
+            }
+            setMobilePickerOpen(false);
+        };
+        document.addEventListener('mousedown', handleOutsideClick);
+        document.addEventListener('touchstart', handleOutsideClick, { passive: true });
+        return () => {
+            document.removeEventListener('mousedown', handleOutsideClick);
+            document.removeEventListener('touchstart', handleOutsideClick);
+        };
+    }, [mobilePickerOpen]);
+
     // Legacy V1 shortcut: "/" focuses the universal search
     React.useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
@@ -92,6 +113,21 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
                     <i className="bi bi-list text-xl" aria-hidden="true" />
                 </button>
 
+                {/* Mobile Back to Month button when drilled down into Day, Week, or Agenda view */}
+                {currentView !== 'dayGridMonth' && (
+                    <button
+                        type="button"
+                        data-testid="btnMobileBackToMonth"
+                        onClick={() => onViewChange('dayGridMonth')}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs font-bold text-[#122a50] shadow-2xs transition hover:bg-slate-50 active:scale-95 md:hidden"
+                        aria-label="Back to month view"
+                        title="Back to Month View"
+                    >
+                        <i className="bi bi-chevron-left text-[11px]" aria-hidden="true" />
+                        <span>Month</span>
+                    </button>
+                )}
+
                 {canCreate && (
                     <button
                         type="button"
@@ -123,23 +159,30 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
                     </button>
                 </div>
 
+                {/* Desktop Dynamic Date Title */}
                 <h2
                     data-testid="calendar-header-title"
-                    onClick={() => {
-                        if (typeof window !== 'undefined' && window.innerWidth < 768) {
-                            setMobilePickerOpen((prev) => !prev);
-                        }
-                    }}
-                    className="m-0 inline-flex cursor-pointer items-center gap-1 truncate text-[1.05rem] font-bold tracking-[-0.02em] text-[#122a50] md:cursor-default md:text-[1.15rem] md:font-extrabold lg:text-[1.35rem]"
+                    className="m-0 hidden truncate text-[1.15rem] font-extrabold tracking-[-0.02em] text-[#122a50] md:inline-block lg:text-[1.35rem]"
                 >
-                    <span className="truncate">{title}</span>
+                    {title}
+                </h2>
+
+                {/* Google Calendar Mobile Month Dropdown Toggle (Screenshot 4: [ Mar 2027 ▲ ]) */}
+                <button
+                    type="button"
+                    data-testid="mobileMonthDropdownToggle"
+                    onClick={() => setMobilePickerOpen((prev) => !prev)}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200/80 bg-slate-100/90 px-2.5 py-1 text-sm font-bold text-[#122a50] transition hover:bg-slate-200/80 active:scale-95 md:hidden"
+                    aria-label="Toggle Month Picker"
+                >
+                    <span data-testid="calendar-header-title-mobile" className="truncate">{title}</span>
                     <i
-                        className={`bi bi-caret-down-fill text-[0.55rem] text-slate-500 transition-transform md:hidden ${
-                            mobilePickerOpen ? 'rotate-180' : ''
-                        }`}
+                        className={`bi ${
+                            mobilePickerOpen ? 'bi-caret-up-fill text-[#122a50]' : 'bi-caret-down-fill text-slate-500'
+                        } text-[0.65rem] transition-colors`}
                         aria-hidden="true"
                     />
-                </h2>
+                </button>
             </div>
 
             {/* Mobile top-right action icons: Search & Google Calendar Today [30] badge (Legacy V1 single-row mobile toolbar) */}
@@ -238,19 +281,29 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
                 </div>
             </div>
 
-            {/* Mobile Month Picker Drawer */}
+            {/* Google Calendar Mobile Integrated Month Picker Drawer (Legacy V1 & Screenshot 4 Reference) */}
             {mobilePickerOpen && (
                 <div
                     id="mobileMonthPickerDrawer"
                     data-testid="mobileMonthPickerDrawer"
-                    className="absolute top-full left-0 right-0 z-40 border-b border-slate-200 bg-white p-2.5 shadow-xl md:hidden"
+                    className="absolute top-full left-0 right-0 z-40 border-b border-slate-200 bg-white px-3 py-2.5 shadow-[0_8px_24px_-4px_rgba(15,23,42,0.14)] md:hidden transition-all duration-300"
                 >
                     <MiniCalendar
+                        variant="mobileDrawer"
                         selectedDate={currentDate}
                         appointmentDates={appointmentDates}
                         onSelectDate={(dateStr) => {
                             setMobilePickerOpen(false);
                             if (onSelectDate) onSelectDate(dateStr);
+                            // On mobile, selecting a date cell drills down directly into Day View
+                            if (typeof window !== 'undefined' && window.innerWidth < 768) {
+                                onViewChange('timeGridDay');
+                            }
+                        }}
+                        onMonthChange={(year, month) => {
+                            const padM = String(month + 1).padStart(2, '0');
+                            const day = (currentDate && currentDate.split('-')[2]) || '01';
+                            if (onSelectDate) onSelectDate(`${year}-${padM}-${day}`);
                         }}
                     />
                 </div>
