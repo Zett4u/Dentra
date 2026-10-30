@@ -38,6 +38,8 @@ class User extends Authenticatable
         'remember_token',
         'email_ciphertext',
         'phone_ciphertext',
+        'email_lookup_hmac',
+        'phone_lookup_hmac',
     ];
 
     protected $casts = [
@@ -194,6 +196,15 @@ class User extends Authenticatable
         }
 
         $this->setPhoneNumber($phone);
+    }
+
+    public function setPhoneNumber(string $phone): self
+    {
+        $crypto = app(CryptoService::class);
+        $this->phone_ciphertext = $crypto->encryptEnvelope($phone, 'PHONE_ENC_KEY_V1');
+        $this->phone_lookup_hmac = $crypto->computeLookupHmac($phone, 'PHONE_LOOKUP_KEY_V1');
+
+        return $this;
     }
 
     public function getPhoneNumber(): ?string

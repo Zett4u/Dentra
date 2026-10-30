@@ -23,13 +23,10 @@ class UpdatePatientRequest extends FormRequest
     public function getTargetPatient(): Patient
     {
         $patientParam = $this->route('patient');
-
-        if ($patientParam instanceof Patient) {
-            return $patientParam;
-        }
+        $id = $patientParam instanceof Patient ? $patientParam->id : $patientParam;
 
         $patient = Patient::withoutGlobalScopes()
-            ->where('id', $patientParam)
+            ->where('id', $id)
             ->first();
 
         $tenantContext = TenantContext::current();
@@ -219,7 +216,7 @@ class UpdatePatientRequest extends FormRequest
                                 );
                             }
 
-                            if ($providedHash !== '' && $providedHash !== $duplicateResult['candidate_hash']) {
+                            if ($providedHash === '' || $providedHash !== $duplicateResult['candidate_hash']) {
                                 $validator->errors()->add(
                                     'duplicate',
                                     'Duplicate candidate state has changed. Please review the duplicate warning again.'

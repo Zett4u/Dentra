@@ -193,47 +193,9 @@ class StorePatientRequest extends FormRequest
                                 'duplicate',
                                 'POTENTIAL_DUPLICATE_PATIENT: '.$duplicateResult['match_reason']
                             );
-                        }
-                    } elseif ($duplicateResult['type'] === 'soft') {
-                        $isOverridden = $this->boolean('override_duplicate');
-                        $reason = trim((string) $this->input('duplicate_override_reason', ''));
-                        $providedHash = (string) $this->input('duplicate_candidate_hash', '');
-
-                        if ($isOverridden) {
-                            if (mb_strlen($reason) < 5) {
-                                $validator->errors()->add(
-                                    'duplicate_override_reason',
-                                    'A valid reason (minimum 5 characters) is required to override duplicate patient detection.'
-                                );
-                            }
-
-                            if ($providedHash !== '' && $providedHash !== $duplicateResult['candidate_hash']) {
-                                $validator->errors()->add(
-                                    'duplicate',
-                                    'Duplicate candidate state has changed. Please review the duplicate warning again.'
-                                );
-                            }
-                        } else {
-                            // Emit security audit event for duplicate warning
-                            /** @var SecurityAuditService $auditService */
-                            $auditService = app(SecurityAuditService::class);
-                            $auditService->logSecurityEvent(
-                                actorType: 'user',
-                                actorId: (int) $this->user()?->id,
-                                action: 'patient.duplicate_warning',
-                                tenantId: (int) $tenantId,
-                                resourceType: 'patient',
-                                resourceId: $duplicateResult['candidate_id'],
-                                context: [
-                                    'match_signal' => $duplicateResult['match_signal'],
-                                    'candidate_hash' => $duplicateResult['candidate_hash'],
-                                    'can_access_candidate' => $duplicateResult['can_access_candidate'],
-                                ]
-                            );
-
                             $validator->errors()->add(
-                                'duplicate',
-                                'POTENTIAL_DUPLICATE_PATIENT: '.$duplicateResult['match_reason']
+                                'duplicate_candidate_hash',
+                                $duplicateResult['candidate_hash']
                             );
                         }
                     }

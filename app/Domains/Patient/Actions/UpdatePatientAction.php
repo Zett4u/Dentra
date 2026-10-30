@@ -11,6 +11,7 @@ use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Models\Patient;
 use App\Models\User;
 use App\Services\Audit\SecurityAuditService;
+use Carbon\Carbon;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
@@ -60,6 +61,21 @@ class UpdatePatientAction
         $tenantId = (int) $tenantContext->getTenantId();
 
         return DB::transaction(function () use ($patient, $data, $actor, $tenantId, $tenantContext, $branchContext) {
+            // 1. Pessimistic row-level lock for atomic precondition evaluation
+            $lockedPatient = Patient::where('id', $patient->id)
+                ->where('tenant_id', $tenantId)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            // 2. Concurrency Precondition Validation
+            if (! empty($data['updated_at'])) {
+                $expected = Carbon::parse((string) $data['updated_at'])->toIso8601String();
+                $actual = $lockedPatient->updated_at?->toIso8601String();
+                if ($actual !== null && $expected !== $actual) {
+                    abort(409, 'CONCURRENCY_CONFLICT: This patient profile was modified by another staff member while you were editing. Please refresh to see the latest information before applying your changes.');
+                }
+            }
+
             $changedFields = [];
 
             // Plaintext demographic fields
@@ -154,6 +170,15 @@ class UpdatePatientAction
             if (! empty($changedFields)) {
                 try {
                     $patient->save();
+
+                    // Advance updated_at by at least 1 second to ensure atomic concurrency detection even within the same second
+                    $now = now()->startOfSecond();
+                    $currentSecond = $patient->updated_at?->copy()->startOfSecond();
+                    if ($currentSecond && $now->lessThanOrEqualTo($currentSecond)) {
+                        $now = $currentSecond->copy()->addSecond();
+                    }
+                    DB::table('patients')->where('id', $patient->id)->update(['updated_at' => $now]);
+                    $patient->updated_at = $now;
                 } catch (UniqueConstraintViolationException $e) {
                     if (str_contains($e->getMessage(), 'uq_patients_tenant_email_hmac')) {
                         throw ValidationException::withMessages([

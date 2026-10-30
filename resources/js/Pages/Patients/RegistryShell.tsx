@@ -179,6 +179,13 @@ export default function RegistryShell({
     const [editConflictError, setEditConflictError] = useState<string | null>(null);
     const [editSuccessNotice, setEditSuccessNotice] = useState<string | null>(null);
 
+    useEffect(() => {
+        const hash = (formErrors as Record<string, string | undefined>).duplicate_candidate_hash;
+        if (hash && hash !== formData.duplicate_candidate_hash) {
+            setFormData('duplicate_candidate_hash', hash);
+        }
+    }, [formErrors, formData.duplicate_candidate_hash, setFormData]);
+
     const isReadOnly = navigation?.is_read_only ?? false;
     const canCreatePatient = permissions.canCreatePatient && !isReadOnly;
 

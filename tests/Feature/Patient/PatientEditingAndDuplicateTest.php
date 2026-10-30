@@ -672,4 +672,83 @@ class PatientEditingAndDuplicateTest extends TestCase
         $response->assertStatus(409);
         $this->assertStringContainsString('CONCURRENCY_CONFLICT', $response->json('message'));
     }
+
+    public function test_sequential_concurrent_edits_with_same_initial_timestamp_trigger_409_on_second_edit(): void
+    {
+        $patient = $this->createPatientFixture($this->tenantA, $this->branchA1);
+        $initialUpdatedAt = $patient->updated_at->toIso8601String();
+
+        // Worker 1 executes edit with initial timestamp
+        $response1 = $this->actingAs($this->staffA1)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
+            ->patchJson("/app/patients/{$patient->id}", [
+                'first_name' => 'First Worker Update',
+                'updated_at' => $initialUpdatedAt,
+            ]);
+        $response1->assertStatus(200);
+
+        // Worker 2 attempts edit with the same initial timestamp (now stale)
+        $response2 = $this->actingAs($this->staffA1)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
+            ->patchJson("/app/patients/{$patient->id}", [
+                'first_name' => 'Second Worker Concurrent Stale Edit',
+                'updated_at' => $initialUpdatedAt,
+            ]);
+        $response2->assertStatus(409);
+        $this->assertStringContainsString('CONCURRENCY_CONFLICT', $response2->json('message'));
+    }
+
+    public function test_tampered_candidate_hash_is_rejected_on_duplicate_override(): void
+    {
+        $this->createPatientFixture($this->tenantA, $this->branchA1, [
+            'phone' => '09179998877',
+        ]);
+
+        $response = $this->actingAs($this->staffA1)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
+            ->postJson('/app/patients', [
+                'first_name' => 'Carlos',
+                'last_name' => 'Test',
+                'dob' => '1995-03-15',
+                'gender' => 'male',
+                'phone' => '09179998877',
+                'override_duplicate' => true,
+                'duplicate_override_reason' => 'Valid reason provided for override',
+                'duplicate_candidate_hash' => 'tampered_or_invalid_hash_value',
+            ]);
+
+        $response->assertStatus(422);
+        $response->assertJsonValidationErrors(['duplicate']);
+    }
+
+    public function test_user_model_encrypts_email_and_phone_and_hides_ciphertexts_and_hmacs_from_serialization(): void
+    {
+        $user = new User([
+            'first_name' => 'Test',
+            'last_name' => 'Doctor',
+            'role' => 'doctor',
+            'status' => 'active',
+            'email' => 'secure.doctor@clinic.local',
+            'phone' => '09171234567',
+            'password' => 'Secret123!',
+        ]);
+        $user->save();
+
+        $this->assertNotEmpty($user->email_ciphertext);
+        $this->assertNotEmpty($user->email_lookup_hmac);
+        $this->assertNotEmpty($user->phone_ciphertext);
+        $this->assertNotEmpty($user->phone_lookup_hmac);
+        $this->assertSame('secure.doctor@clinic.local', $user->email);
+        $this->assertSame('09171234567', $user->phone);
+
+        $array = $user->toArray();
+        $this->assertArrayNotHasKey('password', $array);
+        $this->assertArrayNotHasKey('email_ciphertext', $array);
+        $this->assertArrayNotHasKey('phone_ciphertext', $array);
+        $this->assertArrayNotHasKey('email_lookup_hmac', $array);
+        $this->assertArrayNotHasKey('phone_lookup_hmac', $array);
+    }
 }
