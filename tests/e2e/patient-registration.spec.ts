@@ -32,7 +32,7 @@ test.describe('DENTRA V2 S1-06.1 Real Patient Registration Workflow', () => {
         const uniqueSuffix = Date.now().toString().slice(-4);
         await page.getByLabel(/^First Name/i).fill('Gabriel');
         await page.getByLabel(/^Middle Name/i).fill('Mercado');
-        await page.getByLabel(/^Last Name/i).fill('Bautista');
+        await page.getByLabel(/^Last Name/i).fill(`Bautista${uniqueSuffix}`);
         await page.getByLabel(/^Suffix/i).fill('Jr.');
         await page.getByLabel(/^Date of Birth/i).fill('1992-07-18');
         await page.getByLabel(/^Sex \/ Gender at Birth/i).selectOption('male');
@@ -56,7 +56,7 @@ test.describe('DENTRA V2 S1-06.1 Real Patient Registration Workflow', () => {
         await expect(page.getByTestId('registered-chart-number')).toBeVisible();
         await expect(page.getByTestId('registered-chart-number')).toHaveText(/^\d{4}-\d{5}$/);
         await expect(page.getByTestId('patient-registration-success-banner')).toContainText(
-            'Bautista, Gabriel Mercado Jr.'
+            new RegExp(`Bautista${uniqueSuffix}, Gabriel Mercado Jr\\.`, 'i')
         );
 
         // 8. Capture Real Browser Evidence Screenshots

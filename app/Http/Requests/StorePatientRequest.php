@@ -4,10 +4,11 @@ namespace App\Http\Requests;
 
 use App\Context\BranchContext;
 use App\Context\TenantContext;
-use App\Domains\Patient\Services\PatientCryptoService;
+use App\Domains\Patient\Services\PatientDuplicateDetector;
 use App\Domains\Patient\Services\PhoneNormalizationService;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Models\Patient;
+use App\Services\Audit\SecurityAuditService;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\Cache;
@@ -65,6 +66,9 @@ class StorePatientRequest extends FormRequest
             'intake_source' => ['nullable', 'string', 'in:walk_in,referral,online_booking,repeat,other'],
             'branch_id' => ['nullable', 'integer'],
             'idempotency_key' => ['nullable', 'string', 'max:100'],
+            'override_duplicate' => ['nullable', 'boolean'],
+            'duplicate_override_reason' => ['nullable', 'string', 'max:500'],
+            'duplicate_candidate_hash' => ['nullable', 'string', 'max:100'],
         ];
     }
 
@@ -130,22 +134,70 @@ class StorePatientRequest extends FormRequest
                 }
             }
 
-            // 3. Deterministic duplicate check on email_lookup_hmac within the active tenant
-            if ($this->filled('email')) {
-                $tenantContext = TenantContext::current();
-                if ($tenantContext) {
-                    $crypto = app(PatientCryptoService::class);
-                    $hmac = $crypto->computeEmailHmac((string) $this->input('email'));
+            // 3. Evaluate Hard and Soft Duplicates via PatientDuplicateDetector
+            if ($tenantContext) {
+                /** @var PatientDuplicateDetector $duplicateDetector */
+                $duplicateDetector = app(PatientDuplicateDetector::class);
+                $duplicateResult = $duplicateDetector->check(
+                    tenantId: (int) $tenantId,
+                    data: $this->all(),
+                    excludePatientId: null,
+                    actor: $this->user(),
+                    branchContext: BranchContext::current()
+                );
 
-                    $duplicate = Patient::where('tenant_id', $tenantContext->getTenantId())
-                        ->where('email_lookup_hmac', $hmac)
-                        ->exists();
-
-                    if ($duplicate) {
+                if ($duplicateResult !== null) {
+                    if ($duplicateResult['type'] === 'hard') {
                         $validator->errors()->add(
-                            'email',
-                            'A patient with this email address is already registered in this clinic organization.'
+                            $duplicateResult['field'] ?? 'email',
+                            $duplicateResult['message']
                         );
+                    } elseif ($duplicateResult['type'] === 'soft') {
+                        $isOverridden = $this->boolean('override_duplicate');
+                        $reason = trim((string) $this->input('duplicate_override_reason', ''));
+                        $providedHash = (string) $this->input('duplicate_candidate_hash', '');
+
+                        if ($isOverridden) {
+                            if (mb_strlen($reason) < 5) {
+                                $validator->errors()->add(
+                                    'duplicate_override_reason',
+                                    'A valid reason (minimum 5 characters) is required to override duplicate patient detection.'
+                                );
+                            }
+
+                            if ($providedHash !== '' && $providedHash !== $duplicateResult['candidate_hash']) {
+                                $validator->errors()->add(
+                                    'duplicate',
+                                    'Duplicate candidate state has changed. Please review the duplicate warning again.'
+                                );
+                            }
+                        } else {
+                            // Emit security audit event for duplicate warning
+                            /** @var SecurityAuditService $auditService */
+                            $auditService = app(SecurityAuditService::class);
+                            $auditService->logSecurityEvent(
+                                actorType: 'user',
+                                actorId: (int) $this->user()?->id,
+                                action: 'patient.duplicate_warning',
+                                tenantId: (int) $tenantId,
+                                resourceType: 'patient',
+                                resourceId: $duplicateResult['candidate_id'],
+                                context: [
+                                    'match_signal' => $duplicateResult['match_signal'],
+                                    'candidate_hash' => $duplicateResult['candidate_hash'],
+                                    'can_access_candidate' => $duplicateResult['can_access_candidate'],
+                                ]
+                            );
+
+                            $validator->errors()->add(
+                                'duplicate',
+                                'POTENTIAL_DUPLICATE_PATIENT: '.$duplicateResult['match_reason']
+                            );
+                            $validator->errors()->add(
+                                'duplicate_candidate_hash',
+                                $duplicateResult['candidate_hash']
+                            );
+                        }
                     }
                 }
             }

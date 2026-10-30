@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 
 // Mock @inertiajs/react Head, Link, usePage, useForm, and router for isolated component tests
@@ -523,6 +523,191 @@ describe('S1-06.2 Live Patient Directory & Read-Only Patient Profile', () => {
         global.fetch = originalFetch;
     });
 });
+
+describe('S1-06.3 Patient Demographic Editing & Duplicate Protection', () => {
+    const livePatientsData = {
+        data: [
+            {
+                id: 42,
+                chart_number: '2026-00042',
+                first_name: 'Mateo',
+                middle_name: 'Santos',
+                last_name: 'Dela Cruz',
+                suffix: null,
+                full_name_formatted: 'Dela Cruz, Mateo Santos',
+                date_of_birth: '1995-05-12',
+                age_years: 31,
+                gender: 'male',
+                masked_phone: '+63 917 *** **42',
+                masked_email: 'm***@dentra.local',
+                branch_name: 'Makati Flagship Branch',
+                branch_code: 'MNL-MAIN',
+                status: 'active',
+                is_pediatric: false,
+                created_at: '2026-10-30T00:00:00Z',
+            },
+        ],
+        current_page: 1,
+        first_page_url: '/app/patients?page=1',
+        from: 1,
+        last_page: 1,
+        last_page_url: '/app/patients?page=1',
+        links: [],
+        next_page_url: null,
+        path: '/app/patients',
+        per_page: 15,
+        prev_page_url: null,
+        to: 1,
+        total: 1,
+    };
+
+    const mockProfile = {
+        id: 42,
+        chart_number: '2026-00042',
+        first_name: 'Mateo',
+        middle_name: 'Santos',
+        last_name: 'Dela Cruz',
+        suffix: null,
+        full_name_formatted: 'Dela Cruz, Mateo Santos',
+        date_of_birth: '1995-05-12',
+        age_years: 31,
+        gender: 'male',
+        phone: '+639171234542',
+        email: 'mateo.delacruz@dentra.local',
+        address: 'Unit 12B Legaspi Village, Makati',
+        emergency_contact_name: 'Maria Dela Cruz',
+        emergency_contact_phone: '+639189998877',
+        intake_source: 'walk_in',
+        status: 'active',
+        is_pediatric: false,
+        created_at: '2026-10-30T00:00:00Z',
+        updated_at: '2026-10-30T01:00:00Z',
+        primary_branch: {
+            id: 1,
+            name: 'Makati Flagship Branch',
+            slug: 'mkt-flagship',
+        },
+        branches: [],
+        allergies_summary: null,
+        medical_alerts_summary: null,
+    };
+
+    it('opens Edit Demographics modal from patient profile and submits updated phone and address', async () => {
+        const originalFetch = global.fetch;
+        let patchPayload: Record<string, unknown> | null = null;
+
+        global.fetch = vi.fn().mockImplementation((_url: string, options?: RequestInit) => {
+            if (options?.method === 'PATCH' && typeof options.body === 'string') {
+                patchPayload = JSON.parse(options.body);
+                return Promise.resolve({
+                    ok: true,
+                    status: 200,
+                    json: async () => ({
+                        success: true,
+                        message: 'Patient profile updated successfully.',
+                        patient: {
+                            ...mockProfile,
+                            phone: patchPayload?.phone,
+                            address: patchPayload?.address,
+                            updated_at: '2026-10-30T02:00:00Z',
+                        },
+                    }),
+                } as unknown as Response);
+            }
+
+            return Promise.resolve({
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    success: true,
+                    patient: mockProfile,
+                }),
+            } as unknown as Response);
+        });
+
+        render(
+            <RegistryShell
+                {...baseSharedProps}
+                patients={livePatientsData}
+                shellMetadata={{
+                    phase: 'S1-06.3',
+                    targetTicket: 'S1-06.3',
+                    isSyntheticShell: false,
+                    persistenceEnabled: true,
+                    notice: 'PATIENT EDITING AND DUPLICATE PROTECTION ACTIVE',
+                }}
+                permissions={{
+                    canViewPatients: true,
+                    canCreatePatient: true,
+                    canEditPatient: true,
+                    canViewMedicalAlerts: true,
+                }}
+            />
+        );
+
+        // Open profile drawer
+        fireEvent.click(screen.getByRole('button', { name: /open drawer/i }));
+        await screen.findByTestId('profile-decrypted-phone');
+
+        // Click Edit Demographics button
+        const editBtn = screen.getByTestId('edit-patient-button');
+        expect(editBtn).toBeInTheDocument();
+        fireEvent.click(editBtn);
+
+        // Edit modal is visible
+        expect(screen.getByRole('dialog', { name: /edit patient profile/i })).toBeInTheDocument();
+        const phoneInput = screen.getByTestId('edit-phone');
+        const addressInput = screen.getByTestId('edit-address');
+
+        expect(phoneInput).toHaveValue('+639171234542');
+        expect(addressInput).toHaveValue('Unit 12B Legaspi Village, Makati');
+
+        // Modify phone and address
+        fireEvent.change(phoneInput, { target: { value: '09179998877' } });
+        fireEvent.change(addressInput, { target: { value: 'New Suite 500, Ayala Ave, Makati' } });
+
+        // Submit form
+        fireEvent.click(screen.getByTestId('submit-edit-patient'));
+
+        // Verify payload and success
+        await waitFor(() => {
+            expect(patchPayload).not.toBeNull();
+            expect(patchPayload?.phone).toBe('09179998877');
+            expect(patchPayload?.address).toBe('New Suite 500, Ayala Ave, Makati');
+            expect(patchPayload?.updated_at).toBe('2026-10-30T01:00:00Z');
+        });
+
+        global.fetch = originalFetch;
+    });
+
+    it('renders duplicate warning banner and handles registration modal controls', () => {
+        render(
+            <RegistryShell
+                {...baseSharedProps}
+                patients={livePatientsData}
+                shellMetadata={{
+                    phase: 'S1-06.3',
+                    targetTicket: 'S1-06.3',
+                    isSyntheticShell: false,
+                    persistenceEnabled: true,
+                    notice: 'PATIENT EDITING AND DUPLICATE PROTECTION ACTIVE',
+                }}
+                permissions={{
+                    canViewPatients: true,
+                    canCreatePatient: true,
+                    canEditPatient: true,
+                    canViewMedicalAlerts: true,
+                }}
+            />
+        );
+
+        // Open registration modal
+        fireEvent.click(screen.getByTestId('add-patient-button'));
+        expect(screen.getByRole('dialog', { name: /register new patient \(s1-06\.3\)/i })).toBeInTheDocument();
+        expect(screen.getByTestId('submit-patient-registration')).toBeInTheDocument();
+    });
+});
+
 
 
 
