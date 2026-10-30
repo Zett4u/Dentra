@@ -28,7 +28,102 @@ export const MiniCalendar: React.FC<MiniCalendarProps> = ({
         () => new Date(initialDate.getFullYear(), initialDate.getMonth(), 1)
     );
 
+    const isMobileDrawer = variant === 'mobileDrawer';
+    const currentYear = viewDate.getFullYear();
+    const currentMonth = viewDate.getMonth();
+
     const activeMonthChipRef = useRef<HTMLButtonElement | null>(null);
+    const miniGridRef = useRef<HTMLDivElement | null>(null);
+
+    // Swipe gesture recognizer for mini calendar grid inside month picker drawer
+    useEffect(() => {
+        if (!isMobileDrawer) return;
+        const grid = miniGridRef.current;
+        if (!grid) return;
+
+        let startX = 0;
+        let endX = 0;
+        let startTime = 0;
+        let tracking = false;
+
+        const onTouchStart = (e: TouchEvent) => {
+            if (e.touches.length !== 1) return;
+            const touch = e.touches[0];
+            if (!touch) return;
+            startX = touch.clientX;
+            endX = startX;
+            startTime = Date.now();
+            tracking = true;
+        };
+
+        const onTouchMove = (e: TouchEvent) => {
+            if (!tracking || e.touches.length !== 1) return;
+            const touch = e.touches[0];
+            if (!touch) return;
+            endX = touch.clientX;
+            const dx = endX - startX;
+            grid.style.transform = `translate3d(${dx}px, 0, 0)`;
+            grid.style.transition = 'none';
+        };
+
+        const onTouchEnd = () => {
+            if (!tracking) return;
+            tracking = false;
+            const dx = endX - startX;
+            const absX = Math.abs(dx);
+            const duration = Date.now() - startTime;
+
+            grid.style.transform = '';
+            grid.style.transition = '';
+
+            if (absX >= 35 && duration <= 500) {
+                if (dx < 0) {
+                    // Swipe left -> Next month
+                    const nextDate = new Date(currentYear, currentMonth + 1, 1);
+                    setViewDate(nextDate);
+                    if (onMonthChange) {
+                        onMonthChange(nextDate.getFullYear(), nextDate.getMonth());
+                    }
+                } else {
+                    // Swipe right -> Prev month
+                    const prevDate = new Date(currentYear, currentMonth - 1, 1);
+                    setViewDate(prevDate);
+                    if (onMonthChange) {
+                        onMonthChange(prevDate.getFullYear(), prevDate.getMonth());
+                    }
+                }
+            } else {
+                grid.style.transition = 'transform 0.22s cubic-bezier(0.25, 1, 0.5, 1)';
+                grid.style.transform = 'translate3d(0, 0, 0)';
+                setTimeout(() => {
+                    grid.style.transform = '';
+                    grid.style.transition = '';
+                }, 230);
+            }
+        };
+
+        const onTouchCancel = () => {
+            tracking = false;
+            grid.style.transition = 'transform 0.22s cubic-bezier(0.25, 1, 0.5, 1)';
+            grid.style.transform = 'translate3d(0, 0, 0)';
+            setTimeout(() => {
+                grid.style.transform = '';
+                grid.style.transition = '';
+            }, 230);
+        };
+
+        grid.addEventListener('touchstart', onTouchStart, { passive: true });
+        grid.addEventListener('touchmove', onTouchMove, { passive: true });
+        grid.addEventListener('touchend', onTouchEnd, { passive: true });
+        grid.addEventListener('touchcancel', onTouchCancel, { passive: true });
+
+        return () => {
+            grid.removeEventListener('touchstart', onTouchStart);
+            grid.removeEventListener('touchmove', onTouchMove);
+            grid.removeEventListener('touchend', onTouchEnd);
+            grid.removeEventListener('touchcancel', onTouchCancel);
+        };
+    }, [isMobileDrawer, currentYear, currentMonth, onMonthChange]);
 
     // Synchronize viewDate if selectedDate changes externally
     useEffect(() => {
@@ -51,16 +146,11 @@ export const MiniCalendar: React.FC<MiniCalendarProps> = ({
         }
     }, [viewDate, variant]);
 
-    const currentYear = viewDate.getFullYear();
-    const currentMonth = viewDate.getMonth();
-
     const monthTitle = useMemo(() => {
         return viewDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
     }, [viewDate]);
 
     const apptDateSet = useMemo(() => new Set(appointmentDates), [appointmentDates]);
-
-    const isMobileDrawer = variant === 'mobileDrawer';
 
     // Calculate calendar grid days
     const calendarCells = useMemo(() => {
@@ -199,8 +289,9 @@ export const MiniCalendar: React.FC<MiniCalendarProps> = ({
                 <span>S</span>
             </div>
 
-            {/* 7-column Date Grid */}
+            {/* 7-column Date Grid with Touch Swipe support */}
             <div
+                ref={miniGridRef}
                 className={`grid grid-cols-7 text-center text-xs ${
                     isMobileDrawer ? 'gap-y-1' : 'gap-y-0.5'
                 }`}

@@ -191,6 +191,15 @@ export default function CalendarPage({
 
     const handleDatesSet = (viewTitle: string, startStr?: string, endStr?: string) => {
         setTitle(viewTitle);
+        if (calendarRef.current) {
+            const calDate = calendarRef.current.getDate();
+            if (calDate instanceof Date && !isNaN(calDate.getTime())) {
+                const y = calDate.getFullYear();
+                const m = String(calDate.getMonth() + 1).padStart(2, '0');
+                const d = String(calDate.getDate()).padStart(2, '0');
+                setActiveDate(`${y}-${m}-${d}`);
+            }
+        }
         if (startStr && endStr) {
             activeRangeRef.current = { start: startStr, end: endStr };
             if (shouldFetchRangeRef.current) {
@@ -222,104 +231,120 @@ export default function CalendarPage({
 
     // Mobile Horizontal Swipe Gesture Recognizer (Legacy V1 / Google Calendar UX)
     const swipeContainerRef = useRef<HTMLDivElement | null>(null);
-    const touchStartXRef = useRef<number>(0);
-    const touchStartYRef = useRef<number>(0);
-    const touchLastXRef = useRef<number>(0);
-    const touchStartTimeRef = useRef<number>(0);
-    const touchLockRef = useRef<'idle' | 'vertical' | 'horizontal'>('idle');
 
-    const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-        if (e.touches.length !== 1) {
-            touchLockRef.current = 'idle';
-            return;
-        }
-        const touch = e.touches[0];
-        if (!touch) return;
-        touchStartXRef.current = touch.clientX;
-        touchStartYRef.current = touch.clientY;
-        touchLastXRef.current = touch.clientX;
-        touchStartTimeRef.current = Date.now();
-        touchLockRef.current = 'idle';
-    };
+    // ─────────────────────────────────────────────────────────
+    // HORIZONTAL SWIPE GESTURE ENGINE (Legacy V1 Parity)
+    // Pure 1:1 translation across Day, Week, and Month views on mobile,
+    // with strict vertical locking to preserve native appointment / timeslot scrolling.
+    // ─────────────────────────────────────────────────────────
+    useEffect(() => {
+        const el = swipeContainerRef.current;
+        if (!el) return;
 
-    const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
-        if (touchLockRef.current === 'vertical' || e.touches.length !== 1) {
-            return;
-        }
-        const touch = e.touches[0];
-        if (!touch) return;
+        let state: 'idle' | 'tracking' | 'horizontal' | 'vertical' = 'idle';
+        let startX = 0;
+        let startY = 0;
+        let lastX = 0;
+        let startTime = 0;
 
-        const curX = touch.clientX;
-        const curY = touch.clientY;
-        const dx = curX - touchStartXRef.current;
-        const dy = curY - touchStartYRef.current;
-        const absX = Math.abs(dx);
-        const absY = Math.abs(dy);
-
-        if (touchLockRef.current === 'idle') {
-            // Strict direction lock from Legacy V1: if vertical distance is greater, immediately lock vertical
-            // so native browser scrolling of the timegrid/appointments list is uninterrupted.
-            if (absY > 8 && absY > absX) {
-                touchLockRef.current = 'vertical';
+        const onTouchStart = (e: TouchEvent) => {
+            if (window.innerWidth >= 768 || e.touches.length !== 1) {
+                state = 'idle';
                 return;
-            } else if (absX >= 12 && absX > absY * 1.25) {
-                touchLockRef.current = 'horizontal';
             }
-        }
+            const touch = e.touches[0];
+            if (!touch) return;
+            state = 'tracking';
+            startX = touch.clientX;
+            startY = touch.clientY;
+            lastX = startX;
+            startTime = Date.now();
+        };
 
-        if (touchLockRef.current === 'horizontal') {
-            touchLastXRef.current = curX;
-            if (swipeContainerRef.current) {
-                swipeContainerRef.current.style.transform = `translate3d(${dx * 0.3}px, 0, 0)`;
-                swipeContainerRef.current.style.transition = 'none';
-            }
-        }
-    };
-
-    const handleTouchEnd = () => {
-        if (swipeContainerRef.current) {
-            swipeContainerRef.current.style.transition = 'transform 0.22s cubic-bezier(0.25, 1, 0.5, 1)';
-            swipeContainerRef.current.style.transform = 'translate3d(0, 0, 0)';
-            window.setTimeout(() => {
-                if (swipeContainerRef.current) {
-                    swipeContainerRef.current.style.transform = '';
-                    swipeContainerRef.current.style.transition = '';
-                }
-            }, 230);
-        }
-
-        if (touchLockRef.current === 'horizontal') {
-            const dx = touchLastXRef.current - touchStartXRef.current;
+        const onTouchMove = (e: TouchEvent) => {
+            if (state === 'idle' || state === 'vertical' || e.touches.length !== 1) return;
+            const touch = e.touches[0];
+            if (!touch) return;
+            const curX = touch.clientX;
+            const curY = touch.clientY;
+            const dx = curX - startX;
+            const dy = curY - startY;
             const absX = Math.abs(dx);
-            const duration = Date.now() - touchStartTimeRef.current;
+            const absY = Math.abs(dy);
 
-            // Threshold: at least 40px swipe within 600ms
-            if (absX >= 40 && duration <= 600) {
-                if (dx < 0) {
-                    // Swiped Left -> Advance to next period (day / week / month)
-                    handleNext();
-                } else {
-                    // Swiped Right -> Go to previous period (day / week / month)
-                    handlePrev();
+            if (state === 'tracking') {
+                if (absY > 8 && absY > absX) {
+                    // Vertical scrolling dominant — lock immediately for native scroll
+                    state = 'vertical';
+                    return;
+                } else if (absX >= 10 && absX > absY * 1.15) {
+                    // Horizontal swipe dominant
+                    state = 'horizontal';
                 }
             }
-        }
-        touchLockRef.current = 'idle';
-    };
 
-    const handleTouchCancel = () => {
-        if (swipeContainerRef.current) {
-            swipeContainerRef.current.style.transition = 'transform 0.22s cubic-bezier(0.25, 1, 0.5, 1)';
-            swipeContainerRef.current.style.transform = 'translate3d(0, 0, 0)';
-            window.setTimeout(() => {
-                if (swipeContainerRef.current) {
-                    swipeContainerRef.current.style.transform = '';
-                    swipeContainerRef.current.style.transition = '';
+            if (state === 'horizontal') {
+                lastX = curX;
+                // Pure 1:1 touch translation matching Legacy V1
+                el.style.transform = `translate3d(${dx}px, 0, 0)`;
+                el.style.transition = 'none';
+                el.style.willChange = 'transform';
+            }
+        };
+
+        const onTouchEnd = () => {
+            if (state === 'horizontal') {
+                const dx = lastX - startX;
+                const absX = Math.abs(dx);
+                const duration = Date.now() - startTime;
+
+                el.style.transform = '';
+                el.style.transition = '';
+                el.style.willChange = '';
+
+                // Threshold: at least 35px within 550ms
+                if (absX >= 35 && duration <= 550) {
+                    if (dx < 0) {
+                        handleNext();
+                    } else {
+                        handlePrev();
+                    }
+                } else {
+                    // Smoothly slide back to center if swipe didn't cross threshold
+                    el.style.transition = 'transform 0.22s cubic-bezier(0.25, 1, 0.5, 1)';
+                    el.style.transform = 'translate3d(0, 0, 0)';
+                    setTimeout(() => {
+                        el.style.transform = '';
+                        el.style.transition = '';
+                    }, 230);
                 }
+            }
+            state = 'idle';
+        };
+
+        const onTouchCancel = () => {
+            el.style.transition = 'transform 0.22s cubic-bezier(0.25, 1, 0.5, 1)';
+            el.style.transform = 'translate3d(0, 0, 0)';
+            setTimeout(() => {
+                el.style.transform = '';
+                el.style.transition = '';
+                el.style.willChange = '';
             }, 230);
-        }
-        touchLockRef.current = 'idle';
-    };
+            state = 'idle';
+        };
+
+        el.addEventListener('touchstart', onTouchStart, { passive: true });
+        el.addEventListener('touchmove', onTouchMove, { passive: true });
+        el.addEventListener('touchend', onTouchEnd, { passive: true });
+        el.addEventListener('touchcancel', onTouchCancel, { passive: true });
+
+        return () => {
+            el.removeEventListener('touchstart', onTouchStart);
+            el.removeEventListener('touchmove', onTouchMove);
+            el.removeEventListener('touchend', onTouchEnd);
+            el.removeEventListener('touchcancel', onTouchCancel);
+        };
+    }, []);
 
     const handleToggleDentist = (dentistId: number) => {
         // Legacy V1: ticking a specific doctor un-ticks "All Doctors"; clearing all returns to "All"
@@ -704,10 +729,6 @@ export default function CalendarPage({
                             {/* FullCalendar React v7 Engine with Touch Swipe Support */}
                             <div
                                 ref={swipeContainerRef}
-                                onTouchStart={handleTouchStart}
-                                onTouchMove={handleTouchMove}
-                                onTouchEnd={handleTouchEnd}
-                                onTouchCancel={handleTouchCancel}
                                 className="flex min-w-0 min-h-0 flex-1 flex-col overflow-hidden"
                             >
                                 <ClinicCalendar
