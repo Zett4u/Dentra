@@ -681,13 +681,8 @@ export default function CalendarPage({
                                     className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-[#f8fafc] px-3.5 py-2 md:hidden"
                                 >
                                     <div className="flex items-center gap-2">
-                                        <button
-                                            type="button"
-                                            onClick={() => handleViewChange('dayGridMonth')}
-                                            title="Return to Month View"
-                                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-xs font-bold text-[#122a50] shadow-2xs transition hover:bg-slate-50 active:scale-95"
-                                        >
-                                            <i className="bi bi-chevron-left text-[10px] text-[#c5a059]" aria-hidden="true" />
+                                        <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-xs font-bold text-[#122a50] shadow-2xs">
+                                            <i className="bi bi-calendar-event text-[11px] text-[#c5a059]" aria-hidden="true" />
                                             <span>
                                                 {visibleAppointments.filter((a) => {
                                                     const startDay = a.scheduled_start_at
@@ -697,7 +692,7 @@ export default function CalendarPage({
                                                 }).length}{' '}
                                                 Appointments
                                             </span>
-                                        </button>
+                                        </span>
                                     </div>
                                     <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
                                         <i className="bi bi-arrow-left-right text-[#c5a059]" aria-hidden="true" />

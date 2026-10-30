@@ -54,35 +54,28 @@ test('Verify Mobile Google Calendar Month Picker Drawer, Drill-Down, and Return'
         path: path.join(ARTIFACT_DIR, 'verify-mobile-day-drilled-from-drawer.png'),
     });
 
-    // 5. Test Return to Month View via the toolbar [ < Month ] button
-    const toolbarBackBtn = page.getByTestId('btnMobileBackToMonth');
-    await expect(toolbarBackBtn).toBeVisible();
-    await toolbarBackBtn.click();
+    // 5. Verify that the '< Month' back pill button has been completely removed
+    await expect(page.getByTestId('btnMobileBackToMonth')).toHaveCount(0);
 
-    // Verify back in Month View
+    // 6. Test switching back to Month View via the hamburger sidebar menu (Google Calendar Mobile standard)
+    const sidebarToggleBtn = page.getByTitle('Main Menu');
+    await expect(sidebarToggleBtn).toBeVisible();
+    await sidebarToggleBtn.click();
+
+    // Verify sidebar drawer opens
+    const sidebar = page.getByTestId('calendar-sidebar');
+    await expect(sidebar).toBeVisible();
+
+    // Tap 'Month' in the sidebar views list
+    const monthViewBtn = page.getByTestId('sidebar-view-dayGridMonth');
+    await expect(monthViewBtn).toBeVisible();
+    await monthViewBtn.click();
+
+    // Verify back in Month View and day subheader is hidden
     await expect(page.getByTestId('mobileDaySubheader')).toBeHidden();
 
-    // 6. Test clicking on date 30 in the Month Grid -> drills down to Day View
-    const day30Cell = page.locator('.fc-dentra-day-cell[data-date*="-30"]').first();
-    await expect(day30Cell).toBeVisible();
-    await day30Cell.click();
-
-    // Verify drilled down into Day View for date 30
-    await expect(page.getByTestId('mobileDaySubheader')).toBeVisible();
-
-    // Capture Day View drilled down from month cell tap
+    // Capture clean Month View without any '< Month' button
     await page.screenshot({
-        path: path.join(ARTIFACT_DIR, 'verify-mobile-day-drilled-from-cell.png'),
-    });
-
-    // 7. Test Return to Month View via the subheader pill button
-    const subheaderBackBtn = page.getByTestId('mobileDaySubheader').locator('button');
-    await expect(subheaderBackBtn).toBeVisible();
-    await subheaderBackBtn.click();
-
-    // Verify back in Month View
-    await expect(page.getByTestId('mobileDaySubheader')).toBeHidden();
-    await page.screenshot({
-        path: path.join(ARTIFACT_DIR, 'verify-mobile-back-to-month-final.png'),
+        path: path.join(ARTIFACT_DIR, 'verify-mobile-back-to-month-clean.png'),
     });
 });

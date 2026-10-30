@@ -113,21 +113,6 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
                     <i className="bi bi-list text-xl" aria-hidden="true" />
                 </button>
 
-                {/* Mobile Back to Month button when drilled down into Day, Week, or Agenda view */}
-                {currentView !== 'dayGridMonth' && (
-                    <button
-                        type="button"
-                        data-testid="btnMobileBackToMonth"
-                        onClick={() => onViewChange('dayGridMonth')}
-                        className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs font-bold text-[#122a50] shadow-2xs transition hover:bg-slate-50 active:scale-95 md:hidden"
-                        aria-label="Back to month view"
-                        title="Back to Month View"
-                    >
-                        <i className="bi bi-chevron-left text-[11px]" aria-hidden="true" />
-                        <span>Month</span>
-                    </button>
-                )}
-
                 {canCreate && (
                     <button
                         type="button"
