@@ -176,58 +176,84 @@ class FrontendFoundationController extends Controller
             ]
         );
 
-        // Ensure default verified dentist exists in dev clinic for calendar testing
-        $devDoctorEmail = 'dev.doctor.cruz@dentra.local';
-        $devDoctor = User::findByEmail($devDoctorEmail);
-        if (! $devDoctor) {
-            $devDoctor = new User([
+        // Ensure 3 default verified dentists exist in dev clinic for calendar & concurrent-slot testing
+        $devDoctorsConfig = [
+            [
+                'email' => 'dev.doctor.cruz@dentra.local',
                 'first_name' => 'Dentist',
                 'last_name' => 'Cruz',
-                'role' => 'doctor',
+                'license_number' => 'PRC-DENT-008472',
+                'specialization' => 'General Dentistry & Orthodontics',
+            ],
+            [
+                'email' => 'dev.doctor.santos@dentra.local',
+                'first_name' => 'Elena',
+                'last_name' => 'Santos',
+                'license_number' => 'PRC-DENT-009123',
+                'specialization' => 'Prosthodontics & Cosmetic Dentistry',
+            ],
+            [
+                'email' => 'dev.doctor.reyes@dentra.local',
+                'first_name' => 'Marco',
+                'last_name' => 'Reyes',
+                'license_number' => 'PRC-DENT-009845',
+                'specialization' => 'Oral Surgery & Endodontics',
+            ],
+        ];
+
+        // Ensure owner/admin verifier exists
+        $adminVerifier = User::findByEmail('dev.org_owner@dentra.local');
+        if (! $adminVerifier) {
+            $adminVerifier = new User([
+                'first_name' => 'Dr. Victoria',
+                'last_name' => 'Dominguez',
+                'role' => 'admin',
                 'status' => 'active',
                 'password' => 'dev-only-non-production-session',
             ]);
-            $devDoctor->setEmailAddress($devDoctorEmail);
-            $devDoctor->save();
+            $adminVerifier->setEmailAddress('dev.org_owner@dentra.local');
+            $adminVerifier->save();
+            TenantMembership::updateOrCreate(
+                ['tenant_id' => $tenant->id, 'user_id' => $adminVerifier->id],
+                ['role' => 'org_owner', 'status' => 'active', 'joined_at' => now()]
+            );
         }
 
-        TenantMembership::updateOrCreate(
-            ['tenant_id' => $tenant->id, 'user_id' => $devDoctor->id],
-            ['role' => 'doctor', 'status' => 'active', 'joined_at' => now()]
-        );
-        BranchMembership::updateOrCreate(
-            ['tenant_id' => $tenant->id, 'branch_id' => $branch->id, 'user_id' => $devDoctor->id],
-            ['role' => 'doctor', 'status' => 'active']
-        );
-
-        $dentistProfile = DentistProfile::where('tenant_id', $tenant->id)->where('user_id', $devDoctor->id)->first();
-        if (! $dentistProfile) {
-            $dentistProfile = DentistProfile::create([
-                'tenant_id' => $tenant->id,
-                'user_id' => $devDoctor->id,
-                'license_number' => 'PRC-DENT-008472',
-                'specialization' => 'General Dentistry & Orthodontics',
-                'can_prescribe' => true,
-                'can_supervise' => true,
-            ]);
-            // Ensure owner/admin verifier exists
-            $adminVerifier = User::findByEmail('dev.org_owner@dentra.local');
-            if (! $adminVerifier) {
-                $adminVerifier = new User([
-                    'first_name' => 'Dr. Victoria',
-                    'last_name' => 'Dominguez',
-                    'role' => 'admin',
+        foreach ($devDoctorsConfig as $docSpec) {
+            $devDoctor = User::findByEmail($docSpec['email']);
+            if (! $devDoctor) {
+                $devDoctor = new User([
+                    'first_name' => $docSpec['first_name'],
+                    'last_name' => $docSpec['last_name'],
+                    'role' => 'doctor',
                     'status' => 'active',
                     'password' => 'dev-only-non-production-session',
                 ]);
-                $adminVerifier->setEmailAddress('dev.org_owner@dentra.local');
-                $adminVerifier->save();
-                TenantMembership::updateOrCreate(
-                    ['tenant_id' => $tenant->id, 'user_id' => $adminVerifier->id],
-                    ['role' => 'org_owner', 'status' => 'active', 'joined_at' => now()]
-                );
+                $devDoctor->setEmailAddress($docSpec['email']);
+                $devDoctor->save();
             }
-            $dentistProfile->verify($adminVerifier);
+
+            TenantMembership::updateOrCreate(
+                ['tenant_id' => $tenant->id, 'user_id' => $devDoctor->id],
+                ['role' => 'doctor', 'status' => 'active', 'joined_at' => now()]
+            );
+            BranchMembership::updateOrCreate(
+                ['tenant_id' => $tenant->id, 'branch_id' => $branch->id, 'user_id' => $devDoctor->id],
+                ['role' => 'doctor', 'status' => 'active']
+            );
+
+            $dentistProfile = DentistProfile::where('tenant_id', $tenant->id)->where('user_id', $devDoctor->id)->first();
+            if (! $dentistProfile) {
+                $dentistProfile = DentistProfile::create([
+                    'tenant_id' => $tenant->id,
+                    'user_id' => $devDoctor->id,
+                    'license_number' => $docSpec['license_number'],
+                    'specialization' => $docSpec['specialization'],
+                    'can_prescribe' => true,
+                    'can_supervise' => true,
+                ]);
+                $dentistProfile->verify($adminVerifier);
+            }
         }
 
         Auth::guard('web')->login($user);

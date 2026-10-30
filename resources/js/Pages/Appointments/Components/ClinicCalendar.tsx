@@ -1,11 +1,11 @@
-import { forwardRef, useImperativeHandle, useRef } from 'react';
+import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import FullCalendar from '@fullcalendar/react';
 import classicThemePlugin from '@fullcalendar/react/themes/classic';
 import dayGridPlugin from '@fullcalendar/react/daygrid';
 import timeGridPlugin from '@fullcalendar/react/timegrid';
 import listPlugin from '@fullcalendar/react/list';
 import interactionPlugin from '@fullcalendar/react/interaction';
-import { CalendarEventProps, AppointmentEvent } from './AppointmentEvent';
+import { CalendarEventProps, AppointmentEvent, getStatusColorClasses } from './AppointmentEvent';
 import { CalendarViewType } from './CalendarToolbar';
 
 export interface CalendarHandle {
@@ -15,16 +15,41 @@ export interface CalendarHandle {
     changeView: (view: CalendarViewType) => void;
     getDate: () => Date;
     getTitle: () => string;
+    gotoDate: (date: Date | string) => void;
 }
 
 interface ClinicCalendarProps {
     initialDate?: string;
     initialView: CalendarViewType;
     events: CalendarEventProps[];
+    canEdit?: boolean;
     onDateSelect: (dateStr: string) => void;
     onEventSelect: (event: CalendarEventProps) => void;
+    onEventDrop?: (
+        event: CalendarEventProps,
+        newDateStr: string,
+        newSlotStr: string,
+        revert: () => void
+    ) => void;
     onDatesSet?: (title: string, startStr?: string, endStr?: string, viewType?: string) => void;
 }
+
+interface ConcurrentPopoverState {
+    x: number;
+    y: number;
+    slotLabel: string;
+    appointments: CalendarEventProps[];
+}
+
+interface PendingDropConfirmation {
+    appointment: CalendarEventProps;
+    newDateStr: string;
+    newSlotStr: string;
+    formattedNewSchedule: string;
+    revert: () => void;
+}
+
+const NON_DRAGGABLE_STATUSES = ['completed', 'cancelled', 'checked_in', 'seated', 'in_progress'];
 
 export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
     (
@@ -32,14 +57,19 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
             initialDate,
             initialView,
             events,
+            canEdit = true,
             onDateSelect,
             onEventSelect,
+            onEventDrop,
             onDatesSet,
         },
         ref
     ) => {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const calendarRef = useRef<any>(null);
+        const [activeViewType, setActiveViewType] = useState<string>(initialView);
+        const [concurrentPopover, setConcurrentPopover] = useState<ConcurrentPopoverState | null>(null);
+        const [pendingDrop, setPendingDrop] = useState<PendingDropConfirmation | null>(null);
 
         useImperativeHandle(ref, () => ({
             today: () => {
@@ -52,6 +82,8 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                 calendarRef.current?.getApi().next();
             },
             changeView: (view: CalendarViewType) => {
+                setActiveViewType(view);
+                setConcurrentPopover(null);
                 calendarRef.current?.getApi().changeView(view);
             },
             getDate: () => {
@@ -60,28 +92,128 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
             getTitle: () => {
                 return calendarRef.current?.getApi().view.title ?? '';
             },
+            gotoDate: (date: Date | string) => {
+                calendarRef.current?.getApi().gotoDate(date);
+            },
         }));
 
-        // Transform backend appointments to FullCalendar event format
-        const formattedEvents = events.map((appt) => {
-            const startStr = appt.scheduled_start_at
-                ? appt.scheduled_start_at.replace(' ', 'T')
-                : `${appt.appointment_day}T09:00:00`;
-            const endStr = appt.scheduled_end_at
-                ? appt.scheduled_end_at.replace(' ', 'T')
-                : `${appt.appointment_day}T10:00:00`;
-
-            return {
-                id: String(appt.id),
-                title: `${appt.patient_name} (${appt.dentist_name})`,
-                start: startStr,
-                end: endStr,
-                extendedProps: appt,
+        // Close concurrent popover on Escape or outside click
+        useEffect(() => {
+            if (!concurrentPopover) return;
+            const onKeyDown = (e: KeyboardEvent) => {
+                if (e.key === 'Escape') {
+                    setConcurrentPopover(null);
+                }
             };
-        });
+            window.addEventListener('keydown', onKeyDown);
+            return () => window.removeEventListener('keydown', onKeyDown);
+        }, [concurrentPopover]);
+
+        const handleOpenConcurrentPopover = (
+            e: React.MouseEvent<HTMLElement>,
+            appointments: CalendarEventProps[],
+            slotLabel: string
+        ) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const popoverWidth = 290;
+            const estimatedHeight = Math.min(340, 56 + appointments.length * 64);
+
+            let left = rect.left + rect.width / 2 - popoverWidth / 2;
+            let top = rect.bottom + 6;
+
+            if (rect && rect.width > 0 && typeof window !== 'undefined') {
+                left = rect.left + rect.width / 2 - popoverWidth / 2;
+                top = rect.bottom + 6;
+                if (left + popoverWidth > window.innerWidth - 12) {
+                    left = window.innerWidth - popoverWidth - 12;
+                }
+                if (left < 12) {
+                    left = 12;
+                }
+                if (top + estimatedHeight > window.innerHeight - 12) {
+                    top = Math.max(12, rect.top - estimatedHeight - 6);
+                }
+            }
+
+            setConcurrentPopover({
+                x: left,
+                y: top,
+                slotLabel,
+                appointments,
+            });
+        };
+
+        // Transform backend appointments to FullCalendar event format.
+        // In timeGridWeek & timeGridDay, apply Legacy V1 hourly slot bucketing (calendar-core.js lines 380-465)
+        // so 3 appointments at the same hour render as 1 primary card + a "+2 more" pill instead of squished columns!
+        const formattedEvents = useMemo(() => {
+            const isTimeGrid = activeViewType === 'timeGridWeek' || activeViewType === 'timeGridDay';
+
+            if (!isTimeGrid) {
+                return events.map((appt) => {
+                    const startStr = appt.scheduled_start_at
+                        ? appt.scheduled_start_at.replace(' ', 'T')
+                        : `${appt.appointment_day}T09:00:00`;
+                    const endStr = appt.scheduled_end_at
+                        ? appt.scheduled_end_at.replace(' ', 'T')
+                        : `${appt.appointment_day}T10:00:00`;
+
+                    return {
+                        id: String(appt.id),
+                        title: `${appt.patient_name} (${appt.dentist_name})`,
+                        start: startStr,
+                        end: endStr,
+                        extendedProps: {
+                            ...appt,
+                            _remainingCount: 0,
+                            _allAppointments: [appt],
+                        },
+                    };
+                });
+            }
+
+            // Bucket fixed-slot appointments by (YYYY-MM-DD, HH)
+            const slotBuckets = new Map<string, CalendarEventProps[]>();
+            for (const appt of events) {
+                const startStr = appt.scheduled_start_at
+                    ? appt.scheduled_start_at.replace(' ', 'T')
+                    : `${appt.appointment_day}T09:00:00`;
+                const slotKey = startStr.slice(0, 13); // "YYYY-MM-DDTHH"
+                const bucket = slotBuckets.get(slotKey) ?? [];
+                bucket.push(appt);
+                slotBuckets.set(slotKey, bucket);
+            }
+
+            const bucketedOutput = [];
+            for (const [, group] of slotBuckets.entries()) {
+                const primary = group[0];
+                if (!primary) continue;
+
+                const startStr = primary.scheduled_start_at
+                    ? primary.scheduled_start_at.replace(' ', 'T')
+                    : `${primary.appointment_day}T09:00:00`;
+                const endStr = primary.scheduled_end_at
+                    ? primary.scheduled_end_at.replace(' ', 'T')
+                    : `${primary.appointment_day}T10:00:00`;
+
+                bucketedOutput.push({
+                    id: String(primary.id),
+                    title: `${primary.patient_name} (${primary.dentist_name})`,
+                    start: startStr,
+                    end: endStr,
+                    extendedProps: {
+                        ...primary,
+                        _remainingCount: group.length - 1,
+                        _allAppointments: group,
+                    },
+                });
+            }
+
+            return bucketedOutput;
+        }, [events, activeViewType]);
 
         return (
-            <div data-testid="dentra-calendar" className="dentra-calendar-container flex-1 min-h-[520px] min-w-0">
+            <div data-testid="dentra-calendar" className="dentra-calendar-container relative flex-1 min-h-0 min-w-0 h-full">
                 <FullCalendar
                     ref={calendarRef}
                     plugins={[classicThemePlugin, dayGridPlugin, timeGridPlugin, listPlugin, interactionPlugin]}
@@ -89,10 +221,11 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                     initialDate={initialDate}
                     headerToolbar={false}
                     events={formattedEvents}
-                    height="auto"
+                    height="100%"
                     expandRows={true}
                     dayMaxEvents={3}
-                    allDaySlot={false}
+                    allDaySlot={true}
+                    allDayText="Open Time"
                     slotMinTime="08:00:00"
                     slotMaxTime="18:00:00"
                     slotDuration="01:00:00"
@@ -101,21 +234,48 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                     slotHeaderSticky={true}
                     tableHeaderSticky={true}
                     nowIndicator={true}
+                    slotHeaderFormat={{
+                        hour: 'numeric',
+                        minute: '2-digit',
+                        omitZeroMinute: true,
+                        meridiem: 'short',
+                        hour12: true,
+                    }}
                     views={{
                         dayGridMonth: {
                             dayHeaderFormat: { weekday: 'short' },
                         },
                         timeGridWeek: {
-                            dayHeaderFormat: { weekday: 'short', day: 'numeric' },
+                            dayHeaderFormat: { weekday: 'short' },
                         },
                         timeGridDay: {
-                            dayHeaderFormat: { weekday: 'long', month: 'short', day: 'numeric' },
+                            dayHeaderFormat: { weekday: 'long' },
                         },
                     }}
-                    businessHours={{
-                        daysOfWeek: [1, 2, 3, 4, 5, 6], // Mon - Sat
-                        startTime: '09:00',
-                        endTime: '17:00',
+                    dayHeaderContent={(arg) => {
+                        if (arg.view.type === 'timeGridWeek' || arg.view.type === 'timeGridDay') {
+                            const d = arg.date;
+                            const isToday = arg.isToday;
+                            const weekday = d.toLocaleDateString('en-US', { weekday: 'short' });
+                            const dayNum = d.getDate();
+                            return (
+                                <div className="flex flex-col items-center justify-center py-1 select-none">
+                                    <span className={`text-[11px] font-bold uppercase tracking-wider ${isToday ? 'text-[#122a50]' : 'text-slate-500'}`}>
+                                        {weekday}
+                                    </span>
+                                    <span
+                                        className={`mt-0.5 inline-flex h-7 w-7 items-center justify-center rounded-full text-sm font-bold transition ${
+                                            isToday
+                                                ? 'bg-[#122a50] text-white shadow-xs'
+                                                : 'text-slate-800'
+                                        }`}
+                                    >
+                                        {dayNum}
+                                    </span>
+                                </div>
+                            );
+                        }
+                        return arg.text;
                     }}
                     // Deterministic FullCalendar v7 Class Hooks
                     className="fc-dentra-v7"
@@ -142,22 +302,74 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                     noEventsClass="fc-dentra-no-events"
                     nowIndicatorLineClass="fc-dentra-now-line"
                     nowIndicatorDotClass="fc-dentra-now-dot"
-                    // Strict Security: All Client Editing / Drag-and-drop / Resizing Disabled
-                    editable={false}
+                    // Legacy V1 Drag-and-Drop Rescheduling (moving enabled, resizing disabled)
+                    editable={canEdit}
                     droppable={false}
-                    eventStartEditable={false}
+                    eventStartEditable={canEdit}
                     eventDurationEditable={false}
                     eventResizableFromStart={false}
-                    // Interactive Click Handlers
+                    // Interactive Click & Drag Handlers
                     dateClick={(arg) => {
+                        setConcurrentPopover(null);
                         onDateSelect(arg.dateStr);
                     }}
                     eventClick={(info) => {
+                        const targetEl = info.jsEvent?.target as HTMLElement | null;
+                        if (
+                            targetEl?.closest('[data-testid="concurrent-slot-more-btn"]') ||
+                            targetEl?.closest('[data-testid="concurrent-slot-badge"]')
+                        ) {
+                            info.jsEvent.preventDefault();
+                            return;
+                        }
                         info.jsEvent.preventDefault();
+                        setConcurrentPopover(null);
                         const ext = info.event.extendedProps as CalendarEventProps;
                         onEventSelect(ext);
                     }}
+                    eventDrop={(info) => {
+                        const ext = info.event.extendedProps as CalendarEventProps;
+                        const statusKey = (ext.status || '').toLowerCase();
+                        if (!canEdit || NON_DRAGGABLE_STATUSES.includes(statusKey) || !info.event.start) {
+                            info.revert();
+                            return;
+                        }
+
+                        const d = info.event.start;
+                        const yyyy = d.getFullYear();
+                        const mm = String(d.getMonth() + 1).padStart(2, '0');
+                        const dd = String(d.getDate()).padStart(2, '0');
+                        const hh = String(d.getHours()).padStart(2, '0');
+                        const min = String(d.getMinutes()).padStart(2, '0');
+
+                        const newDateStr = `${yyyy}-${mm}-${dd}`;
+                        // In dayGridMonth, keep original slot time if dragged across days
+                        const origSlot = ext.scheduled_start_at
+                            ? ext.scheduled_start_at.slice(11, 19)
+                            : '09:00:00';
+                        const newSlotStr =
+                            info.view.type === 'dayGridMonth' ? origSlot : `${hh}:${min}:00`;
+
+                        const formattedNewSchedule = d.toLocaleString('en-US', {
+                            weekday: 'short',
+                            month: 'short',
+                            day: 'numeric',
+                            year: 'numeric',
+                            hour: 'numeric',
+                            minute: '2-digit',
+                        });
+
+                        setPendingDrop({
+                            appointment: ext,
+                            newDateStr,
+                            newSlotStr,
+                            formattedNewSchedule,
+                            revert: () => info.revert(),
+                        });
+                    }}
                     datesSet={(dateInfo) => {
+                        setActiveViewType(dateInfo.view.type);
+                        setConcurrentPopover(null);
                         if (onDatesSet) {
                             onDatesSet(
                                 dateInfo.view.title,
@@ -175,10 +387,180 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                                     extendedProps: eventInfo.event.extendedProps as CalendarEventProps,
                                 }}
                                 viewType={eventInfo.view.type}
+                                onOpenConcurrentPopover={handleOpenConcurrentPopover}
                             />
                         );
                     }}
                 />
+
+                {/* Legacy V1 Concurrent Slot Overflow Popover (+N more at the same hour in Week/Day views) */}
+                {concurrentPopover && (
+                    <div
+                        className="fixed inset-0 z-40"
+                        onClick={() => setConcurrentPopover(null)}
+                        aria-hidden="true"
+                    >
+                        <div
+                            id="slot-more-popover"
+                            data-testid="concurrent-slot-popover"
+                            role="dialog"
+                            aria-label={`Appointments at ${concurrentPopover.slotLabel}`}
+                            style={{
+                                top: `${concurrentPopover.y}px`,
+                                left: `${concurrentPopover.x}px`,
+                            }}
+                            onClick={(e) => e.stopPropagation()}
+                            className="fixed z-50 w-[290px] max-w-[calc(100vw-24px)] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-[0_16px_36px_rgba(18,42,80,0.22),0_2px_6px_rgba(0,0,0,0.08)]"
+                        >
+                            <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-3.5 py-2.5">
+                                <span className="flex items-center gap-1.5 text-[13px] font-bold text-slate-900">
+                                    <i className="bi bi-calendar2-check text-[#122a50]" aria-hidden="true" />
+                                    <span>
+                                        {concurrentPopover.slotLabel} ({concurrentPopover.appointments.length})
+                                    </span>
+                                </span>
+                                <button
+                                    type="button"
+                                    onClick={() => setConcurrentPopover(null)}
+                                    className="flex h-6 w-6 cursor-pointer items-center justify-center rounded text-slate-400 hover:bg-slate-200/60 hover:text-slate-700"
+                                    aria-label="Close slot appointments popover"
+                                >
+                                    <i className="bi bi-x-lg text-xs" aria-hidden="true" />
+                                </button>
+                            </div>
+                            <div className="flex max-h-[300px] flex-col gap-2 overflow-y-auto p-2.5">
+                                {concurrentPopover.appointments.map((appt) => {
+                                    const styling = getStatusColorClasses(appt.status);
+                                    return (
+                                        <button
+                                            key={appt.id}
+                                            type="button"
+                                            data-testid={`concurrent-popover-item-${appt.id}`}
+                                            onClick={() => {
+                                                setConcurrentPopover(null);
+                                                onEventSelect(appt);
+                                            }}
+                                            className={`flex w-full cursor-pointer flex-col rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-left shadow-2xs transition hover:-translate-y-px hover:bg-slate-50 ${styling.border}`}
+                                        >
+                                            <div className="flex items-center justify-between gap-2">
+                                                <span className="truncate text-[13px] font-bold text-slate-900">
+                                                    {appt.patient_name}
+                                                </span>
+                                                <span
+                                                    className={`inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-bold ${styling.bg} ${styling.text}`}
+                                                >
+                                                    <span className={`h-1.5 w-1.5 rounded-full ${styling.dot}`} />
+                                                    {styling.label}
+                                                </span>
+                                            </div>
+                                            <div className="mt-1 flex items-center justify-between gap-2 text-[11px] font-medium text-slate-600">
+                                                <span className="truncate">{appt.dentist_name}</span>
+                                                <span className="shrink-0 font-semibold text-[#122a50]">
+                                                    {appt.time_label}
+                                                </span>
+                                            </div>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        </div>
+                    </div>
+                )}
+
+                {/* Legacy V1 Drag & Drop Confirm Reschedule Modal (calendar-core.js line 3027) */}
+                {pendingDrop && (
+                    <div
+                        id="clinicConfirmRescheduleOverlay"
+                        data-testid="confirm-reschedule-overlay"
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="confirmRescheduleTitle"
+                        className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 p-4 backdrop-blur-xs"
+                        onClick={() => {
+                            pendingDrop.revert();
+                            setPendingDrop(null);
+                        }}
+                    >
+                        <div
+                            className="w-full max-w-[440px] overflow-hidden rounded-2xl bg-white shadow-2xl"
+                            onClick={(e) => e.stopPropagation()}
+                        >
+                            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+                                <div
+                                    id="confirmRescheduleTitle"
+                                    className="flex items-center gap-2.5 text-base font-bold text-slate-900"
+                                >
+                                    <span className="flex h-9 w-9 items-center justify-center rounded-full bg-amber-100 text-amber-600">
+                                        <i className="bi bi-calendar-range-fill text-base" aria-hidden="true" />
+                                    </span>
+                                    <span>Confirm Reschedule?</span>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        pendingDrop.revert();
+                                        setPendingDrop(null);
+                                    }}
+                                    className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                                    aria-label="Cancel reschedule"
+                                >
+                                    <i className="bi bi-x-lg text-sm" aria-hidden="true" />
+                                </button>
+                            </div>
+
+                            <div className="px-6 py-5">
+                                <p className="mb-4 text-sm leading-relaxed text-slate-600">
+                                    Are you sure you want to move this appointment to the new date and time?
+                                </p>
+                                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                                    <div className="text-sm font-bold text-slate-900">
+                                        {pendingDrop.appointment.patient_name}
+                                    </div>
+                                    <div className="mt-0.5 text-xs font-medium text-slate-500">
+                                        {pendingDrop.appointment.dentist_name}
+                                    </div>
+                                    <div className="mt-2 flex items-center gap-1.5 text-xs font-bold text-blue-600">
+                                        <i className="bi bi-clock" aria-hidden="true" />
+                                        <span>{pendingDrop.formattedNewSchedule}</span>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div className="flex justify-end gap-3 border-t border-slate-100 bg-slate-50 px-6 py-4">
+                                <button
+                                    type="button"
+                                    data-testid="confirmRescheduleCancelBtn"
+                                    onClick={() => {
+                                        pendingDrop.revert();
+                                        setPendingDrop(null);
+                                    }}
+                                    className="cursor-pointer rounded-full border border-slate-300 bg-white px-5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="button"
+                                    data-testid="confirmRescheduleSubmitBtn"
+                                    onClick={() => {
+                                        const dropInfo = pendingDrop;
+                                        setPendingDrop(null);
+                                        if (onEventDrop) {
+                                            onEventDrop(
+                                                dropInfo.appointment,
+                                                dropInfo.newDateStr,
+                                                dropInfo.newSlotStr,
+                                                dropInfo.revert
+                                            );
+                                        }
+                                    }}
+                                    className="cursor-pointer rounded-full bg-amber-600 px-5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-amber-700"
+                                >
+                                    Confirm Reschedule
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                )}
             </div>
         );
     }

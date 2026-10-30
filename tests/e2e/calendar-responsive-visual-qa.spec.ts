@@ -113,9 +113,10 @@ if (!$tenant) { exit(0); }
 ));
 
 $branch = \\App\\Models\\Branch::where('tenant_id', $tenant->id)->first();
-$dentists = \\App\\Models\\DentistProfile::where('tenant_id', $tenant->id)->get();
+$dentists = \\App\\Models\\DentistProfile::where('tenant_id', $tenant->id)->orderBy('id')->get();
 $primaryDentistId = $dentists->first()?->user_id;
 $secondaryDentistId = $dentists->skip(1)->first()?->user_id ?? $primaryDentistId;
+$tertiaryDentistId = $dentists->skip(2)->first()?->user_id ?? $secondaryDentistId;
 if (!$branch || !$primaryDentistId) { exit(0); }
 
 $tz = $branch->getTimezone() ?: 'Asia/Manila';
@@ -143,6 +144,8 @@ $syntheticPatients = [
     ['chart' => 'SYNTH-QA-03', 'first' => 'Gabriela Sofia', 'last' => 'Pangilinan-Santos', 'dob' => '1994-07-08', 'gender' => 'Female'],
     ['chart' => 'SYNTH-QA-04', 'first' => 'Lorenzo', 'last' => 'Macapagal', 'dob' => '1985-02-19', 'gender' => 'Male'],
     ['chart' => 'SYNTH-QA-05', 'first' => 'Camille', 'last' => 'Ilustre', 'dob' => '1997-09-30', 'gender' => 'Female'],
+    ['chart' => 'SYNTH-QA-06', 'first' => 'Rafael', 'last' => 'Salcedo', 'dob' => '1991-03-14', 'gender' => 'Male'],
+    ['chart' => 'SYNTH-QA-07', 'first' => 'Beatriz', 'last' => 'Zobel', 'dob' => '1995-12-05', 'gender' => 'Female'],
 ];
 
 $patientIds = [];
@@ -164,6 +167,8 @@ $slots = [
     ['p' => $patientIds[0], 'd' => $primaryDentistId, 'day' => $midMonthDayStr, 'start' => '10:00:00', 'end' => '11:00:00', 'status' => 'completed', 'notes' => 'Mid-month orthodontic checkup.'],
     ['p' => $patientIds[0], 'd' => $primaryDentistId, 'day' => $dayStr, 'start' => '09:00:00', 'end' => '10:00:00', 'status' => 'completed', 'notes' => 'Completed ultrasonic scaling and fluoride varnish.'],
     ['p' => $patientIds[1], 'd' => $primaryDentistId, 'day' => $dayStr, 'start' => '10:00:00', 'end' => '11:00:00', 'status' => 'seated', 'notes' => 'Panoramic radiograph review and orthodontic bracket adjustment.'],
+    ['p' => $patientIds[5], 'd' => $secondaryDentistId, 'day' => $dayStr, 'start' => '10:00:00', 'end' => '11:00:00', 'status' => 'confirmed', 'notes' => 'Porcelain veneer shade matching and impression.'],
+    ['p' => $patientIds[6], 'd' => $tertiaryDentistId, 'day' => $dayStr, 'start' => '10:00:00', 'end' => '11:00:00', 'status' => 'confirmed', 'notes' => 'Root canal therapy consultation on tooth #36.'],
     ['p' => $patientIds[2], 'd' => $primaryDentistId, 'day' => $dayStr, 'start' => '11:00:00', 'end' => '12:00:00', 'status' => 'confirmed', 'notes' => 'Composite restoration on tooth #16 and bite check.'],
     ['p' => $patientIds[3], 'd' => $primaryDentistId, 'day' => $dayStr, 'start' => '13:00:00', 'end' => '14:00:00', 'status' => 'pending_confirmation', 'notes' => 'Crown preparation follow-up consultation.'],
     ['p' => $patientIds[4], 'd' => $primaryDentistId, 'day' => $nextDayStr, 'start' => '10:00:00', 'end' => '11:00:00', 'status' => 'confirmed', 'notes' => 'Routine periodic oral evaluation.'],
@@ -279,15 +284,24 @@ test.describe('DENTRA V2 S1-07.1B Master Responsive Visual QA & Functional Verif
             await page.locator('[data-testid="calendar-header-title"]').click();
         }
 
-        // Week View (timeGridWeek)
+        //Week View (timeGridWeek) — also verify 3 concurrent appointments at 10:00 AM bucketed into 1 card + "+2 more"
         await page.getByRole('tab', { name: /Week/i }).click();
         await page.waitForTimeout(300);
         const weekDiag = await inspectCalendarGeometry(page, 'desktop-1440x900', 'timeGridWeek');
         diagnostics.push(weekDiag);
         expect(weekDiag.hasHorizontalOverflow).toBe(false);
         expect(weekDiag.minEventHeight).toBeGreaterThanOrEqual(48);
+        await expect(page.getByTestId('concurrent-slot-more-btn').first()).toBeVisible();
         await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'desktop-1440x900-week.png') });
         await page.screenshot({ path: path.join(ARTIFACT_DIR, 's1-07-1a-premium-week-timegrid.png') });
+
+        // Click "+2 more" on the 10:00 AM concurrent slot to verify & screenshot the Concurrent Slot Overflow Popover!
+        await page.getByTestId('concurrent-slot-more-btn').first().click();
+        await expect(page.getByTestId('concurrent-slot-popover')).toBeVisible();
+        await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'desktop-1440x900-week-concurrent-popover.png') });
+        await page.screenshot({ path: path.join(ARTIFACT_DIR, 's1-07-1a-concurrent-slot-popover.png') });
+        await page.keyboard.press('Escape');
+        await expect(page.getByTestId('concurrent-slot-popover')).toBeHidden();
 
         // Day View (timeGridDay)
         await page.getByRole('tab', { name: /Day/i }).click();
@@ -321,6 +335,20 @@ test.describe('DENTRA V2 S1-07.1B Master Responsive Visual QA & Functional Verif
         await page.getByRole('tab', { name: /Month/i }).click();
         await page.waitForTimeout(250);
 
+        const switchCalendarView = async (
+            targetView: 'dayGridMonth' | 'timeGridWeek' | 'timeGridDay' | 'listWeek',
+            labelRegex: RegExp
+        ) => {
+            const tabBtn = page.getByRole('tab', { name: labelRegex });
+            if (await tabBtn.isVisible()) {
+                await tabBtn.click();
+            } else {
+                const sidebarToggle = page.getByRole('button', { name: 'Toggle Sidebar Menu' });
+                await sidebarToggle.click();
+                await page.getByTestId(`sidebar-view-${targetView}`).click();
+            }
+        };
+
         // =========================================================================
         // PART B: EXHAUSTIVE 17 VIEWPORT MATRIX + 9 BREAKPOINT SWEEP
         // =========================================================================
@@ -329,7 +357,7 @@ test.describe('DENTRA V2 S1-07.1B Master Responsive Visual QA & Functional Verif
             await page.waitForTimeout(200);
 
             // Check Month View on every viewport
-            await page.getByRole('tab', { name: /Month/i }).click();
+            await switchCalendarView('dayGridMonth', /Month/i);
             await page.waitForTimeout(150);
             const mDiag = await inspectCalendarGeometry(page, vp.name, 'dayGridMonth');
             diagnostics.push(mDiag);
@@ -345,28 +373,28 @@ test.describe('DENTRA V2 S1-07.1B Master Responsive Visual QA & Functional Verif
                     vp.name
                 )
             ) {
-                await page.getByRole('tab', { name: /Week/i }).click();
+                await switchCalendarView('timeGridWeek', /Week/i);
                 await page.waitForTimeout(180);
                 const wDiag = await inspectCalendarGeometry(page, vp.name, 'timeGridWeek');
                 diagnostics.push(wDiag);
                 expect(wDiag.hasHorizontalOverflow, `Page overflow on ${vp.name} Week`).toBe(false);
                 await page.screenshot({ path: path.join(SCREENSHOT_DIR, `${vp.name}-week.png`) });
 
-                await page.getByRole('tab', { name: /Day/i }).click();
+                await switchCalendarView('timeGridDay', /Day/i);
                 await page.waitForTimeout(180);
                 const dDiag = await inspectCalendarGeometry(page, vp.name, 'timeGridDay');
                 diagnostics.push(dDiag);
                 expect(dDiag.hasHorizontalOverflow, `Page overflow on ${vp.name} Day`).toBe(false);
                 await page.screenshot({ path: path.join(SCREENSHOT_DIR, `${vp.name}-day.png`) });
 
-                await page.getByRole('tab', { name: /Agenda/i }).click();
+                await switchCalendarView('listWeek', /Agenda/i);
                 await page.waitForTimeout(180);
                 const aDiag = await inspectCalendarGeometry(page, vp.name, 'listWeek');
                 diagnostics.push(aDiag);
                 expect(aDiag.hasHorizontalOverflow, `Page overflow on ${vp.name} Agenda`).toBe(false);
                 await page.screenshot({ path: path.join(SCREENSHOT_DIR, `${vp.name}-agenda.png`) });
 
-                await page.getByRole('tab', { name: /Month/i }).click();
+                await switchCalendarView('dayGridMonth', /Month/i);
                 await page.waitForTimeout(150);
             }
         }
@@ -421,12 +449,12 @@ test.describe('DENTRA V2 S1-07.1B Master Responsive Visual QA & Functional Verif
         await page.waitForTimeout(200);
 
         // Practitioner Filter
-        const dentistSelect = page.getByTestId('calendarDentistFilter');
-        await dentistSelect.selectOption({ index: 1 });
+        const firstDentist = page.locator('[data-testid^="calendarDentistOption-"]').first();
+        await firstDentist.check();
         await page.waitForTimeout(400);
         await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'desktop-1440x900-dentist-filter.png') });
         await page.screenshot({ path: path.join(ARTIFACT_DIR, 's1-07-1a-dentist-filtering.png') });
-        await dentistSelect.selectOption({ value: '0' });
+        await page.getByTestId('calendarDentistAll').check();
         await page.waitForTimeout(400);
 
         // Switch to Day view and click on 02:00 PM (14:00:00) slot to verify pre-selection!
@@ -471,8 +499,11 @@ test.describe('DENTRA V2 S1-07.1B Master Responsive Visual QA & Functional Verif
         await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'desktop-1440x900-booking-success.png') });
         await page.screenshot({ path: path.join(ARTIFACT_DIR, 's1-07-1a-booking-success.png') });
 
-        // Open Quick-View Modal on an existing appointment
-        const eventChip = page.getByTestId('calendar-event-chip').first();
+        // Open Quick-View Drawer on the newly booked 02:00 PM (confirmed) appointment
+        const eventChip = page
+            .getByTestId('calendar-event-chip')
+            .filter({ hasText: bookedPatientLastName })
+            .first();
         await eventChip.click();
         const quickViewModal = page.getByTestId('appointmentQuickViewModal');
         await expect(quickViewModal).toBeVisible();
@@ -486,9 +517,14 @@ test.describe('DENTRA V2 S1-07.1B Master Responsive Visual QA & Functional Verif
         await page.setViewportSize({ width: 1440, height: 900 });
         await page.waitForTimeout(150);
 
-        // Verify Escape key closes Quick-View Modal
+        // Verify Reschedule button inside Details Drawer opens Editor Drawer in Reschedule Mode (Patient & Doctor locked)
+        await page.getByTestId('btnQuickViewReschedule').click();
+        await expect(bookingModal).toBeVisible();
+        await expect(page.getByTestId('reschedule-mode-banner')).toBeVisible();
+        await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'drawer-reschedule-appointment-desktop.png') });
+        await page.screenshot({ path: path.join(ARTIFACT_DIR, 's1-07-1a-reschedule-drawer.png') });
         await page.keyboard.press('Escape');
-        await expect(quickViewModal).toBeHidden();
+        await expect(bookingModal).toBeHidden();
 
         // Test 409 Conflict Warning in Create Appointment Modal
         await page.getByTestId('btnNewAppointment').click();

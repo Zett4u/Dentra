@@ -161,7 +161,7 @@ describe('S1-07.1 Legacy-First Appointment Calendar & Scheduling UI', () => {
             />
         );
 
-        expect(screen.getAllByText('Makati Main Branch').length).toBeGreaterThanOrEqual(1);
+        expect(screen.getByTestId('branch-context-badge')).toHaveTextContent('Makati Main Branch');
         expect(screen.getByText('Santos, Mateo M.')).toBeInTheDocument();
         expect(screen.getByText('09:00 AM')).toBeInTheDocument();
         expect(screen.getByRole('tab', { name: /Month/i })).toBeInTheDocument();
@@ -190,7 +190,7 @@ describe('S1-07.1 Legacy-First Appointment Calendar & Scheduling UI', () => {
         fireEvent.click(newApptBtn);
 
         expect(screen.getByRole('heading', { name: 'Create Appointment' })).toBeInTheDocument();
-        expect(screen.getByLabelText(/Patient/i)).toBeInTheDocument();
+        expect(screen.getByLabelText(/^Patient\b(?! Records)/i)).toBeInTheDocument();
         expect(screen.getByLabelText(/Assigned Dentist/i)).toBeInTheDocument();
     });
 
@@ -255,7 +255,7 @@ describe('S1-07.1 Legacy-First Appointment Calendar & Scheduling UI', () => {
         );
 
         await waitFor(() => {
-            expect(screen.getByText(/09:00 AM/)).toBeInTheDocument();
+            expect(screen.getAllByText(/09:00 AM/).length).toBeGreaterThanOrEqual(1);
         });
 
         const slotSelect = screen.getByLabelText(/Appointment Time Slot/i);
@@ -301,7 +301,7 @@ describe('S1-07.1 Legacy-First Appointment Calendar & Scheduling UI', () => {
         expect(agendaBtn).toHaveAttribute('aria-selected', 'true');
     });
 
-    it('filters appointments by practitioner dropdown', () => {
+    it('filters appointments by doctor checkboxes', () => {
         render(
             <CalendarPage
                 tenant={{ id: 1, name: 'Metro Dental Aesthetics' }}
@@ -317,10 +317,15 @@ describe('S1-07.1 Legacy-First Appointment Calendar & Scheduling UI', () => {
             />
         );
 
-        const filterSelect = screen.getByTestId('calendarDentistFilter');
-        expect(filterSelect).toBeInTheDocument();
-        fireEvent.change(filterSelect, { target: { value: '10' } });
-        expect(filterSelect).toHaveValue('10');
+        const allDoctors = screen.getByTestId('calendarDentistAll');
+        expect(allDoctors).toBeChecked();
+        const doctorOption = screen.getByTestId('calendarDentistOption-10');
+        fireEvent.click(doctorOption);
+        expect(doctorOption).toBeChecked();
+        expect(allDoctors).not.toBeChecked();
+        // Un-ticking the last specific doctor returns to "All Doctors"
+        fireEvent.click(doctorOption);
+        expect(allDoctors).toBeChecked();
     });
 
     it('opens appointment quick-view when an appointment event is clicked', async () => {
@@ -344,14 +349,135 @@ describe('S1-07.1 Legacy-First Appointment Calendar & Scheduling UI', () => {
 
         await waitFor(() => {
             expect(screen.getByRole('heading', { name: 'Appointment Details' })).toBeInTheDocument();
-            expect(screen.getByText('Dr. Dentist Cruz')).toBeInTheDocument();
+            expect(screen.getAllByText('Dr. Dentist Cruz').length).toBeGreaterThanOrEqual(2);
             expect(screen.getByText(/View Patient Record/i)).toBeInTheDocument();
+            expect(screen.getByTestId('btnQuickViewReschedule')).not.toBeDisabled();
         });
 
         // Escape key closes quick-view
         fireEvent.keyDown(window, { key: 'Escape' });
         await waitFor(() => {
             expect(screen.queryByRole('heading', { name: 'Appointment Details' })).not.toBeInTheDocument();
+        });
+    });
+
+    it('opens the editor drawer in Reschedule mode when Reschedule is clicked in AppointmentQuickView', async () => {
+        render(
+            <CalendarPage
+                tenant={{ id: 1, name: 'Metro Dental Aesthetics' }}
+                branch={{ id: 1, name: 'Makati Main Branch', timezone: 'Asia/Manila' }}
+                dentists={mockDentists}
+                patients={mockPatients}
+                selectedDentistId={10}
+                currentMonth="2026-11"
+                currentDate="2026-11-04"
+                appointments={mockAppointments}
+                canCreate={true}
+                isReadOnly={false}
+            />
+        );
+
+        fireEvent.click(screen.getByText('Santos, Mateo M.'));
+
+        await waitFor(() => {
+            expect(screen.getByTestId('btnQuickViewReschedule')).toBeInTheDocument();
+        });
+
+        fireEvent.click(screen.getByTestId('btnQuickViewReschedule'));
+
+        await waitFor(() => {
+            expect(screen.getByRole('heading', { name: 'Reschedule Appointment' })).toBeInTheDocument();
+            expect(screen.getByTestId('reschedule-mode-banner')).toHaveTextContent(/Locked during Reschedule/i);
+            expect(screen.getByLabelText(/^Patient\b(?! Records)/i)).toBeDisabled();
+            expect(screen.getByLabelText(/Assigned Dentist/i)).toBeDisabled();
+            expect(screen.getByRole('button', { name: 'Confirm Reschedule' })).toBeInTheDocument();
+        });
+    });
+
+    it('buckets 3 concurrent appointments at the same hour in Week view into a primary card + "+2 more" button and opens the slot popover', async () => {
+        const threeConcurrentAppointments = [
+            {
+                id: 601,
+                patient_id: 101,
+                patient_name: 'Santos, Mateo M.',
+                patient_chart_number: 'SYNTH-1001',
+                dentist_user_id: 10,
+                dentist_name: 'Dr. Dentist Cruz',
+                scheduling_type: 'fixed_one_hour',
+                appointment_day: '2026-11-04',
+                scheduled_start_at: '2026-11-04 10:00:00',
+                scheduled_end_at: '2026-11-04 11:00:00',
+                time_label: '10:00 AM',
+                status: 'confirmed',
+                notes: 'Visit 1',
+            },
+            {
+                id: 602,
+                patient_id: 102,
+                patient_name: 'Reyes, Clara O.',
+                patient_chart_number: 'SYNTH-1002',
+                dentist_user_id: 11,
+                dentist_name: 'Dr. Victoria Dominguez',
+                scheduling_type: 'fixed_one_hour',
+                appointment_day: '2026-11-04',
+                scheduled_start_at: '2026-11-04 10:00:00',
+                scheduled_end_at: '2026-11-04 11:00:00',
+                time_label: '10:00 AM',
+                status: 'in_progress',
+                notes: 'Visit 2',
+            },
+            {
+                id: 603,
+                patient_id: 103,
+                patient_name: 'Dela Cruz, Lorenzo',
+                patient_chart_number: 'SYNTH-1003',
+                dentist_user_id: 12,
+                dentist_name: 'Dr. Marco Reyes',
+                scheduling_type: 'fixed_one_hour',
+                appointment_day: '2026-11-04',
+                scheduled_start_at: '2026-11-04 10:00:00',
+                scheduled_end_at: '2026-11-04 11:00:00',
+                time_label: '10:00 AM',
+                status: 'completed',
+                notes: 'Visit 3',
+            },
+        ];
+
+        render(
+            <CalendarPage
+                tenant={{ id: 1, name: 'Metro Dental Aesthetics' }}
+                branch={{ id: 1, name: 'Makati Main Branch', timezone: 'Asia/Manila' }}
+                dentists={mockDentists}
+                patients={mockPatients}
+                selectedDentistId={0}
+                currentMonth="2026-11"
+                currentDate="2026-11-04"
+                appointments={threeConcurrentAppointments}
+                canCreate={true}
+                isReadOnly={false}
+            />
+        );
+
+        // In Month view, all 3 concurrent appointments render as separate stacked chips
+        expect(screen.getByText('Santos, Mateo M.')).toBeInTheDocument();
+        expect(screen.getByText('Reyes, Clara O.')).toBeInTheDocument();
+        expect(screen.getByText('Dela Cruz, Lorenzo')).toBeInTheDocument();
+
+        // Switch to Week view -> hourly bucketing groups all 3 at 10:00 AM into 1 card + "+2 more"
+        fireEvent.click(screen.getByRole('tab', { name: /Week/i }));
+
+        await waitFor(() => {
+            expect(screen.getByTestId('concurrent-slot-more-btn')).toHaveTextContent('+2 more');
+        });
+
+        fireEvent.click(screen.getByTestId('concurrent-slot-more-btn'));
+
+        await waitFor(() => {
+            const popover = screen.getByTestId('concurrent-slot-popover');
+            expect(popover).toBeInTheDocument();
+            expect(screen.getByTestId('concurrent-popover-item-601')).toBeInTheDocument();
+            expect(screen.getByTestId('concurrent-popover-item-602')).toBeInTheDocument();
+            expect(screen.getByTestId('concurrent-popover-item-603')).toBeInTheDocument();
         });
     });
 

@@ -34,4 +34,5 @@ Route::middleware(['auth', 'tenant.context', 'branch.context'])->prefix('app')->
     Route::get('/calendar/events', [AppointmentCalendarController::class, 'events'])->name('app.calendar.events');
     Route::get('/calendar/slots', [AppointmentCalendarController::class, 'slots'])->name('app.calendar.slots');
     Route::post('/appointments', [AppointmentCalendarController::class, 'store'])->name('app.appointments.store');
+    Route::patch('/appointments/{appointment}/reschedule', [AppointmentCalendarController::class, 'reschedule'])->name('app.appointments.reschedule');
 });

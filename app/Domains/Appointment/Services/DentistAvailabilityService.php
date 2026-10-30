@@ -33,7 +33,7 @@ class DentistAvailabilityService
      *     }>
      * }
      */
-    public function getAvailableSlots(int $tenantId, int $branchId, int $dentistUserId, string $appointmentDay): array
+    public function getAvailableSlots(int $tenantId, int $branchId, int $dentistUserId, string $appointmentDay, ?int $excludeAppointmentId = null): array
     {
         // 1. Verify dentist user and verified profile in tenant
         $dentist = User::where('id', $dentistUserId)->first();
@@ -114,11 +114,16 @@ class DentistAvailabilityService
         $slotDurationMinutes = $schedule ? $schedule->slot_duration_minutes : 60;
 
         // 5. Query existing active appointments for interval conflict evaluation
-        $existingAppointments = Appointment::where('tenant_id', $tenantId)
+        $existingAppointmentsQuery = Appointment::where('tenant_id', $tenantId)
             ->where('dentist_user_id', $dentistUserId)
             ->whereDate('appointment_day', $appointmentDay)
-            ->active()
-            ->get(['id', 'scheduled_start_at', 'scheduled_end_at']);
+            ->active();
+
+        if ($excludeAppointmentId !== null && $excludeAppointmentId > 0) {
+            $existingAppointmentsQuery->where('id', '!=', $excludeAppointmentId);
+        }
+
+        $existingAppointments = $existingAppointmentsQuery->get(['id', 'scheduled_start_at', 'scheduled_end_at']);
 
         // 6. Generate fixed slots
         $slotStart = Carbon::parse("{$appointmentDay} {$startTimeStr}", $timezone);

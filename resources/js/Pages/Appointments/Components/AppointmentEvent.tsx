@@ -14,6 +14,9 @@ export interface CalendarEventProps {
     notes?: string;
     scheduled_start_at?: string;
     scheduled_end_at?: string;
+    /** Legacy V1 concurrent slot bucketing props (used in timeGridWeek / timeGridDay) */
+    _remainingCount?: number;
+    _allAppointments?: CalendarEventProps[];
 }
 
 interface AppointmentEventComponentProps {
@@ -22,6 +25,11 @@ interface AppointmentEventComponentProps {
         extendedProps?: CalendarEventProps;
     };
     viewType?: string;
+    onOpenConcurrentPopover?: (
+        e: React.MouseEvent<HTMLElement>,
+        appointments: CalendarEventProps[],
+        slotLabel: string
+    ) => void;
 }
 
 export const getStatusColorClasses = (status: string) => {
@@ -80,7 +88,11 @@ export const getStatusColorClasses = (status: string) => {
     }
 };
 
-export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({ event, viewType }) => {
+export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
+    event,
+    viewType,
+    onOpenConcurrentPopover,
+}) => {
     const ext = event.extendedProps;
     const status = ext?.status || 'scheduled';
     const styling = getStatusColorClasses(status);
@@ -89,6 +101,8 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({ eve
     const dentistName = ext?.dentist_name || '';
     const chartNumber = ext?.patient_chart_number;
     const compactTime = timeLabel ? timeLabel.split(' ')[0] : '';
+    const remainingCount = ext?._remainingCount ?? 0;
+    const allConcurrent = ext?._allAppointments ?? [];
 
     // 1. Month View (dayGridMonth): compact single-line chip on desktop, ultra-clean time + surname chip on narrow mobile
     if (viewType === 'dayGridMonth') {
@@ -96,14 +110,14 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({ eve
             <div
                 data-testid="calendar-event-chip"
                 data-view-type="dayGridMonth"
-                className={`flex flex-col sm:flex-row sm:items-center gap-0.5 sm:gap-1 px-1 sm:px-1.5 py-0.5 rounded shadow-2xs ${styling.bg} ${styling.border} overflow-hidden w-full cursor-pointer transition`}
+                className={`flex w-full cursor-pointer flex-col gap-0.5 overflow-hidden rounded px-1 py-0.5 shadow-2xs transition sm:flex-row sm:items-center sm:gap-1 sm:px-1.5 ${styling.bg} ${styling.border}`}
                 title={`${patientName} (${dentistName}) - ${styling.label}`}
             >
-                <span className="text-[10px] sm:text-[11px] font-bold text-slate-800 leading-tight shrink-0 truncate">
+                <span className="shrink-0 truncate text-[10px] font-bold leading-tight text-slate-800 sm:text-[11px]">
                     <span className="sm:hidden">{compactTime}</span>
                     <span className="hidden sm:inline">{timeLabel}</span>
                 </span>
-                <span className={`text-[10px] sm:text-[11px] font-semibold leading-tight truncate ${styling.text}`}>
+                <span className={`truncate text-[10px] font-semibold leading-tight sm:text-[11px] ${styling.text}`}>
                     {patientName}
                 </span>
             </div>
@@ -116,40 +130,42 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({ eve
             <div
                 data-testid="calendar-event-chip"
                 data-view-type="listWeek"
-                className={`w-full flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-4 px-3 py-2 rounded-lg shadow-2xs ${styling.bg} ${styling.border} cursor-pointer transition`}
+                className={`flex w-full cursor-pointer flex-col justify-between gap-1.5 rounded-lg px-3 py-2 shadow-2xs transition sm:flex-row sm:items-center sm:gap-4 ${styling.bg} ${styling.border}`}
                 title={`${patientName} - ${dentistName} (${styling.label})`}
             >
-                <div className="flex flex-wrap items-center gap-2 sm:gap-3 min-w-0 flex-1">
-                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-white/80 border border-slate-200 text-xs font-bold text-[#122a50] shrink-0">
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 sm:gap-3">
+                    <span className="inline-flex shrink-0 items-center gap-1.5 rounded border border-slate-200 bg-white/80 px-2 py-0.5 text-xs font-bold text-[#122a50]">
                         <i className="bi bi-clock text-[11px]" aria-hidden="true" />
                         <span>{timeLabel}</span>
                     </span>
 
                     <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2 min-w-0">
-                            <span className={`text-xs sm:text-sm font-bold truncate ${styling.text}`}>
+                        <div className="flex min-w-0 items-center gap-2">
+                            <span className={`truncate text-xs font-bold sm:text-sm ${styling.text}`}>
                                 {patientName}
                             </span>
                             {chartNumber && (
-                                <span className="hidden md:inline-block text-[11px] font-medium text-slate-600 shrink-0">
+                                <span className="hidden shrink-0 text-[11px] font-medium text-slate-600 md:inline-block">
                                     #{chartNumber}
                                 </span>
                             )}
                         </div>
                         {dentistName && (
-                            <div className="text-xs text-slate-600 font-medium truncate">
+                            <div className="truncate text-xs font-medium text-slate-600">
                                 {dentistName}
                             </div>
                         )}
                     </div>
                 </div>
 
-                <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
-                    <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-600 bg-white/70 px-2 py-0.5 rounded border border-slate-200/80">
+                <div className="flex shrink-0 items-center justify-between gap-2 sm:justify-end">
+                    <span className="rounded border border-slate-200/80 bg-white/70 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-600">
                         {ext?.scheduling_type === 'fixed_one_hour' ? 'Fixed 1-Hr' : 'Open Time'}
                     </span>
-                    <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-white/90 ${styling.text} border border-current`}>
-                        <span className={`w-1.5 h-1.5 rounded-full ${styling.dot}`} aria-hidden="true" />
+                    <span
+                        className={`inline-flex items-center gap-1 rounded-full border border-current bg-white/90 px-2.5 py-0.5 text-[11px] font-bold ${styling.text}`}
+                    >
+                        <span className={`h-1.5 w-1.5 rounded-full ${styling.dot}`} aria-hidden="true" />
                         <span>{styling.label}</span>
                     </span>
                 </div>
@@ -157,27 +173,79 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({ eve
         );
     }
 
-    // 3. TimeGrid Week / Day View: multi-line structured card sized for >=64px slot height
+    // 3. TimeGrid Week / Day View: Legacy V1 hourly slot card + concurrent "+N more" slot overflow pill
     return (
         <div
             data-testid="calendar-event-chip"
             data-view-type={viewType || 'timeGrid'}
-            className={`px-2 py-1 rounded-md shadow-2xs ${styling.bg} ${styling.border} h-full w-full flex flex-col justify-start overflow-hidden`}
-            title={`${patientName} - ${dentistName} (${styling.label})`}
+            className="flex h-full w-full flex-col justify-between gap-0.5 overflow-hidden"
+            title={`${patientName} - ${dentistName} (${styling.label})${remainingCount > 0 ? ` (+${remainingCount} more at this time)` : ''}`}
         >
-            <div className="flex items-center justify-between gap-1 leading-tight">
-                <span className="text-[10px] sm:text-[11px] font-bold text-slate-800 truncate">
-                    {timeLabel}
-                </span>
-                <span className={`w-2 h-2 rounded-full shrink-0 ${styling.dot}`} aria-hidden="true" />
-            </div>
-            <div className={`text-xs font-bold leading-tight truncate ${styling.text} mt-0.5`}>
-                {patientName}
-            </div>
-            {dentistName && (
-                <div className="text-[11px] text-slate-600 font-medium leading-tight truncate mt-0.5">
-                    {dentistName}
+            {/* Primary Appointment Card */}
+            <div
+                className={`flex min-h-0 flex-1 flex-col justify-start overflow-hidden rounded-md px-1.5 py-1 sm:px-2 shadow-2xs ${styling.bg} ${styling.border}`}
+            >
+                <div className="flex items-center justify-between gap-0.5 leading-tight">
+                    {/* On mobile week view, show the patient name prominently instead of truncated time text */}
+                    <span className={`truncate text-[10px] font-bold sm:hidden ${styling.text}`}>
+                        {patientName.split(',')[0] || patientName}
+                    </span>
+                    <span className="hidden truncate text-[10px] font-bold text-slate-800 sm:inline sm:text-[11px]">
+                        {timeLabel}
+                    </span>
+                    <div className="flex shrink-0 items-center gap-1">
+                        {remainingCount > 0 && (
+                            <button
+                                type="button"
+                                data-testid="concurrent-slot-badge"
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    e.preventDefault();
+                                    if (onOpenConcurrentPopover) {
+                                        onOpenConcurrentPopover(e, allConcurrent, timeLabel);
+                                    }
+                                }}
+                                className="inline-flex cursor-pointer items-center justify-center rounded-full bg-[#122a50] px-1 py-px text-[9px] font-extrabold leading-tight text-white shadow-2xs transition hover:bg-[#0e2238] md:hidden"
+                                aria-label={`Show all ${allConcurrent.length} appointments at ${timeLabel}`}
+                            >
+                                +{remainingCount}
+                            </button>
+                        )}
+                        <span className={`h-1.5 w-1.5 shrink-0 rounded-full sm:h-2 sm:w-2 ${styling.dot}`} aria-hidden="true" />
+                    </div>
                 </div>
+                <div className={`mt-0.5 hidden truncate text-xs font-bold leading-tight ${styling.text} sm:block`}>
+                    {patientName}
+                </div>
+                {/* On mobile screens, show compact time */}
+                <div className="truncate text-[9px] font-medium leading-tight text-slate-500 sm:hidden">
+                    {compactTime || timeLabel}
+                </div>
+                {dentistName && remainingCount === 0 && (
+                    <div className="mt-0.5 hidden truncate text-[11px] font-medium leading-tight text-slate-600 sm:block">
+                        {dentistName}
+                    </div>
+                )}
+            </div>
+
+            {/* Legacy V1 Desktop/Tablet "+N more" link directly below the primary card inside the 72px slot */}
+            {remainingCount > 0 && (
+                <button
+                    type="button"
+                    data-testid="concurrent-slot-more-btn"
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        e.preventDefault();
+                        if (onOpenConcurrentPopover) {
+                            onOpenConcurrentPopover(e, allConcurrent, timeLabel);
+                        }
+                    }}
+                    className="hidden w-full shrink-0 cursor-pointer items-center justify-between rounded border border-slate-200/90 bg-white/95 px-2 py-0.5 text-left text-[10px] font-bold text-[#122a50] shadow-2xs transition hover:border-[#122a50]/40 hover:bg-[#e9effd] md:inline-flex"
+                    aria-label={`View all ${allConcurrent.length} concurrent appointments at ${timeLabel}`}
+                >
+                    <span>+{remainingCount} more</span>
+                    <i className="bi bi-layers-fill text-[9px] text-[#c5a059]" aria-hidden="true" />
+                </button>
             )}
         </div>
     );

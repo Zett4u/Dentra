@@ -18,8 +18,9 @@ import {
     AppointmentQuickView,
 } from '@/Pages/Appointments/Components/AppointmentQuickView';
 import {
-    CalendarLegend,
-} from '@/Pages/Appointments/Components/CalendarLegend';
+    CalendarSidebar,
+    CALENDAR_STATUS_OPTIONS,
+} from '@/Pages/Appointments/Components/CalendarSidebar';
 import {
     CalendarEventProps,
 } from '@/Pages/Appointments/Components/AppointmentEvent';
@@ -71,9 +72,24 @@ export default function CalendarPage({
 
     const [currentView, setCurrentView] = useState<CalendarViewType>('dayGridMonth');
     const [title, setTitle] = useState<string>('Calendar');
-    const [dentistFilter, setDentistFilter] = useState<number>(selectedDentistId);
+    const [selectedDentistIds, setSelectedDentistIds] = useState<number[]>(
+        selectedDentistId > 0 ? [selectedDentistId] : []
+    );
+    const [selectedStatuses, setSelectedStatuses] = useState<string[]>(
+        CALENDAR_STATUS_OPTIONS.map((o) => o.key)
+    );
+    const [searchQuery, setSearchQuery] = useState<string>('');
+    // Legacy V1: sidebar remembered via cookie on desktop (>=1024px), auto-collapsed on mobile & tablet portrait (<1024px)
+    const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+        if (typeof window === 'undefined') return false;
+        if (window.innerWidth < 1024) return true;
+        return document.cookie.split('; ').includes('calendar_sidebar_collapsed=true');
+    });
+    // Server-side feed scope: a single doctor, otherwise all (multi-select is narrowed client-side)
+    const dentistFilter = selectedDentistIds.length === 1 ? (selectedDentistIds[0] ?? 0) : 0;
     const [calendarAppointments, setCalendarAppointments] = useState<CalendarAppointment[]>(appointments);
     const [selectedAppointment, setSelectedAppointment] = useState<CalendarEventProps | null>(null);
+    const [reschedulingAppointment, setReschedulingAppointment] = useState<CalendarEventProps | null>(null);
     const [isCreateModalOpen, setIsCreateModalOpen] = useState<boolean>(false);
     const [modalDefaultDate, setModalDefaultDate] = useState<string>(currentDate);
     const [modalDefaultSlot, setModalDefaultSlot] = useState<string>('');
@@ -88,6 +104,22 @@ export default function CalendarPage({
     useEffect(() => {
         setCalendarAppointments(appointments);
     }, [appointments]);
+
+    useEffect(() => {
+        if (typeof window === 'undefined') return;
+        const onResize = () => {
+            if (window.innerWidth < 1024) {
+                setSidebarCollapsed(true);
+            } else {
+                const cookieCollapsed = document.cookie
+                    .split('; ')
+                    .includes('calendar_sidebar_collapsed=true');
+                setSidebarCollapsed(cookieCollapsed);
+            }
+        };
+        window.addEventListener('resize', onResize);
+        return () => window.removeEventListener('resize', onResize);
+    }, []);
 
     const fetchRangeEvents = async (startStr: string, endStr: string, dentistId: number) => {
         if (!startStr || !endStr || typeof window === 'undefined' || typeof window.fetch !== 'function') {
@@ -150,6 +182,11 @@ export default function CalendarPage({
         calendarRef.current?.today();
     };
 
+    const handleJumpToDate = (dateStr: string) => {
+        shouldFetchRangeRef.current = true;
+        calendarRef.current?.gotoDate(dateStr);
+    };
+
     const handleDatesSet = (viewTitle: string, startStr?: string, endStr?: string) => {
         setTitle(viewTitle);
         if (startStr && endStr) {
@@ -161,9 +198,38 @@ export default function CalendarPage({
         }
     };
 
+    const toggleSidebar = () => {
+        setSidebarCollapsed((prev) => {
+            const next = !prev;
+            if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
+                document.cookie = `calendar_sidebar_collapsed=${next ? 'true' : 'false'}; path=/; max-age=31536000; SameSite=Lax`;
+            }
+            return next;
+        });
+    };
+
+    const handleToggleStatus = (statusKey: string) => {
+        setSelectedStatuses((prev) =>
+            prev.includes(statusKey) ? prev.filter((k) => k !== statusKey) : [...prev, statusKey]
+        );
+    };
+
+    const handleSelectAllDentists = () => {
+        applyDentistSelection([]);
+    };
+
+    const handleToggleDentist = (dentistId: number) => {
+        // Legacy V1: ticking a specific doctor un-ticks "All Doctors"; clearing all returns to "All"
+        const next = selectedDentistIds.includes(dentistId)
+            ? selectedDentistIds.filter((id) => id !== dentistId)
+            : [...selectedDentistIds, dentistId];
+        applyDentistSelection(next);
+    };
+
     // Dentist Filter: update state and request updated appointments through Inertia
-    const handleDentistChange = (dentistId: number) => {
-        setDentistFilter(dentistId);
+    const applyDentistSelection = (ids: number[]) => {
+        const dentistId = ids.length === 1 ? (ids[0] ?? 0) : 0;
+        setSelectedDentistIds(ids);
         setModalDefaultDentistId(dentistId > 0 ? dentistId : (dentists[0]?.id || 0));
         const reloadData: Record<string, string | number> = { dentist_id: dentistId };
         if (activeRangeRef.current.start && activeRangeRef.current.end) {
@@ -182,6 +248,8 @@ export default function CalendarPage({
             return;
         }
 
+        setReschedulingAppointment(null);
+
         // If dateStr has ISO time (e.g., 2026-11-05T10:00:00), extract YYYY-MM-DD and HH:mm:ss
         if (dateStr.includes('T')) {
             const [targetDate, timePart] = dateStr.split('T');
@@ -199,23 +267,95 @@ export default function CalendarPage({
         setIsCreateModalOpen(true);
     };
 
-    // Click on existing event to open quick-view
+    // Click on existing event to open right-hand details drawer
     const handleEventSelect = (appointment: CalendarEventProps) => {
         setSelectedAppointment(appointment);
     };
 
-    // Appointment successfully created
-    const handleAppointmentCreated = (newAppt: Record<string, unknown>) => {
+    // Click "Reschedule" inside the Appointment Details Drawer -> opens Editor Drawer in Reschedule mode
+    const handleOpenRescheduleDrawer = (appointment: CalendarEventProps) => {
+        setSelectedAppointment(null);
+        setReschedulingAppointment(appointment);
+        setIsCreateModalOpen(true);
+    };
+
+    // Drag-and-drop reschedule confirmed in FullCalendar
+    const handleEventDrop = async (
+        appointment: CalendarEventProps,
+        newDateStr: string,
+        newSlotStr: string,
+        revert: () => void
+    ) => {
+        setFeedErrorBanner(null);
+        const csrfToken =
+            (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement)?.content || '';
+
+        try {
+            const res = await fetch(`/app/appointments/${appointment.id}/reschedule`, {
+                method: 'PATCH',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Accept: 'application/json',
+                    'X-CSRF-TOKEN': csrfToken,
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
+                body: JSON.stringify({
+                    appointment_day: newDateStr,
+                    scheduling_type: 'fixed_one_hour',
+                    selected_slot: newSlotStr,
+                    notes: appointment.notes || null,
+                }),
+            });
+
+            let data: Record<string, unknown> = {};
+            try {
+                data = (await res.json()) as Record<string, unknown>;
+            } catch {
+                data = {};
+            }
+
+            if (!res.ok) {
+                revert();
+                setFeedErrorBanner(
+                    typeof data.message === 'string' && data.message
+                        ? `Reschedule declined: ${data.message}`
+                        : 'Unable to move appointment to the selected slot due to a conflict.'
+                );
+                return;
+            }
+
+            const serverAppt = (data.appointment as Record<string, unknown>) || {};
+            handleAppointmentCreated(
+                {
+                    ...serverAppt,
+                    patient_name: serverAppt.patient_name || appointment.patient_name,
+                    dentist_name: serverAppt.dentist_name || appointment.dentist_name,
+                    appointment_day: serverAppt.appointment_day || newDateStr,
+                    time_label: serverAppt.time_label || newSlotStr,
+                },
+                true
+            );
+        } catch {
+            revert();
+            setFeedErrorBanner('Network error while rescheduling appointment.');
+        }
+    };
+
+    // Appointment successfully created or rescheduled
+    const handleAppointmentCreated = (newAppt: Record<string, unknown>, isReschedule = false) => {
         setIsCreateModalOpen(false);
+        setReschedulingAppointment(null);
         const patientName = String(newAppt.patient_name || 'Patient');
         const apptDate = String(newAppt.appointment_day || '');
         const timeLabel = String(newAppt.time_label || '');
 
         setSuccessBanner(
-            `Appointment scheduled successfully for ${patientName} on ${apptDate} (${timeLabel}).`
+            isReschedule
+                ? `Appointment rescheduled successfully for ${patientName} to ${apptDate} (${timeLabel}).`
+                : `Appointment scheduled successfully for ${patientName} on ${apptDate} (${timeLabel}).`
         );
 
-        // Optimistically append if full event payload returned
+        // Optimistically append/update if full event payload returned
         if (typeof newAppt.id === 'number' && typeof newAppt.scheduled_start_at === 'string') {
             const createdEvent: CalendarAppointment = {
                 id: Number(newAppt.id),
@@ -224,7 +364,7 @@ export default function CalendarPage({
                 patient_chart_number: typeof newAppt.patient_chart_number === 'string' ? newAppt.patient_chart_number : undefined,
                 dentist_user_id: Number(newAppt.dentist_user_id || modalDefaultDentistId),
                 dentist_name: String(newAppt.dentist_name || 'Assigned Dentist'),
-                scheduling_type: String(newAppt.scheduling_type || 'time_slot'),
+                scheduling_type: String(newAppt.scheduling_type || 'fixed_one_hour'),
                 appointment_day: apptDate,
                 scheduled_start_at: String(newAppt.scheduled_start_at),
                 scheduled_end_at: typeof newAppt.scheduled_end_at === 'string' ? newAppt.scheduled_end_at : undefined,
@@ -245,20 +385,69 @@ export default function CalendarPage({
     };
 
     // Filter appointments client-side as well for immediate responsiveness
-    const visibleAppointments = dentistFilter > 0
-        ? calendarAppointments.filter((a) => a.dentist_user_id === dentistFilter)
-        : calendarAppointments;
+    const normalizedSearch = searchQuery.trim().toLowerCase();
+    const activeMatchedStatuses = new Set(
+        CALENDAR_STATUS_OPTIONS.filter((opt) => selectedStatuses.includes(opt.key)).flatMap(
+            (opt) => opt.matchStatuses
+        )
+    );
+    const visibleAppointments = calendarAppointments.filter((a) => {
+        if (selectedDentistIds.length > 0 && !selectedDentistIds.includes(a.dentist_user_id)) {
+            return false;
+        }
+        if (
+            selectedStatuses.length < CALENDAR_STATUS_OPTIONS.length &&
+            !activeMatchedStatuses.has(a.status)
+        ) {
+            return false;
+        }
+        if (normalizedSearch !== '') {
+            const haystack = [a.patient_name, a.patient_chart_number, a.dentist_name, a.notes, a.status]
+                .filter(Boolean)
+                .join(' ')
+                .toLowerCase();
+            if (!haystack.includes(normalizedSearch)) {
+                return false;
+            }
+        }
+        return true;
+    });
+
+    const todayIso = new Date().toLocaleDateString('en-CA');
+    const todaysAppointments = calendarAppointments.filter((a) => a.appointment_day === todayIso);
+    const todaySummary = {
+        dateLabel: new Date().toLocaleDateString('en-US', {
+            weekday: 'long',
+            month: 'long',
+            day: 'numeric',
+            year: 'numeric',
+        }),
+        total: todaysAppointments.length,
+        confirmed: todaysAppointments.filter((a) =>
+            ['confirmed', 'checked_in', 'completed'].includes(a.status)
+        ).length,
+        pending: todaysAppointments.filter((a) =>
+            ['scheduled', 'pending_confirmation', 'seated', 'in_progress'].includes(a.status)
+        ).length,
+        cancelled: todaysAppointments.filter((a) =>
+            ['cancelled', 'no_show'].includes(a.status)
+        ).length,
+    };
+
+    const appointmentDays = Array.from(
+        new Set(calendarAppointments.map((a) => a.appointment_day).filter(Boolean))
+    );
 
     return (
         <AppShellLayout activeSection="calendar">
             <Head title={`Clinic Calendar - ${branch.name} | ${tenant.name}`} />
 
-            <div className="flex-1 flex flex-col min-h-0 bg-[#f4f7fb]">
+            <div className="flex min-h-0 flex-1 flex-col bg-white">
                 {/* Read-Only Subscription Warning Banner */}
                 {isReadOnly && (
                     <div
                         data-testid="calendarReadOnlyBanner"
-                        className="bg-amber-600 text-white px-4 py-2.5 text-xs font-semibold flex items-center justify-between shadow-xs"
+                        className="flex items-center justify-between bg-amber-600 px-4 py-2.5 text-xs font-semibold text-white shadow-xs"
                     >
                         <div className="flex items-center gap-2">
                             <i className="bi bi-shield-exclamation text-base" aria-hidden="true" />
@@ -275,7 +464,7 @@ export default function CalendarPage({
                         id="calendarFeedErrorBanner"
                         data-testid="calendarFeedErrorBanner"
                         role="alert"
-                        className="bg-rose-700 text-white px-4 py-2.5 text-xs font-semibold flex items-center justify-between shadow-xs"
+                        className="flex items-center justify-between bg-rose-700 px-4 py-2.5 text-xs font-semibold text-white shadow-xs"
                     >
                         <div className="flex items-center gap-2">
                             <i className="bi bi-exclamation-triangle-fill text-base" aria-hidden="true" />
@@ -284,7 +473,7 @@ export default function CalendarPage({
                         <button
                             type="button"
                             onClick={() => setFeedErrorBanner(null)}
-                            className="text-rose-100 hover:text-white transition p-1"
+                            className="p-1 text-rose-100 transition hover:text-white"
                             aria-label="Dismiss calendar feed error"
                         >
                             <i className="bi bi-x-lg text-sm" />
@@ -292,12 +481,12 @@ export default function CalendarPage({
                     </div>
                 )}
 
-                {/* Booking Success Banner */}
+                {/* Booking / Reschedule Success Banner */}
                 {successBanner && (
                     <div
                         id="calendarBookingSuccessBanner"
                         data-testid="calendarBookingSuccessBanner"
-                        className="bg-emerald-700 text-white px-4 py-3 text-xs font-semibold flex items-center justify-between shadow-sm animate-in fade-in duration-200"
+                        className="animate-in fade-in flex items-center justify-between bg-emerald-700 px-4 py-3 text-xs font-semibold text-white shadow-sm duration-200"
                     >
                         <div className="flex items-center gap-2">
                             <i className="bi bi-check-circle-fill text-base" aria-hidden="true" />
@@ -306,7 +495,7 @@ export default function CalendarPage({
                         <button
                             type="button"
                             onClick={() => setSuccessBanner(null)}
-                            className="text-emerald-100 hover:text-white transition p-1"
+                            className="p-1 text-emerald-100 transition hover:text-white"
                             aria-label="Dismiss success message"
                         >
                             <i className="bi bi-x-lg text-sm" />
@@ -314,66 +503,118 @@ export default function CalendarPage({
                     </div>
                 )}
 
-                {/* Main Calendar Card */}
-                <div className="flex-1 p-1.5 sm:p-3 flex flex-col min-h-0">
-                    <div className="flex-1 bg-white rounded-xl shadow-xs border border-[#dfe6e8] flex flex-col overflow-hidden">
-                        {/* Google Calendar-Style Toolbar */}
-                        <CalendarToolbar
-                            title={title}
+                {/* Full-bleed Legacy V1 calendar workspace: toolbar on top, sidebar + grid below */}
+                <div className="flex min-h-0 flex-1 flex-col bg-white">
+                    <CalendarToolbar
+                        title={title}
+                        currentView={currentView}
+                        onViewChange={handleViewChange}
+                        onPrev={handlePrev}
+                        onNext={handleNext}
+                        onToday={handleToday}
+                        onToggleSidebar={toggleSidebar}
+                        searchQuery={searchQuery}
+                        onSearchChange={setSearchQuery}
+                        timezone={branch.timezone}
+                        canCreate={canCreate && !isReadOnly}
+                        onNewAppointment={() => {
+                            setReschedulingAppointment(null);
+                            setModalDefaultSlot('');
+                            setIsCreateModalOpen(true);
+                        }}
+                        currentDate={currentDate}
+                        appointmentDates={appointmentDays}
+                        onSelectDate={handleJumpToDate}
+                    />
+
+                    <div className="relative flex min-h-0 flex-1 overflow-hidden">
+                        <CalendarSidebar
+                            collapsed={sidebarCollapsed}
+                            onClose={() => {
+                                setSidebarCollapsed(true);
+                                if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
+                                    document.cookie = 'calendar_sidebar_collapsed=true; path=/; max-age=31536000; SameSite=Lax';
+                                }
+                            }}
                             currentView={currentView}
                             onViewChange={handleViewChange}
-                            onPrev={handlePrev}
-                            onNext={handleNext}
-                            onToday={handleToday}
-                            dentists={dentists}
-                            selectedDentistId={dentistFilter}
-                            onDentistChange={handleDentistChange}
-                            branchName={branch.name}
-                            timezone={branch.timezone}
                             canCreate={canCreate && !isReadOnly}
-                            onNewAppointment={() => {
+                            onCreate={() => {
+                                setReschedulingAppointment(null);
                                 setModalDefaultSlot('');
                                 setIsCreateModalOpen(true);
                             }}
+                            dentists={dentists.map((d) => ({ id: d.id, name: d.name }))}
+                            selectedDentistIds={selectedDentistIds}
+                            onToggleDentist={handleToggleDentist}
+                            onSelectAllDentists={handleSelectAllDentists}
+                            selectedStatuses={selectedStatuses}
+                            onToggleStatus={handleToggleStatus}
+                            summary={todaySummary}
+                            currentDate={currentDate}
+                            appointmentDates={appointmentDays}
+                            onSelectDate={handleJumpToDate}
                         />
 
                         {/* FullCalendar React v7 Engine */}
-                        <div className="flex-1 p-1.5 sm:p-3 min-h-[480px] flex flex-col">
+                        <div className="flex min-w-0 min-h-0 flex-1 flex-col overflow-hidden">
                             <ClinicCalendar
                                 ref={calendarRef}
                                 initialDate={currentDate}
                                 initialView={currentView}
                                 events={visibleAppointments}
+                                canEdit={canCreate && !isReadOnly}
                                 onDateSelect={handleDateSelect}
                                 onEventSelect={handleEventSelect}
+                                onEventDrop={handleEventDrop}
                                 onDatesSet={handleDatesSet}
                             />
                         </div>
-
-                        {/* Status Legend Footer */}
-                        <CalendarLegend />
                     </div>
+
+                    {/* Mobile floating create button (Legacy V1 navy + gold FAB) */}
+                    {canCreate && !isReadOnly && (
+                        <button
+                            type="button"
+                            data-testid="btnNewAppointmentFab"
+                            aria-label="Quick add"
+                            onClick={() => {
+                                setReschedulingAppointment(null);
+                                setModalDefaultSlot('');
+                                setIsCreateModalOpen(true);
+                            }}
+                            className="fixed bottom-5 right-5 z-40 flex h-13.5 w-13.5 cursor-pointer items-center justify-center rounded-full bg-[#122a50] text-[#c5a059] shadow-[0_6px_18px_rgba(18,42,80,0.35)] md:hidden"
+                        >
+                            <i className="bi bi-plus-lg text-2xl" aria-hidden="true" />
+                        </button>
+                    )}
                 </div>
 
-                {/* Quick-View Event Popover / Modal */}
+                {/* Right-Hand Appointment Details Slide-Over Drawer */}
                 <AppointmentQuickView
                     isOpen={selectedAppointment !== null}
                     appointment={selectedAppointment}
                     branchName={branch.name}
+                    canReschedule={canCreate && !isReadOnly}
+                    onReschedule={handleOpenRescheduleDrawer}
                     onClose={() => setSelectedAppointment(null)}
                 />
 
-                {/* Create Appointment Modal */}
+                {/* Right-Hand Create / Reschedule Appointment Slide-Over Drawer */}
                 {canCreate && !isReadOnly && (
                     <CreateAppointmentModal
                         isOpen={isCreateModalOpen}
-                        onClose={() => setIsCreateModalOpen(false)}
+                        onClose={() => {
+                            setIsCreateModalOpen(false);
+                            setReschedulingAppointment(null);
+                        }}
                         dentists={dentists}
                         patients={patients}
                         defaultDentistId={modalDefaultDentistId}
                         defaultDate={modalDefaultDate}
                         defaultSlot={modalDefaultSlot}
                         branchName={branch.name}
+                        rescheduleAppointment={reschedulingAppointment}
                         onAppointmentCreated={handleAppointmentCreated}
                     />
                 )}

@@ -983,4 +983,94 @@ class AppointmentSchedulingTest extends TestCase
         $this->assertStringContainsString('"resource_type":"appointment"', $loggedAudit);
         $this->assertStringContainsString('"resource_id":'.$appt->id, $loggedAudit);
     }
+
+    public function test_authorized_receptionist_can_reschedule_appointment_to_new_slot(): void
+    {
+        $day = $this->getFutureWorkingDay();
+
+        $appt = Appointment::create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $this->patientA1->id,
+            'dentist_user_id' => $this->dentistA1->id,
+            'scheduling_type' => 'fixed_one_hour',
+            'appointment_day' => $day,
+            'scheduled_start_at' => "{$day} 09:00:00",
+            'scheduled_end_at' => "{$day} 10:00:00",
+            'status' => 'confirmed',
+            'booked_by_user_id' => $this->receptionistA1->id,
+            'notes' => 'Original note',
+        ]);
+
+        $response = $this->actingAs($this->receptionistA1)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
+            ->patchJson("/app/appointments/{$appt->id}/reschedule", [
+                'appointment_day' => $day,
+                'scheduling_type' => 'fixed_one_hour',
+                'selected_slot' => '14:00:00',
+                'notes' => 'Rescheduled to afternoon slot',
+            ]);
+
+        $response->assertStatus(200);
+        $response->assertJson([
+            'success' => true,
+            'message' => 'Appointment rescheduled successfully.',
+            'appointment' => [
+                'id' => $appt->id,
+                'appointment_day' => $day,
+                'scheduled_start_at' => "{$day} 14:00:00",
+                'scheduled_end_at' => "{$day} 15:00:00",
+                'notes' => 'Rescheduled to afternoon slot',
+            ],
+        ]);
+    }
+
+    public function test_reschedule_to_occupied_slot_returns_409_conflict(): void
+    {
+        $day = $this->getFutureWorkingDay();
+
+        $patient2 = $this->createPatientRecord($this->tenantA, $this->branchA1, [
+            'first_name' => 'Clara',
+            'last_name' => 'Ocampo',
+        ]);
+
+        // Occupied slot at 10:00
+        Appointment::create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $patient2->id,
+            'dentist_user_id' => $this->dentistA1->id,
+            'scheduling_type' => 'fixed_one_hour',
+            'appointment_day' => $day,
+            'scheduled_start_at' => "{$day} 10:00:00",
+            'scheduled_end_at' => "{$day} 11:00:00",
+            'status' => 'confirmed',
+        ]);
+
+        // Appointment at 09:00 attempting to move into 10:00
+        $appt = Appointment::create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $this->patientA1->id,
+            'dentist_user_id' => $this->dentistA1->id,
+            'scheduling_type' => 'fixed_one_hour',
+            'appointment_day' => $day,
+            'scheduled_start_at' => "{$day} 09:00:00",
+            'scheduled_end_at' => "{$day} 10:00:00",
+            'status' => 'confirmed',
+        ]);
+
+        $response = $this->actingAs($this->receptionistA1)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
+            ->patchJson("/app/appointments/{$appt->id}/reschedule", [
+                'appointment_day' => $day,
+                'scheduling_type' => 'fixed_one_hour',
+                'selected_slot' => '10:00:00',
+            ]);
+
+        $response->assertStatus(409);
+        $response->assertJson(['error' => 'overlapping_appointment']);
+    }
 }

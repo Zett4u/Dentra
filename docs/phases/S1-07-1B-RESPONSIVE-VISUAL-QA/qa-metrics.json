@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-10-30T08:57:51.405Z",
+  "generatedAt": "2026-10-30T12:38:45.449Z",
   "consoleErrors": [],
   "pageErrors": [],
   "diagnostics": [
@@ -11,13 +11,13 @@
       "docScrollWidth": 1440,
       "docClientWidth": 1440,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 146.5,
-      "headerTitleHeight": 28,
+      "headerTitleWidth": 159.5,
+      "headerTitleHeight": 32.4,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 5,
       "minEventHeight": 17.8,
-      "minEventWidth": 149.7
+      "minEventWidth": 156.6
     },
     {
       "viewport": "desktop-1440x900",
@@ -27,13 +27,13 @@
       "docScrollWidth": 1440,
       "docClientWidth": 1440,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 146.5,
-      "headerTitleHeight": 28,
+      "headerTitleWidth": 159.5,
+      "headerTitleHeight": 32.4,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 5,
-      "minEventHeight": 62,
-      "minEventWidth": 135.9
+      "minEventHeight": 63.7,
+      "minEventWidth": 138.7
     },
     {
       "viewport": "desktop-1440x900",
@@ -43,13 +43,13 @@
       "docScrollWidth": 1440,
       "docClientWidth": 1440,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 186.9,
-      "headerTitleHeight": 28,
+      "headerTitleWidth": 203.5,
+      "headerTitleHeight": 32.4,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 4,
-      "minEventHeight": 62,
-      "minEventWidth": 993
+      "minEventHeight": 63.7,
+      "minEventWidth": 1012.8
     },
     {
       "viewport": "desktop-1440x900",
@@ -59,13 +59,13 @@
       "docScrollWidth": 1440,
       "docClientWidth": 1440,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 236.2,
-      "headerTitleHeight": 28,
+      "headerTitleWidth": 257.3,
+      "headerTitleHeight": 32.4,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
-      "eventCount": 5,
+      "eventCount": 7,
       "minEventHeight": 52,
-      "minEventWidth": 1078
+      "minEventWidth": 1126
     },
     {
       "viewport": "mobile-320x568-iphone-se",
@@ -75,13 +75,13 @@
       "docScrollWidth": 320,
       "docClientWidth": 320,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 270,
-      "headerTitleHeight": 24,
+      "headerTitleWidth": 136.6,
+      "headerTitleHeight": 25.2,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 4,
       "minEventHeight": 31,
-      "minEventWidth": 34.3
+      "minEventWidth": 40.6
     },
     {
       "viewport": "mobile-320x568-iphone-se",
@@ -91,13 +91,13 @@
       "docScrollWidth": 320,
       "docClientWidth": 320,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 270,
-      "headerTitleHeight": 24,
+      "headerTitleWidth": 136.6,
+      "headerTitleHeight": 25.2,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 5,
       "minEventHeight": 62,
-      "minEventWidth": 67
+      "minEventWidth": 28.8
     },
     {
       "viewport": "mobile-320x568-iphone-se",
@@ -107,13 +107,13 @@
       "docScrollWidth": 320,
       "docClientWidth": 320,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 270,
-      "headerTitleHeight": 24,
+      "headerTitleWidth": 170.9,
+      "headerTitleHeight": 25.2,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 4,
       "minEventHeight": 62,
-      "minEventWidth": 214.5
+      "minEventWidth": 221.1
     },
     {
       "viewport": "mobile-320x568-iphone-se",
@@ -123,13 +123,13 @@
       "docScrollWidth": 320,
       "docClientWidth": 320,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 270,
-      "headerTitleHeight": 24,
+      "headerTitleWidth": 182,
+      "headerTitleHeight": 25.2,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
-      "eventCount": 5,
+      "eventCount": 7,
       "minEventHeight": 76.5,
-      "minEventWidth": 270
+      "minEventWidth": 314
     },
     {
       "viewport": "mobile-360x800-android",
@@ -139,13 +139,13 @@
       "docScrollWidth": 360,
       "docClientWidth": 360,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 310,
-      "headerTitleHeight": 24,
+      "headerTitleWidth": 136.6,
+      "headerTitleHeight": 25.2,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 4,
       "minEventHeight": 31,
-      "minEventWidth": 40
+      "minEventWidth": 46.3
     },
     {
       "viewport": "mobile-375x667-iphone-se2",
@@ -155,13 +155,13 @@
       "docScrollWidth": 375,
       "docClientWidth": 375,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 325,
-      "headerTitleHeight": 24,
+      "headerTitleWidth": 136.6,
+      "headerTitleHeight": 25.2,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 4,
       "minEventHeight": 31,
-      "minEventWidth": 42.1
+      "minEventWidth": 48.4
     },
     {
       "viewport": "mobile-390x844-iphone14",
@@ -171,13 +171,13 @@
       "docScrollWidth": 390,
       "docClientWidth": 390,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 340,
-      "headerTitleHeight": 24,
+      "headerTitleWidth": 136.6,
+      "headerTitleHeight": 25.2,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 4,
       "minEventHeight": 31,
-      "minEventWidth": 44.3
+      "minEventWidth": 50.6
     },
     {
       "viewport": "mobile-390x844-iphone14",
@@ -187,13 +187,13 @@
       "docScrollWidth": 390,
       "docClientWidth": 390,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 340,
-      "headerTitleHeight": 24,
+      "headerTitleWidth": 136.6,
+      "headerTitleHeight": 25.2,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 5,
       "minEventHeight": 62,
-      "minEventWidth": 67
+      "minEventWidth": 38.8
     },
     {
       "viewport": "mobile-390x844-iphone14",
@@ -203,13 +203,13 @@
       "docScrollWidth": 390,
       "docClientWidth": 390,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 340,
-      "headerTitleHeight": 24,
+      "headerTitleWidth": 170.9,
+      "headerTitleHeight": 25.2,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 4,
       "minEventHeight": 62,
-      "minEventWidth": 282.8
+      "minEventWidth": 289.3
     },
     {
       "viewport": "mobile-390x844-iphone14",
@@ -219,13 +219,13 @@
       "docScrollWidth": 390,
       "docClientWidth": 390,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 340,
-      "headerTitleHeight": 24,
+      "headerTitleWidth": 212.6,
+      "headerTitleHeight": 25.2,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
-      "eventCount": 5,
+      "eventCount": 7,
       "minEventHeight": 76.5,
-      "minEventWidth": 340
+      "minEventWidth": 384
     },
     {
       "viewport": "mobile-412x915-pixel7",
@@ -235,13 +235,13 @@
       "docScrollWidth": 412,
       "docClientWidth": 412,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 362,
-      "headerTitleHeight": 24,
+      "headerTitleWidth": 136.6,
+      "headerTitleHeight": 25.2,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 4,
       "minEventHeight": 31,
-      "minEventWidth": 47.4
+      "minEventWidth": 53.7
     },
     {
       "viewport": "mobile-430x932-iphone-promax",
@@ -251,13 +251,13 @@
       "docScrollWidth": 430,
       "docClientWidth": 430,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 380,
-      "headerTitleHeight": 24,
+      "headerTitleWidth": 136.6,
+      "headerTitleHeight": 25.2,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 4,
       "minEventHeight": 31,
-      "minEventWidth": 50
+      "minEventWidth": 56.3
     },
     {
       "viewport": "landscape-568x320",
@@ -267,13 +267,13 @@
       "docScrollWidth": 568,
       "docClientWidth": 568,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 518,
-      "headerTitleHeight": 24,
+      "headerTitleWidth": 136.6,
+      "headerTitleHeight": 25.2,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 4,
       "minEventHeight": 31,
-      "minEventWidth": 69.7
+      "minEventWidth": 76
     },
     {
       "viewport": "landscape-667x375",
@@ -283,13 +283,13 @@
       "docScrollWidth": 667,
       "docClientWidth": 667,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 577,
-      "headerTitleHeight": 28,
+      "headerTitleWidth": 136.6,
+      "headerTitleHeight": 25.2,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 4,
       "minEventHeight": 17.8,
-      "minEventWidth": 78.1
+      "minEventWidth": 90.1
     },
     {
       "viewport": "tablet-600x960-small",
@@ -299,13 +299,13 @@
       "docScrollWidth": 600,
       "docClientWidth": 600,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 550,
-      "headerTitleHeight": 24,
+      "headerTitleWidth": 136.6,
+      "headerTitleHeight": 25.2,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 4,
       "minEventHeight": 31,
-      "minEventWidth": 74.3
+      "minEventWidth": 80.6
     },
     {
       "viewport": "tablet-768x1024-ipad-portrait",
@@ -315,13 +315,13 @@
       "docScrollWidth": 768,
       "docClientWidth": 768,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 146.5,
-      "headerTitleHeight": 28,
+      "headerTitleWidth": 135.8,
+      "headerTitleHeight": 27.6,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 4,
       "minEventHeight": 17.8,
-      "minEventWidth": 92.6
+      "minEventWidth": 104.6
     },
     {
       "viewport": "tablet-768x1024-ipad-portrait",
@@ -331,13 +331,13 @@
       "docScrollWidth": 768,
       "docClientWidth": 768,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 146.5,
-      "headerTitleHeight": 28,
+      "headerTitleWidth": 135.8,
+      "headerTitleHeight": 27.6,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 5,
-      "minEventHeight": 62,
-      "minEventWidth": 80.2
+      "minEventHeight": 77,
+      "minEventWidth": 88
     },
     {
       "viewport": "tablet-768x1024-ipad-portrait",
@@ -347,13 +347,13 @@
       "docScrollWidth": 768,
       "docClientWidth": 768,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 186.9,
-      "headerTitleHeight": 28,
+      "headerTitleWidth": 173.4,
+      "headerTitleHeight": 27.6,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 4,
-      "minEventHeight": 62,
-      "minEventWidth": 603
+      "minEventHeight": 77,
+      "minEventWidth": 657.9
     },
     {
       "viewport": "tablet-768x1024-ipad-portrait",
@@ -363,13 +363,13 @@
       "docScrollWidth": 768,
       "docClientWidth": 768,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 236.2,
-      "headerTitleHeight": 28,
+      "headerTitleWidth": 200.9,
+      "headerTitleHeight": 27.6,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
-      "eventCount": 5,
+      "eventCount": 7,
       "minEventHeight": 52,
-      "minEventWidth": 678
+      "minEventWidth": 762
     },
     {
       "viewport": "tablet-820x1180-ipad-air",
@@ -379,13 +379,13 @@
       "docScrollWidth": 820,
       "docClientWidth": 820,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 146.5,
-      "headerTitleHeight": 28,
+      "headerTitleWidth": 135.8,
+      "headerTitleHeight": 27.6,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 4,
       "minEventHeight": 17.8,
-      "minEventWidth": 100
+      "minEventWidth": 112
     },
     {
       "viewport": "tablet-1024x768-ipad-landscape",
@@ -395,13 +395,13 @@
       "docScrollWidth": 1024,
       "docClientWidth": 1024,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 146.5,
-      "headerTitleHeight": 28,
+      "headerTitleWidth": 159.5,
+      "headerTitleHeight": 32.4,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 4,
       "minEventHeight": 17.8,
-      "minEventWidth": 90.3
+      "minEventWidth": 97.1
     },
     {
       "viewport": "tablet-1024x768-ipad-landscape",
@@ -411,13 +411,13 @@
       "docScrollWidth": 1024,
       "docClientWidth": 1024,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 146.5,
-      "headerTitleHeight": 28,
+      "headerTitleWidth": 159.5,
+      "headerTitleHeight": 32.4,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 5,
       "minEventHeight": 62,
-      "minEventWidth": 77.9
+      "minEventWidth": 80.8
     },
     {
       "viewport": "tablet-1024x768-ipad-landscape",
@@ -427,13 +427,13 @@
       "docScrollWidth": 1024,
       "docClientWidth": 1024,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 186.9,
-      "headerTitleHeight": 28,
+      "headerTitleWidth": 203.5,
+      "headerTitleHeight": 32.4,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 4,
       "minEventHeight": 62,
-      "minEventWidth": 587.4
+      "minEventWidth": 607.2
     },
     {
       "viewport": "tablet-1024x768-ipad-landscape",
@@ -443,13 +443,13 @@
       "docScrollWidth": 1024,
       "docClientWidth": 1024,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 236.2,
-      "headerTitleHeight": 28,
+      "headerTitleWidth": 257.3,
+      "headerTitleHeight": 32.4,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
-      "eventCount": 5,
+      "eventCount": 7,
       "minEventHeight": 52,
-      "minEventWidth": 662
+      "minEventWidth": 710
     },
     {
       "viewport": "desktop-1280x720-compact",
@@ -459,13 +459,13 @@
       "docScrollWidth": 1280,
       "docClientWidth": 1280,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 146.5,
-      "headerTitleHeight": 28,
+      "headerTitleWidth": 159.5,
+      "headerTitleHeight": 32.4,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 4,
       "minEventHeight": 17.8,
-      "minEventWidth": 126.9
+      "minEventWidth": 133.7
     },
     {
       "viewport": "desktop-1366x768-clinic-laptop",
@@ -475,13 +475,13 @@
       "docScrollWidth": 1366,
       "docClientWidth": 1366,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 146.5,
-      "headerTitleHeight": 28,
+      "headerTitleWidth": 159.5,
+      "headerTitleHeight": 32.4,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 4,
       "minEventHeight": 17.8,
-      "minEventWidth": 139.1
+      "minEventWidth": 146
     },
     {
       "viewport": "desktop-1366x768-clinic-laptop",
@@ -491,13 +491,13 @@
       "docScrollWidth": 1366,
       "docClientWidth": 1366,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 146.5,
-      "headerTitleHeight": 28,
+      "headerTitleWidth": 159.5,
+      "headerTitleHeight": 32.4,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 5,
       "minEventHeight": 62,
-      "minEventWidth": 125.6
+      "minEventWidth": 128.4
     },
     {
       "viewport": "desktop-1366x768-clinic-laptop",
@@ -507,13 +507,13 @@
       "docScrollWidth": 1366,
       "docClientWidth": 1366,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 186.9,
-      "headerTitleHeight": 28,
+      "headerTitleWidth": 203.5,
+      "headerTitleHeight": 32.4,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 4,
       "minEventHeight": 62,
-      "minEventWidth": 920.8
+      "minEventWidth": 940.6
     },
     {
       "viewport": "desktop-1366x768-clinic-laptop",
@@ -523,13 +523,13 @@
       "docScrollWidth": 1366,
       "docClientWidth": 1366,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 236.2,
-      "headerTitleHeight": 28,
+      "headerTitleWidth": 257.3,
+      "headerTitleHeight": 32.4,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
-      "eventCount": 5,
+      "eventCount": 7,
       "minEventHeight": 52,
-      "minEventWidth": 1004
+      "minEventWidth": 1052
     },
     {
       "viewport": "desktop-1440x900-standard",
@@ -539,13 +539,13 @@
       "docScrollWidth": 1440,
       "docClientWidth": 1440,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 146.5,
-      "headerTitleHeight": 28,
+      "headerTitleWidth": 159.5,
+      "headerTitleHeight": 32.4,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 4,
       "minEventHeight": 17.8,
-      "minEventWidth": 149.7
+      "minEventWidth": 156.6
     },
     {
       "viewport": "desktop-1920x1080-fhd",
@@ -555,13 +555,13 @@
       "docScrollWidth": 1920,
       "docClientWidth": 1920,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 146.5,
-      "headerTitleHeight": 28,
+      "headerTitleWidth": 159.5,
+      "headerTitleHeight": 32.4,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 4,
       "minEventHeight": 17.8,
-      "minEventWidth": 218.3
+      "minEventWidth": 225.1
     },
     {
       "viewport": "desktop-1920x1080-fhd",
@@ -571,13 +571,13 @@
       "docScrollWidth": 1920,
       "docClientWidth": 1920,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 146.5,
-      "headerTitleHeight": 28,
+      "headerTitleWidth": 159.5,
+      "headerTitleHeight": 32.4,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 5,
-      "minEventHeight": 62,
-      "minEventWidth": 202.7
+      "minEventHeight": 81.7,
+      "minEventWidth": 205.6
     },
     {
       "viewport": "desktop-1920x1080-fhd",
@@ -587,13 +587,13 @@
       "docScrollWidth": 1920,
       "docClientWidth": 1920,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 186.9,
-      "headerTitleHeight": 28,
+      "headerTitleWidth": 203.5,
+      "headerTitleHeight": 32.4,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 4,
-      "minEventHeight": 62,
-      "minEventWidth": 1461
+      "minEventHeight": 81.7,
+      "minEventWidth": 1480.8
     },
     {
       "viewport": "desktop-1920x1080-fhd",
@@ -603,13 +603,13 @@
       "docScrollWidth": 1920,
       "docClientWidth": 1920,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 236.2,
-      "headerTitleHeight": 28,
+      "headerTitleWidth": 257.3,
+      "headerTitleHeight": 32.4,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
-      "eventCount": 5,
+      "eventCount": 7,
       "minEventHeight": 52,
-      "minEventWidth": 1558
+      "minEventWidth": 1606
     },
     {
       "viewport": "desktop-2560x1440-qhd",
@@ -619,13 +619,13 @@
       "docScrollWidth": 2560,
       "docClientWidth": 2560,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 146.5,
-      "headerTitleHeight": 28,
+      "headerTitleWidth": 159.5,
+      "headerTitleHeight": 32.4,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 4,
       "minEventHeight": 17.8,
-      "minEventWidth": 309.7
+      "minEventWidth": 316.6
     },
     {
       "viewport": "breakpoint-639x800",
@@ -635,13 +635,13 @@
       "docScrollWidth": 639,
       "docClientWidth": 639,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 589,
-      "headerTitleHeight": 24,
+      "headerTitleWidth": 136.6,
+      "headerTitleHeight": 25.2,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 4,
       "minEventHeight": 31,
-      "minEventWidth": 79.9
+      "minEventWidth": 86.1
     },
     {
       "viewport": "breakpoint-640x800",
@@ -651,13 +651,13 @@
       "docScrollWidth": 640,
       "docClientWidth": 640,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 550,
-      "headerTitleHeight": 28,
+      "headerTitleWidth": 136.6,
+      "headerTitleHeight": 25.2,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 4,
       "minEventHeight": 17.8,
-      "minEventWidth": 74.3
+      "minEventWidth": 86.3
     },
     {
       "viewport": "breakpoint-641x800",
@@ -667,13 +667,13 @@
       "docScrollWidth": 641,
       "docClientWidth": 641,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 551,
-      "headerTitleHeight": 28,
+      "headerTitleWidth": 136.6,
+      "headerTitleHeight": 25.2,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 4,
       "minEventHeight": 17.8,
-      "minEventWidth": 74.4
+      "minEventWidth": 86.4
     },
     {
       "viewport": "breakpoint-767x800",
@@ -683,13 +683,13 @@
       "docScrollWidth": 767,
       "docClientWidth": 767,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 677,
-      "headerTitleHeight": 28,
+      "headerTitleWidth": 136.6,
+      "headerTitleHeight": 25.2,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 4,
       "minEventHeight": 17.8,
-      "minEventWidth": 92.4
+      "minEventWidth": 104.4
     },
     {
       "viewport": "breakpoint-768x800",
@@ -699,13 +699,13 @@
       "docScrollWidth": 768,
       "docClientWidth": 768,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 146.5,
-      "headerTitleHeight": 28,
+      "headerTitleWidth": 135.8,
+      "headerTitleHeight": 27.6,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 4,
       "minEventHeight": 17.8,
-      "minEventWidth": 92.6
+      "minEventWidth": 104.6
     },
     {
       "viewport": "breakpoint-769x800",
@@ -715,13 +715,13 @@
       "docScrollWidth": 769,
       "docClientWidth": 769,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 146.5,
-      "headerTitleHeight": 28,
+      "headerTitleWidth": 135.8,
+      "headerTitleHeight": 27.6,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 4,
       "minEventHeight": 17.8,
-      "minEventWidth": 92.7
+      "minEventWidth": 104.7
     },
     {
       "viewport": "breakpoint-1023x800",
@@ -731,13 +731,13 @@
       "docScrollWidth": 1023,
       "docClientWidth": 1023,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 146.5,
-      "headerTitleHeight": 28,
+      "headerTitleWidth": 135.8,
+      "headerTitleHeight": 27.6,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 4,
       "minEventHeight": 17.8,
-      "minEventWidth": 129
+      "minEventWidth": 141
     },
     {
       "viewport": "breakpoint-1024x800",
@@ -747,13 +747,13 @@
       "docScrollWidth": 1024,
       "docClientWidth": 1024,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 146.5,
-      "headerTitleHeight": 28,
+      "headerTitleWidth": 159.5,
+      "headerTitleHeight": 32.4,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 4,
       "minEventHeight": 17.8,
-      "minEventWidth": 90.3
+      "minEventWidth": 94.7
     },
     {
       "viewport": "breakpoint-1025x800",
@@ -763,13 +763,13 @@
       "docScrollWidth": 1025,
       "docClientWidth": 1025,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 146.5,
-      "headerTitleHeight": 28,
+      "headerTitleWidth": 159.5,
+      "headerTitleHeight": 32.4,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 4,
       "minEventHeight": 17.8,
-      "minEventWidth": 90.4
+      "minEventWidth": 97.3
     },
     {
       "viewport": "mobile-390x844-dpr1",
@@ -779,13 +779,13 @@
       "docScrollWidth": 390,
       "docClientWidth": 390,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 340,
-      "headerTitleHeight": 24,
+      "headerTitleWidth": 136.6,
+      "headerTitleHeight": 25.2,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 5,
       "minEventHeight": 31,
-      "minEventWidth": 44.3
+      "minEventWidth": 50.6
     },
     {
       "viewport": "mobile-390x844-dpr2",
@@ -795,13 +795,13 @@
       "docScrollWidth": 390,
       "docClientWidth": 390,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 340,
-      "headerTitleHeight": 24,
+      "headerTitleWidth": 136.6,
+      "headerTitleHeight": 25.2,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 5,
       "minEventHeight": 31,
-      "minEventWidth": 44.3
+      "minEventWidth": 50.6
     },
     {
       "viewport": "mobile-390x844-dpr3",
@@ -811,13 +811,13 @@
       "docScrollWidth": 390,
       "docClientWidth": 390,
       "hasHorizontalOverflow": false,
-      "headerTitleWidth": 340,
-      "headerTitleHeight": 24,
+      "headerTitleWidth": 136.6,
+      "headerTitleHeight": 25.2,
       "headerTitleClipped": false,
       "headerCollisionWithNewBtn": false,
       "eventCount": 5,
       "minEventHeight": 31,
-      "minEventWidth": 44.3
+      "minEventWidth": 50.6
     }
   ]
 }

@@ -5,10 +5,12 @@ namespace App\Http\Controllers\Web;
 use App\Context\BranchContext;
 use App\Context\TenantContext;
 use App\Domains\Appointment\Actions\CreateAppointmentAction;
+use App\Domains\Appointment\Actions\RescheduleAppointmentAction;
 use App\Domains\Appointment\Services\DentistAvailabilityService;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\RescheduleAppointmentRequest;
 use App\Http\Requests\StoreAppointmentRequest;
 use App\Models\Appointment;
 use App\Models\Branch;
@@ -83,8 +85,8 @@ class AppointmentCalendarController extends Controller
             ->values()
             ->all();
 
-        // Selected dentist filter
-        $selectedDentistId = (int) $request->input('dentist_id', $dentists[0]['id'] ?? 0);
+        // Selected dentist filter (0 = All Doctors by default, matching Legacy V1)
+        $selectedDentistId = (int) $request->input('dentist_id', 0);
 
         // 2. Fetch accessible patients for booking modal
         $patients = Patient::where('tenant_id', $tenantId)
@@ -284,6 +286,9 @@ class AppointmentCalendarController extends Controller
 
         $dentistUserId = (int) $request->input('dentist_user_id');
         $appointmentDay = (string) $request->input('appointment_day');
+        $excludeAppointmentId = $request->filled('exclude_appointment_id')
+            ? (int) $request->input('exclude_appointment_id')
+            : null;
 
         if (! $dentistUserId || ! $appointmentDay) {
             return response()->json(['success' => false, 'message' => 'Missing dentist or date parameter.'], 422);
@@ -294,7 +299,8 @@ class AppointmentCalendarController extends Controller
                 (int) $tenantContext->getTenantId(),
                 (int) $branchContext->getBranchId(),
                 $dentistUserId,
-                $appointmentDay
+                $appointmentDay,
+                $excludeAppointmentId
             );
 
             return response()->json(['success' => true, 'data' => $data]);
@@ -363,6 +369,62 @@ class AppointmentCalendarController extends Controller
             'type' => 'success',
             'message' => 'Appointment scheduled successfully.',
             'appointment_id' => $appointment->id,
+        ]);
+    }
+
+    /**
+     * Reschedule an existing appointment (via slide-over drawer or calendar drag-and-drop).
+     */
+    public function reschedule(
+        RescheduleAppointmentRequest $request,
+        Appointment $appointment,
+        RescheduleAppointmentAction $action
+    ): JsonResponse {
+        $tenantContext = TenantContext::current();
+        $branchContext = BranchContext::current();
+
+        if (! $tenantContext || ! $branchContext) {
+            abort(403, 'CONTEXT_REQUIRED');
+        }
+
+        $updated = $action->execute(
+            $appointment,
+            $request->validated(),
+            $request->user(),
+            $tenantContext,
+            $branchContext
+        );
+
+        $updated->loadMissing(['patient', 'dentist']);
+        $patient = $updated->patient;
+        $dentist = $updated->dentist;
+
+        $patientName = $patient
+            ? trim("{$patient->last_name}, {$patient->first_name}")
+            : 'Unknown Patient';
+
+        $dentistName = $dentist
+            ? trim("Dr. {$dentist->first_name} {$dentist->last_name}")
+            : 'Assigned Dentist';
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Appointment rescheduled successfully.',
+            'appointment' => [
+                'id' => (int) $updated->id,
+                'patient_id' => (int) $updated->patient_id,
+                'patient_name' => $patientName,
+                'patient_chart_number' => $patient?->chart_number,
+                'dentist_user_id' => (int) $updated->dentist_user_id,
+                'dentist_name' => $dentistName,
+                'scheduling_type' => $updated->scheduling_type,
+                'appointment_day' => $updated->appointment_day?->format('Y-m-d'),
+                'scheduled_start_at' => $updated->scheduled_start_at?->format('Y-m-d H:i:s'),
+                'scheduled_end_at' => $updated->scheduled_end_at?->format('Y-m-d H:i:s'),
+                'time_label' => $updated->scheduled_start_at ? $updated->scheduled_start_at->format('h:i A') : 'Queue',
+                'status' => $updated->status,
+                'notes' => $updated->notes,
+            ],
         ]);
     }
 }

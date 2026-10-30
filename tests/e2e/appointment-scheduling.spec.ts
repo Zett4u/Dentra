@@ -97,8 +97,8 @@ test.describe('DENTRA V2 S1-07.1A Premium Google Calendar-Style UI Verification'
         });
 
         // 7. Test Practitioner Filtering
-        const dentistSelect = page.getByTestId('calendarDentistFilter');
-        await dentistSelect.selectOption({ index: 1 }); // Select first dentist
+        const firstDentist = page.locator('[data-testid^="calendarDentistOption-"]').first();
+        await firstDentist.check(); // Select first dentist (un-ticks All Doctors)
         await page.waitForTimeout(600);
 
         // Screenshot 6: Dentist Filtering
@@ -107,7 +107,7 @@ test.describe('DENTRA V2 S1-07.1A Premium Google Calendar-Style UI Verification'
         });
 
         // Reset to all practitioners and Month View
-        await dentistSelect.selectOption({ value: '0' });
+        await page.getByTestId('calendarDentistAll').check();
         const monthTab = page.getByRole('tab', { name: /Month/i });
         await monthTab.click();
         await expect(monthTab).toHaveAttribute('aria-selected', 'true');
