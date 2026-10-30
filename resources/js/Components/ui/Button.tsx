@@ -6,6 +6,7 @@ export type ButtonSize = 'sm' | 'md' | 'lg';
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
     variant?: ButtonVariant;
     size?: ButtonSize;
+    isPill?: boolean;
     isLoading?: boolean;
     leftIcon?: React.ReactNode;
     rightIcon?: React.ReactNode;
@@ -13,21 +14,21 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
 
 const variantClasses: Record<ButtonVariant, string> = {
     primary:
-        'bg-teal-700 text-white hover:bg-teal-800 active:bg-teal-900 shadow-xs border border-transparent',
+        'bg-[#354a78] text-white hover:bg-[#122a50] active:bg-[#0e2238] shadow-xs border border-transparent font-semibold',
     secondary:
-        'bg-slate-800 text-white hover:bg-slate-900 active:bg-slate-950 shadow-xs border border-transparent',
+        'bg-slate-100 text-[#122a50] hover:bg-slate-200 active:bg-slate-300 border border-slate-300 font-semibold',
     outline:
-        'bg-white text-slate-700 border border-slate-300 hover:bg-slate-50 active:bg-slate-100 shadow-2xs',
+        'bg-white text-slate-700 border border-slate-300 hover:bg-slate-50 active:bg-slate-100 shadow-2xs font-semibold',
     danger:
-        'bg-rose-700 text-white hover:bg-rose-800 active:bg-rose-900 shadow-xs border border-transparent',
+        'bg-[#dc3545] text-white hover:bg-[#b91c1c] active:bg-[#991b1b] shadow-xs border border-transparent font-semibold',
     ghost:
-        'bg-transparent text-slate-700 hover:bg-slate-100 active:bg-slate-200 border border-transparent',
+        'bg-transparent text-slate-600 hover:bg-slate-100 active:bg-slate-200 border border-transparent font-medium',
 };
 
 const sizeClasses: Record<ButtonSize, string> = {
-    sm: 'px-3 py-1.5 text-xs font-medium rounded-md gap-1.5',
-    md: 'px-4 py-2 text-sm font-medium rounded-lg gap-2',
-    lg: 'px-5 py-2.5 text-base font-semibold rounded-lg gap-2.5',
+    sm: 'px-3 py-1.5 text-xs rounded-lg gap-1.5 min-h-8',
+    md: 'px-4 py-2 text-sm rounded-lg gap-2 min-h-10',
+    lg: 'px-5 py-2.5 text-base rounded-lg gap-2.5 min-h-11',
 };
 
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
@@ -35,6 +36,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         {
             variant = 'primary',
             size = 'md',
+            isPill = false,
             isLoading = false,
             leftIcon,
             rightIcon,
@@ -55,11 +57,12 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
                 disabled={isDisabled}
                 aria-busy={isLoading || undefined}
                 className={[
-                    'inline-flex items-center justify-center transition-colors duration-150 motion-reduce:transition-none',
-                    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-2',
-                    'disabled:opacity-55 disabled:cursor-not-allowed',
+                    'inline-flex items-center justify-center transition-all duration-150 motion-reduce:transition-none cursor-pointer',
+                    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2897b3] focus-visible:ring-offset-2',
+                    'disabled:opacity-50 disabled:cursor-not-allowed',
                     variantClasses[variant],
                     sizeClasses[size],
+                    isPill ? '!rounded-full' : '',
                     className,
                 ]
                     .filter(Boolean)
@@ -82,4 +85,3 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
 );
 
 Button.displayName = 'Button';
-

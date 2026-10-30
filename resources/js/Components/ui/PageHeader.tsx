@@ -16,22 +16,22 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
     actions,
 }) => {
     return (
-        <header className="border-b border-slate-200 bg-white px-4 py-5 sm:px-6 lg:px-8">
+        <header className="border-b border-[#dfe6e8] bg-white px-4 py-5 sm:px-6 lg:px-8">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0 flex-1">
                     {eyebrow && (
-                        <p className="text-xs font-semibold uppercase tracking-wider text-teal-700">
+                        <p className="text-xs font-semibold uppercase tracking-wider text-[#354a78]">
                             {eyebrow}
                         </p>
                     )}
                     <div className="mt-1 flex flex-wrap items-center gap-2.5">
-                        <h1 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
+                        <h1 className="text-xl font-bold tracking-tight text-[#122a50] sm:text-2xl">
                             {title}
                         </h1>
                         {badge}
                     </div>
                     {subtitle && (
-                        <p className="mt-1 text-sm text-slate-600 max-w-3xl">
+                        <p className="mt-1 text-sm text-slate-500 max-w-3xl">
                             {subtitle}
                         </p>
                     )}
@@ -45,4 +45,3 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
         </header>
     );
 };
-

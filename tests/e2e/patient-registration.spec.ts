@@ -29,14 +29,15 @@ test.describe('DENTRA V2 S1-06.1 Real Patient Registration Workflow', () => {
         ).toBeVisible();
 
         // 4. Populate Patient Demographics & Intake Details
+        const uniqueSuffix = Date.now().toString().slice(-4);
         await page.getByLabel(/^First Name/i).fill('Gabriel');
         await page.getByLabel(/^Middle Name/i).fill('Mercado');
         await page.getByLabel(/^Last Name/i).fill('Bautista');
         await page.getByLabel(/^Suffix/i).fill('Jr.');
         await page.getByLabel(/^Date of Birth/i).fill('1992-07-18');
         await page.getByLabel(/^Sex \/ Gender at Birth/i).selectOption('male');
-        await page.getByLabel(/^Primary Mobile Phone/i).fill('09171239988');
-        await page.getByLabel(/^Email Address/i).fill('gabriel.bautista@synthetic-demo.local');
+        await page.getByLabel(/^Primary Mobile Phone/i).fill(`0917123${uniqueSuffix}`);
+        await page.getByLabel(/^Email Address/i).fill(`gabriel.bautista.${uniqueSuffix}@synthetic-demo.local`);
         await page.getByLabel(/^Intake Source/i).selectOption('walk_in');
         await page.getByLabel(/^Residential Address/i).fill('Tower 1, High Street South, Bonifacio Global City, Taguig');
         await page.getByLabel(/^Emergency Contact Name/i).fill('Maria Lourdes Bautista');
