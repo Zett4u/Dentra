@@ -25,5 +25,6 @@ Route::middleware(['auth', 'tenant.context', 'branch.context'])->prefix('app')->
     Route::get('/patients-shell', [FrontendFoundationController::class, 'patientRegistryShell'])->name('app.patients.shell');
     Route::get('/patients', [PatientDirectoryController::class, 'index'])->name('app.patients.index');
     Route::get('/patients/{patient}', [PatientDirectoryController::class, 'show'])->name('app.patients.show');
+    Route::patch('/patients/{patient}', [PatientDirectoryController::class, 'update'])->name('app.patients.update');
     Route::post('/patients', [PatientRegistrationController::class, 'store'])->name('app.patients.store');
 });

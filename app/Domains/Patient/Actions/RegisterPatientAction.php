@@ -162,8 +162,26 @@ class RegisterPatientAction
                     'intake_source' => $patient->intake_source,
                     'has_email' => $emailCrypto !== null,
                     'has_emergency_contact' => ! empty($patient->emergency_contact_name),
+                    'was_duplicate_overridden' => ! empty($data['override_duplicate']),
                 ]
             );
+
+            // 7b. Emit duplicate override audit event if soft duplicate was overridden
+            if (! empty($data['override_duplicate'])) {
+                $this->auditService->logSecurityEvent(
+                    actorType: 'user',
+                    actorId: (int) $actor->id,
+                    action: 'patient.duplicate_override',
+                    tenantId: $tenantId,
+                    resourceType: 'patient',
+                    resourceId: $patient->id,
+                    context: [
+                        'override_reason' => (string) ($data['duplicate_override_reason'] ?? ''),
+                        'candidate_hash' => (string) ($data['duplicate_candidate_hash'] ?? ''),
+                        'branch_id' => $branchId,
+                    ]
+                );
+            }
 
             // 8. Cache idempotency key if provided
             if ($cacheKey) {

@@ -22,8 +22,10 @@ class User extends Authenticatable
         'middle_name',
         'last_name',
         'suffix',
+        'email',
         'email_ciphertext',
         'email_lookup_hmac',
+        'phone',
         'phone_ciphertext',
         'phone_lookup_hmac',
         'role',
@@ -139,6 +141,18 @@ class User extends Authenticatable
         return $this->getEmailAddress();
     }
 
+    public function setEmailAttribute(?string $email): void
+    {
+        if ($email === null || trim($email) === '') {
+            $this->attributes['email_ciphertext'] = null;
+            $this->attributes['email_lookup_hmac'] = null;
+
+            return;
+        }
+
+        $this->setEmailAddress($email);
+    }
+
     public function setEmailAddress(string $email): self
     {
         $crypto = app(CryptoService::class);
@@ -159,13 +173,27 @@ class User extends Authenticatable
         return $crypto->decryptEnvelope($this->email_ciphertext);
     }
 
-    public function setPhoneNumber(string $phone): self
+    public function getPhoneAttribute(): ?string
     {
-        $crypto = app(CryptoService::class);
-        $this->phone_ciphertext = $crypto->encryptEnvelope($phone, 'PHONE_ENC_KEY_V1');
-        $this->phone_lookup_hmac = $crypto->computeLookupHmac($phone, 'PHONE_LOOKUP_KEY_V1');
+        if (empty($this->phone_ciphertext)) {
+            return null;
+        }
 
-        return $this;
+        $crypto = app(CryptoService::class);
+
+        return $crypto->decryptEnvelope($this->phone_ciphertext);
+    }
+
+    public function setPhoneAttribute(?string $phone): void
+    {
+        if ($phone === null || trim($phone) === '') {
+            $this->attributes['phone_ciphertext'] = null;
+            $this->attributes['phone_lookup_hmac'] = null;
+
+            return;
+        }
+
+        $this->setPhoneNumber($phone);
     }
 
     public function getPhoneNumber(): ?string

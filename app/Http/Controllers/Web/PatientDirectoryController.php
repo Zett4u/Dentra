@@ -4,13 +4,16 @@ namespace App\Http\Controllers\Web;
 
 use App\Context\BranchContext;
 use App\Context\TenantContext;
+use App\Domains\Patient\Actions\UpdatePatientAction;
 use App\Domains\Patient\Services\PatientDirectoryService;
 use App\Domains\Patient\Services\PatientProfileService;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\UpdatePatientRequest;
 use App\Models\Patient;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
@@ -127,6 +130,57 @@ class PatientDirectoryController extends Controller
         ])->withHeaders([
             'Cache-Control' => 'no-store, no-cache, must-revalidate, private',
             'Pragma' => 'no-cache',
+        ]);
+    }
+
+    /**
+     * Update an existing patient's demographic details.
+     * Enforces strict tenant scoping, field allowlisting, re-encryption on change,
+     * optimistic concurrency preconditions, and ISO 27001 audit logging.
+     */
+    public function update(
+        UpdatePatientRequest $request,
+        int|string $patient,
+        UpdatePatientAction $action
+    ): JsonResponse|RedirectResponse {
+        $user = $request->user();
+        $tenantContext = TenantContext::current();
+        $branchContext = BranchContext::current();
+
+        if (! $user || ! $tenantContext || $tenantContext->getUserId() === 0) {
+            abort(403, 'TENANT_CONTEXT_REQUIRED');
+        }
+
+        $patientRecord = $request->getTargetPatient();
+
+        try {
+            $updatedProfile = $action->execute(
+                $patientRecord,
+                $request->validated(),
+                $user,
+                $tenantContext,
+                $branchContext
+            );
+        } catch (AuthorizationException $e) {
+            abort(403, $e->getMessage());
+        }
+
+        $displayName = $updatedProfile['full_name_formatted'] ?? 'Patient';
+
+        if ($request->wantsJson()) {
+            return response()->json([
+                'success' => true,
+                'message' => "Patient {$displayName} updated successfully.",
+                'patient' => $updatedProfile,
+            ])->withHeaders([
+                'Cache-Control' => 'no-store, no-cache, must-revalidate, private',
+                'Pragma' => 'no-cache',
+            ]);
+        }
+
+        return redirect()->back()->with([
+            'success' => "Patient {$displayName} updated successfully.",
+            'updatedPatient' => $updatedProfile,
         ]);
     }
 }

@@ -150,7 +150,34 @@ export default function RegistryShell({
         emergency_contact_name: '',
         emergency_contact_phone: '',
         intake_source: 'walk_in' as 'walk_in' | 'referral' | 'online_booking' | 'repeat' | 'other',
+        override_duplicate: false,
+        duplicate_override_reason: '',
+        duplicate_candidate_hash: '',
     });
+
+    // Edit Patient Demographics State (S1-06.3 Legacy V1 Mirror)
+    const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+    const [editFormData, setEditFormData] = useState({
+        first_name: '',
+        middle_name: '',
+        last_name: '',
+        suffix: '',
+        dob: '',
+        gender: 'female' as 'male' | 'female' | 'other' | 'prefer_not_to_say',
+        phone: '',
+        email: '',
+        address: '',
+        emergency_contact_name: '',
+        emergency_contact_phone: '',
+        updated_at: '',
+        override_duplicate: false,
+        duplicate_override_reason: '',
+        duplicate_candidate_hash: '',
+    });
+    const [editErrors, setEditErrors] = useState<Record<string, string>>({});
+    const [isEditSubmitting, setIsEditSubmitting] = useState(false);
+    const [editConflictError, setEditConflictError] = useState<string | null>(null);
+    const [editSuccessNotice, setEditSuccessNotice] = useState<string | null>(null);
 
     const isReadOnly = navigation?.is_read_only ?? false;
     const canCreatePatient = permissions.canCreatePatient && !isReadOnly;
@@ -265,6 +292,99 @@ export default function RegistryShell({
         setSelectedLiveProfile(null);
         setSelectedSyntheticPatient(null);
         setProfileError(null);
+        setEditSuccessNotice(null);
+    };
+
+    const handleOpenEditModal = (profile: PatientProfileRecord | null) => {
+        if (!profile) return;
+        setEditFormData({
+            first_name: profile.first_name || '',
+            middle_name: profile.middle_name || '',
+            last_name: profile.last_name || '',
+            suffix: profile.suffix || '',
+            dob: profile.date_of_birth && profile.date_of_birth !== 'N/A' ? profile.date_of_birth : '',
+            gender: (profile.gender as 'male' | 'female' | 'other' | 'prefer_not_to_say') || 'female',
+            phone: profile.phone && profile.phone !== '—' ? profile.phone : '',
+            email: profile.email || '',
+            address: profile.address || '',
+            emergency_contact_name: profile.emergency_contact_name || '',
+            emergency_contact_phone: profile.emergency_contact_phone || '',
+            updated_at: profile.updated_at || '',
+            override_duplicate: false,
+            duplicate_override_reason: '',
+            duplicate_candidate_hash: '',
+        });
+        setEditErrors({});
+        setEditConflictError(null);
+        setIsEditModalOpen(true);
+    };
+
+    const handleSaveEditProfile = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!selectedLiveProfile) return;
+
+        setIsEditSubmitting(true);
+        setEditErrors({});
+        setEditConflictError(null);
+
+        try {
+            const csrfMeta = document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement | null;
+            const xsrfMatch = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]*)/);
+            const token = csrfMeta?.content || (xsrfMatch && xsrfMatch[1] ? decodeURIComponent(xsrfMatch[1]) : '');
+            const headers: Record<string, string> = {
+                'Content-Type': 'application/json',
+                Accept: 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+            };
+            if (token) {
+                headers['X-CSRF-TOKEN'] = token;
+                headers['X-XSRF-TOKEN'] = token;
+            }
+
+            const res = await fetch(`/app/patients/${selectedLiveProfile.id}`, {
+                method: 'PATCH',
+                headers,
+                body: JSON.stringify(editFormData),
+            });
+
+            const data = await res.json().catch(() => ({}));
+
+            if (res.status === 409) {
+                setEditConflictError(
+                    data.message || 'CONCURRENCY_CONFLICT: This patient profile was modified by another staff member while you were editing. Please refresh to see the latest information before applying your changes.'
+                );
+                return;
+            }
+
+            if (!res.ok) {
+                if (data.errors) {
+                    setEditErrors(
+                        Object.fromEntries(
+                            Object.entries(data.errors).map(([k, v]) => [k, Array.isArray(v) ? v[0] : String(v)])
+                        )
+                    );
+                } else {
+                    setEditConflictError(data.message || 'Failed to update patient demographic record.');
+                }
+                return;
+            }
+
+            // Success (HTTP 200)
+            if (data.patient) {
+                setSelectedLiveProfile(data.patient);
+            }
+            const successMsg = data.message || 'Patient profile updated successfully.';
+            setEditSuccessNotice(successMsg);
+            setIsEditModalOpen(false);
+
+            if (isLiveMode) {
+                router.reload({ only: ['patients'] });
+            }
+        } catch (err: unknown) {
+            setEditConflictError(err instanceof Error ? err.message : 'Network error updating patient profile.');
+        } finally {
+            setIsEditSubmitting(false);
+        }
     };
 
     const handleFormSubmit = (e: React.FormEvent) => {
@@ -709,7 +829,7 @@ export default function RegistryShell({
 
                         {/* Modal Body */}
                         <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-4">
-                            {/* Duplicate Warning / Conflict Alert (Retaining test expectation) */}
+                            {/* Duplicate Warning / Conflict Alert */}
                             {shellMetadata.isSyntheticShell && (
                                 <div
                                     role="alert"
@@ -725,6 +845,55 @@ export default function RegistryShell({
                                     <p className="text-slate-600">
                                         Deterministic blind-index lookup found an existing chart matching demographic index.
                                     </p>
+                                </div>
+                            )}
+
+                            {(formErrors as Record<string, string | undefined>).duplicate && (
+                                <div
+                                    role="alert"
+                                    data-testid="duplicate-warning-banner"
+                                    className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-amber-950 space-y-2 text-xs"
+                                >
+                                    <div className="flex items-center justify-between">
+                                        <p className="font-bold text-amber-900 flex items-center gap-1.5">
+                                            <i className="bi bi-exclamation-triangle-fill text-amber-600" />
+                                            Potential Duplicate Patient Detected
+                                        </p>
+                                        <code className="rounded bg-amber-200/80 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-900">
+                                            POTENTIAL_DUPLICATE_PATIENT
+                                        </code>
+                                    </div>
+                                    <p className="text-slate-700">{(formErrors as Record<string, string | undefined>).duplicate}</p>
+
+                                    {/* Authorized Duplicate Override Workflow */}
+                                    <div className="mt-2 pt-2 border-t border-amber-200/60 space-y-2">
+                                        <label className="flex items-start gap-2 cursor-pointer font-medium text-amber-950">
+                                            <input
+                                                type="checkbox"
+                                                id="override-duplicate-checkbox"
+                                                data-testid="override-duplicate-checkbox"
+                                                checked={formData.override_duplicate}
+                                                onChange={(e) => setFormData('override_duplicate', e.target.checked)}
+                                                className="mt-0.5 rounded border-amber-400 text-[#354a78] focus:ring-[#2897b3]"
+                                            />
+                                            <span>I confirm this is a distinct patient (e.g. Family member sharing mobile, or verified via valid ID).</span>
+                                        </label>
+
+                                        {formData.override_duplicate && (
+                                            <div className="pl-6 space-y-1">
+                                                <InputField
+                                                    id="duplicate-override-reason"
+                                                    data-testid="duplicate-override-reason"
+                                                    label="Reason for duplicate override (Required)"
+                                                    value={formData.duplicate_override_reason}
+                                                    onChange={(e) => setFormData('duplicate_override_reason', e.target.value)}
+                                                    error={formErrors.duplicate_override_reason}
+                                                    required
+                                                    placeholder="e.g. Valid ID verified / Pediatric child sharing parent phone"
+                                                />
+                                            </div>
+                                        )}
+                                    </div>
                                 </div>
                             )}
 
@@ -984,6 +1153,17 @@ export default function RegistryShell({
 
                         {/* Profile Body */}
                         <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-4">
+                            {editSuccessNotice && (
+                                <div
+                                    role="alert"
+                                    data-testid="patient-edit-success-banner"
+                                    className="rounded-xl border border-emerald-300 bg-emerald-50 p-3 text-emerald-950 text-xs font-semibold flex items-center gap-2"
+                                >
+                                    <i className="bi bi-check-circle-fill text-emerald-600 text-sm" />
+                                    <span>{editSuccessNotice}</span>
+                                </div>
+                            )}
+
                             {isProfileLoading && (
                                 <div className="py-12 text-center text-slate-500">
                                     <i className="bi bi-arrow-repeat text-2xl animate-spin inline-block mb-2" />
@@ -1137,13 +1317,348 @@ export default function RegistryShell({
                         </div>
 
                         {/* Profile Footer */}
-                        <div className="border-t border-slate-100 px-5 py-3.5 bg-slate-50 flex items-center justify-end">
+                        <div className="border-t border-slate-100 px-5 py-3.5 bg-slate-50 flex items-center justify-between">
+                            <div>
+                                {permissions.canEditPatient && isLiveMode && selectedLiveProfile && (
+                                    <button
+                                        type="button"
+                                        onClick={() => handleOpenEditModal(selectedLiveProfile)}
+                                        data-testid="edit-patient-button"
+                                        className="rounded-full bg-[#354a78] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#122a50] transition shadow-xs cursor-pointer flex items-center gap-1.5"
+                                    >
+                                        <i className="bi bi-pencil-square" />
+                                        <span>Edit Demographics</span>
+                                    </button>
+                                )}
+                            </div>
                             <button
                                 type="button"
                                 onClick={handleCloseProfile}
                                 className="rounded-full border border-slate-300 bg-white px-4 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition cursor-pointer"
                             >
                                 Close
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* ═══════════════════════════════════════════
+                 PATIENT DEMOGRAPHICS EDIT MODAL (LEGACY V1 EXACT MIRROR)
+                 patient_records_list.php:5980 (editPatientProfileModal)
+            ═══════════════════════════════════════════ */}
+            {isEditModalOpen && (
+                <div
+                    className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto bg-slate-950/60 backdrop-blur-xs transition-opacity"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label="Edit Patient Profile"
+                >
+                    <div className="relative w-full max-w-2xl bg-white rounded-2xl shadow-2xl border-0 overflow-hidden flex flex-col max-h-[92vh]">
+                        {/* Modal Header */}
+                        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+                            <h3 className="text-base sm:text-lg font-bold text-[#122a50] flex items-center gap-2.5">
+                                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#354a78]/10 text-[#354a78]">
+                                    <i className="bi bi-person-lines-fill text-lg" />
+                                </div>
+                                <span>Edit Patient Profile</span>
+                            </h3>
+                            <button
+                                type="button"
+                                onClick={() => setIsEditModalOpen(false)}
+                                className="rounded-full p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition cursor-pointer"
+                                aria-label="Close edit modal"
+                            >
+                                <i className="bi bi-x-lg text-sm" />
+                            </button>
+                        </div>
+
+                        {/* Modal Body */}
+                        <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-4">
+                            {editConflictError && (
+                                <div
+                                    role="alert"
+                                    data-testid="concurrency-conflict-banner"
+                                    className="rounded-xl border border-rose-300 bg-rose-50 p-3.5 text-rose-950 space-y-1 text-xs"
+                                >
+                                    <div className="flex items-center justify-between">
+                                        <p className="font-bold flex items-center gap-1.5 text-rose-900">
+                                            <i className="bi bi-exclamation-octagon-fill text-rose-600" />
+                                            Concurrency Conflict Detected
+                                        </p>
+                                        <code className="rounded bg-rose-200/80 px-2 py-0.5 font-mono text-[10px] font-semibold text-rose-900">
+                                            CONCURRENCY_CONFLICT
+                                        </code>
+                                    </div>
+                                    <p className="text-slate-700">{editConflictError}</p>
+                                </div>
+                            )}
+
+                            {editErrors.duplicate && (
+                                <div
+                                    role="alert"
+                                    data-testid="edit-duplicate-warning-banner"
+                                    className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-amber-950 space-y-2 text-xs"
+                                >
+                                    <div className="flex items-center justify-between">
+                                        <p className="font-bold text-amber-900 flex items-center gap-1.5">
+                                            <i className="bi bi-exclamation-triangle-fill text-amber-600" />
+                                            Potential Duplicate Detected
+                                        </p>
+                                        <code className="rounded bg-amber-200/80 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-900">
+                                            POTENTIAL_DUPLICATE_PATIENT
+                                        </code>
+                                    </div>
+                                    <p className="text-slate-700">{editErrors.duplicate}</p>
+
+                                    <div className="mt-2 pt-2 border-t border-amber-200/60 space-y-2">
+                                        <label className="flex items-start gap-2 cursor-pointer font-medium text-amber-950">
+                                            <input
+                                                type="checkbox"
+                                                id="edit-override-duplicate"
+                                                checked={editFormData.override_duplicate}
+                                                onChange={(e) =>
+                                                    setEditFormData({ ...editFormData, override_duplicate: e.target.checked })
+                                                }
+                                                className="mt-0.5 rounded border-amber-400 text-[#354a78] focus:ring-[#2897b3]"
+                                            />
+                                            <span>Confirm override for this verified demographic modification.</span>
+                                        </label>
+
+                                        {editFormData.override_duplicate && (
+                                            <div className="pl-6 space-y-1">
+                                                <InputField
+                                                    id="edit-duplicate-override-reason"
+                                                    label="Override Reason (Required)"
+                                                    value={editFormData.duplicate_override_reason}
+                                                    onChange={(e) =>
+                                                        setEditFormData({
+                                                            ...editFormData,
+                                                            duplicate_override_reason: e.target.value,
+                                                        })
+                                                    }
+                                                    error={editErrors.duplicate_override_reason}
+                                                    required
+                                                    placeholder="Reason for duplicate demographic override"
+                                                />
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+                            )}
+
+                            <form id="legacy-edit-patient-form" onSubmit={handleSaveEditProfile} className="space-y-4">
+                                {/* Personal Details */}
+                                <div>
+                                    <h6 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2 flex items-center gap-1.5">
+                                        <i className="bi bi-person-badge text-slate-400" />
+                                        Personal Details
+                                    </h6>
+                                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                                        <div className="sm:col-span-4">
+                                            <InputField
+                                                id="editPatientFirstName"
+                                                data-testid="edit-first-name"
+                                                label="First Name"
+                                                value={editFormData.first_name}
+                                                onChange={(e) => setEditFormData({ ...editFormData, first_name: e.target.value })}
+                                                error={editErrors.first_name}
+                                                required
+                                            />
+                                        </div>
+                                        <div className="sm:col-span-3">
+                                            <InputField
+                                                id="editPatientMiddleName"
+                                                data-testid="edit-middle-name"
+                                                label="Middle Name"
+                                                value={editFormData.middle_name}
+                                                onChange={(e) => setEditFormData({ ...editFormData, middle_name: e.target.value })}
+                                                error={editErrors.middle_name}
+                                            />
+                                        </div>
+                                        <div className="sm:col-span-3">
+                                            <InputField
+                                                id="editPatientLastName"
+                                                data-testid="edit-last-name"
+                                                label="Last Name"
+                                                value={editFormData.last_name}
+                                                onChange={(e) => setEditFormData({ ...editFormData, last_name: e.target.value })}
+                                                error={editErrors.last_name}
+                                                required
+                                            />
+                                        </div>
+                                        <div className="sm:col-span-2">
+                                            <InputField
+                                                id="editPatientSuffix"
+                                                data-testid="edit-suffix"
+                                                label="Suffix"
+                                                placeholder="Jr., Sr."
+                                                value={editFormData.suffix}
+                                                onChange={(e) => setEditFormData({ ...editFormData, suffix: e.target.value })}
+                                                error={editErrors.suffix}
+                                            />
+                                        </div>
+                                    </div>
+                                </div>
+
+                                {/* Contact Information */}
+                                <div className="border-t border-slate-100 pt-3">
+                                    <h6 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2 flex items-center gap-1.5">
+                                        <i className="bi bi-envelope-at text-slate-400" />
+                                        Contact Information
+                                    </h6>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                        <InputField
+                                            id="editPatientEmail"
+                                            data-testid="edit-email"
+                                            label="Email Address"
+                                            type="email"
+                                            value={editFormData.email}
+                                            onChange={(e) => setEditFormData({ ...editFormData, email: e.target.value })}
+                                            error={editErrors.email}
+                                            placeholder="patient@example.com"
+                                        />
+                                        <InputField
+                                            id="editPatientPhone"
+                                            data-testid="edit-phone"
+                                            label="Phone Number"
+                                            type="tel"
+                                            value={editFormData.phone}
+                                            onChange={(e) => setEditFormData({ ...editFormData, phone: e.target.value })}
+                                            error={editErrors.phone}
+                                            required
+                                            placeholder="09XXXXXXXXX or +63..."
+                                        />
+                                    </div>
+                                </div>
+
+                                {/* Demographics */}
+                                <div className="border-t border-slate-100 pt-3">
+                                    <h6 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2 flex items-center gap-1.5">
+                                        <i className="bi bi-clipboard2-data text-slate-400" />
+                                        Demographics
+                                    </h6>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                        <InputField
+                                            id="editPatientDob"
+                                            data-testid="edit-dob"
+                                            label="Date of Birth"
+                                            type="date"
+                                            value={editFormData.dob}
+                                            onChange={(e) => setEditFormData({ ...editFormData, dob: e.target.value })}
+                                            error={editErrors.dob}
+                                            required
+                                        />
+                                        <SelectField
+                                            id="editPatientGender"
+                                            data-testid="edit-gender"
+                                            label="Gender"
+                                            value={editFormData.gender}
+                                            onChange={(e) =>
+                                                setEditFormData({
+                                                    ...editFormData,
+                                                    gender: e.target.value as 'male' | 'female' | 'other' | 'prefer_not_to_say',
+                                                })
+                                            }
+                                            options={[
+                                                { value: 'male', label: 'Male' },
+                                                { value: 'female', label: 'Female' },
+                                                { value: 'other', label: 'Other' },
+                                                { value: 'prefer_not_to_say', label: 'Prefer not to say' },
+                                            ]}
+                                            error={editErrors.gender}
+                                        />
+                                        <div className="sm:col-span-2">
+                                            <InputField
+                                                id="editPatientAddress"
+                                                data-testid="edit-address"
+                                                label="Residential Address"
+                                                value={editFormData.address}
+                                                onChange={(e) => setEditFormData({ ...editFormData, address: e.target.value })}
+                                                error={editErrors.address}
+                                                placeholder="Complete residential address..."
+                                            />
+                                        </div>
+                                    </div>
+                                </div>
+
+                                {/* Emergency Contact */}
+                                <div className="border-t border-slate-100 pt-3">
+                                    <h6 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2 flex items-center gap-1.5">
+                                        <i className="bi bi-shield-exclamation text-slate-400" />
+                                        Emergency Contact (Optional)
+                                    </h6>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                        <InputField
+                                            id="editEmergencyContactName"
+                                            data-testid="edit-emergency-name"
+                                            label="Emergency Contact Name"
+                                            value={editFormData.emergency_contact_name}
+                                            onChange={(e) =>
+                                                setEditFormData({ ...editFormData, emergency_contact_name: e.target.value })
+                                            }
+                                            error={editErrors.emergency_contact_name}
+                                            placeholder="Contact person full name"
+                                        />
+                                        <InputField
+                                            id="editEmergencyContactPhone"
+                                            data-testid="edit-emergency-phone"
+                                            label="Emergency Contact Phone"
+                                            type="tel"
+                                            value={editFormData.emergency_contact_phone}
+                                            onChange={(e) =>
+                                                setEditFormData({ ...editFormData, emergency_contact_phone: e.target.value })
+                                            }
+                                            error={editErrors.emergency_contact_phone}
+                                            placeholder="09XXXXXXXXX or +63..."
+                                        />
+                                    </div>
+                                </div>
+
+                                {/* Clinical Governance Policy Notice */}
+                                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
+                                    <div className="flex items-center justify-between">
+                                        <span className="font-semibold text-slate-800">
+                                            Clinical Governance Policy Locked
+                                        </span>
+                                        <span className="rounded bg-slate-200 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
+                                            patients.edit
+                                        </span>
+                                    </div>
+                                    <p className="mt-1 text-slate-500">
+                                        Chart number (#{selectedLiveProfile?.chart_number}), primary branch, and historical treatment plans remain immutable under clinic governance.
+                                    </p>
+                                </div>
+                            </form>
+                        </div>
+
+                        {/* Modal Footer */}
+                        <div className="border-t border-slate-100 px-5 py-3.5 bg-slate-50 flex items-center justify-end gap-2">
+                            <button
+                                type="button"
+                                onClick={() => setIsEditModalOpen(false)}
+                                className="rounded-full border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="submit"
+                                form="legacy-edit-patient-form"
+                                disabled={isEditSubmitting}
+                                data-testid="submit-edit-patient"
+                                className="rounded-full bg-[#354a78] px-5 py-2 text-xs font-bold text-white hover:bg-[#122a50] transition shadow-xs disabled:opacity-50 cursor-pointer flex items-center gap-1.5"
+                            >
+                                {isEditSubmitting ? (
+                                    <>
+                                        <i className="bi bi-arrow-repeat animate-spin" />
+                                        <span>Saving...</span>
+                                    </>
+                                ) : (
+                                    <>
+                                        <i className="bi bi-save" />
+                                        <span>Save Changes</span>
+                                    </>
+                                )}
                             </button>
                         </div>
                     </div>
