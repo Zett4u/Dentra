@@ -20,7 +20,15 @@ class RescheduleAppointmentRequest extends FormRequest
         $branchContext = BranchContext::current();
         $resolver = app(CapabilityResolver::class);
 
-        return $resolver->can($this->user(), 'appointments.create', $tenantContext, $branchContext);
+        return $resolver->can($this->user(), 'appointments.reschedule', $tenantContext, $branchContext);
+    }
+
+    protected function prepareForValidation(): void
+    {
+        $key = $this->header('Idempotency-Key');
+        if ($key !== null && $key !== '') {
+            $this->merge(['idempotency_key' => $key]);
+        }
     }
 
     /**
@@ -30,6 +38,8 @@ class RescheduleAppointmentRequest extends FormRequest
     {
         return [
             'appointment_day' => ['required', 'date_format:Y-m-d'],
+            'expected_revision' => ['required', 'integer', 'min:1'],
+            'idempotency_key' => ['nullable', 'string', 'regex:/^[A-Za-z0-9_-]{8,64}$/'],
             'scheduling_type' => ['nullable', 'string', 'in:fixed_one_hour,open_time'],
             'selected_slot' => ['nullable', 'string', 'max:10'],
             'notes' => ['nullable', 'string', 'max:1000'],

@@ -24,6 +24,7 @@ import {
 import {
     CalendarEventProps,
 } from '@/Pages/Appointments/Components/AppointmentEvent';
+import { useRealtimeCalendar } from '@/Pages/Appointments/hooks/useRealtimeCalendar';
 
 export interface CalendarAppointment extends CalendarEventProps {
     appointment_day: string;
@@ -122,13 +123,20 @@ export default function CalendarPage({
         return () => window.removeEventListener('resize', onResize);
     }, []);
 
-    const fetchRangeEvents = async (startStr: string, endStr: string, dentistId: number) => {
+    const fetchRangeEvents = async (
+        startStr: string,
+        endStr: string,
+        dentistId: number,
+        preserveBanner = false
+    ) => {
         if (!startStr || !endStr || typeof window === 'undefined' || typeof window.fetch !== 'function') {
             return;
         }
         const startDate = startStr.split('T')[0] || startStr;
         const endDate = endStr.split('T')[0] || endStr;
-        setFeedErrorBanner(null);
+        if (!preserveBanner) {
+            setFeedErrorBanner(null);
+        }
 
         try {
             const url = `/app/calendar/events?start=${encodeURIComponent(startDate)}&end=${encodeURIComponent(endDate)}&dentist_id=${encodeURIComponent(String(dentistId))}`;
@@ -161,8 +169,29 @@ export default function CalendarPage({
         }
     };
 
+    // Real-Time Calendar SSE Hook
+    const { connectionStatus, reconnect } = useRealtimeCalendar({
+        tenantId: tenant.id,
+        branchId: branch.id,
+        onCalendarChanged: () => {
+            if (activeRangeRef.current.start && activeRangeRef.current.end) {
+                fetchRangeEvents(activeRangeRef.current.start, activeRangeRef.current.end, dentistFilter);
+            } else {
+                router.reload({ only: ['appointments'] });
+            }
+        },
+        onResyncRequired: () => {
+            if (activeRangeRef.current.start && activeRangeRef.current.end) {
+                fetchRangeEvents(activeRangeRef.current.start, activeRangeRef.current.end, dentistFilter);
+            } else {
+                router.reload({ only: ['appointments'] });
+            }
+        },
+    });
+
     // View Switching
     const handleViewChange = (newView: CalendarViewType) => {
+        shouldFetchRangeRef.current = true;
         setCurrentView(newView);
         calendarRef.current?.changeView(newView);
     };
@@ -461,6 +490,11 @@ export default function CalendarPage({
         const csrfToken =
             (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement)?.content || '';
 
+        const idempotencyKey =
+            typeof crypto !== 'undefined' && crypto.randomUUID
+                ? crypto.randomUUID()
+                : `dnd-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+
         try {
             const res = await fetch(`/app/appointments/${appointment.id}/reschedule`, {
                 method: 'PATCH',
@@ -469,12 +503,14 @@ export default function CalendarPage({
                     Accept: 'application/json',
                     'X-CSRF-TOKEN': csrfToken,
                     'X-Requested-With': 'XMLHttpRequest',
+                    'Idempotency-Key': idempotencyKey,
                 },
                 body: JSON.stringify({
                     appointment_day: newDateStr,
                     scheduling_type: 'fixed_one_hour',
                     selected_slot: newSlotStr,
                     notes: appointment.notes || null,
+                    expected_revision: appointment.revision || 1,
                 }),
             });
 
@@ -483,6 +519,17 @@ export default function CalendarPage({
                 data = (await res.json()) as Record<string, unknown>;
             } catch {
                 data = {};
+            }
+
+            if (res.status === 409) {
+                revert();
+                setFeedErrorBanner(
+                    'Conflict: This appointment was modified or the slot was reserved by another user. Reverting to current state.'
+                );
+                if (activeRangeRef.current.start && activeRangeRef.current.end) {
+                    fetchRangeEvents(activeRangeRef.current.start, activeRangeRef.current.end, dentistFilter, true);
+                }
+                return;
             }
 
             if (!res.ok) {
@@ -696,6 +743,8 @@ export default function CalendarPage({
                         currentDate={activeDate}
                         appointmentDates={appointmentDays}
                         onSelectDate={handleJumpToDate}
+                        connectionStatus={connectionStatus}
+                        onReconnect={reconnect}
                     />
 
                     <div className="relative flex min-h-0 flex-1 overflow-hidden">
@@ -767,6 +816,7 @@ export default function CalendarPage({
                                     initialView={currentView}
                                     events={visibleAppointments}
                                     canEdit={canCreate && !isReadOnly}
+                                    branchName={branch.name}
                                     onDateSelect={handleDateSelect}
                                     onDrillToDay={handleDrillToDay}
                                     onEventSelect={handleEventSelect}

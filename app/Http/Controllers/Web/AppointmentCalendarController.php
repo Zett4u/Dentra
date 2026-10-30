@@ -108,7 +108,9 @@ class AppointmentCalendarController extends Controller
         $branch = Branch::where('tenant_id', $tenantId)->where('id', $branchId)->first();
         $timezone = $branch?->getTimezone() ?? 'Asia/Manila';
 
-        $monthParam = $request->input('month', now($timezone)->format('Y-m'));
+        $dateParam = $request->input('date');
+        $monthParam = $request->input('month', $dateParam ? substr((string) $dateParam, 0, 7) : now($timezone)->format('Y-m'));
+        $currentDate = $dateParam ? (string) $dateParam : now($timezone)->format('Y-m-d');
 
         if ($request->filled('start') && $request->filled('end')) {
             $rangeStart = Carbon::parse($request->input('start'), $timezone)->format('Y-m-d 00:00:00');
@@ -155,6 +157,7 @@ class AppointmentCalendarController extends Controller
                 'scheduled_end_at' => $appt->scheduled_end_at?->format('Y-m-d H:i:s'),
                 'time_label' => $appt->scheduled_start_at ? $appt->scheduled_start_at->format('h:i A') : 'Queue',
                 'status' => $appt->status,
+                'revision' => (int) $appt->revision,
                 'notes' => $appt->notes,
             ];
         })->values()->all();
@@ -173,7 +176,7 @@ class AppointmentCalendarController extends Controller
             'patients' => $patients,
             'selectedDentistId' => $selectedDentistId,
             'currentMonth' => $monthParam,
-            'currentDate' => now($timezone)->format('Y-m-d'),
+            'currentDate' => $currentDate,
             'appointments' => $appointments,
             'canCreate' => $canCreate && ! $isReadOnly,
             'isReadOnly' => $isReadOnly,
@@ -263,6 +266,7 @@ class AppointmentCalendarController extends Controller
                     'scheduled_end_at' => $appt->scheduled_end_at?->format('Y-m-d H:i:s'),
                     'time_label' => $appt->scheduled_start_at ? $appt->scheduled_start_at->format('h:i A') : 'Queue',
                     'status' => $appt->status,
+                    'revision' => (int) $appt->revision,
                     'notes' => $appt->notes,
                 ],
             ];
@@ -357,6 +361,7 @@ class AppointmentCalendarController extends Controller
                     'scheduled_end_at' => $appointment->scheduled_end_at?->format('Y-m-d H:i:s'),
                     'time_label' => $appointment->scheduled_start_at ? $appointment->scheduled_start_at->format('h:i A') : 'Queue',
                     'status' => $appointment->status,
+                    'revision' => (int) $appointment->revision,
                     'notes' => $appointment->notes,
                 ],
             ], 201);
@@ -377,7 +382,7 @@ class AppointmentCalendarController extends Controller
      */
     public function reschedule(
         RescheduleAppointmentRequest $request,
-        Appointment $appointment,
+        string $appointment,
         RescheduleAppointmentAction $action
     ): JsonResponse {
         $tenantContext = TenantContext::current();
@@ -385,6 +390,18 @@ class AppointmentCalendarController extends Controller
 
         if (! $tenantContext || ! $branchContext) {
             abort(403, 'CONTEXT_REQUIRED');
+        }
+
+        // Resolve explicitly inside the authoritative tenant AFTER context middleware. Implicit route-model
+        // binding runs before `tenant.context` and fails closed on the tenant-scoped model. Unknown or
+        // cross-tenant ids are indistinguishable (404) so existence is never leaked.
+        $appointment = Appointment::query()
+            ->where('tenant_id', (int) $tenantContext->getTenantId())
+            ->whereKey($appointment)
+            ->first();
+
+        if (! $appointment) {
+            return response()->json(['message' => 'Appointment not found in active branch.', 'error' => 'APPOINTMENT_NOT_FOUND'], 404);
         }
 
         $updated = $action->execute(
@@ -410,6 +427,7 @@ class AppointmentCalendarController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Appointment rescheduled successfully.',
+            'replayed' => (bool) $updated->getAttribute('idempotent_replay'),
             'appointment' => [
                 'id' => (int) $updated->id,
                 'patient_id' => (int) $updated->patient_id,
@@ -423,6 +441,7 @@ class AppointmentCalendarController extends Controller
                 'scheduled_end_at' => $updated->scheduled_end_at?->format('Y-m-d H:i:s'),
                 'time_label' => $updated->scheduled_start_at ? $updated->scheduled_start_at->format('h:i A') : 'Queue',
                 'status' => $updated->status,
+                'revision' => (int) $updated->revision,
                 'notes' => $updated->notes,
             ],
         ]);

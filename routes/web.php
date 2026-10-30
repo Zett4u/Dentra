@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Auth\XoftwareOAuthController;
 use App\Http\Controllers\Web\AppointmentCalendarController;
+use App\Http\Controllers\Web\CalendarStreamController;
 use App\Http\Controllers\Web\FrontendFoundationController;
 use App\Http\Controllers\Web\PatientDirectoryController;
 use App\Http\Controllers\Web\PatientRegistrationController;
@@ -32,6 +33,8 @@ Route::middleware(['auth', 'tenant.context', 'branch.context'])->prefix('app')->
     // S1-07.1 / S1-07.1A Appointment Scheduling & Calendar
     Route::get('/calendar', [AppointmentCalendarController::class, 'index'])->name('app.calendar.index');
     Route::get('/calendar/events', [AppointmentCalendarController::class, 'events'])->name('app.calendar.events');
+    Route::get('/calendar/stream', [CalendarStreamController::class, 'stream'])->name('app.calendar.stream');
+    Route::get('/calendar/stream/status', [CalendarStreamController::class, 'status'])->name('app.calendar.stream.status');
     Route::get('/calendar/slots', [AppointmentCalendarController::class, 'slots'])->name('app.calendar.slots');
     Route::post('/appointments', [AppointmentCalendarController::class, 'store'])->name('app.appointments.store');
     Route::patch('/appointments/{appointment}/reschedule', [AppointmentCalendarController::class, 'reschedule'])->name('app.appointments.reschedule');

@@ -10,6 +10,7 @@ export interface CalendarEventProps {
     scheduling_type: string;
     time_label: string;
     status: string;
+    revision?: number;
     appointment_day?: string;
     notes?: string;
     scheduled_start_at?: string;

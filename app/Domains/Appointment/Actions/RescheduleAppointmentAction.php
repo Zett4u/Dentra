@@ -4,6 +4,7 @@ namespace App\Domains\Appointment\Actions;
 
 use App\Context\BranchContext;
 use App\Context\TenantContext;
+use App\Domains\Appointment\Services\CalendarChangePublisher;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Models\Appointment;
@@ -20,22 +21,32 @@ use Illuminate\Support\Facades\DB;
 
 class RescheduleAppointmentAction
 {
+    /** Statuses from which a fixed-time appointment may be moved (development-mode policy; clinic approval PENDING). */
+    public const RESCHEDULABLE_STATUSES = ['pending_confirmation', 'confirmed', 'needs_reschedule'];
+
     public function __construct(
         private readonly CapabilityResolver $capabilityResolver,
         private readonly EntitlementResolver $entitlementResolver,
-        private readonly SecurityAuditService $auditService
+        private readonly SecurityAuditService $auditService,
+        private readonly CalendarChangePublisher $changePublisher
     ) {}
 
     /**
-     * Atomically reschedule an existing appointment (via drawer or drag-and-drop)
-     * with transactional double-booking prevention, tenant/branch isolation,
-     * and PHI-scrubbed security audit logging.
+     * Atomically reschedule a fixed-time appointment (drawer "Move Appointment" or calendar drag-and-drop).
+     *
+     * Guarantees: tenant/branch isolation, resource-level authorization, optimistic concurrency
+     * (integer revision), practitioner-row locking with half-open interval overlap checks,
+     * bounded idempotency, PHI-free audit + outbox publication inside the same commit.
+     *
+     * Dentist, branch, patient, scheduling type and duration are preserved. Never altered here.
      *
      * @param  array{
      *     appointment_day: string,
-     *     scheduling_type?: string,
+     *     expected_revision: int,
+     *     scheduling_type?: ?string,
      *     selected_slot?: ?string,
-     *     notes?: ?string
+     *     notes?: ?string,
+     *     idempotency_key?: ?string
      * }  $data
      */
     public function execute(
@@ -47,41 +58,27 @@ class RescheduleAppointmentAction
     ): Appointment {
         $tenantId = (int) $tenantContext->getTenantId();
 
-        // 1. Subscription Check (Expired subscription blocks mutations)
+        // 1. Subscription write-state
         $effectiveAccess = $this->entitlementResolver->resolveForTenant($tenantId);
         if ($effectiveAccess->getSubscriptionState()->isReadOnlyMode()) {
-            throw new HttpResponseException(response()->json([
-                'message' => 'Subscription expired. System is running in read-only mode.',
-                'error' => 'SUBSCRIPTION_EXPIRED_READ_ONLY',
-            ], 403));
+            $this->fail(403, 'Subscription expired. System is running in read-only mode.', 'SUBSCRIPTION_EXPIRED_READ_ONLY');
         }
 
-        // 2. Capability Check
-        if (! $this->capabilityResolver->can($actor, 'appointments.create', $tenantContext, $branchContext)) {
-            throw new HttpResponseException(response()->json([
-                'message' => 'Unauthorized: User lacks appointments.create capability.',
-                'error' => 'UNAUTHORIZED_CAPABILITY',
-            ], 403));
+        // 2. Capability
+        if (! $this->capabilityResolver->can($actor, 'appointments.reschedule', $tenantContext, $branchContext)) {
+            $this->fail(403, 'Unauthorized: User lacks appointments.reschedule capability.', 'UNAUTHORIZED_CAPABILITY');
         }
 
-        // 3. Branch Context Validation
+        // 3. Branch context
         if (! $branchContext) {
-            throw new HttpResponseException(response()->json([
-                'message' => 'Branch context is required for rescheduling appointments.',
-                'error' => 'BRANCH_CONTEXT_REQUIRED',
-            ], 403));
+            $this->fail(403, 'Branch context is required for rescheduling appointments.', 'BRANCH_CONTEXT_REQUIRED');
         }
         $branchId = (int) $branchContext->getBranchId();
 
-        // Ensure appointment belongs to active tenant and branch
         if ((int) $appointment->tenant_id !== $tenantId || (int) $appointment->branch_id !== $branchId) {
-            throw new HttpResponseException(response()->json([
-                'message' => 'Appointment not found in active branch.',
-                'error' => 'APPOINTMENT_NOT_FOUND',
-            ], 404));
+            $this->fail(404, 'Appointment not found in active branch.', 'APPOINTMENT_NOT_FOUND');
         }
 
-        // Check actor branch assignment unless actor has org-admin bypass
         if (! $branchContext->isOrgAdminBypass()) {
             $actorMembership = BranchMembership::where('tenant_id', $tenantId)
                 ->where('branch_id', $branchId)
@@ -90,109 +87,93 @@ class RescheduleAppointmentAction
                 ->first();
 
             if (! $actorMembership) {
-                throw new HttpResponseException(response()->json([
-                    'message' => 'Actor is not assigned to the active branch.',
-                    'error' => 'ACTOR_BRANCH_MISMATCH',
-                ], 403));
+                $this->fail(403, 'Actor is not assigned to the active branch.', 'ACTOR_BRANCH_MISMATCH');
             }
         }
 
-        // 4. Status Eligibility Check (Legacy V1: Completed, Cancelled, Checked In, In Progress cannot be rescheduled)
-        $nonReschedulableStatuses = ['completed', 'cancelled', 'checked_in', 'seated', 'in_progress'];
-        if (in_array($appointment->status, $nonReschedulableStatuses, true)) {
-            throw new HttpResponseException(response()->json([
-                'message' => "Cannot reschedule {$appointment->status} appointments.",
-                'error' => 'INVALID_STATUS_FOR_RESCHEDULE',
-            ], 422));
+        // 4. Open-time workflow is a separate, un-approved business concept: never movable here.
+        if ($appointment->scheduling_type !== 'fixed_one_hour') {
+            $this->fail(422, 'Open-time appointments cannot be rescheduled through drag-and-drop or Move Appointment.', 'OPEN_TIME_NOT_RESCHEDULABLE');
+        }
+
+        $requestedType = $data['scheduling_type'] ?? null;
+        if ($requestedType !== null && $requestedType !== $appointment->scheduling_type) {
+            $this->fail(422, 'Changing the scheduling type is not allowed during reschedule.', 'SCHEDULING_TYPE_CHANGE_NOT_ALLOWED');
         }
 
         $dentistUserId = (int) $appointment->dentist_user_id;
         $patientId = (int) $appointment->patient_id;
 
-        // 5. Time and Date Normalization
+        // 5. Normalize and validate the proposed time (cheap, lock-free pre-validation)
         $branch = Branch::where('tenant_id', $tenantId)->where('id', $branchId)->first();
         $timezone = $branch?->getTimezone() ?? 'Asia/Manila';
 
         $appointmentDay = trim((string) $data['appointment_day']);
         $dayDate = CarbonImmutable::parse($appointmentDay, $timezone)->startOfDay();
-        $today = CarbonImmutable::now($timezone)->startOfDay();
-
-        if ($dayDate->lessThan($today)) {
-            throw new HttpResponseException(response()->json([
-                'message' => 'Cannot reschedule an appointment to a past date.',
-                'error' => 'PAST_DATE_NOT_ALLOWED',
-            ], 422));
+        if ($dayDate->lessThan(CarbonImmutable::now($timezone)->startOfDay())) {
+            $this->fail(422, 'Cannot reschedule an appointment to a past date.', 'PAST_DATE_NOT_ALLOWED');
         }
 
-        $schedulingType = $data['scheduling_type'] ?? $appointment->scheduling_type ?? 'fixed_one_hour';
-        if (! in_array($schedulingType, ['fixed_one_hour', 'open_time'], true)) {
-            $schedulingType = 'fixed_one_hour';
+        $selectedSlot = trim((string) ($data['selected_slot'] ?? ''));
+        if ($selectedSlot === '') {
+            $this->fail(422, 'A valid time slot is required for Fixed 1-Hour appointments.', 'MISSING_SLOT');
+        }
+        if (strlen($selectedSlot) === 5) {
+            $selectedSlot .= ':00';
         }
 
-        $scheduledStartAt = null;
-        $scheduledEndAt = null;
+        $startDt = Carbon::parse("{$appointmentDay} {$selectedSlot}", $timezone);
 
-        if ($schedulingType === 'fixed_one_hour') {
-            $selectedSlot = trim((string) ($data['selected_slot'] ?? ''));
-            if ($selectedSlot === '') {
-                throw new HttpResponseException(response()->json([
-                    'message' => 'A valid time slot is required for Fixed 1-Hour appointments.',
-                    'error' => 'MISSING_SLOT',
-                ], 422));
-            }
+        // Preserve the existing duration (fixed 60 min today); never silently change it.
+        $storedMinutes = $appointment->scheduled_start_at && $appointment->scheduled_end_at
+            ? (int) $appointment->scheduled_start_at->diffInMinutes($appointment->scheduled_end_at)
+            : 60;
+        $durationMinutes = $storedMinutes > 0 ? $storedMinutes : 60;
+        $endDt = $startDt->copy()->addMinutes($durationMinutes);
 
-            if (strlen($selectedSlot) === 5) {
-                $selectedSlot .= ':00';
-            }
-
-            $startDt = Carbon::parse("{$appointmentDay} {$selectedSlot}", $timezone);
-            $endDt = $startDt->copy()->addHour();
-
-            $scheduledStartAt = $startDt->format('Y-m-d H:i:s');
-            $scheduledEndAt = $endDt->format('Y-m-d H:i:s');
-
-            // Verify dentist schedule and working hours
-            $dayCode = strtolower($dayDate->format('D'));
-            $schedule = DentistSchedule::where('tenant_id', $tenantId)
-                ->where('dentist_user_id', $dentistUserId)
-                ->where(function ($q) use ($branchId) {
-                    $q->where('branch_id', $branchId)->orWhereNull('branch_id');
-                })
-                ->orderByRaw('branch_id IS NULL ASC')
-                ->first();
-
-            $isWorking = $schedule ? $schedule->isWorkingDay($dayCode) : ($dayCode !== 'sun');
-            if (! $isWorking) {
-                throw new HttpResponseException(response()->json([
-                    'message' => 'Dentist is off-duty on this day.',
-                    'error' => 'DENTIST_OFF_DUTY',
-                ], 409));
-            }
-
-            $lunchStart = Carbon::parse("{$appointmentDay} ".($schedule ? (string) $schedule->lunch_start : '12:00:00'), $timezone);
-            $lunchEnd = Carbon::parse("{$appointmentDay} ".($schedule ? (string) $schedule->lunch_end : '13:00:00'), $timezone);
-
-            if ($startDt->lessThan($lunchEnd) && $endDt->greaterThan($lunchStart)) {
-                throw new HttpResponseException(response()->json([
-                    'message' => 'The selected slot overlaps with the scheduled lunch break.',
-                    'error' => 'LUNCH_BREAK_CONFLICT',
-                ], 409));
-            }
+        if ($startDt->lessThan(Carbon::now($timezone))) {
+            $this->fail(422, 'Cannot move an appointment to a time that has already passed.', 'PAST_TIME_NOT_ALLOWED');
         }
 
-        // 6. Transactional Concurrency Control & Double-Booking Prevention (excluding current appointment)
+        $scheduledStartAt = $startDt->format('Y-m-d H:i:s');
+        $scheduledEndAt = $endDt->format('Y-m-d H:i:s');
+
+        $dayCode = strtolower($dayDate->format('D'));
+        $schedule = DentistSchedule::where('tenant_id', $tenantId)
+            ->where('dentist_user_id', $dentistUserId)
+            ->where(function ($q) use ($branchId) {
+                $q->where('branch_id', $branchId)->orWhereNull('branch_id');
+            })
+            ->orderByRaw('branch_id IS NULL ASC')
+            ->first();
+
+        $isWorking = $schedule ? $schedule->isWorkingDay($dayCode) : ($dayCode !== 'sun');
+        if (! $isWorking) {
+            $this->fail(409, 'Dentist is off-duty on this day.', 'DENTIST_OFF_DUTY');
+        }
+
+        $workStart = Carbon::parse("{$appointmentDay} ".($schedule ? $schedule->getDayStart($dayCode) : '09:00:00'), $timezone);
+        $workEnd = Carbon::parse("{$appointmentDay} ".($schedule ? $schedule->getDayEnd($dayCode) : '17:00:00'), $timezone);
+        if ($startDt->lessThan($workStart) || $endDt->greaterThan($workEnd)) {
+            $this->fail(409, 'The selected time is outside the dentist\'s working hours.', 'OUTSIDE_WORKING_HOURS');
+        }
+
+        $lunchStart = Carbon::parse("{$appointmentDay} ".($schedule ? (string) $schedule->lunch_start : '12:00:00'), $timezone);
+        $lunchEnd = Carbon::parse("{$appointmentDay} ".($schedule ? (string) $schedule->lunch_end : '13:00:00'), $timezone);
+        if ($startDt->lessThan($lunchEnd) && $endDt->greaterThan($lunchStart)) {
+            $this->fail(409, 'The selected slot overlaps with the scheduled lunch break.', 'LUNCH_BREAK_CONFLICT');
+        }
+
+        $idempotencyKey = isset($data['idempotency_key']) ? (string) $data['idempotency_key'] : null;
+        $requestHash = hash('sha256', implode('|', [
+            $appointment->id, $appointmentDay, $scheduledStartAt, (int) $data['expected_revision'],
+        ]));
+
+        // 6. Atomic section. Lock order (stable, deadlock-safe): dentist profile -> appointment row ->
+        //    conflicting appointment rows.
         return DB::transaction(function () use (
-            $appointment,
-            $tenantId,
-            $branchId,
-            $patientId,
-            $dentistUserId,
-            $schedulingType,
-            $appointmentDay,
-            $scheduledStartAt,
-            $scheduledEndAt,
-            $data,
-            $actor
+            $appointment, $tenantId, $branchId, $patientId, $dentistUserId, $appointmentDay,
+            $scheduledStartAt, $scheduledEndAt, $data, $actor, $idempotencyKey, $requestHash
         ) {
             $lockedProfile = DentistProfile::where('tenant_id', $tenantId)
                 ->where('user_id', $dentistUserId)
@@ -200,58 +181,105 @@ class RescheduleAppointmentAction
                 ->first();
 
             if (! $lockedProfile || ! $lockedProfile->isVerified()) {
-                throw new HttpResponseException(response()->json([
-                    'message' => 'Dentist credential check failed under lock.',
-                    'error' => 'DENTIST_NOT_VERIFIED',
-                ], 422));
+                $this->fail(422, 'Dentist credential check failed under lock.', 'DENTIST_NOT_VERIFIED');
             }
 
-            // Invariant A: Duplicate Patient-Day Check (excluding this appointment)
+            // Bounded idempotency: a retried identical request returns the current state, never re-executes.
+            if ($idempotencyKey !== null) {
+                $existingKey = DB::table('appointment_idempotency_keys')
+                    ->where('tenant_id', $tenantId)->where('user_id', $actor->id)
+                    ->where('idempotency_key', $idempotencyKey)->lockForUpdate()->first();
+
+                if ($existingKey) {
+                    if ($existingKey->request_hash !== $requestHash || (int) $existingKey->appointment_id !== (int) $appointment->id) {
+                        $this->fail(422, 'Idempotency key was already used for a different request.', 'IDEMPOTENCY_KEY_REUSED');
+                    }
+
+                    $replayed = Appointment::where('tenant_id', $tenantId)->where('id', $appointment->id)->firstOrFail();
+                    $replayed->setAttribute('idempotent_replay', true);
+
+                    return $replayed;
+                }
+            }
+
+            // Re-read the authoritative row under lock: status, revision and placement may have changed.
+            $locked = Appointment::where('tenant_id', $tenantId)
+                ->where('branch_id', $branchId)
+                ->where('id', $appointment->id)
+                ->lockForUpdate()
+                ->first();
+
+            if (! $locked) {
+                $this->fail(404, 'Appointment not found in active branch.', 'APPOINTMENT_NOT_FOUND');
+            }
+
+            if ((int) $locked->revision !== (int) $data['expected_revision']) {
+                $this->fail(409, 'This appointment was changed by someone else. The schedule has been refreshed.', 'STALE_REVISION');
+            }
+
+            if (! in_array($locked->status, self::RESCHEDULABLE_STATUSES, true)) {
+                $this->fail(422, "Cannot reschedule {$locked->status} appointments.", 'INVALID_STATUS_FOR_RESCHEDULE');
+            }
+
+            if ($locked->scheduling_type !== 'fixed_one_hour') {
+                $this->fail(422, 'Open-time appointments cannot be rescheduled here.', 'OPEN_TIME_NOT_RESCHEDULABLE');
+            }
+
+            if ($locked->scheduled_start_at?->format('Y-m-d H:i:s') === $scheduledStartAt) {
+                $this->fail(422, 'The appointment is already scheduled at that time.', 'NO_CHANGE');
+            }
+
+            // Invariant A: one active appointment per patient per day (excluding self)
             $existingPatientAppt = Appointment::where('tenant_id', $tenantId)
                 ->where('patient_id', $patientId)
                 ->where('appointment_day', $appointmentDay)
-                ->where('id', '!=', $appointment->id)
+                ->where('id', '!=', $locked->id)
                 ->active()
                 ->lockForUpdate()
                 ->first();
 
             if ($existingPatientAppt) {
-                throw new HttpResponseException(response()->json([
-                    'message' => 'This patient already has another active appointment scheduled on this day.',
-                    'error' => 'duplicate_appointment',
-                ], 409));
+                $this->fail(409, 'This patient already has another active appointment scheduled on this day.', 'duplicate_appointment');
             }
 
-            // Invariant B: Half-Open Interval Overlap Check for Dentist (excluding this appointment)
-            if ($schedulingType === 'fixed_one_hour') {
-                $hasOverlap = Appointment::where('tenant_id', $tenantId)
-                    ->where('dentist_user_id', $dentistUserId)
-                    ->where('id', '!=', $appointment->id)
-                    ->active()
-                    ->where('scheduled_start_at', '<', $scheduledEndAt)
-                    ->where('scheduled_end_at', '>', $scheduledStartAt)
-                    ->lockForUpdate()
-                    ->exists();
+            // Invariant B: half-open interval overlap for the dentist (excluding self)
+            $hasOverlap = Appointment::where('tenant_id', $tenantId)
+                ->where('dentist_user_id', $dentistUserId)
+                ->where('id', '!=', $locked->id)
+                ->active()
+                ->where('scheduled_start_at', '<', $scheduledEndAt)
+                ->where('scheduled_end_at', '>', $scheduledStartAt)
+                ->lockForUpdate()
+                ->exists();
 
-                if ($hasOverlap) {
-                    throw new HttpResponseException(response()->json([
-                        'message' => 'The selected time overlaps an existing appointment. Please choose a different time.',
-                        'error' => 'overlapping_appointment',
-                    ], 409));
-                }
+            if ($hasOverlap) {
+                $this->fail(409, 'The selected time overlaps an existing appointment. Please choose a different time.', 'overlapping_appointment');
             }
 
-            $notes = array_key_exists('notes', $data)
-                ? (trim((string) $data['notes']) ?: null)
-                : $appointment->notes;
+            $fromStart = $locked->scheduled_start_at?->format('Y-m-d H:i:s');
+            $fromRevision = (int) $locked->revision;
+            $newRevision = $fromRevision + 1;
 
-            $appointment->update([
-                'scheduling_type' => $schedulingType,
+            $updates = [
                 'appointment_day' => $appointmentDay,
                 'scheduled_start_at' => $scheduledStartAt,
                 'scheduled_end_at' => $scheduledEndAt,
-                'notes' => $notes,
-            ]);
+                'revision' => $newRevision,
+            ];
+            if (array_key_exists('notes', $data)) {
+                $updates['notes'] = trim((string) $data['notes']) ?: null;
+            }
+            $locked->update($updates);
+
+            if ($idempotencyKey !== null) {
+                DB::table('appointment_idempotency_keys')->insert([
+                    'tenant_id' => $tenantId,
+                    'user_id' => $actor->id,
+                    'idempotency_key' => $idempotencyKey,
+                    'appointment_id' => $locked->id,
+                    'request_hash' => $requestHash,
+                ]);
+            }
 
             $this->auditService->logSecurityEvent(
                 actorType: 'user',
@@ -259,22 +287,32 @@ class RescheduleAppointmentAction
                 action: 'appointment.rescheduled',
                 tenantId: $tenantId,
                 resourceType: 'appointment',
-                resourceId: $appointment->id,
+                resourceId: $locked->id,
                 context: [
-                    'appointment_id' => $appointment->id,
+                    'appointment_id' => $locked->id,
                     'tenant_id' => $tenantId,
                     'branch_id' => $branchId,
                     'dentist_user_id' => $dentistUserId,
                     'patient_id' => $patientId,
-                    'scheduling_type' => $schedulingType,
+                    'scheduling_type' => $locked->scheduling_type,
                     'appointment_day' => $appointmentDay,
+                    'from_start_at' => $fromStart,
                     'scheduled_start_at' => $scheduledStartAt,
                     'scheduled_end_at' => $scheduledEndAt,
+                    'from_revision' => $fromRevision,
+                    'to_revision' => $newRevision,
                 ]
             );
 
-            return $appointment->fresh();
+            // Outbox row commits atomically with the change; rolled back with it on any failure.
+            $this->changePublisher->record($tenantId, $branchId, CalendarChangePublisher::RESCHEDULED, (int) $locked->id, $newRevision);
+
+            return $locked->fresh();
         });
     }
-}
 
+    private function fail(int $status, string $message, string $error): never
+    {
+        throw new HttpResponseException(response()->json(['message' => $message, 'error' => $error], $status));
+    }
+}

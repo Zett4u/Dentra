@@ -23,6 +23,7 @@ class Appointment extends Model
         'scheduled_start_at',
         'scheduled_end_at',
         'status',
+        'revision',
         'notes',
         'booked_by_user_id',
         'cancelled_at',

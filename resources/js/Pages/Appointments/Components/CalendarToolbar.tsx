@@ -19,6 +19,8 @@ interface CalendarToolbarProps {
     currentDate?: string;
     appointmentDates?: string[];
     onSelectDate?: (dateStr: string) => void;
+    connectionStatus?: 'live' | 'reconnecting' | 'offline' | 'synchronizing';
+    onReconnect?: () => void;
 }
 
 const VIEWS: { view: CalendarViewType; label: string }[] = [
@@ -48,6 +50,8 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
     currentDate,
     appointmentDates = [],
     onSelectDate,
+    connectionStatus,
+    onReconnect,
 }) => {
     const searchRef = React.useRef<HTMLInputElement>(null);
     const [mobileSearchOpen, setMobileSearchOpen] = React.useState(false);
@@ -100,7 +104,7 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
     const mobileDisplayTitle = React.useMemo(() => {
         if (currentDate) {
             const parts = currentDate.split('-');
-            if (parts.length >= 2) {
+            if (parts.length >= 2 && parts[0] && parts[1]) {
                 const year = parseInt(parts[0], 10);
                 const month = parseInt(parts[1], 10) - 1;
                 const d = new Date(year, month, parts[2] ? parseInt(parts[2], 10) : 1);
@@ -169,6 +173,61 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
                     {title}
                 </h2>
 
+                {/* Real-time SSE Connection Status Badge */}
+                {connectionStatus && (
+                    <div
+                        data-testid="calendar-connection-indicator"
+                        data-status={connectionStatus}
+                        className={[
+                            'hidden items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold select-none transition-colors md:inline-flex',
+                            connectionStatus === 'live'
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                                : connectionStatus === 'synchronizing'
+                                ? 'border-sky-200 bg-sky-50 text-sky-800'
+                                : connectionStatus === 'reconnecting'
+                                ? 'border-amber-200 bg-amber-50 text-amber-800 animate-pulse'
+                                : 'border-slate-300 bg-slate-100 text-slate-700',
+                        ].join(' ')}
+                        title={
+                            connectionStatus === 'live'
+                                ? 'Real-time multi-user calendar active'
+                                : connectionStatus === 'synchronizing'
+                                ? 'Synchronizing latest calendar events...'
+                                : connectionStatus === 'reconnecting'
+                                ? 'Reconnecting to live calendar stream...'
+                                : 'Live updates offline. Click to reconnect.'
+                        }
+                    >
+                        <span className="relative flex h-2 w-2">
+                            {connectionStatus === 'live' && (
+                                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                            )}
+                            <span
+                                className={[
+                                    'relative inline-flex h-2 w-2 rounded-full',
+                                    connectionStatus === 'live'
+                                        ? 'bg-emerald-500'
+                                        : connectionStatus === 'synchronizing'
+                                        ? 'bg-sky-500'
+                                        : connectionStatus === 'reconnecting'
+                                        ? 'bg-amber-500'
+                                        : 'bg-slate-400',
+                                ].join(' ')}
+                            />
+                        </span>
+                        <span className="capitalize">{connectionStatus}</span>
+                        {connectionStatus === 'offline' && onReconnect && (
+                            <button
+                                type="button"
+                                onClick={onReconnect}
+                                className="ml-1 cursor-pointer text-[10px] underline hover:text-slate-900"
+                            >
+                                Reconnect
+                            </button>
+                        )}
+                    </div>
+                )}
+
                 {/* Google Calendar Mobile Month Dropdown Toggle (Screenshot 4: [ Mar 2027 ▲ ]) */}
                 <button
                     type="button"
@@ -189,6 +248,27 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
 
             {/* Mobile top-right action icons: Search & Google Calendar Today [30] badge (Legacy V1 single-row mobile toolbar) */}
             <div className="ml-auto flex shrink-0 items-center gap-1.5 md:hidden">
+                {connectionStatus && (
+                    <span
+                        data-testid="calendar-connection-indicator-mobile"
+                        data-status={connectionStatus}
+                        className="inline-flex items-center px-1"
+                        title={`Connection: ${connectionStatus}`}
+                    >
+                        <span
+                            className={[
+                                'h-2 w-2 rounded-full',
+                                connectionStatus === 'live'
+                                    ? 'bg-emerald-500'
+                                    : connectionStatus === 'synchronizing'
+                                    ? 'bg-sky-500'
+                                    : connectionStatus === 'reconnecting'
+                                    ? 'bg-amber-500 animate-pulse'
+                                    : 'bg-slate-400',
+                            ].join(' ')}
+                        />
+                    </span>
+                )}
                 <button
                     type="button"
                     onClick={() => setMobileSearchOpen(true)}

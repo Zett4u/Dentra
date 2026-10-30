@@ -1007,6 +1007,7 @@ class AppointmentSchedulingTest extends TestCase
             ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
             ->patchJson("/app/appointments/{$appt->id}/reschedule", [
                 'appointment_day' => $day,
+                'expected_revision' => 1,
                 'scheduling_type' => 'fixed_one_hour',
                 'selected_slot' => '14:00:00',
                 'notes' => 'Rescheduled to afternoon slot',
@@ -1066,6 +1067,7 @@ class AppointmentSchedulingTest extends TestCase
             ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
             ->patchJson("/app/appointments/{$appt->id}/reschedule", [
                 'appointment_day' => $day,
+                'expected_revision' => 1,
                 'scheduling_type' => 'fixed_one_hour',
                 'selected_slot' => '10:00:00',
             ]);

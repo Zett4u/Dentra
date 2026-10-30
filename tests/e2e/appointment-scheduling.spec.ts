@@ -114,13 +114,18 @@ test.describe('DENTRA V2 S1-07.1A Premium Google Calendar-Style UI Verification'
         await expect(page.getByTestId('dentra-calendar')).toBeVisible();
 
         // 8. Test Click-to-Book and Appointment Creation
-        // Calculate safe booking day
+        // Calculate safe booking day (weekday in late November where slots are pristine)
         const targetDateObj = new Date();
-        targetDateObj.setDate(targetDateObj.getDate() + 3);
+        targetDateObj.setDate(targetDateObj.getDate() + 25);
         if (targetDateObj.getDay() === 0) {
             targetDateObj.setDate(targetDateObj.getDate() + 1); // Avoid Sunday
+        } else if (targetDateObj.getDay() === 6) {
+            targetDateObj.setDate(targetDateObj.getDate() + 2); // Avoid Saturday
         }
-        const targetDate = targetDateObj.toISOString().split('T')[0] ?? '';
+        const yT = targetDateObj.getFullYear();
+        const mT = String(targetDateObj.getMonth() + 1).padStart(2, '0');
+        const dT = String(targetDateObj.getDate()).padStart(2, '0');
+        const targetDate = `${yT}-${mT}-${dT}`;
 
         await page.getByTestId('btnNewAppointment').click();
         const bookingModal = page.locator('#staffCreateAppointmentModal');
@@ -131,7 +136,10 @@ test.describe('DENTRA V2 S1-07.1A Premium Google Calendar-Style UI Verification'
             path: path.join(ARTIFACT_DIR, 's1-07-1a-booking-modal.png'),
         });
 
-        // Select the newly registered patient
+        // Select doctor and patient
+        const doctorSelect = page.locator('#staffCreateAppointmentDoctorId');
+        await doctorSelect.selectOption({ index: 1 });
+
         const patientSelect = page.locator('#staffCreateAppointmentPatientId');
         const patientOption = patientSelect.locator(`option:has-text("${testPatientLastName}")`).first();
         const patientVal = await patientOption.getAttribute('value');
@@ -140,6 +148,7 @@ test.describe('DENTRA V2 S1-07.1A Premium Google Calendar-Style UI Verification'
 
         // Fill date and load slots
         await page.locator('#staffCreateAppointmentDate').fill(targetDate);
+
         const slotSelect = page.locator('#staffCreateAppointmentTime');
         await expect(slotSelect).toBeEnabled({ timeout: 10000 });
 
@@ -185,6 +194,8 @@ test.describe('DENTRA V2 S1-07.1A Premium Google Calendar-Style UI Verification'
         await page.getByTestId('btnNewAppointment').click();
         await expect(bookingModal).toBeVisible();
 
+        const doctorSelect2 = page.locator('#staffCreateAppointmentDoctorId');
+        await doctorSelect2.selectOption({ index: 1 });
         await page.locator('#staffCreateAppointmentPatientId').selectOption(patientVal!);
         await page.locator('#staffCreateAppointmentDate').fill(targetDate);
         await expect(slotSelect).toBeEnabled({ timeout: 10000 });
@@ -206,7 +217,7 @@ test.describe('DENTRA V2 S1-07.1A Premium Google Calendar-Style UI Verification'
         });
 
         // Close modal
-        await page.locator('#staffCreateAppointmentModal button[aria-label="Close"]').click();
+        await page.getByRole('button', { name: 'Cancel' }).click();
         await expect(bookingModal).toBeHidden();
 
         // 11. Tablet Viewport Parity Check (768 x 1024 iPad)

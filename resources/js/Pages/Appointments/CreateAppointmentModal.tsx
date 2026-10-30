@@ -260,6 +260,10 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                 : '/app/appointments';
         const method = isReschedule ? 'PATCH' : 'POST';
 
+        const idempotencyKey = typeof crypto !== 'undefined' && crypto.randomUUID
+            ? crypto.randomUUID()
+            : `idem-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+
         try {
             const response = await fetch(endpoint, {
                 method,
@@ -268,6 +272,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                     Accept: 'application/json',
                     'X-CSRF-TOKEN': csrfToken,
                     'X-Requested-With': 'XMLHttpRequest',
+                    ...(isReschedule ? { 'Idempotency-Key': idempotencyKey } : {}),
                 },
                 body: JSON.stringify({
                     patient_id: Number(patientId),
@@ -276,6 +281,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                     scheduling_type: schedulingType,
                     selected_slot: schedulingType === 'fixed_one_hour' ? selectedSlot : null,
                     notes: notes || null,
+                    expected_revision: isReschedule ? (rescheduleAppointment?.revision || 1) : undefined,
                 }),
             });
 

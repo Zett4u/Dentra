@@ -22,6 +22,7 @@ interface ClinicCalendarProps {
     initialDate?: string;
     initialView: CalendarViewType;
     events: CalendarEventProps[];
+    branchName?: string;
     canEdit?: boolean;
     onDateSelect: (dateStr: string) => void;
     onDrillToDay?: (dateStr: string) => void;
@@ -58,6 +59,7 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
             initialDate,
             initialView,
             events,
+            branchName,
             canEdit = true,
             onDateSelect,
             onDrillToDay,
@@ -111,6 +113,33 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
             return () => window.removeEventListener('keydown', onKeyDown);
         }, [concurrentPopover]);
 
+        // Auto-contain FullCalendar Month View overflow popover within viewport bounds
+        useEffect(() => {
+            if (typeof window === 'undefined') return;
+
+            const clampPopover = () => {
+                const popover = document.querySelector<HTMLElement>(
+                    '.fc-popover, .fc-dentra-popover, div[role="dialog"][data-date]'
+                );
+                if (!popover) return;
+                const rect = popover.getBoundingClientRect();
+                const overflowY = rect.bottom - (window.innerHeight - 16);
+                if (overflowY > 0) {
+                    const currentTop = parseFloat(popover.style.top || '0');
+                    if (!isNaN(currentTop)) {
+                        popover.style.top = `${Math.max(16, currentTop - overflowY)}px`;
+                    }
+                }
+            };
+
+            const observer = new MutationObserver(() => {
+                clampPopover();
+            });
+
+            observer.observe(document.body, { childList: true, subtree: true });
+            return () => observer.disconnect();
+        }, []);
+
         const handleOpenConcurrentPopover = (
             e: React.MouseEvent<HTMLElement>,
             appointments: CalendarEventProps[],
@@ -154,6 +183,7 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
             if (!isTimeGrid) {
                 return events.map((appt) => {
                     const isOpenTime = appt.scheduling_type === 'open_time';
+                    const isDraggable = canEdit && !isOpenTime && !NON_DRAGGABLE_STATUSES.includes((appt.status || '').toLowerCase());
                     const startStr = appt.scheduled_start_at
                         ? appt.scheduled_start_at.replace(' ', 'T')
                         : `${appt.appointment_day}T09:00:00`;
@@ -167,6 +197,9 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                         start: isOpenTime ? (appt.appointment_day || startStr.slice(0, 10)) : startStr,
                         end: isOpenTime ? undefined : endStr,
                         allDay: isOpenTime,
+                        editable: isDraggable,
+                        startEditable: isDraggable,
+                        durationEditable: false,
                         extendedProps: {
                             ...appt,
                             _remainingCount: 0,
@@ -204,7 +237,7 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
 
             const bucketedOutput = [];
 
-            // A. Open-Time slots (All-Day lane)
+            // A. Open-Time slots (All-Day lane - strictly non-draggable per Section 10)
             for (const [dayKey, group] of openTimeBuckets.entries()) {
                 const primary = group[0];
                 if (!primary) continue;
@@ -214,6 +247,9 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                     title: `${primary.patient_name} (${primary.dentist_name})`,
                     start: dayKey,
                     allDay: true,
+                    editable: false,
+                    startEditable: false,
+                    durationEditable: false,
                     extendedProps: {
                         ...primary,
                         _remainingCount: group.length - 1,
@@ -227,6 +263,7 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                 const primary = group[0];
                 if (!primary) continue;
 
+                const isDraggable = canEdit && !NON_DRAGGABLE_STATUSES.includes((primary.status || '').toLowerCase());
                 const startStr = primary.scheduled_start_at
                     ? primary.scheduled_start_at.replace(' ', 'T')
                     : `${primary.appointment_day}T09:00:00`;
@@ -240,6 +277,9 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                     start: startStr,
                     end: endStr,
                     allDay: false,
+                    editable: isDraggable,
+                    startEditable: isDraggable,
+                    durationEditable: false,
                     extendedProps: {
                         ...primary,
                         _remainingCount: group.length - 1,
@@ -249,7 +289,7 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
             }
 
             return bucketedOutput;
-        }, [events, activeViewType]);
+        }, [events, activeViewType, canEdit]);
 
         return (
             <div data-testid="dentra-calendar" className="dentra-calendar-container relative flex-1 min-h-0 min-w-0 h-full">
@@ -375,7 +415,7 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                         setConcurrentPopover(null);
                         if (arg.view.type === 'dayGridMonth') {
                             // In Month View: clicking on a day cell or date drills directly into Day View (matches Google Calendar & Legacy V1)
-                            const dateStr = arg.dateStr.split('T')[0];
+                            const dateStr = arg.dateStr.split('T')[0] || arg.dateStr;
                             if (onDrillToDay) {
                                 onDrillToDay(dateStr);
                             } else {
@@ -425,7 +465,12 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                     eventDrop={(info) => {
                         const ext = info.event.extendedProps as CalendarEventProps;
                         const statusKey = (ext.status || '').toLowerCase();
-                        if (!canEdit || NON_DRAGGABLE_STATUSES.includes(statusKey) || !info.event.start) {
+                        if (
+                            !canEdit ||
+                            ext.scheduling_type === 'open_time' ||
+                            NON_DRAGGABLE_STATUSES.includes(statusKey) ||
+                            !info.event.start
+                        ) {
                             info.revert();
                             return;
                         }
@@ -577,6 +622,7 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                         }}
                     >
                         <div
+                            data-testid="drag-reschedule-confirm-modal"
                             className="w-full max-w-[440px] overflow-hidden rounded-2xl bg-white shadow-2xl"
                             onClick={(e) => e.stopPropagation()}
                         >
@@ -588,7 +634,7 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                                     <span className="flex h-9 w-9 items-center justify-center rounded-full bg-amber-100 text-amber-600">
                                         <i className="bi bi-calendar-range-fill text-base" aria-hidden="true" />
                                     </span>
-                                    <span>Confirm Reschedule?</span>
+                                    <span>Reschedule Appointment</span>
                                 </div>
                                 <button
                                     type="button"
@@ -605,18 +651,39 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
 
                             <div className="px-6 py-5">
                                 <p className="mb-4 text-sm leading-relaxed text-slate-600">
-                                    Are you sure you want to move this appointment to the new date and time?
+                                    Are you sure you want to move this appointment to the proposed date and time?
                                 </p>
-                                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
-                                    <div className="text-sm font-bold text-slate-900">
-                                        {pendingDrop.appointment.patient_name}
+                                <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs">
+                                    <div className="flex justify-between items-center">
+                                        <span className="font-semibold text-slate-500">Patient:</span>
+                                        <span className="font-bold text-slate-900">{pendingDrop.appointment.patient_name}</span>
                                     </div>
-                                    <div className="mt-0.5 text-xs font-medium text-slate-500">
-                                        {pendingDrop.appointment.dentist_name}
+                                    <div className="flex justify-between items-center">
+                                        <span className="font-semibold text-slate-500">Practitioner:</span>
+                                        <span className="font-bold text-slate-900">{pendingDrop.appointment.dentist_name}</span>
                                     </div>
-                                    <div className="mt-2 flex items-center gap-1.5 text-xs font-bold text-blue-600">
-                                        <i className="bi bi-clock" aria-hidden="true" />
-                                        <span>{pendingDrop.formattedNewSchedule}</span>
+                                    {branchName && (
+                                        <div className="flex justify-between items-center">
+                                            <span className="font-semibold text-slate-500">Branch:</span>
+                                            <span className="font-medium text-slate-700">{branchName}</span>
+                                        </div>
+                                    )}
+                                    <div className="flex justify-between items-center">
+                                        <span className="font-semibold text-slate-500">Current Time:</span>
+                                        <span className="font-medium text-slate-700">
+                                            {pendingDrop.appointment.appointment_day} ({pendingDrop.appointment.time_label})
+                                        </span>
+                                    </div>
+                                    <div className="flex justify-between items-center pt-2 border-t border-slate-200 text-blue-700">
+                                        <span className="font-bold">Proposed Time:</span>
+                                        <span className="font-bold flex items-center gap-1.5">
+                                            <i className="bi bi-clock-history" aria-hidden="true" />
+                                            {pendingDrop.formattedNewSchedule}
+                                        </span>
+                                    </div>
+                                    <div className="flex justify-between items-center text-[11px] text-slate-400 pt-1">
+                                        <span>Reference:</span>
+                                        <span className="font-mono">#{pendingDrop.appointment.id} (rev {pendingDrop.appointment.revision || 1})</span>
                                     </div>
                                 </div>
                             </div>
@@ -650,7 +717,7 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                                     }}
                                     className="cursor-pointer rounded-full bg-amber-600 px-5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-amber-700"
                                 >
-                                    Confirm Reschedule
+                                    Confirm Move
                                 </button>
                             </div>
                         </div>

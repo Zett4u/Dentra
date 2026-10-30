@@ -15,15 +15,6 @@ test('Verify Month view drill-down to Day, Popover scrollbar fit, and Open-Time 
     await expect(page.getByTestId('dentra-calendar')).toBeVisible();
 
     // 3. Navigate to October 2026 where dense appointments and open-time appointments are seeded
-    // Let's use the date picker or click prev until October 2026 or jump to 2026-10-15 via mini-calendar/url
-    // We can evaluate gotoDate on the calendar handle directly:
-    await page.evaluate(() => {
-        const calEl = document.querySelector('.dentra-calendar-container');
-        // Let's find the FullCalendar instance or use navigation buttons
-    });
-
-    // Alternatively, click Next / Prev or evaluate URL or click date in mini-calendar
-    // Let's see current month:
     const headerTitle = await page.getByTestId('calendar-header-title').textContent();
     console.log('Current calendar title:', headerTitle);
 
@@ -58,11 +49,14 @@ test('Verify Month view drill-down to Day, Popover scrollbar fit, and Open-Time 
         fullPage: false,
     });
 
-    // 4. Click "+33 more" link on one of the days (e.g. October 16 or October 30)
-    const firstMoreLink = moreLinks.first();
-    const moreText = await firstMoreLink.textContent();
+    // 4. Click dense "+N more" link on one of the dense days (e.g. October 30 or October 16)
+    let denseMoreLink = moreLinks.filter({ hasText: /\+3/ }).first();
+    if ((await denseMoreLink.count()) === 0) {
+        denseMoreLink = moreLinks.last();
+    }
+    const moreText = await denseMoreLink.textContent();
     console.log('Clicking more link:', moreText);
-    await firstMoreLink.click();
+    await denseMoreLink.click();
     await page.waitForTimeout(400);
 
     // Locate the popover
@@ -107,10 +101,7 @@ test('Verify Month view drill-down to Day, Popover scrollbar fit, and Open-Time 
     await oct15Cell.click({ position: { x: 10, y: 10 } });
     await page.waitForTimeout(600);
 
-    // Verify view changed to Day View!
-    const dayTab = page.getByTestId('calendar-view-timeGridDay');
     // Verify Create modal did NOT open:
-    const createModal = page.locator('[data-testid="create-appointment-drawer"], [role="dialog"][aria-label*="Appointment"], form');
     const isCreateModalVisible = await page.locator('[data-testid="patient-select"], input[name="patient_id"]').isVisible();
     expect(isCreateModalVisible).toBe(false);
 

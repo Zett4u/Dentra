@@ -4,6 +4,7 @@ namespace App\Domains\Appointment\Actions;
 
 use App\Context\BranchContext;
 use App\Context\TenantContext;
+use App\Domains\Appointment\Services\CalendarChangePublisher;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Models\Appointment;
@@ -25,7 +26,8 @@ class CreateAppointmentAction
     public function __construct(
         private readonly CapabilityResolver $capabilityResolver,
         private readonly EntitlementResolver $entitlementResolver,
-        private readonly SecurityAuditService $auditService
+        private readonly SecurityAuditService $auditService,
+        private readonly CalendarChangePublisher $changePublisher
     ) {}
 
     /**
@@ -321,6 +323,9 @@ class CreateAppointmentAction
                     'scheduled_end_at' => $scheduledEndAt,
                 ]
             );
+
+            // Outbox row commits atomically with the booking (PHI-free; rolled back with it on failure).
+            $this->changePublisher->record($tenantId, $branchId, CalendarChangePublisher::CREATED, (int) $appointment->id, (int) $appointment->revision);
 
             return $appointment;
         });
