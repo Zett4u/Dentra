@@ -54,6 +54,8 @@
 
 .dentra-calendar-container .fc-scroller {
     -webkit-overflow-scrolling: touch;
+    overscroll-behavior-y: contain;
+    touch-action: pan-x pan-y pinch-zoom;
 }
 
 .dentra-calendar-container .fc-daygrid-body {

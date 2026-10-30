@@ -254,7 +254,10 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
 
                 <div className={`flex-1 min-w-0 flex flex-col ${activeSection === 'calendar' ? 'h-full min-h-0 overflow-hidden' : ''}`}>
                     {/* Legacy V1 topbar: title left, bell + short user name right */}
-                    <header className="sticky top-0 z-[1020] flex h-16 min-h-16 shrink-0 items-center justify-between gap-4 border-b border-[#dfe6e8] bg-white px-4 sm:px-6">
+                    <header
+                        style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
+                        className="sticky top-0 z-[1020] flex h-16 min-h-16 shrink-0 items-center justify-between gap-4 border-b border-[#dfe6e8] bg-white px-4 sm:px-6"
+                    >
                         <div className="flex min-w-0 items-center gap-2">
                             <button
                                 type="button"

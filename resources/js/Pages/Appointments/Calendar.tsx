@@ -573,7 +573,7 @@ export default function CalendarPage({
                     </div>
 
                     {/* Mobile floating create button (Legacy V1 navy + gold FAB) */}
-                    {canCreate && !isReadOnly && (
+                    {canCreate && !isReadOnly && !isCreateModalOpen && selectedAppointment === null && (
                         <button
                             type="button"
                             data-testid="btnNewAppointmentFab"
@@ -583,9 +583,13 @@ export default function CalendarPage({
                                 setModalDefaultSlot('');
                                 setIsCreateModalOpen(true);
                             }}
-                            className="fixed bottom-5 right-5 z-40 flex h-13.5 w-13.5 cursor-pointer items-center justify-center rounded-full bg-[#122a50] text-[#c5a059] shadow-[0_6px_18px_rgba(18,42,80,0.35)] md:hidden"
+                            style={{
+                                bottom: 'calc(1.25rem + env(safe-area-inset-bottom, 0px))',
+                                right: 'calc(1.25rem + env(safe-area-inset-right, 0px))',
+                            }}
+                            className="fixed z-40 flex h-13.5 w-13.5 cursor-pointer items-center justify-center rounded-full bg-[#122a50] text-[#c5a059] shadow-[0_6px_18px_rgba(18,42,80,0.35)] transition-transform active:scale-95 md:hidden"
                         >
-                            <i className="bi bi-plus-lg text-2xl" aria-hidden="true" />
+                            <i className="bi bi-plus-lg text-2xl font-bold" aria-hidden="true" />
                         </button>
                     )}
                 </div>
