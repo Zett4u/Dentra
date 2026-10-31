@@ -288,12 +288,82 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
         );
     }
 
-    // 3. TimeGrid Week / Day View: Clean Google-like name-focused cards
-    // The slot grid already communicates the time, so redundant hour text is removed.
-    // Shows patient name prominently, optional tiny Open badge, subtle status stripe,
-    // and concurrent indicator if multiple appointments share the slot.
+    // 3. TimeGrid Week / Day View: Clean Google Calendar format
+    // On Desktop: Full-height cards with Patient Name, Time/Procedure subtitle, and status.
+    // On Mobile: Clean vertical Google Calendar blocks displaying LastName (prominent) and
+    // FirstName/Time (secondary), with concurrent counter badge and tap-to-bottom-sheet.
     const isOpenTime = ext?.scheduling_type === 'open_time';
     const statusColor = getStatusHexColor(status);
+
+    const parsedName = React.useMemo(() => {
+        if (!patientName) return { lastName: '', firstName: '' };
+        if (patientName.includes(',')) {
+            const [last, first] = patientName.split(',').map((s) => s.trim());
+            return { lastName: last || '', firstName: first || '' };
+        }
+        const parts = patientName.trim().split(/\s+/);
+        if (parts.length > 1) {
+            return {
+                lastName: parts[parts.length - 1],
+                firstName: parts.slice(0, parts.length - 1).join(' '),
+            };
+        }
+        return { lastName: patientName, firstName: '' };
+    }, [patientName]);
+
+    // Open-Time Lane Appointments in TimeGrid (All-Day row)
+    if (isOpenTime) {
+        return (
+            <div
+                data-testid="calendar-open-time-chip"
+                data-view-type={viewType || 'timeGrid'}
+                className="flex h-full w-full items-center overflow-hidden select-none"
+                title={`${patientName} (${dentistName}) - Open Time`}
+                onClick={(e) => {
+                    if (
+                        typeof window !== 'undefined' &&
+                        window.innerWidth < 768 &&
+                        (viewType === 'timeGridWeek' || viewType === 'timeGrid')
+                    ) {
+                        e.stopPropagation();
+                        e.preventDefault();
+                        if (onOpenConcurrentPopover) {
+                            const appts = ext ? [ext as CalendarEventProps] : [];
+                            const dateStr = ext?.appointment_day
+                                ? new Date(`${ext.appointment_day}T00:00:00`).toLocaleDateString(
+                                      'en-US',
+                                      { weekday: 'short', month: 'short', day: 'numeric' }
+                                  )
+                                : '';
+                            onOpenConcurrentPopover(e, appts, dateStr ? `${dateStr} • Open Time` : 'Open Time');
+                        }
+                    }
+                }}
+            >
+                <div
+                    className={`flex h-full w-full items-center justify-between gap-1 overflow-hidden rounded-[4px] md:rounded-md px-1 md:px-1.5 py-0.5 shadow-2xs border-l-[3px] md:border-l-[3.5px] transition-all hover:shadow-xs cursor-pointer ${styling.bg} ${styling.border}`}
+                    style={{ borderLeftColor: statusColor }}
+                >
+                    {/* Desktop: OPEN badge + full patient name */}
+                    <div className="hidden md:flex items-center gap-1.5 min-w-0">
+                        <span className="shrink-0 rounded bg-sky-200/90 px-1 py-0.2 text-[8px] font-black uppercase text-sky-800 leading-none">
+                            Open
+                        </span>
+                        <span className="truncate text-xs font-bold leading-tight text-slate-900 min-w-0">
+                            {patientName}
+                        </span>
+                    </div>
+
+                    {/* Mobile: Clean compact patient last name */}
+                    <div className="flex md:hidden items-center gap-0.5 min-w-0 w-full">
+                        <span className="truncate text-[8.5px] min-[360px]:text-[9px] font-extrabold tracking-tight text-slate-900 min-w-0">
+                            {parsedName.lastName || patientName}
+                        </span>
+                    </div>
+                </div>
+            </div>
+        );
+    }
 
     return (
         <div
@@ -302,7 +372,7 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
             className="flex h-full w-full flex-col justify-between gap-0.5 overflow-hidden select-none"
             title={`${patientName} (${dentistName}) - ${styling.label}${remainingCount > 0 ? ` (+${remainingCount} more at this slot)` : ''}`}
         >
-            {/* Primary Appointment Card: Clean, modern card */}
+            {/* Primary Appointment Card: Clean, modern Google Calendar block */}
             <div
                 onClick={(e) => {
                     if (
@@ -337,22 +407,66 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
                         }
                     }
                 }}
-                className={`flex min-h-0 flex-1 flex-col justify-center overflow-hidden rounded-md px-1 sm:px-2 py-0.5 sm:py-1 shadow-2xs border-l-[3.5px] transition-all hover:shadow-xs cursor-pointer ${styling.bg} ${styling.border}`}
+                className={`flex min-h-0 flex-1 flex-col overflow-hidden rounded-[5px] md:rounded-md p-1 md:p-1.5 shadow-2xs border-l-[3.5px] transition-all hover:shadow-xs cursor-pointer ${styling.bg} ${styling.border}`}
                 style={{ borderLeftColor: statusColor }}
             >
-                {/* Patient Name: Clean, bold, matching Month View chip format */}
-                <div className="flex w-full items-center justify-between gap-0.5 leading-tight min-w-0">
-                    <span className="truncate text-[10px] min-[360px]:text-[11px] md:text-xs font-bold leading-tight text-slate-900 min-w-0">
-                        {patientName}
-                    </span>
-                    {remainingCount > 0 && (
-                        <span
-                            data-testid="concurrent-slot-badge"
-                            className="shrink-0 rounded-full bg-[#122a50] px-1 py-0.2 text-[8px] md:text-[9px] font-black text-white leading-none shadow-2xs"
-                            aria-label={`+${remainingCount} more`}
-                        >
-                            +{remainingCount}
+                {/* Desktop / Tablet Layout (>= 768px): Google Calendar Full Card Format */}
+                <div className="hidden md:flex flex-col h-full justify-between min-w-0 w-full">
+                    <div className="flex flex-col min-w-0 w-full">
+                        <div className="flex w-full items-center justify-between gap-1 leading-tight min-w-0">
+                            <span className="truncate text-xs font-bold leading-snug text-slate-900 min-w-0">
+                                {patientName}
+                            </span>
+                            {remainingCount > 0 && (
+                                <span
+                                    data-testid="concurrent-slot-badge-desktop"
+                                    className="shrink-0 rounded-full bg-[#122a50] px-1.5 py-0.2 text-[8.5px] font-black text-white leading-none shadow-2xs"
+                                    aria-label={`+${remainingCount} more`}
+                                >
+                                    +{remainingCount}
+                                </span>
+                            )}
+                        </div>
+                        {/* Google Calendar Time & Procedure Subtitle */}
+                        <div className="flex items-center gap-1 text-[10.5px] text-slate-600 font-medium truncate mt-0.5 leading-tight">
+                            <span>{timeLabel || 'Scheduled'}</span>
+                            {ext?.notes && <span className="truncate text-slate-400">• {ext.notes}</span>}
+                        </div>
+                    </div>
+
+                    {/* Footer Row: Dentist and Status Tag */}
+                    <div className="mt-auto hidden min-[1100px]:flex items-center justify-between pt-0.5 text-[9.5px] leading-none">
+                        <span className="truncate text-slate-500 font-medium">{dentistName}</span>
+                        <span className={`rounded-full px-1.5 py-0.2 text-[8px] font-extrabold uppercase tracking-tight ${styling.bg} ${styling.text}`}>
+                            {styling.label}
                         </span>
+                    </div>
+                </div>
+
+                {/* Mobile Layout (< 768px): Google Calendar Mobile Week Format */}
+                <div className="flex md:hidden flex-col justify-between h-full w-full min-w-0 overflow-hidden leading-tight">
+                    <div className="flex flex-col min-w-0 w-full overflow-hidden">
+                        {/* Last Name (Primary / Bold) */}
+                        <span className="truncate text-[8.5px] min-[360px]:text-[9px] font-extrabold tracking-tight text-slate-900 leading-[1.1] block">
+                            {parsedName.lastName || patientName}
+                        </span>
+                        {/* Time or Procedure (Secondary) */}
+                        <span className="truncate text-[7.5px] min-[360px]:text-[8px] font-bold text-slate-500 leading-[1.1] block mt-0.5">
+                            {timeLabel ? timeLabel.replace(':00', '') : (isOpenTime ? 'Open' : '')}
+                        </span>
+                    </div>
+
+                    {/* Concurrent Indicator Badge on Mobile */}
+                    {remainingCount > 0 && (
+                        <div className="flex w-full items-center justify-end mt-auto pt-0.5">
+                            <span
+                                data-testid="concurrent-slot-badge"
+                                className="shrink-0 rounded-full bg-[#122a50] px-1 py-0.2 text-[7px] font-black text-white leading-none shadow-2xs"
+                                aria-label={`+${remainingCount} more`}
+                            >
+                                +{remainingCount}
+                            </span>
+                        </div>
                     )}
                 </div>
             </div>

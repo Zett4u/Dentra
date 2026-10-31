@@ -99,10 +99,11 @@
     background: #94a3b8;
 }
 
-/* Day Column Headers (Month, Week, Day) */
+/* Day Column Headers (Month, Week, Day) - Clean Google Calendar Header Surface */
 .dentra-calendar-container .fc-dentra-day-header {
-    background: #f8fafc !important;
-    padding: 8px 4px !important;
+    background: #ffffff !important;
+    border-bottom: 1px solid #e2e8f0 !important;
+    padding: 6px 2px !important;
 }
 
 .dentra-calendar-container .fc-dentra-day-header-inner {

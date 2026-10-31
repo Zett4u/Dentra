@@ -360,24 +360,22 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
 
                             return (
                                 <div
-                                    className={`fc-mobile-week-col-header flex flex-col items-center justify-center py-1 select-none cursor-pointer transition ${
-                                        isToday
-                                            ? 'is-today rounded-lg bg-[#122a50] text-white px-1.5 py-0.5 shadow-2xs'
-                                            : 'hover:bg-slate-100 rounded-lg p-0.5'
-                                    }`}
+                                    className="fc-mobile-week-col-header group flex flex-col items-center justify-center py-1 sm:py-1.5 select-none cursor-pointer transition"
                                     onClick={() => onDrillToDay?.(dateStr)}
                                     title={`Drill to ${weekday}, ${dayNum}`}
                                 >
                                     <span
-                                        className={`fc-week-day-name text-[10px] font-bold uppercase tracking-wider ${
-                                            isToday ? 'text-slate-200' : 'text-slate-500'
+                                        className={`fc-week-day-name text-[9.5px] min-[360px]:text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider transition ${
+                                            isToday ? 'text-[#122a50] font-black' : 'text-slate-500 group-hover:text-slate-800'
                                         }`}
                                     >
                                         {weekday}
                                     </span>
                                     <span
-                                        className={`fc-week-day-num mt-0.5 inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-black ${
-                                            isToday ? 'text-white' : 'text-slate-800'
+                                        className={`fc-week-day-num mt-0.5 inline-flex h-6 w-6 sm:h-7 sm:w-7 items-center justify-center rounded-full text-xs sm:text-sm font-bold transition ${
+                                            isToday
+                                                ? 'bg-[#122a50] text-white shadow-xs font-black'
+                                                : 'text-slate-700 font-semibold group-hover:bg-slate-200/70'
                                         }`}
                                     >
                                         {dayNum}

@@ -301,7 +301,7 @@ test.describe('DENTRA V2 Calendar UI Visual Refinement Screenshot Battery', () =
         await page.waitForTimeout(300);
 
         // Target the 10:00 AM Saturday concurrent slot (+2) or any week event chip
-        const slotWithBadge = page.locator('[data-testid="concurrent-slot-badge"]');
+        const slotWithBadge = page.locator('[data-testid="concurrent-slot-badge"]:visible');
         const badgeCount = await slotWithBadge.count();
         console.log('slotWithBadge count:', badgeCount);
 

@@ -168,7 +168,7 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
                 {/* Desktop Dynamic Date Title */}
                 <h2
                     data-testid="calendar-header-title"
-                    className="m-0 hidden truncate text-[1.15rem] font-extrabold tracking-[-0.02em] text-[#122a50] md:inline-block lg:text-[1.35rem]"
+                    className="m-0 hidden truncate text-[1.15rem] font-extrabold tracking-[-0.02em] text-[#122a50] md:inline-block lg:text-[1.35rem] shrink-0 min-w-[120px]"
                 >
                     {title}
                 </h2>
@@ -320,7 +320,7 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
             {/* Right: Stable Desktop Search Bar + View Selector (Desktop & Tablet >= 768px inline) */}
             <div className="relative z-10 ml-auto hidden shrink-0 items-center justify-end gap-2.5 md:flex">
                 {/* Desktop Search Bar: fixed width, positioned stably on the right side next to Month view switcher */}
-                <div className="relative flex items-center w-[180px] lg:w-[220px]">
+                <div className="relative hidden lg:flex items-center lg:w-[220px]">
                     <i className="bi bi-search pointer-events-none absolute left-2.5 text-xs text-slate-400" aria-hidden="true" />
                     <input
                         ref={searchRef}
