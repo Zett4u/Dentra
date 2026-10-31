@@ -23,6 +23,9 @@ import {
 } from '@/Pages/Appointments/Components/CalendarSidebar';
 import {
     CalendarEventProps,
+    getStatusColorClasses,
+    getStatusHexColor,
+    getProcedureIconClass,
 } from '@/Pages/Appointments/Components/AppointmentEvent';
 import { useRealtimeCalendar } from '@/Pages/Appointments/hooks/useRealtimeCalendar';
 
@@ -796,52 +799,251 @@ export default function CalendarPage({
 
                         {/* Calendar Main Display Column */}
                         <div className="flex min-w-0 min-h-0 flex-1 flex-col overflow-hidden">
-                            {/* Mobile Day View Subheader (Google Calendar & Legacy V1 Daily Summary Bar) */}
-                            {currentView === 'timeGridDay' && (
-                                <div
-                                    data-testid="mobileDaySubheader"
-                                    className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-[#f8fafc] px-3.5 py-2 md:hidden"
-                                >
-                                    <div className="flex items-center gap-2">
-                                        <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-xs font-bold text-[#122a50] shadow-2xs">
-                                            <i className="bi bi-calendar-event text-[11px] text-[#c5a059]" aria-hidden="true" />
-                                            <span>
-                                                {visibleAppointments.filter((a) => {
+                            {/* Mobile Day Section: Exact Compact Legacy V1 Schedule UI */}
+                            {currentView === 'timeGridDay' ? (
+                                <>
+                                    {/* Mobile Day Stream (< 768px): Compact Legacy V1 Cards */}
+                                    <div
+                                        ref={swipeContainerRef}
+                                        className="flex min-w-0 min-h-0 flex-1 flex-col overflow-y-auto bg-slate-50 p-2.5 md:hidden gap-2"
+                                        id="mobileCalendarLayout"
+                                    >
+                                        {/* Subheader: Legacy V1 .mobile-day-subheader */}
+                                        <div
+                                            data-testid="mobileDaySubheader"
+                                            id="mobileDaySubheader"
+                                            className="flex shrink-0 items-center justify-between rounded-xl border border-slate-200/90 bg-white p-2.5 shadow-2xs"
+                                        >
+                                            <div className="flex flex-col">
+                                                <h3
+                                                    data-testid="mobileSelectedDayTitle"
+                                                    id="mobileSelectedDayTitle"
+                                                    className="text-sm font-bold text-[#122a50] leading-tight"
+                                                >
+                                                    {activeDate === new Date().toISOString().slice(0, 10)
+                                                        ? 'Today'
+                                                        : new Date(`${activeDate}T00:00:00`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}
+                                                </h3>
+                                                <span
+                                                    id="mobileSelectedDateSub"
+                                                    className="text-[11px] font-medium text-slate-500 mt-0.5"
+                                                >
+                                                    {new Date(`${activeDate}T00:00:00`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}
+                                                </span>
+                                            </div>
+
+                                            <div className="flex items-center gap-1.5">
+                                                <span
+                                                    data-testid="mobileApptCountBadge"
+                                                    id="mobileApptCountBadge"
+                                                    className="inline-flex items-center rounded-full bg-[#122a50] px-2.5 py-0.5 text-xs font-bold text-white shadow-2xs"
+                                                >
+                                                    {visibleAppointments.filter((a) => {
+                                                        const startDay = a.scheduled_start_at
+                                                            ? a.scheduled_start_at.slice(0, 10)
+                                                            : a.appointment_day;
+                                                        return startDay === activeDate;
+                                                    }).length} Appointments
+                                                </span>
+                                            </div>
+                                        </div>
+
+                                        {/* Swipe & Schedule Hint */}
+                                        <div className="flex items-center justify-between px-1 text-[11px] font-medium text-slate-500">
+                                            <div className="flex items-center gap-1.5">
+                                                <i className="bi bi-arrow-left-right text-[#c5a059]" aria-hidden="true" />
+                                                <span>Swipe to change day</span>
+                                            </div>
+                                            {canCreate && !isReadOnly && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setReschedulingAppointment(null);
+                                                        setModalDefaultSlot(`${activeDate}T09:00:00`);
+                                                        setIsCreateModalOpen(true);
+                                                    }}
+                                                    className="text-[11px] font-bold text-[#122a50] hover:underline"
+                                                >
+                                                    + New Slot
+                                                </button>
+                                            )}
+                                        </div>
+
+                                        {/* Compact Daily Appointments Cards Stream */}
+                                        <div className="flex flex-col gap-1.5" id="mobileAppointmentList">
+                                            {visibleAppointments.filter((a) => {
+                                                const startDay = a.scheduled_start_at
+                                                    ? a.scheduled_start_at.slice(0, 10)
+                                                    : a.appointment_day;
+                                                return startDay === activeDate;
+                                            }).sort((a, b) => {
+                                                if (a.scheduling_type === 'open_time' && b.scheduling_type !== 'open_time') return -1;
+                                                if (a.scheduling_type !== 'open_time' && b.scheduling_type === 'open_time') return 1;
+                                                const timeA = a.scheduled_start_at || `${a.appointment_day}T00:00:00`;
+                                                const timeB = b.scheduled_start_at || `${b.appointment_day}T00:00:00`;
+                                                return timeA.localeCompare(timeB);
+                                            }).length > 0 ? (
+                                                visibleAppointments.filter((a) => {
                                                     const startDay = a.scheduled_start_at
                                                         ? a.scheduled_start_at.slice(0, 10)
                                                         : a.appointment_day;
                                                     return startDay === activeDate;
-                                                }).length}{' '}
-                                                Appointments
-                                            </span>
-                                        </span>
+                                                }).sort((a, b) => {
+                                                    if (a.scheduling_type === 'open_time' && b.scheduling_type !== 'open_time') return -1;
+                                                    if (a.scheduling_type !== 'open_time' && b.scheduling_type === 'open_time') return 1;
+                                                    const timeA = a.scheduled_start_at || `${a.appointment_day}T00:00:00`;
+                                                    const timeB = b.scheduled_start_at || `${b.appointment_day}T00:00:00`;
+                                                    return timeA.localeCompare(timeB);
+                                                }).map((appt) => {
+                                                    const styling = getStatusColorClasses(appt.status);
+                                                    const statusHex = getStatusHexColor(appt.status);
+                                                    const isOpenTime = appt.scheduling_type === 'open_time';
+                                                    const timeStr = isOpenTime
+                                                        ? 'Open Time Slot'
+                                                        : (appt.time_label || 'Scheduled');
+                                                    const procedure = appt.notes || 'Dental Consultation';
+                                                    const procedureIcon = getProcedureIconClass(procedure);
+
+                                                    return (
+                                                        <div
+                                                            key={appt.id}
+                                                            data-testid={`mobile-day-card-${appt.id}`}
+                                                            onClick={() => handleEventSelect({
+                                                                id: appt.id,
+                                                                patient_id: appt.patient_id,
+                                                                patient_name: appt.patient_name,
+                                                                patient_chart_number: appt.patient_chart_number,
+                                                                dentist_user_id: appt.dentist_user_id,
+                                                                dentist_name: appt.dentist_name,
+                                                                scheduling_type: appt.scheduling_type,
+                                                                time_label: appt.time_label,
+                                                                status: appt.status,
+                                                                revision: appt.revision,
+                                                                appointment_day: appt.appointment_day,
+                                                                notes: appt.notes,
+                                                                scheduled_start_at: appt.scheduled_start_at,
+                                                                scheduled_end_at: appt.scheduled_end_at,
+                                                            })}
+                                                            className="mobile-appt-card flex flex-col gap-1 rounded-xl border border-slate-200/90 bg-white p-2.5 shadow-2xs transition active:scale-[0.98] cursor-pointer hover:border-slate-300"
+                                                            style={{ borderLeft: `4px solid ${statusHex}` }}
+                                                            role="button"
+                                                            tabIndex={0}
+                                                        >
+                                                            {/* Line 1: Patient Name & Status Pill Badge */}
+                                                            <div className="flex items-center justify-between gap-2 min-w-0">
+                                                                <span className="truncate text-[13px] font-bold text-slate-900 leading-tight">
+                                                                    {appt.patient_name}
+                                                                </span>
+                                                                <span
+                                                                    className={`shrink-0 rounded-full px-2 py-0.5 text-[9.5px] font-bold uppercase tracking-wider ${styling.bg} ${styling.text}`}
+                                                                >
+                                                                    {styling.label}
+                                                                </span>
+                                                            </div>
+
+                                                            {/* Line 2: Time */}
+                                                            <div className="flex items-center gap-1.5 text-xs text-slate-700">
+                                                                <i className="bi bi-clock text-[#122a50] text-[11px]" aria-hidden="true" />
+                                                                <span className="font-semibold text-slate-800 text-[11.5px]">
+                                                                    {timeStr}
+                                                                </span>
+                                                                {isOpenTime && (
+                                                                    <span className="rounded bg-sky-100 px-1 py-0.2 text-[8px] font-bold text-sky-700">
+                                                                        Open
+                                                                    </span>
+                                                                )}
+                                                            </div>
+
+                                                            {/* Line 3: Procedure & Doctor */}
+                                                            <div className="flex items-center justify-between border-t border-slate-100 pt-1.5 mt-0.5 text-[11px] text-slate-500">
+                                                                <div className="flex items-center gap-1.5 truncate max-w-[60%]">
+                                                                    <i className={`bi ${procedureIcon} text-xs text-[#c5a059]`} aria-hidden="true" />
+                                                                    <span className="truncate font-medium text-slate-700 text-[11px]">
+                                                                        {procedure}
+                                                                    </span>
+                                                                </div>
+                                                                <div className="flex items-center gap-1 truncate text-slate-600 text-[10.5px]">
+                                                                    <i className="bi bi-person-badge text-[#122a50]" aria-hidden="true" />
+                                                                    <span className="truncate">
+                                                                        {appt.dentist_name || 'Dr. Assigned'}
+                                                                    </span>
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                    );
+                                                })
+                                            ) : (
+                                                <div className="flex flex-1 flex-col items-center justify-center p-8 text-center bg-white rounded-xl border border-dashed border-slate-200 mt-2">
+                                                    <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[#f1f5f9] text-[#122a50] mb-2.5">
+                                                        <i className="bi bi-calendar2-check text-2xl" />
+                                                    </div>
+                                                    <div className="text-sm font-bold text-slate-800">
+                                                        No Appointments Scheduled
+                                                    </div>
+                                                    <div className="text-xs text-slate-500 mt-0.5">
+                                                        No appointments for this day.
+                                                    </div>
+                                                    <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-400 mt-2">
+                                                        <i className="bi bi-arrow-left-right text-[#c5a059]" />
+                                                        <span>Swipe to change day</span>
+                                                    </div>
+                                                    {canCreate && !isReadOnly && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                setReschedulingAppointment(null);
+                                                                setModalDefaultSlot(`${activeDate}T09:00:00`);
+                                                                setIsCreateModalOpen(true);
+                                                            }}
+                                                            className="mt-3.5 inline-flex items-center gap-2 rounded-full border border-slate-300 bg-white px-4 py-1.5 text-xs font-bold text-[#122a50] shadow-2xs hover:bg-slate-50 transition"
+                                                        >
+                                                            <i className="bi bi-plus-lg text-[#c5a059]" />
+                                                            <span>Schedule Appointment</span>
+                                                        </button>
+                                                    )}
+                                                </div>
+                                            )}
+                                        </div>
                                     </div>
-                                    <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
-                                        <i className="bi bi-arrow-left-right text-[#c5a059]" aria-hidden="true" />
-                                        <span>Swipe to change day</span>
+
+                                    {/* Desktop Day View (>= 768px): FullCalendar Standard Day View */}
+                                    <div className="hidden md:flex min-w-0 min-h-0 flex-1 flex-col overflow-hidden">
+                                        <ClinicCalendar
+                                            ref={calendarRef}
+                                            initialDate={currentDate}
+                                            initialView={currentView}
+                                            events={visibleAppointments}
+                                            canEdit={canCreate && !isReadOnly}
+                                            branchName={branch.name}
+                                            onDateSelect={handleDateSelect}
+                                            onDrillToDay={handleDrillToDay}
+                                            onEventSelect={handleEventSelect}
+                                            onEventDrop={handleEventDrop}
+                                            onDatesSet={handleDatesSet}
+                                        />
                                     </div>
+                                </>
+                            ) : (
+                                /* FullCalendar React v7 Engine with Touch Swipe Support (Month, Week, Agenda) */
+                                <div
+                                    ref={swipeContainerRef}
+                                    className="flex min-w-0 min-h-0 flex-1 flex-col overflow-hidden"
+                                >
+                                    <ClinicCalendar
+                                        ref={calendarRef}
+                                        initialDate={currentDate}
+                                        initialView={currentView}
+                                        events={visibleAppointments}
+                                        canEdit={canCreate && !isReadOnly}
+                                        branchName={branch.name}
+                                        onDateSelect={handleDateSelect}
+                                        onDrillToDay={handleDrillToDay}
+                                        onEventSelect={handleEventSelect}
+                                        onEventDrop={handleEventDrop}
+                                        onDatesSet={handleDatesSet}
+                                    />
                                 </div>
                             )}
-
-                            {/* FullCalendar React v7 Engine with Touch Swipe Support */}
-                            <div
-                                ref={swipeContainerRef}
-                                className="flex min-w-0 min-h-0 flex-1 flex-col overflow-hidden"
-                            >
-                                <ClinicCalendar
-                                    ref={calendarRef}
-                                    initialDate={currentDate}
-                                    initialView={currentView}
-                                    events={visibleAppointments}
-                                    canEdit={canCreate && !isReadOnly}
-                                    branchName={branch.name}
-                                    onDateSelect={handleDateSelect}
-                                    onDrillToDay={handleDrillToDay}
-                                    onEventSelect={handleEventSelect}
-                                    onEventDrop={handleEventDrop}
-                                    onDatesSet={handleDatesSet}
-                                />
-                            </div>
                         </div>
                     </div>
 

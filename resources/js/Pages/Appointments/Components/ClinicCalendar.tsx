@@ -348,16 +348,31 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                             const isToday = arg.isToday;
                             const weekday = d.toLocaleDateString('en-US', { weekday: 'short' });
                             const dayNum = d.getDate();
+                            const y = d.getFullYear();
+                            const m = String(d.getMonth() + 1).padStart(2, '0');
+                            const dayStr = String(dayNum).padStart(2, '0');
+                            const dateStr = `${y}-${m}-${dayStr}`;
+
                             return (
-                                <div className="flex flex-col items-center justify-center py-1 select-none">
-                                    <span className={`text-[11px] font-bold uppercase tracking-wider ${isToday ? 'text-[#122a50]' : 'text-slate-500'}`}>
+                                <div
+                                    className={`fc-mobile-week-col-header flex flex-col items-center justify-center py-1 select-none cursor-pointer transition ${
+                                        isToday
+                                            ? 'is-today rounded-lg bg-[#122a50] text-white px-1.5 py-0.5 shadow-2xs'
+                                            : 'hover:bg-slate-100 rounded-lg p-0.5'
+                                    }`}
+                                    onClick={() => onDrillToDay?.(dateStr)}
+                                    title={`Drill to ${weekday}, ${dayNum}`}
+                                >
+                                    <span
+                                        className={`fc-week-day-name text-[10px] font-bold uppercase tracking-wider ${
+                                            isToday ? 'text-slate-200' : 'text-slate-500'
+                                        }`}
+                                    >
                                         {weekday}
                                     </span>
                                     <span
-                                        className={`mt-0.5 inline-flex h-7 w-7 items-center justify-center rounded-full text-sm font-bold transition ${
-                                            isToday
-                                                ? 'bg-[#122a50] text-white shadow-xs'
-                                                : 'text-slate-800'
+                                        className={`fc-week-day-num mt-0.5 inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-black ${
+                                            isToday ? 'text-white' : 'text-slate-800'
                                         }`}
                                     >
                                         {dayNum}

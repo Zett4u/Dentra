@@ -121,6 +121,61 @@ export const getProcedureIconClass = (purpose?: string): string => {
     return 'bi-hospital text-slate-400';
 };
 
+export const getApptCardPalette = (purpose?: string, statusKey?: string) => {
+    const p = (purpose || '').toLowerCase();
+    const s = (statusKey || '').toLowerCase();
+
+    // 1. Cleaning / Prophylaxis -> Soft Pastel Yellow / Amber
+    if (p.includes('clean') || p.includes('proph')) {
+        return {
+            stripe: '#f59e0b',
+            bg: 'bg-[#fef9c3]',
+            border: 'border-l-[3.5px] border-[#c5a059]',
+            nameColor: 'text-[#78350f]',
+            metaColor: 'text-[#92400e]',
+        };
+    }
+    // 2. Filling / Surgery / Extraction / Root Canal / Urgent -> Soft Pastel Pink / Rose
+    if (p.includes('fill') || p.includes('surg') || p.includes('extract') || p.includes('root') || p.includes('urgent')) {
+        return {
+            stripe: '#f43f5e',
+            bg: 'bg-[#ffe4e6]',
+            border: 'border-l-[3.5px] border-[#f43f5e]',
+            nameColor: 'text-[#881337]',
+            metaColor: 'text-[#9f1239]',
+        };
+    }
+    // 3. Consultation / Follow-up -> Soft Pastel Green / Emerald
+    if (p.includes('consult') || p.includes('follow')) {
+        return {
+            stripe: '#10b981',
+            bg: 'bg-[#d1fae5]',
+            border: 'border-l-[3.5px] border-[#10b981]',
+            nameColor: 'text-[#065f46]',
+            metaColor: 'text-[#047857]',
+        };
+    }
+    // 4. Checkup / Exam / Ortho -> Soft Pastel Blue / Cyan
+    if (p.includes('check') || p.includes('exam') || p.includes('ortho') || p.includes('brace')) {
+        return {
+            stripe: '#2897b3',
+            bg: 'bg-[#e7f5f9]',
+            border: 'border-l-[3.5px] border-[#2897b3]',
+            nameColor: 'text-[#0b3d4c]',
+            metaColor: 'text-[#164e63]',
+        };
+    }
+    // Status fallbacks
+    const fallback = getStatusColorClasses(s);
+    return {
+        stripe: getStatusHexColor(s),
+        bg: fallback.bg,
+        border: fallback.border,
+        nameColor: fallback.text,
+        metaColor: 'text-slate-600',
+    };
+};
+
 export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
     event,
     viewType,
@@ -259,6 +314,7 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
     // 3. TimeGrid Week / Day View: Legacy V1 hourly slot card + concurrent "+N more" slot overflow pill
     const isOpenTime = ext?.scheduling_type === 'open_time';
     const effectiveTimeLabel = isOpenTime ? 'Open Time' : timeLabel;
+    const weekPalette = getApptCardPalette(ext?.notes, status);
 
     return (
         <div
@@ -269,11 +325,12 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
         >
             {/* Primary Appointment Card */}
             <div
-                className={`flex min-h-0 flex-1 flex-col justify-start overflow-hidden rounded-md px-1.5 py-1 sm:px-2 shadow-2xs ${styling.bg} ${styling.border}`}
+                className={`flex min-h-0 flex-1 flex-col justify-start overflow-hidden rounded-md px-1.5 py-1 sm:px-2 shadow-2xs border-l-[3.5px] ${styling.bg} ${styling.border} max-sm:${weekPalette.bg}`}
+                style={{ borderLeftColor: weekPalette.stripe }}
             >
                 <div className="flex items-center justify-between gap-0.5 leading-tight">
-                    {/* On mobile week view, show the patient name prominently instead of truncated time text */}
-                    <span className={`truncate text-[10px] font-bold sm:hidden ${styling.text}`}>
+                    {/* On mobile week view, show the patient name prominently with procedure-coded aesthetic */}
+                    <span className={`truncate text-[10px] font-bold sm:hidden ${weekPalette.nameColor}`}>
                         {patientName.split(',')[0] || patientName}
                     </span>
                     <span className="hidden truncate text-[10px] font-bold text-slate-800 sm:inline sm:text-[11px]">
@@ -303,9 +360,14 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
                 <div className={`mt-0.5 hidden truncate text-xs font-bold leading-tight ${styling.text} sm:block`}>
                     {patientName}
                 </div>
-                {/* On mobile screens, show compact time */}
-                <div className="truncate text-[9px] font-medium leading-tight text-slate-500 sm:hidden">
-                    {isOpenTime ? 'Open' : (compactTime || timeLabel)}
+                {/* On mobile week: time and purpose line with rich contrast */}
+                <div className="flex items-center gap-1 truncate text-[8.5px] font-semibold leading-tight text-slate-700/90 sm:hidden mt-0.5">
+                    <span>{isOpenTime ? 'Open' : (compactTime || timeLabel)}</span>
+                    {ext?.notes && (
+                        <span className="truncate text-[7.5px] font-medium text-slate-500 opacity-90">
+                            • {ext.notes}
+                        </span>
+                    )}
                 </div>
                 {dentistName && remainingCount === 0 && (
                     <div className="mt-0.5 hidden truncate text-[11px] font-medium leading-tight text-slate-600 sm:block">
