@@ -59,6 +59,11 @@ class Branch extends Model
         return $this->hasMany(PatientBranchAssignment::class);
     }
 
+    public function getTimezone(): string
+    {
+        return $this->timezone ?? 'Asia/Manila';
+    }
+
     public function patients(): BelongsToMany
     {
         return $this->belongsToMany(Patient::class, 'patient_branch_assignments', 'branch_id', 'patient_id')

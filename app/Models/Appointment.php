@@ -1,0 +1,98 @@
+<?php
+
+namespace App\Models;
+
+use App\Traits\BelongsToTenant;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\SoftDeletes;
+
+class Appointment extends Model
+{
+    use BelongsToTenant, HasFactory, SoftDeletes;
+
+    protected $fillable = [
+        'tenant_id',
+        'branch_id',
+        'patient_id',
+        'dentist_user_id',
+        'scheduling_type',
+        'appointment_day',
+        'scheduled_start_at',
+        'scheduled_end_at',
+        'status',
+        'revision',
+        'notes',
+        'booked_by_user_id',
+        'cancelled_at',
+        'cancelled_by_user_id',
+        'cancellation_reason',
+    ];
+
+    protected $casts = [
+        'appointment_day' => 'date:Y-m-d',
+        'scheduled_start_at' => 'datetime',
+        'scheduled_end_at' => 'datetime',
+        'cancelled_at' => 'datetime',
+        'created_at' => 'datetime',
+        'updated_at' => 'datetime',
+        'deleted_at' => 'datetime',
+    ];
+
+    public function tenant(): BelongsTo
+    {
+        return $this->belongsTo(Tenant::class);
+    }
+
+    public function branch(): BelongsTo
+    {
+        return $this->belongsTo(Branch::class);
+    }
+
+    public function patient(): BelongsTo
+    {
+        return $this->belongsTo(Patient::class);
+    }
+
+    public function dentist(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'dentist_user_id');
+    }
+
+    public function bookedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'booked_by_user_id');
+    }
+
+    public function cancelledBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'cancelled_by_user_id');
+    }
+
+    public function scopeActive(Builder $query): Builder
+    {
+        return $query->whereNotIn('status', ['cancelled', 'no_show']);
+    }
+
+    public function scopeForDentist(Builder $query, int $dentistUserId): Builder
+    {
+        return $query->where('dentist_user_id', $dentistUserId);
+    }
+
+    public function scopeForBranch(Builder $query, int $branchId): Builder
+    {
+        return $query->where('branch_id', $branchId);
+    }
+
+    public function scopeForDay(Builder $query, string $day): Builder
+    {
+        return $query->whereDate('appointment_day', $day);
+    }
+
+    public function isActive(): bool
+    {
+        return ! in_array($this->status, ['cancelled', 'no_show'], true);
+    }
+}
