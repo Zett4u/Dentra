@@ -5,7 +5,12 @@ import dayGridPlugin from '@fullcalendar/react/daygrid';
 import timeGridPlugin from '@fullcalendar/react/timegrid';
 import listPlugin from '@fullcalendar/react/list';
 import interactionPlugin from '@fullcalendar/react/interaction';
-import { CalendarEventProps, AppointmentEvent, getStatusColorClasses } from './AppointmentEvent';
+import {
+    CalendarEventProps,
+    AppointmentEvent,
+    getStatusColorClasses,
+    getStatusHexColor,
+} from './AppointmentEvent';
 import { CalendarViewType } from './CalendarToolbar';
 
 export interface CalendarHandle {
@@ -456,15 +461,11 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                     }}
                     eventClick={(info) => {
                         const targetEl = info.jsEvent?.target as HTMLElement | null;
-                        if (
-                            targetEl?.closest('[data-testid="concurrent-slot-more-btn"]') ||
-                            targetEl?.closest('[data-testid="concurrent-slot-badge"]')
-                        ) {
+                        if (targetEl?.closest('[data-testid="concurrent-slot-more-btn"]')) {
                             info.jsEvent.preventDefault();
                             return;
                         }
                         info.jsEvent.preventDefault();
-                        setConcurrentPopover(null);
 
                         // Legacy V1 Google Calendar Mobile UX: on mobile Month View, clicking any event drills down to Day View
                         if (
@@ -485,6 +486,50 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                             }
                         }
 
+                        // Mobile Week View (< 768px): tapping any appointment indicator or +N badge opens the full bottom sheet
+                        if (
+                            typeof window !== 'undefined' &&
+                            window.innerWidth < 768 &&
+                            info.view.type === 'timeGridWeek'
+                        ) {
+                            const ext = info.event.extendedProps as CalendarEventProps & {
+                                _allAppointments?: CalendarEventProps[];
+                            };
+                            const appts =
+                                ext._allAppointments && ext._allAppointments.length > 0
+                                    ? ext._allAppointments
+                                    : [ext];
+
+                            const eventDate =
+                                info.event.start ||
+                                (ext.appointment_day
+                                    ? new Date(`${ext.appointment_day}T00:00:00`)
+                                    : new Date());
+                            const dateFormatted = eventDate.toLocaleDateString('en-US', {
+                                weekday: 'short',
+                                month: 'short',
+                                day: 'numeric',
+                            });
+                            const isSlotOpenTime = ext.scheduling_type === 'open_time';
+                            const timeFormatted = isSlotOpenTime
+                                ? 'Open Time'
+                                : ext.time_label ||
+                                  eventDate.toLocaleTimeString('en-US', {
+                                      hour: 'numeric',
+                                      minute: '2-digit',
+                                  });
+                            const slotLabel = `${dateFormatted} • ${timeFormatted}`;
+
+                            setConcurrentPopover({
+                                x: 0,
+                                y: 0,
+                                slotLabel,
+                                appointments: appts,
+                            });
+                            return;
+                        }
+
+                        setConcurrentPopover(null);
                         const ext = info.event.extendedProps as CalendarEventProps;
                         onEventSelect(ext);
                     }}
@@ -559,10 +604,10 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                     }}
                 />
 
-                {/* Legacy V1 Concurrent Slot Overflow Popover (+N more at the same hour in Week/Day views) */}
+                {/* Legacy V1 Concurrent Slot Overflow: Desktop Popover / Mobile Bottom Sheet */}
                 {concurrentPopover && (
                     <div
-                        className="fixed inset-0 z-40"
+                        className="fixed inset-0 z-[1040] bg-slate-900/40 backdrop-blur-xs md:bg-transparent md:backdrop-blur-none"
                         onClick={() => setConcurrentPopover(null)}
                         aria-hidden="true"
                     >
@@ -570,18 +615,29 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                             id="slot-more-popover"
                             data-testid="concurrent-slot-popover"
                             role="dialog"
+                            aria-modal="true"
                             aria-label={`Appointments at ${concurrentPopover.slotLabel}`}
-                            style={{
-                                top: `${concurrentPopover.y}px`,
-                                left: `${concurrentPopover.x}px`,
-                            }}
+                            style={
+                                typeof window !== 'undefined' && window.innerWidth >= 768
+                                    ? {
+                                          top: `${concurrentPopover.y}px`,
+                                          left: `${concurrentPopover.x}px`,
+                                      }
+                                    : undefined
+                            }
                             onClick={(e) => e.stopPropagation()}
-                            className="fixed z-50 w-[290px] max-w-[calc(100vw-24px)] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-[0_16px_36px_rgba(18,42,80,0.22),0_2px_6px_rgba(0,0,0,0.08)]"
+                            className="fixed z-[1050] max-md:inset-x-0 max-md:bottom-0 max-md:max-h-[85vh] max-md:rounded-t-2xl max-md:border-t md:w-[290px] md:max-w-[calc(100vw-24px)] md:rounded-xl md:border overflow-hidden border-slate-200 bg-white shadow-[0_16px_36px_rgba(18,42,80,0.22),0_2px_6px_rgba(0,0,0,0.08)] animate-in max-md:slide-in-from-bottom md:fade-in duration-200 flex flex-col"
                         >
+                            {/* Mobile Grab handle */}
+                            <div className="flex justify-center pt-2.5 pb-1 md:hidden">
+                                <div className="h-1.5 w-12 rounded-full bg-slate-300" />
+                            </div>
+
+                            {/* Header */}
                             <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-3.5 py-2.5">
-                                <span className="flex items-center gap-1.5 text-[13px] font-bold text-slate-900">
+                                <span className="flex items-center gap-1.5 text-xs sm:text-[13px] font-bold text-slate-900">
                                     <i className="bi bi-calendar2-check text-[#122a50]" aria-hidden="true" />
-                                    <span>
+                                    <span className="truncate">
                                         {concurrentPopover.slotLabel} ({concurrentPopover.appointments.length})
                                     </span>
                                 </span>
@@ -594,9 +650,12 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                                     <i className="bi bi-x-lg text-xs" aria-hidden="true" />
                                 </button>
                             </div>
-                            <div className="flex max-h-[300px] flex-col gap-2 overflow-y-auto p-2.5">
+
+                            {/* Scrollable list of full patient appointment cards */}
+                            <div className="flex max-h-[300px] md:max-h-[340px] max-md:max-h-[60vh] flex-col gap-2 overflow-y-auto p-2.5 sm:p-3">
                                 {concurrentPopover.appointments.map((appt) => {
                                     const styling = getStatusColorClasses(appt.status);
+                                    const statusHex = getStatusHexColor(appt.status);
                                     return (
                                         <button
                                             key={appt.id}
@@ -606,25 +665,33 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                                                 setConcurrentPopover(null);
                                                 onEventSelect(appt);
                                             }}
-                                            className={`flex w-full cursor-pointer flex-col rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-left shadow-2xs transition hover:-translate-y-px hover:bg-slate-50 ${styling.border}`}
+                                            className="flex w-full cursor-pointer flex-col rounded-lg border border-slate-200 bg-white p-2.5 text-left shadow-2xs transition hover:-translate-y-px hover:bg-slate-50 active:scale-[0.99]"
+                                            style={{ borderLeft: `3.5px solid ${statusHex}` }}
                                         >
                                             <div className="flex items-center justify-between gap-2">
-                                                <span className="truncate text-[13px] font-bold text-slate-900">
+                                                <span className="truncate text-xs sm:text-[13px] font-bold text-slate-900">
                                                     {appt.patient_name}
                                                 </span>
                                                 <span
-                                                    className={`inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-bold ${styling.bg} ${styling.text}`}
+                                                    className={`inline-flex shrink-0 items-center justify-center rounded-full px-2 py-0.5 text-[8.5px] sm:text-[9.5px] font-extrabold uppercase tracking-tight ${styling.bg} ${styling.text}`}
                                                 >
-                                                    <span className={`h-1.5 w-1.5 rounded-full ${styling.dot}`} />
                                                     {styling.label}
                                                 </span>
                                             </div>
                                             <div className="mt-1 flex items-center justify-between gap-2 text-[11px] font-medium text-slate-600">
-                                                <span className="truncate">{appt.dentist_name}</span>
+                                                <span className="truncate flex items-center gap-1">
+                                                    <i className="bi bi-person text-slate-400" aria-hidden="true" />
+                                                    {appt.dentist_name}
+                                                </span>
                                                 <span className="shrink-0 font-semibold text-[#122a50]">
-                                                    {appt.time_label}
+                                                    {appt.scheduling_type === 'open_time' ? 'Open Time' : (appt.time_label || 'Scheduled')}
                                                 </span>
                                             </div>
+                                            {appt.notes && (
+                                                <div className="mt-0.5 truncate text-[10px] text-slate-500">
+                                                    {appt.notes}
+                                                </div>
+                                            )}
                                         </button>
                                     );
                                 })}

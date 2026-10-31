@@ -302,34 +302,116 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
             className="flex h-full w-full flex-col justify-between gap-0.5 overflow-hidden select-none"
             title={`${patientName} (${dentistName}) - ${styling.label}${remainingCount > 0 ? ` (+${remainingCount} more at this slot)` : ''}`}
         >
-            {/* Primary Appointment Card: Clean, modern, name-only Google-like card */}
+            {/* Primary Appointment Card: Clean, modern card */}
             <div
-                className={`flex min-h-0 flex-1 flex-col justify-center overflow-hidden rounded-md px-2 py-1 shadow-2xs border-l-[3.5px] transition-all hover:shadow-xs ${styling.bg} ${styling.border}`}
+                onClick={(e) => {
+                    if (
+                        typeof window !== 'undefined' &&
+                        window.innerWidth < 768 &&
+                        (viewType === 'timeGridWeek' || viewType === 'timeGrid')
+                    ) {
+                        e.stopPropagation();
+                        e.preventDefault();
+                        if (onOpenConcurrentPopover) {
+                            const appts =
+                                allConcurrent.length > 0
+                                    ? allConcurrent
+                                    : ext
+                                    ? [ext as CalendarEventProps]
+                                    : [];
+                            const dateStr = ext?.appointment_day
+                                ? new Date(`${ext.appointment_day}T00:00:00`).toLocaleDateString(
+                                      'en-US',
+                                      {
+                                          weekday: 'short',
+                                          month: 'short',
+                                          day: 'numeric',
+                                      }
+                                  )
+                                : '';
+                            const timeStr = isOpenTime
+                                ? 'Open Time'
+                                : timeLabel || 'Scheduled';
+                            const label = dateStr ? `${dateStr} • ${timeStr}` : timeStr;
+                            onOpenConcurrentPopover(e, appts, label);
+                        }
+                    }
+                }}
+                className={`flex min-h-0 flex-1 flex-col justify-center overflow-hidden rounded-md px-1 sm:px-2 py-0.5 sm:py-1 shadow-2xs border-l-[3.5px] transition-all hover:shadow-xs cursor-pointer ${styling.bg} ${styling.border}`}
                 style={{ borderLeftColor: statusColor }}
             >
-                <div className="flex items-center justify-between gap-1 leading-tight min-w-0">
+                {/* Desktop/Tablet (>= 768px): Full Patient Name + Concurrent Layer Button */}
+                <div className="hidden md:flex items-center justify-between gap-1 leading-tight min-w-0">
                     <span className="truncate text-xs font-bold text-slate-900 leading-tight">
                         {patientName}
                     </span>
-
-                    {/* Mobile concurrent indicator if slot is shared */}
                     {remainingCount > 0 && (
-                        <div className="flex shrink-0 items-center">
-                            <button
-                                type="button"
-                                data-testid="concurrent-slot-badge"
-                                onClick={(e) => {
-                                    e.stopPropagation();
-                                    e.preventDefault();
-                                    if (onOpenConcurrentPopover) {
-                                        onOpenConcurrentPopover(e, allConcurrent, timeLabel || 'Concurrent');
-                                    }
-                                }}
-                                className="inline-flex cursor-pointer items-center justify-center rounded-full bg-[#122a50] px-1.5 py-0.2 text-[9px] font-extrabold leading-tight text-white shadow-2xs transition hover:bg-[#0e2238] md:hidden"
-                                aria-label={`Show all ${allConcurrent.length} appointments at this slot`}
-                            >
-                                +{remainingCount}
-                            </button>
+                        <span className="shrink-0 rounded-full bg-[#122a50] px-1.5 py-0.2 text-[9px] font-extrabold text-white">
+                            +{remainingCount}
+                        </span>
+                    )}
+                </div>
+
+                {/* Mobile (< 768px) in Week View: Compact, intelligible appointment indicators */}
+                <div className="flex md:hidden items-center justify-center gap-1 w-full h-full min-h-[22px]">
+                    {isOpenTime ? (
+                        <div className="flex items-center justify-center gap-0.5">
+                            <span className="rounded bg-sky-100 px-1 py-0.5 text-[8px] font-black uppercase tracking-tight text-sky-800 leading-none shadow-2xs">
+                                Open
+                            </span>
+                            {remainingCount > 0 && (
+                                <span className="rounded-full bg-[#122a50] px-1 text-[7.5px] font-black text-white leading-none">
+                                    +{remainingCount}
+                                </span>
+                            )}
+                        </div>
+                    ) : (
+                        <div className="flex items-center justify-center gap-1">
+                            {/* Person indicator colored by appointment status */}
+                            <i
+                                className="bi bi-person-fill text-[11px] shrink-0"
+                                style={{ color: statusColor }}
+                                aria-hidden="true"
+                            />
+                            {/* Additional concurrent appointments counter */}
+                            {remainingCount > 0 && (
+                                <button
+                                    type="button"
+                                    data-testid="concurrent-slot-badge"
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        e.preventDefault();
+                                        if (onOpenConcurrentPopover) {
+                                            const appts =
+                                                allConcurrent.length > 0
+                                                    ? allConcurrent
+                                                    : ext
+                                                    ? [ext as CalendarEventProps]
+                                                    : [];
+                                            const dateStr = ext?.appointment_day
+                                                ? new Date(
+                                                      `${ext.appointment_day}T00:00:00`
+                                                  ).toLocaleDateString('en-US', {
+                                                      weekday: 'short',
+                                                      month: 'short',
+                                                      day: 'numeric',
+                                                  })
+                                                : '';
+                                            const timeStr = isOpenTime
+                                                ? 'Open Time'
+                                                : timeLabel || 'Scheduled';
+                                            const label = dateStr
+                                                ? `${dateStr} • ${timeStr}`
+                                                : timeStr;
+                                            onOpenConcurrentPopover(e, appts, label);
+                                        }
+                                    }}
+                                    className="inline-flex cursor-pointer items-center justify-center rounded-full bg-[#122a50] px-1 py-0.2 text-[8px] font-black text-white leading-none shadow-2xs hover:bg-[#0e2238] transition"
+                                    aria-label={`+${remainingCount} more`}
+                                >
+                                    +{remainingCount}
+                                </button>
+                            )}
                         </div>
                     )}
                 </div>

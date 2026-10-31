@@ -129,7 +129,7 @@ export const CalendarSidebar: React.FC<CalendarSidebarProps> = ({
                     // Desktop (>=1024px): in-flow panel that collapses smoothly.
                     'max-lg:fixed max-lg:inset-y-0 max-lg:left-0 max-lg:z-[1050] max-lg:w-70 max-lg:min-w-70 max-lg:max-w-[85vw] max-lg:shadow-2xl',
                     collapsed
-                        ? 'lg:-ml-64 opacity-0 pointer-events-none max-lg:-translate-x-full'
+                        ? 'lg:hidden max-lg:-translate-x-full max-lg:opacity-0 max-lg:pointer-events-none'
                         : 'opacity-100 max-lg:translate-x-0',
                 ].join(' ')}
             >

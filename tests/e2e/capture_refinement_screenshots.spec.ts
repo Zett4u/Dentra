@@ -109,6 +109,9 @@ test.describe('DENTRA V2 Calendar UI Visual Refinement Screenshot Battery', () =
         // Seed appointments before visiting calendar
         seedCalendarSchedule();
 
+        page.on('console', (msg) => console.log('PAGE LOG:', msg.text()));
+        page.on('pageerror', (err) => console.log('PAGE ERROR:', err.message));
+
         // 1. Log in as Receptionist
         await page.setViewportSize({ width: 1440, height: 900 });
         await page.goto('/login');
@@ -140,6 +143,18 @@ test.describe('DENTRA V2 Calendar UI Visual Refinement Screenshot Battery', () =
             fullPage: false,
         });
         console.log('Captured refinement-month-desktop-1440x900.png');
+
+        // Verify Desktop Month View with Sidebar COLLAPSED (confirms no rail peaking on left edge)
+        await page.getByTestId('btnSidebarToggle').click();
+        await page.waitForTimeout(400);
+        await page.screenshot({
+            path: `${ARTIFACT_DIR}/refinement-month-desktop-sidebar-collapsed.png`,
+            fullPage: false,
+        });
+        console.log('Captured refinement-month-desktop-sidebar-collapsed.png');
+        // Restore sidebar
+        await page.getByTestId('btnSidebarToggle').click();
+        await page.waitForTimeout(400);
 
         // --- 2. Desktop Week View (1440x900) ---
         await page.getByTestId('calendar-view-timeGridWeek').click();
@@ -223,35 +238,123 @@ test.describe('DENTRA V2 Calendar UI Visual Refinement Screenshot Battery', () =
         });
         console.log('Captured refinement-month-mobile-390x844.png');
 
-        // --- 9. Mobile Week View (390x844) ---
+        // --- 9. Mobile Week View Across All Target Viewports (Seven Days Always Visible) ---
         await page.getByTestId('btnSidebarToggle').click();
         await page.waitForTimeout(400);
         await page.getByTestId('sidebar-view-timeGridWeek').click();
         await page.waitForTimeout(600);
+
+        // 320x568
+        await page.setViewportSize({ width: 320, height: 568 });
+        await page.waitForTimeout(400);
+        await page.screenshot({
+            path: `${ARTIFACT_DIR}/mobile-week-320x568.png`,
+            fullPage: false,
+        });
+
+        // 360x800
+        await page.setViewportSize({ width: 360, height: 800 });
+        await page.waitForTimeout(400);
+        await page.screenshot({
+            path: `${ARTIFACT_DIR}/mobile-week-360x800.png`,
+            fullPage: false,
+        });
+
+        // 375x667
+        await page.setViewportSize({ width: 375, height: 667 });
+        await page.waitForTimeout(400);
+        await page.screenshot({
+            path: `${ARTIFACT_DIR}/mobile-week-375x667.png`,
+            fullPage: false,
+        });
+
+        // 390x844
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.waitForTimeout(400);
+        await page.screenshot({
+            path: `${ARTIFACT_DIR}/mobile-week-390x844.png`,
+            fullPage: false,
+        });
         await page.screenshot({
             path: `${ARTIFACT_DIR}/refinement-week-mobile-390x844.png`,
             fullPage: false,
         });
-        console.log('Captured refinement-week-mobile-390x844.png');
 
-        // --- 10. Mobile Day View (390x844) ---
+        // 412x915
+        await page.setViewportSize({ width: 412, height: 915 });
+        await page.waitForTimeout(400);
+        await page.screenshot({
+            path: `${ARTIFACT_DIR}/mobile-week-412x915.png`,
+            fullPage: false,
+        });
+
+        // 430x932
+        await page.setViewportSize({ width: 430, height: 932 });
+        await page.waitForTimeout(400);
+        await page.screenshot({
+            path: `${ARTIFACT_DIR}/mobile-week-430x932.png`,
+            fullPage: false,
+        });
+
+        // --- 10. Mobile Week Bottom Sheet on Interaction ---
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.waitForTimeout(300);
+
+        // Target the 10:00 AM Saturday concurrent slot (+2) or any week event chip
+        const slotWithBadge = page.locator('[data-testid="concurrent-slot-badge"]');
+        const badgeCount = await slotWithBadge.count();
+        console.log('slotWithBadge count:', badgeCount);
+
+        const anyWeekChip = page.locator('[data-testid="calendar-event-chip"]');
+        const chipCount = await anyWeekChip.count();
+        console.log('anyWeekChip count:', chipCount);
+
+        if (badgeCount > 0) {
+            await slotWithBadge.first().click();
+        } else if (chipCount > 0) {
+            await anyWeekChip.first().click();
+        }
+
+        await page.waitForTimeout(600);
+        await expect(page.getByTestId('concurrent-slot-popover')).toBeVisible();
+        await page.screenshot({
+            path: `${ARTIFACT_DIR}/mobile-week-bottom-sheet-open.png`,
+            fullPage: false,
+        });
+        console.log('Captured mobile-week-bottom-sheet-open.png');
+
+        // Close bottom sheet via Escape
+        await page.keyboard.press('Escape');
+        await page.waitForTimeout(300);
+
+        // --- 11. Mobile Day View (320x568, 390x844, 430x932) ---
         await page.getByTestId('btnSidebarToggle').click();
         await page.waitForTimeout(400);
         await page.getByTestId('sidebar-view-timeGridDay').click();
         await page.waitForTimeout(600);
+
+        // 320x568
+        await page.setViewportSize({ width: 320, height: 568 });
+        await page.waitForTimeout(400);
+        await page.screenshot({
+            path: `${ARTIFACT_DIR}/refinement-day-mobile-320x568.png`,
+            fullPage: false,
+        });
+
+        // 390x844
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.waitForTimeout(400);
         await page.screenshot({
             path: `${ARTIFACT_DIR}/refinement-day-mobile-390x844.png`,
             fullPage: false,
         });
-        console.log('Captured refinement-day-mobile-390x844.png');
 
-        // --- 11. Mobile Day View on iPhone Pro Max (430x932) ---
+        // 430x932
         await page.setViewportSize({ width: 430, height: 932 });
         await page.waitForTimeout(400);
         await page.screenshot({
             path: `${ARTIFACT_DIR}/refinement-day-mobile-430x932.png`,
             fullPage: false,
         });
-        console.log('Captured refinement-day-mobile-430x932.png');
     });
 });
