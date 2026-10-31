@@ -17,6 +17,8 @@ class CalendarChangePublisher
 
     public const RESCHEDULED = 'appointment.rescheduled';
 
+    public const WALK_IN_REGISTERED = 'walk_in.registered';
+
     public function record(
         int $tenantId,
         int $branchId,
@@ -51,4 +53,3 @@ class CalendarChangePublisher
         return DB::table('calendar_change_events')->where('created_at', '<', $cutoff)->delete();
     }
 }
-

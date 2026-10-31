@@ -1,0 +1,263 @@
+<?php
+
+namespace App\Domains\Appointment\Actions;
+
+use App\Context\BranchContext;
+use App\Context\TenantContext;
+use App\Domains\Appointment\Services\CalendarChangePublisher;
+use App\Domains\Subscription\Contracts\CapabilityResolver;
+use App\Domains\Subscription\Contracts\EntitlementResolver;
+use App\Models\Appointment;
+use App\Models\Branch;
+use App\Models\BranchMembership;
+use App\Models\DentistProfile;
+use App\Models\Patient;
+use App\Models\PatientBranchAssignment;
+use App\Models\User;
+use App\Services\Audit\SecurityAuditService;
+use Carbon\CarbonImmutable;
+use Illuminate\Http\Exceptions\HttpResponseException;
+use Illuminate\Support\Facades\DB;
+
+class CreateOpenTimeAppointmentAction
+{
+    public function __construct(
+        private readonly CapabilityResolver $capabilityResolver,
+        private readonly EntitlementResolver $entitlementResolver,
+        private readonly SecurityAuditService $auditService,
+        private readonly CalendarChangePublisher $changePublisher
+    ) {}
+
+    /**
+     * Atomically create an Open-Time appointment.
+     * Open-Time appointments represent expected visits on a specific date without
+     * reserving an exact hourly slot on the dentist's timeGrid.
+     *
+     * @param  array{
+     *     patient_id: int,
+     *     dentist_user_id: int,
+     *     appointment_day: string,
+     *     notes?: ?string
+     * }  $data
+     */
+    public function execute(
+        array $data,
+        User $actor,
+        TenantContext $tenantContext,
+        ?BranchContext $branchContext
+    ): Appointment {
+        $tenantId = (int) $tenantContext->getTenantId();
+
+        // 1. Subscription Check (Expired subscription blocks mutations)
+        $effectiveAccess = $this->entitlementResolver->resolveForTenant($tenantId);
+        if ($effectiveAccess->getSubscriptionState()->isReadOnlyMode()) {
+            throw new HttpResponseException(response()->json([
+                'message' => 'Subscription expired. System is running in read-only mode.',
+                'error' => 'SUBSCRIPTION_EXPIRED_READ_ONLY',
+            ], 403));
+        }
+
+        // 2. Capability Check
+        if (! $this->capabilityResolver->can($actor, 'appointments.create', $tenantContext, $branchContext)) {
+            throw new HttpResponseException(response()->json([
+                'message' => 'Unauthorized: User lacks appointments.create capability.',
+                'error' => 'UNAUTHORIZED_CAPABILITY',
+            ], 403));
+        }
+
+        // 3. Branch Context Validation
+        if (! $branchContext) {
+            throw new HttpResponseException(response()->json([
+                'message' => 'Branch context is required for booking appointments.',
+                'error' => 'BRANCH_CONTEXT_REQUIRED',
+            ], 403));
+        }
+        $branchId = (int) $branchContext->getBranchId();
+
+        // Check actor branch assignment unless actor has org-admin bypass
+        if (! $branchContext->isOrgAdminBypass()) {
+            $actorMembership = BranchMembership::where('tenant_id', $tenantId)
+                ->where('branch_id', $branchId)
+                ->where('user_id', $actor->id)
+                ->where('status', 'active')
+                ->first();
+
+            if (! $actorMembership) {
+                throw new HttpResponseException(response()->json([
+                    'message' => 'Actor is not assigned to the active branch.',
+                    'error' => 'ACTOR_BRANCH_MISMATCH',
+                ], 403));
+            }
+        }
+
+        // 4. Patient Validation (Strict Tenant Scoping)
+        $patientId = (int) $data['patient_id'];
+        $patient = Patient::where('tenant_id', $tenantId)->where('id', $patientId)->first();
+        if (! $patient) {
+            throw new HttpResponseException(response()->json([
+                'message' => 'Patient not found in active clinic.',
+                'error' => 'PATIENT_NOT_FOUND',
+            ], 404));
+        }
+
+        // Check Patient Branch Assignment if branch assignments exist for patient
+        $patientAssignmentsCount = PatientBranchAssignment::where('patient_id', $patientId)->count();
+        if ($patientAssignmentsCount > 0) {
+            $isAssignedToBranch = PatientBranchAssignment::where('patient_id', $patientId)
+                ->where('branch_id', $branchId)
+                ->exists();
+
+            if (! $isAssignedToBranch && ! $branchContext->isOrgAdminBypass()) {
+                throw new HttpResponseException(response()->json([
+                    'message' => 'Patient is not assigned to the active branch.',
+                    'error' => 'PATIENT_BRANCH_MISMATCH',
+                ], 403));
+            }
+        }
+
+        // 5. Dentist Validation (Verified Profile + Active Branch Membership)
+        $dentistUserId = (int) $data['dentist_user_id'];
+        $dentistUser = User::where('id', $dentistUserId)->first();
+        if (! $dentistUser || $dentistUser->status !== 'active') {
+            throw new HttpResponseException(response()->json([
+                'message' => 'Dentist not found or inactive.',
+                'error' => 'INVALID_DENTIST_USER',
+            ], 422));
+        }
+
+        $dentistProfile = DentistProfile::where('tenant_id', $tenantId)
+            ->where('user_id', $dentistUserId)
+            ->first();
+
+        if (! $dentistProfile || ! $dentistProfile->isVerified()) {
+            throw new HttpResponseException(response()->json([
+                'message' => 'Dentist must hold an active, verified credential in this clinic.',
+                'error' => 'DENTIST_NOT_VERIFIED',
+            ], 422));
+        }
+
+        $dentistBranchMembership = BranchMembership::where('tenant_id', $tenantId)
+            ->where('branch_id', $branchId)
+            ->where('user_id', $dentistUserId)
+            ->where('status', 'active')
+            ->first();
+
+        if (! $dentistBranchMembership) {
+            throw new HttpResponseException(response()->json([
+                'message' => 'Dentist is not assigned to this branch.',
+                'error' => 'DENTIST_NOT_ASSIGNED_TO_BRANCH',
+            ], 422));
+        }
+
+        // 6. Time and Date Normalization
+        $branch = Branch::where('tenant_id', $tenantId)->where('id', $branchId)->first();
+        $timezone = $branch?->getTimezone() ?? 'Asia/Manila';
+
+        $appointmentDay = trim((string) $data['appointment_day']);
+        $dayDate = CarbonImmutable::parse($appointmentDay, $timezone)->startOfDay();
+        $today = CarbonImmutable::now($timezone)->startOfDay();
+
+        if ($dayDate->lessThan($today)) {
+            throw new HttpResponseException(response()->json([
+                'message' => 'Appointments cannot be booked for past dates.',
+                'error' => 'PAST_DATE_NOT_ALLOWED',
+            ], 422));
+        }
+
+        // 7. Transactional Concurrency Control & Duplicate Prevention
+        return DB::transaction(function () use (
+            $tenantId,
+            $branchId,
+            $patientId,
+            $dentistUserId,
+            $appointmentDay,
+            $data,
+            $actor
+        ) {
+            // Lock dentist profile row to maintain tenant-level integrity
+            $lockedProfile = DentistProfile::where('tenant_id', $tenantId)
+                ->where('user_id', $dentistUserId)
+                ->lockForUpdate()
+                ->first();
+
+            if (! $lockedProfile || ! $lockedProfile->isVerified()) {
+                throw new HttpResponseException(response()->json([
+                    'message' => 'Dentist credential check failed under lock.',
+                    'error' => 'DENTIST_NOT_VERIFIED',
+                ], 422));
+            }
+
+            // Invariant: Duplicate Patient-Day Check (Single active encounter per patient per day)
+            $existingPatientAppt = Appointment::where('tenant_id', $tenantId)
+                ->where('patient_id', $patientId)
+                ->where('appointment_day', $appointmentDay)
+                ->active()
+                ->lockForUpdate()
+                ->first();
+
+            if ($existingPatientAppt) {
+                throw new HttpResponseException(response()->json([
+                    'message' => 'This patient already has an active appointment scheduled on this day.',
+                    'error' => 'duplicate_appointment',
+                ], 409));
+            }
+
+            // 8. Persist Open-Time Appointment
+            // Notice: scheduled_start_at and scheduled_end_at remain NULL because no exact hour is reserved.
+            $notes = isset($data['notes']) ? trim((string) $data['notes']) : null;
+            if ($notes === '') {
+                $notes = null;
+            }
+
+            $appointment = Appointment::create([
+                'tenant_id' => $tenantId,
+                'branch_id' => $branchId,
+                'patient_id' => $patientId,
+                'dentist_user_id' => $dentistUserId,
+                'scheduling_type' => 'open_time',
+                'appointment_day' => $appointmentDay,
+                'scheduled_start_at' => null,
+                'scheduled_end_at' => null,
+                'status' => 'confirmed',
+                'revision' => 1,
+                'notes' => $notes,
+                'booked_by_user_id' => $actor->id,
+            ]);
+
+            // 9. Structured Security Audit Event (ISO 27001 / ASVS 5.0.x - ZERO PHI plaintext)
+            $this->auditService->logSecurityEvent(
+                actorType: 'user',
+                actorId: $actor->id,
+                action: 'appointment.open_time_created',
+                tenantId: $tenantId,
+                resourceType: 'appointment',
+                resourceId: $appointment->id,
+                context: [
+                    'appointment_id' => $appointment->id,
+                    'tenant_id' => $tenantId,
+                    'branch_id' => $branchId,
+                    'dentist_user_id' => $dentistUserId,
+                    'patient_id' => $patientId,
+                    'scheduling_type' => 'open_time',
+                    'appointment_day' => $appointmentDay,
+                    'scheduled_start_at' => null,
+                    'scheduled_end_at' => null,
+                ]
+            );
+
+            // 10. Outbox record for SSE publication (PHI-free)
+            $this->changePublisher->record(
+                $tenantId,
+                $branchId,
+                CalendarChangePublisher::CREATED,
+                (int) $appointment->id,
+                (int) $appointment->revision,
+                null,
+                $appointmentDay,
+                $dentistUserId
+            );
+
+            return $appointment;
+        }, 3);
+    }
+}

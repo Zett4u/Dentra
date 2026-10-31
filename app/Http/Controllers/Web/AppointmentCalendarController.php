@@ -16,6 +16,7 @@ use App\Models\Appointment;
 use App\Models\Branch;
 use App\Models\Patient;
 use App\Models\User;
+use App\Models\WalkInIntake;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -121,18 +122,27 @@ class AppointmentCalendarController extends Controller
             $rangeEnd = Carbon::parse($monthParam.'-01', $timezone)->endOfMonth()->addDays(7)->format('Y-m-d 23:59:59');
         }
 
-        // 4. Appointments query
+        // 4. Appointments query (includes fixed time slot appointments and open-time date appointments)
+        $startDate = Carbon::parse($rangeStart, $timezone)->format('Y-m-d');
+        $endDate = Carbon::parse($rangeEnd, $timezone)->format('Y-m-d');
+
         $appointmentsQuery = Appointment::where('tenant_id', $tenantId)
             ->where('branch_id', $branchId)
             ->active()
-            ->whereBetween('scheduled_start_at', [$rangeStart, $rangeEnd])
+            ->where(function ($q) use ($rangeStart, $rangeEnd, $startDate, $endDate) {
+                $q->whereBetween('scheduled_start_at', [$rangeStart, $rangeEnd])
+                    ->orWhere(function ($openQ) use ($startDate, $endDate) {
+                        $openQ->where('scheduling_type', 'open_time')
+                            ->whereBetween('appointment_day', [$startDate, $endDate]);
+                    });
+            })
             ->with(['patient', 'dentist']);
 
         if ($selectedDentistId > 0) {
             $appointmentsQuery->where('dentist_user_id', $selectedDentistId);
         }
 
-        $appointments = $appointmentsQuery->orderBy('scheduled_start_at')->get()->map(function ($appt) {
+        $appointments = $appointmentsQuery->orderByRaw('COALESCE(scheduled_start_at, CONCAT(appointment_day, " 00:00:00")) ASC')->get()->map(function ($appt) {
             $patient = $appt->patient;
             $dentist = $appt->dentist;
 
@@ -143,6 +153,8 @@ class AppointmentCalendarController extends Controller
             $dentistName = $dentist
                 ? trim("Dr. {$dentist->first_name} {$dentist->last_name}")
                 : 'Assigned Dentist';
+
+            $isOpenTime = $appt->scheduling_type === 'open_time';
 
             return [
                 'id' => (int) $appt->id,
@@ -155,12 +167,20 @@ class AppointmentCalendarController extends Controller
                 'appointment_day' => $appt->appointment_day?->format('Y-m-d') ?? substr((string) $appt->scheduled_start_at, 0, 10),
                 'scheduled_start_at' => $appt->scheduled_start_at?->format('Y-m-d H:i:s'),
                 'scheduled_end_at' => $appt->scheduled_end_at?->format('Y-m-d H:i:s'),
-                'time_label' => $appt->scheduled_start_at ? $appt->scheduled_start_at->format('h:i A') : 'Queue',
+                'time_label' => $isOpenTime ? 'Open' : ($appt->scheduled_start_at ? $appt->scheduled_start_at->format('h:i A') : 'Queue'),
                 'status' => $appt->status,
                 'revision' => (int) $appt->revision,
                 'notes' => $appt->notes,
             ];
         })->values()->all();
+
+        // 5. Walk-in intake count for today
+        $todayDate = now($timezone)->format('Y-m-d');
+        $walkInsTodayCount = WalkInIntake::where('tenant_id', $tenantId)
+            ->where('branch_id', $branchId)
+            ->where('arrival_day', $todayDate)
+            ->pending()
+            ->count();
 
         return Inertia::render('Appointments/Calendar', [
             'tenant' => [
@@ -178,6 +198,7 @@ class AppointmentCalendarController extends Controller
             'currentMonth' => $monthParam,
             'currentDate' => $currentDate,
             'appointments' => $appointments,
+            'walkInsTodayCount' => $walkInsTodayCount,
             'canCreate' => $canCreate && ! $isReadOnly,
             'isReadOnly' => $isReadOnly,
         ]);
@@ -213,10 +234,19 @@ class AppointmentCalendarController extends Controller
         $rangeStart = Carbon::parse($startInput, $timezone)->startOfDay()->format('Y-m-d H:i:s');
         $rangeEnd = Carbon::parse($endInput, $timezone)->endOfDay()->format('Y-m-d H:i:s');
 
+        $startDate = Carbon::parse($startInput, $timezone)->format('Y-m-d');
+        $endDate = Carbon::parse($endInput, $timezone)->format('Y-m-d');
+
         $query = Appointment::where('tenant_id', $tenantId)
             ->where('branch_id', $branchId)
             ->active()
-            ->whereBetween('scheduled_start_at', [$rangeStart, $rangeEnd])
+            ->where(function ($q) use ($rangeStart, $rangeEnd, $startDate, $endDate) {
+                $q->whereBetween('scheduled_start_at', [$rangeStart, $rangeEnd])
+                    ->orWhere(function ($openQ) use ($startDate, $endDate) {
+                        $openQ->where('scheduling_type', 'open_time')
+                            ->whereBetween('appointment_day', [$startDate, $endDate]);
+                    });
+            })
             ->with(['patient', 'dentist']);
 
         $selectedDentistId = (int) $request->input('dentist_id', 0);
@@ -224,7 +254,7 @@ class AppointmentCalendarController extends Controller
             $query->where('dentist_user_id', $selectedDentistId);
         }
 
-        $events = $query->orderBy('scheduled_start_at')->get()->map(function ($appt) {
+        $events = $query->orderByRaw('COALESCE(scheduled_start_at, CONCAT(appointment_day, " 00:00:00")) ASC')->get()->map(function ($appt) {
             $patient = $appt->patient;
             $dentist = $appt->dentist;
 
@@ -245,11 +275,17 @@ class AppointmentCalendarController extends Controller
                 default => ['bg' => '#f1f5f9', 'border' => '#354a78', 'text' => '#122a50'],
             };
 
+            $isOpenTime = $appt->scheduling_type === 'open_time';
+            $dayStr = $appt->appointment_day?->format('Y-m-d') ?? substr((string) $appt->scheduled_start_at, 0, 10);
+            $startStr = $isOpenTime ? $dayStr : $appt->scheduled_start_at?->format('Y-m-d\TH:i:s');
+            $endStr = $isOpenTime ? $dayStr : $appt->scheduled_end_at?->format('Y-m-d\TH:i:s');
+
             return [
                 'id' => (string) $appt->id,
                 'title' => "{$patientName} ({$dentistName})",
-                'start' => $appt->scheduled_start_at?->format('Y-m-d\TH:i:s'),
-                'end' => $appt->scheduled_end_at?->format('Y-m-d\TH:i:s'),
+                'allDay' => $isOpenTime,
+                'start' => $startStr,
+                'end' => $endStr,
                 'backgroundColor' => $colorPalette['bg'],
                 'borderColor' => $colorPalette['border'],
                 'textColor' => $colorPalette['text'],
@@ -261,10 +297,10 @@ class AppointmentCalendarController extends Controller
                     'dentist_user_id' => (int) $appt->dentist_user_id,
                     'dentist_name' => $dentistName,
                     'scheduling_type' => $appt->scheduling_type,
-                    'appointment_day' => $appt->appointment_day?->format('Y-m-d') ?? substr((string) $appt->scheduled_start_at, 0, 10),
+                    'appointment_day' => $dayStr,
                     'scheduled_start_at' => $appt->scheduled_start_at?->format('Y-m-d H:i:s'),
                     'scheduled_end_at' => $appt->scheduled_end_at?->format('Y-m-d H:i:s'),
-                    'time_label' => $appt->scheduled_start_at ? $appt->scheduled_start_at->format('h:i A') : 'Queue',
+                    'time_label' => $isOpenTime ? 'Open' : ($appt->scheduled_start_at ? $appt->scheduled_start_at->format('h:i A') : 'Queue'),
                     'status' => $appt->status,
                     'revision' => (int) $appt->revision,
                     'notes' => $appt->notes,

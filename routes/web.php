@@ -6,6 +6,7 @@ use App\Http\Controllers\Web\CalendarStreamController;
 use App\Http\Controllers\Web\FrontendFoundationController;
 use App\Http\Controllers\Web\PatientDirectoryController;
 use App\Http\Controllers\Web\PatientRegistrationController;
+use App\Http\Controllers\Web\WalkInIntakeController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
@@ -38,4 +39,8 @@ Route::middleware(['auth', 'tenant.context', 'branch.context'])->prefix('app')->
     Route::get('/calendar/slots', [AppointmentCalendarController::class, 'slots'])->name('app.calendar.slots');
     Route::post('/appointments', [AppointmentCalendarController::class, 'store'])->name('app.appointments.store');
     Route::patch('/appointments/{appointment}/reschedule', [AppointmentCalendarController::class, 'reschedule'])->name('app.appointments.reschedule');
+
+    // S1-07.2 Walk-In Intake
+    Route::post('/walk-ins', [WalkInIntakeController::class, 'store'])->name('app.walk-ins.store');
+    Route::get('/walk-ins/today', [WalkInIntakeController::class, 'today'])->name('app.walk-ins.today');
 });
