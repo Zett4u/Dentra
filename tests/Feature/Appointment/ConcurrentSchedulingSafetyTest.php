@@ -52,6 +52,8 @@ class ConcurrentSchedulingSafetyTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        static::enforceSafeTestDatabase();
+        static::verifyConnectedDatabaseInstance();
         MockSubscriptionProvider::clearOverrides();
 
         $this->cryptoService = app(PatientCryptoService::class);
@@ -227,11 +229,41 @@ class ConcurrentSchedulingSafetyTest extends TestCase
         ));
     }
 
+    private bool $wasCommitted = false;
+
     protected function tearDown(): void
     {
-        TenantContext::clear();
-        BranchContext::clear();
-        parent::tearDown();
+        try {
+            if ($this->wasCommitted && isset($this->tenant)) {
+                while (DB::transactionLevel() > 0) {
+                    DB::rollBack();
+                }
+
+                DB::table('calendar_change_events')->where('tenant_id', $this->tenant->id)->delete();
+                Appointment::withoutGlobalScopes()->where('tenant_id', $this->tenant->id)->forceDelete();
+                DentistSchedule::where('tenant_id', $this->tenant->id)->delete();
+                DentistProfile::where('tenant_id', $this->tenant->id)->delete();
+                DB::table('patient_branch_assignments')->where('tenant_id', $this->tenant->id)->delete();
+                Patient::withoutGlobalScopes()->where('tenant_id', $this->tenant->id)->forceDelete();
+                DB::table('tenant_chart_sequences')->where('tenant_id', $this->tenant->id)->delete();
+                BranchMembership::where('tenant_id', $this->tenant->id)->delete();
+                TenantMembership::where('tenant_id', $this->tenant->id)->delete();
+                Branch::where('tenant_id', $this->tenant->id)->delete();
+                Tenant::where('id', $this->tenant->id)->delete();
+
+                if (! empty($this->receptionist) || ! empty($this->dentist1) || ! empty($this->dentist2)) {
+                    User::whereIn('id', array_filter([
+                        $this->receptionist->id ?? null,
+                        $this->dentist1->id ?? null,
+                        $this->dentist2->id ?? null,
+                    ]))->forceDelete();
+                }
+            }
+        } finally {
+            TenantContext::clear();
+            BranchContext::clear();
+            parent::tearDown();
+        }
     }
 
     private function createPatient(string $first, string $last): Patient
@@ -604,6 +636,7 @@ class ConcurrentSchedulingSafetyTest extends TestCase
         while (DB::transactionLevel() > 0) {
             DB::commit();
         }
+        $this->wasCommitted = true;
         DB::disconnect();
 
         $pid = pcntl_fork();
@@ -653,6 +686,10 @@ class ConcurrentSchedulingSafetyTest extends TestCase
                 ->where('scheduled_start_at', "{$day} 16:00:00")
                 ->count();
             $this->assertSame(1, $count);
+
+            // Clean up test appointment and change events immediately
+            Appointment::where('dentist_user_id', $dentistId)->where('scheduled_start_at', "{$day} 16:00:00")->forceDelete();
+            DB::table('calendar_change_events')->where('tenant_id', $tenantId)->delete();
         } else {
             // Child process: reconnect fresh PDO connection
             DB::reconnect();

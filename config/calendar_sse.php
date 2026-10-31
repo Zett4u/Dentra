@@ -29,6 +29,6 @@ return [
     'replay_limit' => (int) env('CALENDAR_SSE_REPLAY_LIMIT', 200),
 
     // Re-deliver rows newer than this on resume, to cover out-of-order commit visibility (clients dedupe by id).
-    'overlap_seconds' => (int) env('CALENDAR_SSE_OVERLAP', 10),
+    'overlap_seconds' => (int) env('CALENDAR_SSE_OVERLAP', 60),
 ];
 

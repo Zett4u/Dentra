@@ -71,7 +71,7 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
     return (
         <div
             data-testid="appointmentQuickViewModal"
-            className="fixed inset-0 z-50 flex justify-end bg-slate-900/50 backdrop-blur-[2px] transition-opacity"
+            className="fixed inset-0 z-[1050] flex justify-end bg-slate-900/50 backdrop-blur-[2px] transition-opacity"
             role="dialog"
             aria-modal="true"
             aria-labelledby="quickViewTitle"

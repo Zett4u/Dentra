@@ -262,7 +262,7 @@ div[role="dialog"][data-date] {
     z-index: 50 !important;
     max-width: 340px !important;
     width: 320px !important;
-    max-height: 380px !important;
+    max-height: min(380px, calc(100vh - 32px)) !important;
     border-radius: 12px !important;
     border: 1px solid #cbd5e1 !important;
     box-shadow: 0 16px 36px rgba(18, 42, 80, 0.22), 0 2px 8px rgba(0, 0, 0, 0.08) !important;
@@ -323,7 +323,9 @@ div[role="dialog"][data-date] button[aria-label]:hover {
 .dentra-calendar-container .fc-dentra-popover > div:nth-child(3),
 .fc-popover > div:nth-child(3),
 .fc-dentra-popover > div:nth-child(3),
-div[role="dialog"][data-date] > div:nth-child(3) {
+div[role="dialog"][data-date] > div:nth-child(3),
+.fc-dentra-popover .fc-dentra-day-cell,
+div[role="dialog"][data-date] .fc-dentra-day-cell {
     flex: 1 1 auto !important;
     min-height: 0 !important;
     display: flex !important;
@@ -336,10 +338,12 @@ div[role="dialog"][data-date] > div:nth-child(3) {
 .dentra-calendar-container .fc-dentra-popover [role="list"],
 .fc-popover [role="list"],
 .fc-dentra-popover [role="list"],
-div[role="dialog"][data-date] [role="list"] {
+div[role="dialog"][data-date] [role="list"],
+.fc-dentra-popover .fc-dentra-day-cell [role="list"],
+div[role="dialog"][data-date] .fc-dentra-day-cell [role="list"] {
     flex: 1 1 auto !important;
     min-height: 0 !important;
-    max-height: 310px !important;
+    max-height: min(310px, calc(100vh - 120px)) !important;
     overflow-y: auto !important;
     overflow-x: hidden !important;
     padding: 6px 8px !important;

@@ -130,6 +130,13 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                         popover.style.top = `${Math.max(16, currentTop - overflowY)}px`;
                     }
                 }
+                const overflowX = rect.right - (window.innerWidth - 16);
+                if (overflowX > 0) {
+                    const currentLeft = parseFloat(popover.style.left || '0');
+                    if (!isNaN(currentLeft)) {
+                        popover.style.left = `${Math.max(16, currentLeft - overflowX)}px`;
+                    }
+                }
             };
 
             const observer = new MutationObserver(() => {
@@ -137,7 +144,11 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
             });
 
             observer.observe(document.body, { childList: true, subtree: true });
-            return () => observer.disconnect();
+            window.addEventListener('resize', clampPopover);
+            return () => {
+                observer.disconnect();
+                window.removeEventListener('resize', clampPopover);
+            };
         }, []);
 
         const handleOpenConcurrentPopover = (
@@ -615,7 +626,7 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                         role="dialog"
                         aria-modal="true"
                         aria-labelledby="confirmRescheduleTitle"
-                        className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 p-4 backdrop-blur-xs"
+                        className="fixed inset-0 z-[1050] flex items-center justify-center bg-slate-900/65 p-4 backdrop-blur-xs"
                         onClick={() => {
                             pendingDrop.revert();
                             setPendingDrop(null);

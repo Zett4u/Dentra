@@ -380,7 +380,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
 
     return (
         <div
-            className="fixed inset-0 z-50 flex justify-end bg-slate-900/50 backdrop-blur-[2px] transition-opacity"
+            className="fixed inset-0 z-[1050] flex justify-end bg-slate-900/50 backdrop-blur-[2px] transition-opacity"
             id="staffCreateAppointmentModal"
             data-testid="appointment-editor-drawer"
             role="dialog"

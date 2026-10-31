@@ -54,6 +54,7 @@ class RealtimeCalendarTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        DB::table('calendar_change_events')->delete();
         MockSubscriptionProvider::clearOverrides();
 
         config([

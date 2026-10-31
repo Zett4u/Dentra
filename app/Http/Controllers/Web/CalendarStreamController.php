@@ -85,8 +85,8 @@ class CalendarStreamController extends Controller
             $cfg, $lifetime, $tenantId, $branchId, $userId, $sessionId, $startRole, $branchRole, $isOrgBypass, $cursor, $slots
         ) {
             ignore_user_abort(false);
-            @set_time_limit($lifetime + 10);
             if (! app()->runningUnitTests()) {
+                @set_time_limit($lifetime + 10);
                 while (ob_get_level() > 0) {
                     @ob_end_flush();
                 }

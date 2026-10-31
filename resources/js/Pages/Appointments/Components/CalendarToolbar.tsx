@@ -179,7 +179,7 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
                         data-testid="calendar-connection-indicator"
                         data-status={connectionStatus}
                         className={[
-                            'hidden items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold select-none transition-colors md:inline-flex',
+                            'hidden items-center gap-1.5 rounded-full border px-1.5 py-0.5 text-[11px] font-bold select-none transition-colors md:inline-flex lg:px-2.5',
                             connectionStatus === 'live'
                                 ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
                                 : connectionStatus === 'synchronizing'
@@ -215,12 +215,12 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
                                 ].join(' ')}
                             />
                         </span>
-                        <span className="capitalize">{connectionStatus}</span>
+                        <span className="hidden capitalize lg:inline">{connectionStatus}</span>
                         {connectionStatus === 'offline' && onReconnect && (
                             <button
                                 type="button"
                                 onClick={onReconnect}
-                                className="ml-1 cursor-pointer text-[10px] underline hover:text-slate-900"
+                                className="ml-1 hidden cursor-pointer text-[10px] underline hover:text-slate-900 lg:inline"
                             >
                                 Reconnect
                             </button>
@@ -291,7 +291,7 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
             {/* Center: universal spotlight search (rounded-[10px] per Legacy V1, inline on >=1024px) */}
             <div
                 className={[
-                    'min-w-0 flex-1 justify-center px-2 lg:flex lg:max-w-xl lg:px-4',
+                    'min-w-0 flex-1 justify-center px-1 lg:flex lg:max-w-md lg:px-2',
                     mobileSearchOpen
                         ? 'absolute inset-0 z-30 flex items-center bg-white px-2.5 lg:static lg:bg-transparent'
                         : 'hidden',
@@ -325,7 +325,7 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
             </div>
 
             {/* Right: view selector (Desktop & Tablet >= 768px inline; on Mobile < 768px views live inside the slide-out sidebar drawer matching Legacy V1) */}
-            <div className="ml-auto hidden shrink-0 items-center justify-end gap-2 md:flex">
+            <div className="relative z-10 ml-auto hidden shrink-0 items-center justify-end gap-2 md:flex">
                 <button
                     type="button"
                     onClick={() => setMobileSearchOpen(true)}
