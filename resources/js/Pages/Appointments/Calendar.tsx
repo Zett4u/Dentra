@@ -1059,34 +1059,31 @@ export default function CalendarPage({
                                                                 scheduled_start_at: appt.scheduled_start_at,
                                                                 scheduled_end_at: appt.scheduled_end_at,
                                                             })}
-                                                            className="mobile-appt-card flex items-center justify-between gap-2 rounded-xl border border-slate-200/90 bg-white px-3 py-2.5 shadow-2xs transition active:scale-[0.98] cursor-pointer hover:border-slate-300"
+                                                            className="mobile-appt-card flex items-center justify-between gap-1.5 min-[360px]:gap-2 sm:gap-3 rounded-xl border border-slate-200/90 bg-white px-2.5 py-2.5 min-[360px]:px-3 min-[360px]:py-2.5 shadow-2xs transition active:scale-[0.98] cursor-pointer hover:border-slate-300"
                                                             style={{ borderLeft: `3.5px solid ${statusHex}` }}
                                                             role="button"
                                                             tabIndex={0}
                                                         >
-                                                            {/* Left: Status Dot or Open Badge + Bold Patient Name */}
-                                                            <div className="flex items-center gap-2 min-w-0">
-                                                                {isOpenTime ? (
-                                                                    <span className="shrink-0 rounded bg-sky-100 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-tight text-sky-800">
-                                                                        Open
-                                                                    </span>
-                                                                ) : (
-                                                                    <span className={`h-2 w-2 shrink-0 rounded-full ${styling.dot}`} aria-hidden="true" />
-                                                                )}
-                                                                <span className="truncate text-xs font-bold text-slate-900 leading-tight">
+                                                            {/* Col 1 (Left): Patient Name (LastName, FirstName) truncated with ellipsis */}
+                                                            <div className="flex-1 min-w-0 pr-1 text-left">
+                                                                <span className="block truncate text-[11px] min-[360px]:text-xs sm:text-[13px] font-bold text-slate-900 leading-tight">
                                                                     {appt.patient_name}
                                                                 </span>
                                                             </div>
 
-                                                            {/* Right: Time Badge + Status Pill */}
-                                                            <div className="flex items-center gap-1.5 shrink-0">
-                                                                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
-                                                                    {isOpenTime ? 'Open' : (appt.time_label || 'Scheduled')}
+                                                            {/* Col 2 (Right-aligned in middle): Time / Open Time */}
+                                                            <div className="shrink-0 text-right min-w-[52px] min-[360px]:min-w-[62px] sm:min-w-[70px]">
+                                                                <span className="text-[10px] min-[360px]:text-[11px] sm:text-xs font-semibold text-slate-600 whitespace-nowrap">
+                                                                    {isOpenTime ? 'Open Time' : (appt.time_label || 'Scheduled')}
                                                                 </span>
+                                                            </div>
+
+                                                            {/* Col 3 (Center): Status Badge (uniform fixed width & height across all statuses) */}
+                                                            <div className="shrink-0 flex items-center justify-center">
                                                                 <span
-                                                                    className={`rounded-full px-2 py-0.5 text-[9.5px] font-bold uppercase tracking-wider ${styling.bg} ${styling.text}`}
+                                                                    className={`flex items-center justify-center rounded-full w-[74px] min-[360px]:w-[84px] sm:w-[90px] h-[22px] min-[360px]:h-[24px] text-[8px] min-[360px]:text-[9px] sm:text-[9.5px] font-extrabold uppercase tracking-tight text-center ${styling.bg} ${styling.text}`}
                                                                 >
-                                                                    {styling.label}
+                                                                    <span className="truncate">{styling.label}</span>
                                                                 </span>
                                                             </div>
                                                         </div>

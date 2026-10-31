@@ -308,20 +308,13 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
                 style={{ borderLeftColor: statusColor }}
             >
                 <div className="flex items-center justify-between gap-1 leading-tight min-w-0">
-                    <div className="flex items-center gap-1.5 truncate min-w-0">
-                        {isOpenTime && (
-                            <span className="shrink-0 rounded bg-sky-100 px-1 py-0.2 text-[8.5px] font-black uppercase tracking-tight text-sky-800">
-                                Open
-                            </span>
-                        )}
-                        <span className="truncate text-xs font-bold text-slate-900 leading-tight">
-                            {patientName}
-                        </span>
-                    </div>
+                    <span className="truncate text-xs font-bold text-slate-900 leading-tight">
+                        {patientName}
+                    </span>
 
-                    {/* Status dot and mobile concurrent indicator */}
-                    <div className="flex shrink-0 items-center gap-1">
-                        {remainingCount > 0 && (
+                    {/* Mobile concurrent indicator if slot is shared */}
+                    {remainingCount > 0 && (
+                        <div className="flex shrink-0 items-center">
                             <button
                                 type="button"
                                 data-testid="concurrent-slot-badge"
@@ -337,9 +330,8 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
                             >
                                 +{remainingCount}
                             </button>
-                        )}
-                        <span className={`h-1.5 w-1.5 shrink-0 rounded-full sm:h-2 sm:w-2 ${styling.dot}`} aria-hidden="true" />
-                    </div>
+                        </div>
+                    )}
                 </div>
             </div>
 
