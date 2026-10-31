@@ -96,6 +96,12 @@ export default function CalendarPage({
     const [reschedulingAppointment, setReschedulingAppointment] = useState<CalendarEventProps | null>(null);
     const [isCreateModalOpen, setIsCreateModalOpen] = useState<boolean>(false);
     const [activeDate, setActiveDate] = useState<string>(currentDate);
+    const activeDateRef = useRef<string>(activeDate);
+    activeDateRef.current = activeDate;
+
+    const currentViewRef = useRef<string>(currentView);
+    currentViewRef.current = currentView;
+
     const [modalDefaultDate, setModalDefaultDate] = useState<string>(currentDate);
     const [modalDefaultSlot, setModalDefaultSlot] = useState<string>('');
     const [modalDefaultDentistId, setModalDefaultDentistId] = useState<number>(
@@ -220,12 +226,38 @@ export default function CalendarPage({
     // Navigation
     const handlePrev = () => {
         shouldFetchRangeRef.current = true;
-        calendarRef.current?.prev();
+        if (currentViewRef.current === 'timeGridDay') {
+            const current = activeDateRef.current;
+            const d = new Date(`${current}T00:00:00`);
+            d.setDate(d.getDate() - 1);
+            const y = d.getFullYear();
+            const m = String(d.getMonth() + 1).padStart(2, '0');
+            const dayStr = String(d.getDate()).padStart(2, '0');
+            const newDateStr = `${y}-${m}-${dayStr}`;
+            setActiveDate(newDateStr);
+            activeDateRef.current = newDateStr;
+            calendarRef.current?.gotoDate(newDateStr);
+        } else {
+            calendarRef.current?.prev();
+        }
     };
 
     const handleNext = () => {
         shouldFetchRangeRef.current = true;
-        calendarRef.current?.next();
+        if (currentViewRef.current === 'timeGridDay') {
+            const current = activeDateRef.current;
+            const d = new Date(`${current}T00:00:00`);
+            d.setDate(d.getDate() + 1);
+            const y = d.getFullYear();
+            const m = String(d.getMonth() + 1).padStart(2, '0');
+            const dayStr = String(d.getDate()).padStart(2, '0');
+            const newDateStr = `${y}-${m}-${dayStr}`;
+            setActiveDate(newDateStr);
+            activeDateRef.current = newDateStr;
+            calendarRef.current?.gotoDate(newDateStr);
+        } else {
+            calendarRef.current?.next();
+        }
     };
 
     const handleToday = () => {
@@ -236,18 +268,21 @@ export default function CalendarPage({
     const handleJumpToDate = (dateStr: string) => {
         shouldFetchRangeRef.current = true;
         setActiveDate(dateStr);
+        activeDateRef.current = dateStr;
         calendarRef.current?.gotoDate(dateStr);
     };
 
     const handleDatesSet = (viewTitle: string, startStr?: string, endStr?: string) => {
         setTitle(viewTitle);
-        if (calendarRef.current) {
+        if (currentViewRef.current !== 'timeGridDay' && calendarRef.current) {
             const calDate = calendarRef.current.getDate();
             if (calDate instanceof Date && !isNaN(calDate.getTime())) {
                 const y = calDate.getFullYear();
                 const m = String(calDate.getMonth() + 1).padStart(2, '0');
                 const d = String(calDate.getDate()).padStart(2, '0');
-                setActiveDate(`${y}-${m}-${d}`);
+                const dateStr = `${y}-${m}-${d}`;
+                setActiveDate(dateStr);
+                activeDateRef.current = dateStr;
             }
         }
         if (startStr && endStr) {
@@ -283,10 +318,31 @@ export default function CalendarPage({
     const swipeContainerRef = useRef<HTMLDivElement | null>(null);
 
     // ─────────────────────────────────────────────────────────
-    // HORIZONTAL SWIPE GESTURE ENGINE (Legacy V1 Parity)
-    // Pure 1:1 translation across Day, Week, and Month views on mobile,
-    // with strict vertical locking to preserve native appointment / timeslot scrolling.
+    // MOBILE DAY SECTION SLIDE ANIMATION & SMOOTH SWIPE ENGINE (Legacy V1 Parity)
+    // Silky smooth left-to-right and right-to-left animations for daily schedule.
+    // 1:1 real-time finger translation with physical follow-through,
+    // plus strict vertical scrolling lock for uninterrupted appointment browsing.
     // ─────────────────────────────────────────────────────────
+    const [daySlideAnim, setDaySlideAnim] = useState<string>('');
+    const prevDateRef = useRef<string>(activeDate);
+    const isSwipingRef = useRef<boolean>(false);
+
+    // Date navigation slide animation trigger (when tapping arrows or mini calendar)
+    useEffect(() => {
+        if (prevDateRef.current !== activeDate) {
+            if (!isSwipingRef.current && currentView === 'timeGridDay') {
+                const isForward = activeDate > prevDateRef.current;
+                setDaySlideAnim(isForward ? 'slide-from-right' : 'slide-from-left');
+                const timer = setTimeout(() => {
+                    setDaySlideAnim('');
+                }, 260);
+                prevDateRef.current = activeDate;
+                return () => clearTimeout(timer);
+            }
+            prevDateRef.current = activeDate;
+        }
+    }, [activeDate, currentView]);
+
     useEffect(() => {
         const el = swipeContainerRef.current;
         if (!el) return;
@@ -297,6 +353,19 @@ export default function CalendarPage({
         let startY = 0;
         let lastX = 0;
         let startTime = 0;
+
+        const getActiveSurface = (): HTMLElement | null => {
+            const daySurface = document.getElementById('mobileDaySurface');
+            if (daySurface && daySurface.offsetParent !== null) {
+                return daySurface;
+            }
+            const mobileLayout = document.getElementById('mobileCalendarLayout');
+            if (mobileLayout && mobileLayout.offsetParent !== null) {
+                return mobileLayout;
+            }
+            const fcRoot = el.querySelector<HTMLElement>('.fc-dentra-v7, .fc');
+            return fcRoot || el;
+        };
 
         const onTouchStart = (e: TouchEvent) => {
             if (window.innerWidth >= 768 || e.touches.length !== 1 || isTransitioning) {
@@ -331,32 +400,39 @@ export default function CalendarPage({
                 } else if (absX >= 10 && absX > absY * 1.15) {
                     // Horizontal swipe dominant
                     state = 'horizontal';
+                    isSwipingRef.current = true;
                 }
             }
 
             if (state === 'horizontal') {
                 lastX = curX;
-                // Pure 1:1 touch translation with physical follow-through
-                el.style.transform = `translate3d(${dx}px, 0, 0)`;
-                el.style.transition = 'none';
-                el.style.willChange = 'transform';
+                const surface = getActiveSurface();
+                if (surface) {
+                    surface.style.transform = `translate3d(${dx}px, 0, 0)`;
+                    surface.style.transition = 'none';
+                    surface.style.willChange = 'transform';
+                }
             }
         };
 
         const onTouchEnd = () => {
+            const surface = getActiveSurface();
             if (state === 'horizontal' && !isTransitioning) {
                 const dx = lastX - startX;
                 const absX = Math.abs(dx);
                 const duration = Date.now() - startTime;
 
-                // Threshold: at least 35px within 550ms
-                if (absX >= 35 && duration <= 550) {
+                // Threshold: at least 35px within 600ms
+                if (absX >= 35 && duration <= 600) {
                     isTransitioning = true;
                     const forward = dx < 0;
 
                     // 1. Fluid momentum glide out in swipe direction (160ms)
-                    el.style.transition = 'transform 0.16s cubic-bezier(0.2, 0, 0.4, 1)';
-                    el.style.transform = forward ? 'translate3d(-100%, 0, 0)' : 'translate3d(100%, 0, 0)';
+                    if (surface) {
+                        surface.style.transition = 'transform 0.16s cubic-bezier(0.2, 0, 0.4, 1), opacity 0.16s ease-out';
+                        surface.style.transform = forward ? 'translate3d(-100%, 0, 0)' : 'translate3d(100%, 0, 0)';
+                        surface.style.opacity = '0.6';
+                    }
 
                     setTimeout(() => {
                         // 2. Advance calendar period
@@ -367,43 +443,75 @@ export default function CalendarPage({
                         }
 
                         // 3. Stage incoming surface from opposite direction
-                        el.style.transition = 'none';
-                        el.style.transform = forward ? 'translate3d(100%, 0, 0)' : 'translate3d(-100%, 0, 0)';
-                        void el.offsetWidth; // Force CSS reflow
+                        const nextSurface = getActiveSurface();
+                        if (nextSurface) {
+                            nextSurface.style.transition = 'none';
+                            nextSurface.style.transform = forward ? 'translate3d(100%, 0, 0)' : 'translate3d(-100%, 0, 0)';
+                            nextSurface.style.opacity = '0.6';
+                            void nextSurface.offsetWidth; // Force CSS reflow
 
-                        // 4. Smooth glide in to center
-                        el.style.transition = 'transform 0.22s cubic-bezier(0.25, 1, 0.5, 1)';
-                        el.style.transform = 'translate3d(0, 0, 0)';
+                            // 4. Smooth glide in to center
+                            nextSurface.style.transition = 'transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.22s ease-out';
+                            nextSurface.style.transform = 'translate3d(0, 0, 0)';
+                            nextSurface.style.opacity = '1';
 
-                        setTimeout(() => {
-                            el.style.transform = '';
-                            el.style.transition = '';
-                            el.style.willChange = '';
+                            setTimeout(() => {
+                                if (nextSurface) {
+                                    nextSurface.style.transform = '';
+                                    nextSurface.style.transition = '';
+                                    nextSurface.style.opacity = '';
+                                    nextSurface.style.willChange = '';
+                                }
+                                isTransitioning = false;
+                                isSwipingRef.current = false;
+                            }, 230);
+                        } else {
                             isTransitioning = false;
-                        }, 230);
+                            isSwipingRef.current = false;
+                        }
                     }, 160);
                 } else {
                     // Smoothly slide back to center if swipe didn't cross threshold
-                    el.style.transition = 'transform 0.22s cubic-bezier(0.25, 1, 0.5, 1)';
-                    el.style.transform = 'translate3d(0, 0, 0)';
-                    setTimeout(() => {
-                        el.style.transform = '';
-                        el.style.transition = '';
-                        el.style.willChange = '';
-                    }, 230);
+                    if (surface) {
+                        surface.style.transition = 'transform 0.22s cubic-bezier(0.25, 1, 0.5, 1)';
+                        surface.style.transform = 'translate3d(0, 0, 0)';
+                        setTimeout(() => {
+                            if (surface) {
+                                surface.style.transform = '';
+                                surface.style.transition = '';
+                                surface.style.willChange = '';
+                            }
+                            isSwipingRef.current = false;
+                        }, 230);
+                    } else {
+                        isSwipingRef.current = false;
+                    }
                 }
+            } else if (surface) {
+                surface.style.transform = '';
+                surface.style.transition = '';
+                surface.style.willChange = '';
+                isSwipingRef.current = false;
             }
             state = 'idle';
         };
 
         const onTouchCancel = () => {
-            el.style.transition = 'transform 0.22s cubic-bezier(0.25, 1, 0.5, 1)';
-            el.style.transform = 'translate3d(0, 0, 0)';
-            setTimeout(() => {
-                el.style.transform = '';
-                el.style.transition = '';
-                el.style.willChange = '';
-            }, 230);
+            const surface = getActiveSurface();
+            if (surface) {
+                surface.style.transition = 'transform 0.22s cubic-bezier(0.25, 1, 0.5, 1)';
+                surface.style.transform = 'translate3d(0, 0, 0)';
+                setTimeout(() => {
+                    if (surface) {
+                        surface.style.transform = '';
+                        surface.style.transition = '';
+                        surface.style.willChange = '';
+                    }
+                    isSwipingRef.current = false;
+                }, 230);
+            } else {
+                isSwipingRef.current = false;
+            }
             state = 'idle';
         };
 
@@ -798,22 +906,28 @@ export default function CalendarPage({
                         />
 
                         {/* Calendar Main Display Column */}
-                        <div className="flex min-w-0 min-h-0 flex-1 flex-col overflow-hidden">
+                        <div
+                            ref={swipeContainerRef}
+                            className="calendar-grid-container flex min-w-0 min-h-0 flex-1 flex-col overflow-hidden relative"
+                        >
                             {/* Mobile Day Section: Exact Compact Legacy V1 Schedule UI */}
                             {currentView === 'timeGridDay' ? (
                                 <>
-                                    {/* Mobile Day Stream (< 768px): Compact Legacy V1 Cards */}
+                                    {/* Mobile Day Stream (< 768px): Compact Legacy V1 Cards with Smooth Slide Animations */}
                                     <div
-                                        ref={swipeContainerRef}
-                                        className="flex min-w-0 min-h-0 flex-1 flex-col overflow-y-auto bg-slate-50 p-2.5 md:hidden gap-2"
+                                        className="flex min-w-0 min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden bg-slate-50 p-2.5 md:hidden"
                                         id="mobileCalendarLayout"
                                     >
-                                        {/* Subheader: Legacy V1 .mobile-day-subheader */}
                                         <div
-                                            data-testid="mobileDaySubheader"
-                                            id="mobileDaySubheader"
-                                            className="flex shrink-0 items-center justify-between rounded-xl border border-slate-200/90 bg-white p-2.5 shadow-2xs"
+                                            id="mobileDaySurface"
+                                            className={`flex flex-col gap-2 min-h-0 flex-1 ${daySlideAnim}`}
                                         >
+                                            {/* Subheader: Legacy V1 .mobile-day-subheader */}
+                                            <div
+                                                data-testid="mobileDaySubheader"
+                                                id="mobileDaySubheader"
+                                                className="flex shrink-0 items-center justify-between rounded-xl border border-slate-200/90 bg-white p-2.5 shadow-2xs"
+                                            >
                                             <div className="flex flex-col">
                                                 <h3
                                                     data-testid="mobileSelectedDayTitle"
@@ -839,10 +953,8 @@ export default function CalendarPage({
                                                     className="inline-flex items-center rounded-full bg-[#122a50] px-2.5 py-0.5 text-xs font-bold text-white shadow-2xs"
                                                 >
                                                     {visibleAppointments.filter((a) => {
-                                                        const startDay = a.scheduled_start_at
-                                                            ? a.scheduled_start_at.slice(0, 10)
-                                                            : a.appointment_day;
-                                                        return startDay === activeDate;
+                                                        const s = a.appointment_day || (a.scheduled_start_at ? a.scheduled_start_at.slice(0, 10) : '') || (a.start ? a.start.slice(0, 10) : '');
+                                                        return s === activeDate;
                                                     }).length} Appointments
                                                 </span>
                                             </div>
@@ -871,30 +983,53 @@ export default function CalendarPage({
 
                                         {/* Compact Daily Appointments Cards Stream */}
                                         <div className="flex flex-col gap-1.5" id="mobileAppointmentList">
-                                            {visibleAppointments.filter((a) => {
-                                                const startDay = a.scheduled_start_at
-                                                    ? a.scheduled_start_at.slice(0, 10)
-                                                    : a.appointment_day;
-                                                return startDay === activeDate;
-                                            }).sort((a, b) => {
-                                                if (a.scheduling_type === 'open_time' && b.scheduling_type !== 'open_time') return -1;
-                                                if (a.scheduling_type !== 'open_time' && b.scheduling_type === 'open_time') return 1;
-                                                const timeA = a.scheduled_start_at || `${a.appointment_day}T00:00:00`;
-                                                const timeB = b.scheduled_start_at || `${b.appointment_day}T00:00:00`;
-                                                return timeA.localeCompare(timeB);
-                                            }).length > 0 ? (
-                                                visibleAppointments.filter((a) => {
-                                                    const startDay = a.scheduled_start_at
-                                                        ? a.scheduled_start_at.slice(0, 10)
-                                                        : a.appointment_day;
-                                                    return startDay === activeDate;
+                                            {(() => {
+                                                const dayAppts = visibleAppointments.filter((a) => {
+                                                    const s = a.appointment_day || (a.scheduled_start_at ? a.scheduled_start_at.slice(0, 10) : '') || (a.start ? a.start.slice(0, 10) : '');
+                                                    return s === activeDate;
                                                 }).sort((a, b) => {
                                                     if (a.scheduling_type === 'open_time' && b.scheduling_type !== 'open_time') return -1;
                                                     if (a.scheduling_type !== 'open_time' && b.scheduling_type === 'open_time') return 1;
-                                                    const timeA = a.scheduled_start_at || `${a.appointment_day}T00:00:00`;
-                                                    const timeB = b.scheduled_start_at || `${b.appointment_day}T00:00:00`;
+                                                    const timeA = a.scheduled_start_at || a.start || `${a.appointment_day}T00:00:00`;
+                                                    const timeB = b.scheduled_start_at || b.start || `${b.appointment_day}T00:00:00`;
                                                     return timeA.localeCompare(timeB);
-                                                }).map((appt) => {
+                                                });
+
+                                                if (dayAppts.length === 0) {
+                                                    return (
+                                                        <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center shadow-2xs">
+                                                            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-slate-400 mb-3">
+                                                                <i className="bi bi-calendar-event text-xl" />
+                                                            </div>
+                                                            <div className="text-sm font-bold text-slate-800">
+                                                                No Appointments Scheduled
+                                                            </div>
+                                                            <div className="text-xs text-slate-500 mt-0.5">
+                                                                No appointments for this day.
+                                                            </div>
+                                                            <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-400 mt-2">
+                                                                <i className="bi bi-arrow-left-right text-[#c5a059]" />
+                                                                <span>Swipe to change day</span>
+                                                            </div>
+                                                            {canCreate && !isReadOnly && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => {
+                                                                        setReschedulingAppointment(null);
+                                                                        setModalDefaultSlot(`${activeDate}T09:00:00`);
+                                                                        setIsCreateModalOpen(true);
+                                                                    }}
+                                                                    className="mt-3.5 inline-flex items-center gap-2 rounded-full border border-slate-300 bg-white px-4 py-1.5 text-xs font-bold text-[#122a50] shadow-2xs hover:bg-slate-50 transition"
+                                                                >
+                                                                    <i className="bi bi-plus-lg text-[#c5a059]" />
+                                                                    <span>Schedule Appointment</span>
+                                                                </button>
+                                                            )}
+                                                        </div>
+                                                    );
+                                                }
+
+                                                return dayAppts.map((appt) => {
                                                     const styling = getStatusColorClasses(appt.status);
                                                     const statusHex = getStatusHexColor(appt.status);
                                                     const isOpenTime = appt.scheduling_type === 'open_time';
@@ -971,40 +1106,11 @@ export default function CalendarPage({
                                                             </div>
                                                         </div>
                                                     );
-                                                })
-                                            ) : (
-                                                <div className="flex flex-1 flex-col items-center justify-center p-8 text-center bg-white rounded-xl border border-dashed border-slate-200 mt-2">
-                                                    <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[#f1f5f9] text-[#122a50] mb-2.5">
-                                                        <i className="bi bi-calendar2-check text-2xl" />
-                                                    </div>
-                                                    <div className="text-sm font-bold text-slate-800">
-                                                        No Appointments Scheduled
-                                                    </div>
-                                                    <div className="text-xs text-slate-500 mt-0.5">
-                                                        No appointments for this day.
-                                                    </div>
-                                                    <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-400 mt-2">
-                                                        <i className="bi bi-arrow-left-right text-[#c5a059]" />
-                                                        <span>Swipe to change day</span>
-                                                    </div>
-                                                    {canCreate && !isReadOnly && (
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => {
-                                                                setReschedulingAppointment(null);
-                                                                setModalDefaultSlot(`${activeDate}T09:00:00`);
-                                                                setIsCreateModalOpen(true);
-                                                            }}
-                                                            className="mt-3.5 inline-flex items-center gap-2 rounded-full border border-slate-300 bg-white px-4 py-1.5 text-xs font-bold text-[#122a50] shadow-2xs hover:bg-slate-50 transition"
-                                                        >
-                                                            <i className="bi bi-plus-lg text-[#c5a059]" />
-                                                            <span>Schedule Appointment</span>
-                                                        </button>
-                                                    )}
-                                                </div>
-                                            )}
+                                                });
+                                            })()}
                                         </div>
                                     </div>
+                                </div>
 
                                     {/* Desktop Day View (>= 768px): FullCalendar Standard Day View */}
                                     <div className="hidden md:flex min-w-0 min-h-0 flex-1 flex-col overflow-hidden">
@@ -1025,10 +1131,7 @@ export default function CalendarPage({
                                 </>
                             ) : (
                                 /* FullCalendar React v7 Engine with Touch Swipe Support (Month, Week, Agenda) */
-                                <div
-                                    ref={swipeContainerRef}
-                                    className="flex min-w-0 min-h-0 flex-1 flex-col overflow-hidden"
-                                >
+                                <div className="flex min-w-0 min-h-0 flex-1 flex-col overflow-hidden">
                                     <ClinicCalendar
                                         ref={calendarRef}
                                         initialDate={currentDate}

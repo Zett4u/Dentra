@@ -504,3 +504,74 @@ div[role="dialog"][data-date] [role="list"]::-webkit-scrollbar-thumb:hover {
         padding: 2px 2px !important;
     }
 }
+
+/* ─────────────────────────────────────────────────────────────
+   Mobile Day Section Slide Animations (Legacy V1 Parity)
+   Hardware-accelerated silky smooth translations for day changes
+   ───────────────────────────────────────────────────────────── */
+@keyframes slideInFromRight {
+    0% {
+        transform: translate3d(100%, 0, 0);
+        opacity: 0.85;
+    }
+    100% {
+        transform: translate3d(0, 0, 0);
+        opacity: 1;
+    }
+}
+
+@keyframes slideInFromLeft {
+    0% {
+        transform: translate3d(-100%, 0, 0);
+        opacity: 0.85;
+    }
+    100% {
+        transform: translate3d(0, 0, 0);
+        opacity: 1;
+    }
+}
+
+@keyframes slideOutToLeft {
+    0% {
+        transform: translate3d(0, 0, 0);
+        opacity: 1;
+    }
+    100% {
+        transform: translate3d(-100%, 0, 0);
+        opacity: 0.6;
+    }
+}
+
+@keyframes slideOutToRight {
+    0% {
+        transform: translate3d(0, 0, 0);
+        opacity: 1;
+    }
+    100% {
+        transform: translate3d(100%, 0, 0);
+        opacity: 0.6;
+    }
+}
+
+.slide-from-right,
+.slide-left-enter {
+    animation: slideInFromRight 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards !important;
+    will-change: transform, opacity;
+}
+
+.slide-from-left,
+.slide-right-enter {
+    animation: slideInFromLeft 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards !important;
+    will-change: transform, opacity;
+}
+
+.slide-left-exit {
+    animation: slideOutToLeft 0.18s cubic-bezier(0.2, 0, 0.4, 1) forwards !important;
+    will-change: transform, opacity;
+}
+
+.slide-right-exit {
+    animation: slideOutToRight 0.18s cubic-bezier(0.2, 0, 0.4, 1) forwards !important;
+    will-change: transform, opacity;
+}
+
