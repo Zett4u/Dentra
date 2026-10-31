@@ -25,12 +25,13 @@ import {
     CalendarEventProps,
     getStatusColorClasses,
     getStatusHexColor,
-    getProcedureIconClass,
 } from '@/Pages/Appointments/Components/AppointmentEvent';
 import { useRealtimeCalendar } from '@/Pages/Appointments/hooks/useRealtimeCalendar';
 
 export interface CalendarAppointment extends CalendarEventProps {
     appointment_day: string;
+    start?: string;
+    end?: string;
 }
 
 export interface CalendarPageProps {
@@ -1033,11 +1034,6 @@ export default function CalendarPage({
                                                     const styling = getStatusColorClasses(appt.status);
                                                     const statusHex = getStatusHexColor(appt.status);
                                                     const isOpenTime = appt.scheduling_type === 'open_time';
-                                                    const timeStr = isOpenTime
-                                                        ? 'Open Time Slot'
-                                                        : (appt.time_label || 'Scheduled');
-                                                    const procedure = appt.notes || 'Dental Consultation';
-                                                    const procedureIcon = getProcedureIconClass(procedure);
 
                                                     return (
                                                         <div

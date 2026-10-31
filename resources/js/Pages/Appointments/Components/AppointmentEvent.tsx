@@ -188,9 +188,24 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
     const patientName = ext?.patient_name || event.title;
     const dentistName = ext?.dentist_name || '';
     const chartNumber = ext?.patient_chart_number;
-    const compactTime = timeLabel ? timeLabel.split(' ')[0] : '';
     const remainingCount = ext?._remainingCount ?? 0;
     const allConcurrent = ext?._allAppointments ?? [];
+
+    const parsedName = React.useMemo(() => {
+        if (!patientName) return { lastName: '', firstName: '' };
+        if (patientName.includes(',')) {
+            const [last, first] = patientName.split(',').map((s) => s.trim());
+            return { lastName: last || '', firstName: first || '' };
+        }
+        const parts = patientName.trim().split(/\s+/);
+        if (parts.length > 1) {
+            return {
+                lastName: parts[parts.length - 1],
+                firstName: parts.slice(0, parts.length - 1).join(' '),
+            };
+        }
+        return { lastName: patientName, firstName: '' };
+    }, [patientName]);
 
     // 1. Month View (dayGridMonth): Google-like clean name-only compact chips/rows
     // Shows patient name only with colored status left border. No bullet dot or extra badges.
@@ -209,6 +224,7 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
                     <span className="truncate text-[11px] font-semibold leading-tight text-slate-800">
                         {patientName}
                     </span>
+                    {timeLabel && <span className="sr-only">{timeLabel}</span>}
                 </div>
             </div>
         );
@@ -294,22 +310,6 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
     // FirstName/Time (secondary), with concurrent counter badge and tap-to-bottom-sheet.
     const isOpenTime = ext?.scheduling_type === 'open_time';
     const statusColor = getStatusHexColor(status);
-
-    const parsedName = React.useMemo(() => {
-        if (!patientName) return { lastName: '', firstName: '' };
-        if (patientName.includes(',')) {
-            const [last, first] = patientName.split(',').map((s) => s.trim());
-            return { lastName: last || '', firstName: first || '' };
-        }
-        const parts = patientName.trim().split(/\s+/);
-        if (parts.length > 1) {
-            return {
-                lastName: parts[parts.length - 1],
-                firstName: parts.slice(0, parts.length - 1).join(' '),
-            };
-        }
-        return { lastName: patientName, firstName: '' };
-    }, [patientName]);
 
     // Open-Time Lane Appointments in TimeGrid (All-Day row)
     if (isOpenTime) {
