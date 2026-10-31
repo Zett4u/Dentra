@@ -38,7 +38,7 @@ export const getStatusColorClasses = (status: string) => {
         case 'confirmed':
             return {
                 bg: 'bg-[#e7f5f9]',
-                border: 'border-l-[3px] border-[#2897b3]',
+                border: 'border-l-[3.5px] border-[#2897b3]',
                 text: 'text-[#0b3d4c]',
                 dot: 'bg-[#2897b3]',
                 label: 'Confirmed',
@@ -48,7 +48,7 @@ export const getStatusColorClasses = (status: string) => {
         case 'seated':
             return {
                 bg: 'bg-[#fef9c3]',
-                border: 'border-l-[3px] border-[#c5a059]',
+                border: 'border-l-[3.5px] border-[#c5a059]',
                 text: 'text-[#63420b]',
                 dot: 'bg-[#c5a059]',
                 label: 'In Progress',
@@ -56,7 +56,7 @@ export const getStatusColorClasses = (status: string) => {
         case 'completed':
             return {
                 bg: 'bg-[#d1fae5]',
-                border: 'border-l-[3px] border-[#10b981]',
+                border: 'border-l-[3.5px] border-[#10b981]',
                 text: 'text-[#065f46]',
                 dot: 'bg-[#10b981]',
                 label: 'Completed',
@@ -64,7 +64,7 @@ export const getStatusColorClasses = (status: string) => {
         case 'cancelled':
             return {
                 bg: 'bg-[#f3f4f6]',
-                border: 'border-l-[3px] border-gray-500',
+                border: 'border-l-[3.5px] border-gray-500',
                 text: 'text-gray-700 line-through',
                 dot: 'bg-gray-500',
                 label: 'Cancelled',
@@ -72,7 +72,7 @@ export const getStatusColorClasses = (status: string) => {
         case 'no_show':
             return {
                 bg: 'bg-[#fee2e2]',
-                border: 'border-l-[3px] border-[#f43f5e]',
+                border: 'border-l-[3.5px] border-[#f43f5e]',
                 text: 'text-[#9f1239]',
                 dot: 'bg-[#f43f5e]',
                 label: 'No-Show',
@@ -81,7 +81,7 @@ export const getStatusColorClasses = (status: string) => {
         default:
             return {
                 bg: 'bg-[#f1f5f9]',
-                border: 'border-l-[3px] border-[#354a78]',
+                border: 'border-l-[3.5px] border-[#354a78]',
                 text: 'text-[#122a50]',
                 dot: 'bg-[#354a78]',
                 label: 'Scheduled',
@@ -193,28 +193,19 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
     const allConcurrent = ext?._allAppointments ?? [];
 
     // 1. Month View (dayGridMonth): Google-like clean name-only compact chips/rows
-    // Shows patient name only, optional tiny Open badge for open-time appointments,
-    // status dot indicator, and no redundant hour text.
+    // Shows patient name only with colored status left border. No bullet dot or extra badges.
     if (viewType === 'dayGridMonth') {
-        const isOpenTime = ext?.scheduling_type === 'open_time';
         return (
             <div
                 data-testid="calendar-event-chip"
                 data-view-type="dayGridMonth"
                 className="flex w-full cursor-pointer items-center overflow-hidden py-0.5 select-none"
-                title={`${patientName} (${dentistName}) - ${styling.label}${isOpenTime ? ' [Open Time]' : ''}`}
+                title={`${patientName} (${dentistName}) - ${styling.label}`}
             >
-                {/* Clean, compact chip row with status accent and patient name */}
+                {/* Clean, compact chip row with status accent left border and patient name only */}
                 <div
-                    className={`flex w-full items-center gap-1.5 overflow-hidden rounded px-1.5 py-0.5 text-left text-xs transition-opacity hover:opacity-90 shadow-2xs ${styling.bg} ${styling.border}`}
+                    className={`flex w-full items-center overflow-hidden rounded px-1.5 py-0.5 text-left text-xs transition-opacity hover:opacity-90 shadow-2xs ${styling.bg} ${styling.border}`}
                 >
-                    {isOpenTime ? (
-                        <span className="shrink-0 rounded bg-sky-100 px-1 py-0.2 text-[8.5px] font-black uppercase tracking-tight text-sky-800">
-                            Open
-                        </span>
-                    ) : (
-                        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${styling.dot}`} aria-hidden="true" />
-                    )}
                     <span className="truncate text-[11px] font-semibold leading-tight text-slate-800">
                         {patientName}
                     </span>

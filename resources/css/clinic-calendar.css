@@ -188,8 +188,14 @@
 
 /* Suppress FullCalendar Classic Theme Default Dot & Outer Event Box Chrome */
 .dentra-calendar-container .fc-dentra-event-dot,
+.fc-dentra-event-dot,
+.fc-popover .fc-dentra-event-dot,
+.fc-dentra-popover .fc-dentra-event-dot,
+div[role="dialog"][data-date] .fc-dentra-event-dot,
 .dentra-calendar-container [class*="fc-classic-lNM"],
-.dentra-calendar-container [class*="fc-classic-AAA"] {
+.dentra-calendar-container [class*="fc-classic-AAA"],
+.fc-popover [class*="fc-classic-lNM"],
+.fc-dentra-popover [class*="fc-classic-lNM"] {
     display: none !important;
     content: none !important;
 }

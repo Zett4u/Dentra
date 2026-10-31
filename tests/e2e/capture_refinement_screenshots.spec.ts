@@ -1,11 +1,114 @@
 import { test, expect } from '@playwright/test';
+import { execSync } from 'child_process';
 
 const ARTIFACT_DIR = '/home/zendrick/.gemini/antigravity/brain/ea1486db-c404-4d16-8adf-e28566116c05';
+
+function seedCalendarSchedule(): void {
+    const phpScript = `<?php
+require '/app/vendor/autoload.php';
+$app = require_once '/app/bootstrap/app.php';
+$kernel = $app->make(Illuminate\\Contracts\\Console\\Kernel::class);
+$kernel->bootstrap();
+
+$tenant = \\App\\Models\\Tenant::where('slug', 'dentra-dev-clinic')->first();
+if (!$tenant) { echo 'Error: no tenant'; exit(1); }
+
+\\App\\Context\\TenantContext::set(new \\App\\Context\\TenantContext(
+    tenantId: (int) $tenant->id,
+    tenantSlug: (string) $tenant->slug,
+    tenantName: (string) $tenant->name,
+    status: (string) $tenant->status,
+    userId: 1,
+    role: 'staff'
+));
+
+$branch = \\App\\Models\\Branch::first();
+$dentists = \\App\\Models\\DentistProfile::orderBy('id')->get();
+$d1 = $dentists[0]->user_id;
+$d2 = $dentists[1]->user_id;
+$d3 = $dentists[2]->user_id;
+
+\\Illuminate\\Support\\Facades\\DB::table('appointments')->where('tenant_id', $tenant->id)->delete();
+
+$patientsData = [
+    ['chart' => 'SYNTH-01', 'first' => 'Corazon', 'last' => 'Cojuangco'],
+    ['chart' => 'SYNTH-02', 'first' => 'Gregoria', 'last' => 'De Jesus'],
+    ['chart' => 'SYNTH-03', 'first' => 'Catriona', 'last' => 'Gray'],
+    ['chart' => 'SYNTH-04', 'first' => 'Mateo', 'last' => 'Dela Cruz'],
+    ['chart' => 'SYNTH-05', 'first' => 'Maximilian', 'last' => 'Villavicencio-Montemayor'],
+    ['chart' => 'SYNTH-06', 'first' => 'Gabriela', 'last' => 'Pangilinan-Santos'],
+    ['chart' => 'SYNTH-07', 'first' => 'Lorenzo', 'last' => 'Macapagal'],
+    ['chart' => 'SYNTH-08', 'first' => 'Camille', 'last' => 'Ilustre'],
+    ['chart' => 'SYNTH-09', 'first' => 'Rafael', 'last' => 'Salcedo'],
+    ['chart' => 'SYNTH-10', 'first' => 'Beatriz', 'last' => 'Zobel'],
+    ['chart' => 'SYNTH-11', 'first' => 'Maria', 'last' => 'Reyes'],
+    ['chart' => 'SYNTH-12', 'first' => 'Juan', 'last' => 'Santos'],
+];
+
+$pMap = [];
+foreach ($patientsData as $pd) {
+    $p = \\App\\Models\\Patient::updateOrCreate(
+        ['tenant_id' => $tenant->id, 'chart_number' => $pd['chart']],
+        ['first_name' => $pd['first'], 'last_name' => $pd['last'], 'dob' => '1990-01-01', 'gender' => 'Other', 'status' => 'active']
+    );
+    $pMap[$pd['chart']] = $p->id;
+}
+
+$appts = [
+    // Today (2026-10-31)
+    ['p' => $pMap['SYNTH-01'], 'd' => $d1, 'day' => '2026-10-31', 'start' => '09:00:00', 'end' => '10:00:00', 'type' => 'open_time', 'status' => 'confirmed', 'notes' => 'Open-time general checkup'],
+    ['p' => $pMap['SYNTH-02'], 'd' => $d2, 'day' => '2026-10-31', 'start' => '09:00:00', 'end' => '10:00:00', 'type' => 'fixed_one_hour', 'status' => 'completed', 'notes' => 'Ultrasonic scaling'],
+    ['p' => $pMap['SYNTH-03'], 'd' => $d1, 'day' => '2026-10-31', 'start' => '10:00:00', 'end' => '11:00:00', 'type' => 'fixed_one_hour', 'status' => 'seated', 'notes' => 'Veneer prep'],
+    ['p' => $pMap['SYNTH-04'], 'd' => $d2, 'day' => '2026-10-31', 'start' => '10:00:00', 'end' => '11:00:00', 'type' => 'fixed_one_hour', 'status' => 'checked_in', 'notes' => 'Composite restoration'],
+    ['p' => $pMap['SYNTH-05'], 'd' => $d3, 'day' => '2026-10-31', 'start' => '10:00:00', 'end' => '11:00:00', 'type' => 'fixed_one_hour', 'status' => 'confirmed', 'notes' => 'Consultation'],
+    ['p' => $pMap['SYNTH-06'], 'd' => $d1, 'day' => '2026-10-31', 'start' => '11:00:00', 'end' => '12:00:00', 'type' => 'fixed_one_hour', 'status' => 'confirmed', 'notes' => 'Root canal follow up'],
+    ['p' => $pMap['SYNTH-07'], 'd' => $d1, 'day' => '2026-10-31', 'start' => '13:00:00', 'end' => '14:00:00', 'type' => 'fixed_one_hour', 'status' => 'pending_confirmation', 'notes' => 'Crown delivery'],
+    ['p' => $pMap['SYNTH-08'], 'd' => $d2, 'day' => '2026-10-31', 'start' => '14:00:00', 'end' => '15:00:00', 'type' => 'fixed_one_hour', 'status' => 'confirmed', 'notes' => 'Periodic cleaning'],
+
+    // Dense Day (2026-10-28) - to test +more in month view
+    ['p' => $pMap['SYNTH-01'], 'd' => $d1, 'day' => '2026-10-28', 'start' => '09:00:00', 'end' => '10:00:00', 'type' => 'open_time', 'status' => 'confirmed', 'notes' => 'Open morning slot'],
+    ['p' => $pMap['SYNTH-02'], 'd' => $d2, 'day' => '2026-10-28', 'start' => '09:00:00', 'end' => '10:00:00', 'type' => 'fixed_one_hour', 'status' => 'completed', 'notes' => 'Scaling'],
+    ['p' => $pMap['SYNTH-03'], 'd' => $d1, 'day' => '2026-10-28', 'start' => '10:00:00', 'end' => '11:00:00', 'type' => 'fixed_one_hour', 'status' => 'confirmed', 'notes' => 'Ortho check'],
+    ['p' => $pMap['SYNTH-09'], 'd' => $d2, 'day' => '2026-10-28', 'start' => '11:00:00', 'end' => '12:00:00', 'type' => 'fixed_one_hour', 'status' => 'confirmed', 'notes' => 'Extraction'],
+    ['p' => $pMap['SYNTH-10'], 'd' => $d3, 'day' => '2026-10-28', 'start' => '13:00:00', 'end' => '14:00:00', 'type' => 'fixed_one_hour', 'status' => 'checked_in', 'notes' => 'Cavity filling'],
+    ['p' => $pMap['SYNTH-11'], 'd' => $d1, 'day' => '2026-10-28', 'start' => '14:00:00', 'end' => '15:00:00', 'type' => 'fixed_one_hour', 'status' => 'pending_confirmation', 'notes' => 'Consult'],
+    ['p' => $pMap['SYNTH-12'], 'd' => $d2, 'day' => '2026-10-28', 'start' => '15:00:00', 'end' => '16:00:00', 'type' => 'fixed_one_hour', 'status' => 'confirmed', 'notes' => 'Whitening'],
+
+    // Mid-month Day (2026-10-15)
+    ['p' => $pMap['SYNTH-04'], 'd' => $d1, 'day' => '2026-10-15', 'start' => '10:00:00', 'end' => '11:00:00', 'type' => 'fixed_one_hour', 'status' => 'completed', 'notes' => 'Initial assessment'],
+];
+
+foreach ($appts as $a) {
+    \\App\\Models\\Appointment::create([
+        'tenant_id' => $tenant->id,
+        'branch_id' => $branch->id,
+        'patient_id' => $a['p'],
+        'dentist_user_id' => $a['d'],
+        'scheduling_type' => $a['type'],
+        'appointment_day' => $a['day'],
+        'scheduled_start_at' => $a['day'] . ' ' . $a['start'],
+        'scheduled_end_at' => $a['day'] . ' ' . $a['end'],
+        'status' => $a['status'],
+        'notes' => $a['notes'],
+        'revision' => 1,
+    ]);
+}
+echo 'Seeded appointments successfully';
+`;
+
+    execSync(
+        `docker exec -i -e DB_HOST=dentra-s0-mysql -e DB_USERNAME=dentra_tester -e DB_PASSWORD='TestSecret123!' dentra-web php`,
+        { input: phpScript, stdio: ['pipe', 'pipe', 'pipe'] }
+    );
+}
 
 test.describe('DENTRA V2 Calendar UI Visual Refinement Screenshot Battery', () => {
     test.setTimeout(180000);
 
     test('Capture clean multi-viewport screenshots for Month, Week, and Day views', async ({ page }) => {
+        // Seed appointments before visiting calendar
+        seedCalendarSchedule();
+
         // 1. Log in as Receptionist
         await page.setViewportSize({ width: 1440, height: 900 });
         await page.goto('/login');
