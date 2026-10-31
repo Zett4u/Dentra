@@ -288,53 +288,57 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
                 </button>
             </div>
 
-            {/* Center: universal spotlight search (rounded-[10px] per Legacy V1, inline on >=1024px) */}
-            <div
-                className={[
-                    'min-w-0 flex-1 justify-center px-1 lg:flex lg:max-w-md lg:px-2',
-                    mobileSearchOpen
-                        ? 'absolute inset-0 z-30 flex items-center bg-white px-2.5 lg:static lg:bg-transparent'
-                        : 'hidden',
-                ].join(' ')}
-            >
-                <div className="relative flex w-full max-w-[360px] items-center">
-                    <i className="bi bi-search pointer-events-none absolute left-3 text-sm text-slate-400" aria-hidden="true" />
+            {/* Mobile Search Overlay (only visible when mobileSearchOpen is true on mobile) */}
+            {mobileSearchOpen && (
+                <div className="absolute inset-0 z-30 flex items-center bg-white px-2.5 md:hidden">
+                    <div className="relative flex w-full items-center">
+                        <i className="bi bi-search pointer-events-none absolute left-3 text-sm text-slate-400" aria-hidden="true" />
+                        <input
+                            ref={searchRef}
+                            type="text"
+                            data-testid="calendarSearchMobile"
+                            value={searchQuery}
+                            onChange={(e) => onSearchChange(e.target.value)}
+                            placeholder="Search patient, procedure, doctor..."
+                            aria-label="Search appointments"
+                            autoComplete="off"
+                            autoFocus
+                            className="w-full rounded-[10px] border border-[#e2e8f0] bg-[#f8fafc] py-2 pl-9 pr-9 text-xs font-medium text-slate-800 placeholder:text-slate-400 focus:border-[#2897b3] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2897b3]/20"
+                        />
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => setMobileSearchOpen(false)}
+                        className="ml-1 flex items-center justify-center rounded-md p-2 text-slate-500 hover:bg-slate-100"
+                        aria-label="Close search"
+                    >
+                        <i className="bi bi-x-lg" aria-hidden="true" />
+                    </button>
+                </div>
+            )}
+
+            {/* Right: Stable Desktop Search Bar + View Selector (Desktop & Tablet >= 768px inline) */}
+            <div className="relative z-10 ml-auto hidden shrink-0 items-center justify-end gap-2.5 md:flex">
+                {/* Desktop Search Bar: fixed width, positioned stably on the right side next to Month view switcher */}
+                <div className="relative flex items-center w-[180px] lg:w-[220px]">
+                    <i className="bi bi-search pointer-events-none absolute left-2.5 text-xs text-slate-400" aria-hidden="true" />
                     <input
                         ref={searchRef}
                         type="text"
                         data-testid="calendarSearch"
                         value={searchQuery}
                         onChange={(e) => onSearchChange(e.target.value)}
-                        placeholder="Search patient, procedure, doctor... (/)"
+                        placeholder="Search... (/)"
                         aria-label="Search appointments"
                         autoComplete="off"
-                        className="w-full rounded-[10px] border border-[#e2e8f0] bg-[#f8fafc] py-2 pl-9 pr-9 text-[0.8125rem] font-medium text-slate-800 placeholder:text-slate-400 focus:border-[#2897b3] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2897b3]/20"
+                        className="w-full h-8 rounded-[8px] border border-slate-200 bg-slate-50/80 py-1 pl-8 pr-7 text-xs font-medium text-slate-800 placeholder:text-slate-400 transition hover:bg-white focus:border-[#2897b3] focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#2897b3]/30"
                     />
-                    <kbd className="pointer-events-none absolute right-2.5 hidden rounded-[4px] bg-[#e2e8f0] px-1.5 py-0.5 text-[0.7rem] font-bold leading-none text-[#64748b] lg:inline">
+                    <kbd className="pointer-events-none absolute right-2 hidden rounded-[3px] bg-slate-200/70 px-1 py-0.5 text-[0.65rem] font-bold leading-none text-slate-500 lg:inline">
                         /
                     </kbd>
                 </div>
-                <button
-                    type="button"
-                    onClick={() => setMobileSearchOpen(false)}
-                    className="ml-1 flex items-center justify-center rounded-md p-2 text-slate-500 hover:bg-slate-100 lg:hidden"
-                    aria-label="Close search"
-                >
-                    <i className="bi bi-x-lg" aria-hidden="true" />
-                </button>
-            </div>
 
-            {/* Right: view selector (Desktop & Tablet >= 768px inline; on Mobile < 768px views live inside the slide-out sidebar drawer matching Legacy V1) */}
-            <div className="relative z-10 ml-auto hidden shrink-0 items-center justify-end gap-2 md:flex">
-                <button
-                    type="button"
-                    onClick={() => setMobileSearchOpen(true)}
-                    className={`hidden md:inline-flex lg:hidden ${iconBtnBase}`}
-                    aria-label="Search appointments"
-                    title="Search appointments (/)"
-                >
-                    <i className="bi bi-search text-sm" aria-hidden="true" />
-                </button>
+                {/* View switcher segmented control: Month / Week / Day / Agenda */}
                 <div
                     className="inline-flex justify-start gap-0.5 rounded-[10px] border border-slate-200 bg-slate-100 p-[3px]"
                     role="tablist"
