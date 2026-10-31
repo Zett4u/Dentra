@@ -74,8 +74,19 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
     const dateInputRef = useRef<HTMLInputElement | null>(null);
 
     // Sync defaults when drawer opens & manage keyboard Escape / focus return
+    const lastInitializedApptRef = useRef<string | null>(null);
+
     useEffect(() => {
-        if (!isOpen) return;
+        if (!isOpen) {
+            lastInitializedApptRef.current = null;
+            return;
+        }
+
+        const apptKey = rescheduleAppointment ? `resched-${rescheduleAppointment.id}` : 'create';
+        if (lastInitializedApptRef.current === apptKey) {
+            return; // Already initialized for this modal session
+        }
+        lastInitializedApptRef.current = apptKey;
 
         previousFocusRef.current = document.activeElement as HTMLElement | null;
         setErrorMessage(null);

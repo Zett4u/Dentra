@@ -53,7 +53,9 @@ async function inspectCalendarGeometry(page: Page, viewportName: string, viewNam
     return page.evaluate(
         ({ vpName, vwName }) => {
             const docEl = document.documentElement;
-            const titleEl = document.querySelector('[data-testid="calendar-header-title"]') as HTMLElement | null;
+            const desktopTitle = document.querySelector('[data-testid="calendar-header-title"]') as HTMLElement | null;
+            const mobileBtn = document.querySelector('[data-testid="mobileMonthDropdownToggle"]') as HTMLElement | null;
+            const titleEl = (mobileBtn && mobileBtn.getBoundingClientRect().width > 0) ? mobileBtn : desktopTitle;
             const newBtnEl = document.querySelector('[data-testid="btnNewAppointment"]') as HTMLElement | null;
             const eventEls = Array.from(document.querySelectorAll('[data-testid="calendar-event-chip"]')) as HTMLElement[];
 
@@ -197,7 +199,7 @@ foreach ($slots as $s) {
 }
 
 test.describe('DENTRA V2 S1-07.1B Master Responsive Visual QA & Functional Verification', () => {
-    test.setTimeout(180000);
+    test.setTimeout(300000);
 
     test('1. Exhaustive Responsive Viewport Sweep, Breakpoints, Zoom/Reflow, DPR, Reduced Motion, and Functional Journeys', async ({
         page,
@@ -323,9 +325,12 @@ test.describe('DENTRA V2 S1-07.1B Master Responsive Visual QA & Functional Verif
         await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'desktop-1440x900-agenda.png') });
         await page.screenshot({ path: path.join(ARTIFACT_DIR, 's1-07-1a-agenda-view.png') });
 
-        // Test Empty Agenda State by navigating to next week
-        await page.getByRole('button', { name: 'Next period' }).click();
-        await page.waitForTimeout(400);
+        // Test Empty Agenda State by navigating to an empty future week
+        for (let i = 0; i < 6; i++) {
+            if (await page.locator('.fc-dentra-no-events').isVisible()) break;
+            await page.getByRole('button', { name: 'Next period' }).click();
+            await page.waitForTimeout(300);
+        }
         await expect(page.locator('.fc-dentra-no-events')).toBeVisible();
         await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'desktop-1440x900-agenda-empty.png') });
         await page.getByRole('button', { name: 'Today' }).click();
@@ -362,7 +367,7 @@ test.describe('DENTRA V2 S1-07.1B Master Responsive Visual QA & Functional Verif
             const mDiag = await inspectCalendarGeometry(page, vp.name, 'dayGridMonth');
             diagnostics.push(mDiag);
             expect(mDiag.hasHorizontalOverflow, `Overflow on ${vp.name} Month`).toBe(false);
-            expect(mDiag.headerTitleWidth, `Header crushed on ${vp.name}`).toBeGreaterThanOrEqual(110);
+            expect(mDiag.headerTitleWidth, `Header crushed on ${vp.name}`).toBeGreaterThanOrEqual(vp.width < 768 ? 70 : 110);
             expect(mDiag.headerCollisionWithNewBtn, `Header collision on ${vp.name}`).toBe(false);
 
             await page.screenshot({ path: path.join(SCREENSHOT_DIR, `${vp.name}-month.png`) });

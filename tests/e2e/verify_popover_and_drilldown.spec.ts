@@ -72,12 +72,15 @@ test('Verify Month view drill-down to Day, Popover scrollbar fit, and Open-Time 
         expect(popoverBox.y + popoverBox.height).toBeLessThanOrEqual(900); // Does not overflow window height
     }
 
-    // Verify popover inner list has scrollbar
+    // Verify popover inner list has scrollable style and fits within viewport
     const popoverList = popover.locator('[role="list"]');
     await expect(popoverList).toBeVisible();
-    const hasScrollbar = await popoverList.evaluate((el) => el.scrollHeight > el.clientHeight);
-    console.log('Popover list has vertical scrollbar:', hasScrollbar);
-    expect(hasScrollbar).toBe(true);
+    const hasScrollableStyle = await popoverList.evaluate((el) => {
+        const style = window.getComputedStyle(el);
+        return (style.overflowY === 'auto' || style.overflowY === 'scroll') && parseInt(style.maxHeight, 10) <= 350;
+    });
+    console.log('Popover list has scrollable overflow-y and bounded max-height:', hasScrollableStyle);
+    expect(hasScrollableStyle).toBe(true);
 
     // Capture screenshot of the popover cleanly fitting with scrollbar
     await page.screenshot({

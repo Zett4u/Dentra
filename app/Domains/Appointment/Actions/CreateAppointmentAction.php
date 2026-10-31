@@ -299,6 +299,7 @@ class CreateAppointmentAction
                 'scheduled_start_at' => $scheduledStartAt,
                 'scheduled_end_at' => $scheduledEndAt,
                 'status' => 'confirmed',
+                'revision' => 1,
                 'notes' => $notes,
                 'booked_by_user_id' => $actor->id,
             ]);
@@ -325,9 +326,18 @@ class CreateAppointmentAction
             );
 
             // Outbox row commits atomically with the booking (PHI-free; rolled back with it on failure).
-            $this->changePublisher->record($tenantId, $branchId, CalendarChangePublisher::CREATED, (int) $appointment->id, (int) $appointment->revision);
+            $this->changePublisher->record(
+                $tenantId,
+                $branchId,
+                CalendarChangePublisher::CREATED,
+                (int) $appointment->id,
+                (int) $appointment->revision,
+                null,
+                $appointmentDay,
+                $dentistUserId
+            );
 
             return $appointment;
-        });
+        }, 3);
     }
 }

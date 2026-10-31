@@ -202,6 +202,9 @@ class CalendarStreamController extends Controller
                     'change' => $row->change_type,
                     'appointment_id' => $row->appointment_id !== null ? (int) $row->appointment_id : null,
                     'revision' => $row->appointment_revision !== null ? (int) $row->appointment_revision : null,
+                    'previous_date' => $row->previous_date ?? null,
+                    'change_date' => $row->change_date ?? null,
+                    'dentist_user_id' => $row->dentist_user_id !== null ? (int) $row->dentist_user_id : null,
                 ]);
                 $emitted = true;
             }

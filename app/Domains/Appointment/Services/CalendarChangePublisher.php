@@ -17,14 +17,25 @@ class CalendarChangePublisher
 
     public const RESCHEDULED = 'appointment.rescheduled';
 
-    public function record(int $tenantId, int $branchId, string $changeType, ?int $appointmentId, ?int $revision): int
-    {
+    public function record(
+        int $tenantId,
+        int $branchId,
+        string $changeType,
+        ?int $appointmentId,
+        ?int $revision,
+        ?string $previousDate = null,
+        ?string $changeDate = null,
+        ?int $dentistUserId = null
+    ): int {
         return (int) DB::table('calendar_change_events')->insertGetId([
             'tenant_id' => $tenantId,
             'branch_id' => $branchId,
             'change_type' => $changeType,
             'appointment_id' => $appointmentId,
             'appointment_revision' => $revision,
+            'previous_date' => $previousDate,
+            'change_date' => $changeDate,
+            'dentist_user_id' => $dentistUserId,
         ]);
     }
 

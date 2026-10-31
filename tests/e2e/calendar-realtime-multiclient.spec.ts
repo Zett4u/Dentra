@@ -464,21 +464,253 @@ test.describe('DENTRA V2 S1-07.1C Real-Time SSE & Multi-User Calendar Quality Ga
         await context.close();
     });
 
-    test('5. Scenario D: Stream status probe, recovery, and reconnection protocol', async ({ page }) => {
-        await authenticateAsReceptionist(page);
-        await page.goto('/app/calendar');
-        await page.waitForURL('**/app/calendar*', { timeout: 10000 });
+    test('5. Gate B: Real SSE Disconnection Recovery — Reconnecting client receives missed updates with Last-Event-ID', async ({ browser }) => {
+        const uniqueId = Date.now().toString().slice(-4);
+        const testPatientLastName = `RecoveryPatient${uniqueId}`;
+        const patientPhone = `0918444${uniqueId}`;
+        const patientEmail = `recovery.${uniqueId}@synthetic-test.local`;
 
-        // Check the lightweight revalidation endpoint
-        const response = await page.request.get('/app/calendar/stream/status');
-        expect(response.status()).toBe(200);
+        const contextA = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+        const contextB = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+        const pageA = await contextA.newPage();
+        const pageB = await contextB.newPage();
 
-        const data = await response.json();
-        expect(data.ok).toBe(true);
-        expect(typeof data.cursor).toBe('number');
+        await authenticateAsReceptionist(pageA);
+        await registerSyntheticPatient(pageA, testPatientLastName, patientPhone, patientEmail);
+        await authenticateAsReceptionist(pageB);
 
-        // Connection indicator is live
-        const badge = page.locator('[data-testid="calendar-connection-indicator"]');
-        await expect(badge).toHaveAttribute('data-status', 'live', { timeout: 15000 });
+        // Target booking date: future weekday
+        const daysToAdd = 40 + (Math.floor(Date.now() / 1000) % 50);
+        const targetDateObj = new Date();
+        targetDateObj.setDate(targetDateObj.getDate() + daysToAdd);
+        if (targetDateObj.getDay() === 0) targetDateObj.setDate(targetDateObj.getDate() + 1);
+        if (targetDateObj.getDay() === 6) targetDateObj.setDate(targetDateObj.getDate() + 2);
+        const yR = targetDateObj.getFullYear();
+        const mR = String(targetDateObj.getMonth() + 1).padStart(2, '0');
+        const dR = String(targetDateObj.getDate()).padStart(2, '0');
+        const targetDate = `${yR}-${mR}-${dR}`;
+
+        await pageA.goto(`/app/calendar?date=${targetDate}`);
+        await pageB.goto(`/app/calendar?date=${targetDate}`);
+
+        await pageA.waitForURL('**/app/calendar*', { timeout: 10000 });
+        await pageB.waitForURL('**/app/calendar*', { timeout: 10000 });
+
+        // Switch both to Day view
+        await pageA.getByRole('tab', { name: /Day/i }).click();
+        await pageB.getByRole('tab', { name: /Day/i }).click();
+
+        const badgeA = pageA.locator('[data-testid="calendar-connection-indicator"]');
+        const badgeB = pageB.locator('[data-testid="calendar-connection-indicator"]');
+        await expect(badgeA).toHaveAttribute('data-status', 'live', { timeout: 15000 });
+        await expect(badgeB).toHaveAttribute('data-status', 'live', { timeout: 15000 });
+
+        const eventOnB = pageB.locator('[data-testid="calendar-event-chip"]').filter({ hasText: testPatientLastName });
+        await expect(eventOnB).toHaveCount(0);
+
+        // 1. Simulate network disconnect on Browser B
+        await contextB.setOffline(true);
+        await pageB.evaluate(() => window.dispatchEvent(new Event('offline')));
+        await expect(badgeB).toHaveAttribute('data-status', /(offline|reconnecting)/, { timeout: 10000 });
+
+        // 2. While Browser B is disconnected, Receptionist A creates an appointment
+        await pageA.getByTestId('btnNewAppointment').click();
+        const bookingModal = pageA.locator('#staffCreateAppointmentModal');
+        await expect(bookingModal).toBeVisible({ timeout: 5000 });
+
+        const doctorSelect = pageA.locator('#staffCreateAppointmentDoctorId');
+        await doctorSelect.selectOption({ index: 1 });
+
+        const patientSelect = pageA.locator('#staffCreateAppointmentPatientId');
+        const patientOption = patientSelect.locator(`option:has-text("${testPatientLastName}")`).first();
+        const patientVal = await patientOption.getAttribute('value');
+        expect(patientVal).toBeTruthy();
+        await patientSelect.selectOption(patientVal!);
+
+        await pageA.locator('#staffCreateAppointmentDate').fill(targetDate);
+        const slotSelect = pageA.locator('#staffCreateAppointmentTime');
+        await expect(slotSelect).toBeEnabled({ timeout: 10000 });
+
+        const firstAvailableOption = slotSelect.locator('option:not([disabled]):not([value=""])').first();
+        const slotValue = await firstAvailableOption.getAttribute('value');
+        expect(slotValue).toBeTruthy();
+        await slotSelect.selectOption(slotValue!);
+
+        await pageA.locator('#staffCreateAppointmentNotes').fill('Gate B Disconnect recovery verification.');
+        await pageA.locator('#staffCreateAppointmentSubmitBtn').click();
+
+        await expect(pageA.locator('#calendarBookingSuccessBanner')).toBeVisible({ timeout: 10000 });
+
+        // Verify event appears on Receptionist A
+        const eventOnA = pageA.locator('[data-testid="calendar-event-chip"]').filter({ hasText: testPatientLastName });
+        await expect(eventOnA).toBeVisible({ timeout: 10000 });
+
+        // Event should NOT yet be on Browser B while offline
+        await expect(eventOnB).toHaveCount(0);
+
+        // 3. Restore network on Browser B
+        await contextB.setOffline(false);
+        await pageB.evaluate(() => window.dispatchEvent(new Event('online')));
+
+        // Browser B reconnects and transitions to Live
+        await expect(badgeB).toHaveAttribute('data-status', 'live', { timeout: 20000 });
+
+        // 4. Browser B automatically receives the missed appointment update via Last-Event-ID replay or resync!
+        await expect(eventOnB).toBeVisible({ timeout: 20000 });
+        await expect(eventOnB).toHaveCount(1); // EXACTLY ONE, NO DUPLICATES!
+
+        // Capture screenshot of recovered Browser B
+        await pageB.screenshot({
+            path: path.join(ARTIFACT_DIR, 's1-07-1d-gate-b-disconnected-client-recovered.png'),
+        });
+
+        await contextA.close();
+        await contextB.close();
+    });
+
+    test('6. Gate D: Range and Doctor Invalidation — Moving appointment updates affected ranges and skips unrelated ranges', async ({ browser }) => {
+        const uniqueId = Date.now().toString().slice(-4);
+        const testPatientLastName = `RangePatient${uniqueId}`;
+        const patientPhone = `0918555${uniqueId}`;
+        const patientEmail = `range.${uniqueId}@synthetic-test.local`;
+
+        const contextA = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+        const contextB = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+        const contextC = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+
+        const pageA = await contextA.newPage();
+        const pageB = await contextB.newPage();
+        const pageC = await contextC.newPage();
+
+        await authenticateAsReceptionist(pageA);
+        await registerSyntheticPatient(pageA, testPatientLastName, patientPhone, patientEmail);
+        await authenticateAsReceptionist(pageB);
+        await authenticateAsReceptionist(pageC);
+
+        // Calculate Date 1 (weekday), Date 2 (Date 1 + 2 weekdays), Date 3 (Date 1 + 30 days)
+        const baseDays = 50 + (Math.floor(Date.now() / 1000) % 40);
+        const date1Obj = new Date();
+        date1Obj.setDate(date1Obj.getDate() + baseDays);
+        if (date1Obj.getDay() === 0) date1Obj.setDate(date1Obj.getDate() + 1);
+        if (date1Obj.getDay() === 6) date1Obj.setDate(date1Obj.getDate() + 2);
+        const date1 = (date1Obj.toISOString().split('T')[0])!;
+
+        const date2Obj = new Date(date1Obj);
+        date2Obj.setDate(date2Obj.getDate() + 2);
+        if (date2Obj.getDay() === 0) date2Obj.setDate(date2Obj.getDate() + 1);
+        if (date2Obj.getDay() === 6) date2Obj.setDate(date2Obj.getDate() + 2);
+        const date2 = (date2Obj.toISOString().split('T')[0])!;
+
+        const date3Obj = new Date(date1Obj);
+        date3Obj.setDate(date3Obj.getDate() + 30);
+        const date3 = (date3Obj.toISOString().split('T')[0])!;
+
+        // Navigate: A -> date1, B -> date2, C -> date3
+        await pageA.goto(`/app/calendar?date=${date1}`);
+        await pageB.goto(`/app/calendar?date=${date2}`);
+        await pageC.goto(`/app/calendar?date=${date3}`);
+
+        await pageA.waitForURL('**/app/calendar*', { timeout: 10000 });
+        await pageB.waitForURL('**/app/calendar*', { timeout: 10000 });
+        await pageC.waitForURL('**/app/calendar*', { timeout: 10000 });
+
+        await pageA.getByRole('tab', { name: /Day/i }).click();
+        await pageB.getByRole('tab', { name: /Day/i }).click();
+        await pageC.getByRole('tab', { name: /Day/i }).click();
+
+        await expect(pageA.locator('[data-testid="calendar-connection-indicator"]')).toHaveAttribute('data-status', 'live', { timeout: 15000 });
+        await expect(pageB.locator('[data-testid="calendar-connection-indicator"]')).toHaveAttribute('data-status', 'live', { timeout: 15000 });
+        await expect(pageC.locator('[data-testid="calendar-connection-indicator"]')).toHaveAttribute('data-status', 'live', { timeout: 15000 });
+
+        // Create initial appointment on date1 via Receptionist A
+        await pageA.getByTestId('btnNewAppointment').click();
+        const bookingModal = pageA.locator('#staffCreateAppointmentModal');
+        await expect(bookingModal).toBeVisible({ timeout: 5000 });
+
+        const doctorSelect = pageA.locator('#staffCreateAppointmentDoctorId');
+        await doctorSelect.selectOption({ index: 1 });
+
+        const patientSelect = pageA.locator('#staffCreateAppointmentPatientId');
+        const patientOption = patientSelect.locator(`option:has-text("${testPatientLastName}")`).first();
+        const patientVal = await patientOption.getAttribute('value');
+        expect(patientVal).toBeTruthy();
+        await patientSelect.selectOption(patientVal!);
+
+        await pageA.locator('#staffCreateAppointmentDate').fill(date1);
+        const slotSelect = pageA.locator('#staffCreateAppointmentTime');
+        await expect(slotSelect).toBeEnabled({ timeout: 10000 });
+
+        const firstAvailableOption = slotSelect.locator('option:not([disabled]):not([value=""])').first();
+        const slotValue = await firstAvailableOption.getAttribute('value');
+        expect(slotValue).toBeTruthy();
+        await slotSelect.selectOption(slotValue!);
+
+        await pageA.locator('#staffCreateAppointmentSubmitBtn').click();
+        await expect(pageA.locator('#calendarBookingSuccessBanner')).toBeVisible({ timeout: 10000 });
+
+        // Appointment is on date1 (Page A)
+        const eventOnA = pageA.locator('[data-testid="calendar-event-chip"]').filter({ hasText: testPatientLastName });
+        await expect(eventOnA).toBeVisible({ timeout: 10000 });
+
+        // Appointment is NOT on date2 (Page B) or date3 (Page C)
+        const eventOnB = pageB.locator('[data-testid="calendar-event-chip"]').filter({ hasText: testPatientLastName });
+        const eventOnC = pageC.locator('[data-testid="calendar-event-chip"]').filter({ hasText: testPatientLastName });
+        await expect(eventOnB).toHaveCount(0);
+        await expect(eventOnC).toHaveCount(0);
+
+        // Dismiss banner on pageA
+        const dismissBanner = pageA.getByRole('button', { name: 'Dismiss success message' });
+        if (await dismissBanner.isVisible()) {
+            await dismissBanner.click();
+            await pageA.waitForTimeout(200);
+        }
+
+        // Track range refetches on Page C (viewing date3)
+        let pageCRangeRefetchOccurred = false;
+        pageC.on('request', (req) => {
+            if (req.url().includes('/app/calendar/events')) {
+                pageCRangeRefetchOccurred = true;
+            }
+        });
+
+        // Reschedule appointment from date1 to date2 using QuickView -> Reschedule drawer
+        await eventOnA.first().click();
+        const quickView = pageA.locator('[data-testid="appointmentQuickViewModal"]');
+        await expect(quickView).toBeVisible({ timeout: 5000 });
+
+        await pageA.getByTestId('btnQuickViewReschedule').click();
+        const editorDrawer = pageA.locator('[data-testid="appointment-editor-drawer"]');
+        await expect(editorDrawer).toBeVisible({ timeout: 5000 });
+
+        await pageA.locator('#staffCreateAppointmentDate').fill(date2);
+        const reschedSlotSelect = pageA.locator('#staffCreateAppointmentTime');
+        await expect(reschedSlotSelect).toBeEnabled({ timeout: 10000 });
+
+        const reschedAvailSlot = reschedSlotSelect.locator('option:not([disabled]):not([value=""])').first();
+        const reschedSlotVal = await reschedAvailSlot.getAttribute('value');
+        expect(reschedSlotVal).toBeTruthy();
+        await reschedSlotSelect.selectOption(reschedSlotVal!);
+
+        await pageA.locator('#staffCreateAppointmentSubmitBtn').click();
+        await expect(pageA.locator('#calendarBookingSuccessBanner')).toBeVisible({ timeout: 10000 });
+
+        // Page A (viewing date1) sees the appointment disappear
+        await expect(eventOnA).toHaveCount(0, { timeout: 15000 });
+
+        // Page B (viewing date2) receives SSE invalidation and automatically shows the appointment
+        await expect(eventOnB).toBeVisible({ timeout: 15000 });
+        await expect(eventOnB).toHaveCount(1);
+
+        // Page C (viewing date3) was outside both date1 and date2 -> no unnecessary refetch
+        expect(pageCRangeRefetchOccurred).toBe(false);
+
+        // Capture verification screenshot of Receptionist B on date2
+        await pageB.screenshot({
+            path: path.join(ARTIFACT_DIR, 's1-07-1d-gate-d-range-invalidation-success.png'),
+        });
+
+        await contextA.close();
+        await contextB.close();
+        await contextC.close();
     });
 });

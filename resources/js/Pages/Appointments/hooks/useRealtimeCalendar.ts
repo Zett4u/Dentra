@@ -7,6 +7,9 @@ export interface CalendarChangeEvent {
     change: string;
     appointmentId?: number;
     revision?: number;
+    previousDate?: string | null;
+    changeDate?: string | null;
+    dentistUserId?: number | null;
 }
 
 export interface UseRealtimeCalendarOptions {
@@ -206,6 +209,9 @@ export function useRealtimeCalendar({
                     change: String(data.change || 'appointment.changed'),
                     appointmentId: data.appointment_id ? Number(data.appointment_id) : undefined,
                     revision: data.revision ? Number(data.revision) : undefined,
+                    previousDate: data.previous_date ? String(data.previous_date) : null,
+                    changeDate: data.change_date ? String(data.change_date) : null,
+                    dentistUserId: data.dentist_user_id ? Number(data.dentist_user_id) : null,
                 });
             } catch {
                 // If malformed, trigger safety resync
@@ -261,7 +267,7 @@ export function useRealtimeCalendar({
         dispatchChangeDebounced,
     ]);
 
-    // Handle visibility changes: when user switches back to tab, check if connection is active
+    // Handle visibility and network online/offline transitions
     useEffect(() => {
         const handleVisibilityChange = () => {
             if (document.visibilityState === 'visible') {
@@ -276,9 +282,31 @@ export function useRealtimeCalendar({
             }
         };
 
+        const handleOffline = () => {
+            setConnectionStatus('offline');
+            cleanupConnection();
+            startFallbackPolling();
+        };
+
+        const handleOnline = () => {
+            setConnectionStatus('synchronizing');
+            stopFallbackPolling();
+            if (onResyncRequiredRef.current) {
+                onResyncRequiredRef.current('browser_online');
+            }
+            connect();
+        };
+
         document.addEventListener('visibilitychange', handleVisibilityChange);
-        return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
-    }, [connect, connectionStatus]);
+        window.addEventListener('offline', handleOffline);
+        window.addEventListener('online', handleOnline);
+
+        return () => {
+            document.removeEventListener('visibilitychange', handleVisibilityChange);
+            window.removeEventListener('offline', handleOffline);
+            window.removeEventListener('online', handleOnline);
+        };
+    }, [connect, connectionStatus, cleanupConnection, startFallbackPolling, stopFallbackPolling]);
 
     // Connect on mount / context change
     useEffect(() => {

@@ -257,6 +257,9 @@ class RescheduleAppointmentAction
             }
 
             $fromStart = $locked->scheduled_start_at?->format('Y-m-d H:i:s');
+            $fromAppointmentDay = $locked->appointment_day instanceof \DateTimeInterface
+                ? $locked->appointment_day->format('Y-m-d')
+                : (string) $locked->appointment_day;
             $fromRevision = (int) $locked->revision;
             $newRevision = $fromRevision + 1;
 
@@ -305,10 +308,19 @@ class RescheduleAppointmentAction
             );
 
             // Outbox row commits atomically with the change; rolled back with it on any failure.
-            $this->changePublisher->record($tenantId, $branchId, CalendarChangePublisher::RESCHEDULED, (int) $locked->id, $newRevision);
+            $this->changePublisher->record(
+                $tenantId,
+                $branchId,
+                CalendarChangePublisher::RESCHEDULED,
+                (int) $locked->id,
+                $newRevision,
+                $fromAppointmentDay,
+                $appointmentDay,
+                $dentistUserId
+            );
 
             return $locked->fresh();
-        });
+        }, 3);
     }
 
     private function fail(int $status, string $message, string $error): never

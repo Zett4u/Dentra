@@ -173,11 +173,29 @@ export default function CalendarPage({
     const { connectionStatus, reconnect } = useRealtimeCalendar({
         tenantId: tenant.id,
         branchId: branch.id,
-        onCalendarChanged: () => {
-            if (activeRangeRef.current.start && activeRangeRef.current.end) {
-                fetchRangeEvents(activeRangeRef.current.start, activeRangeRef.current.end, dentistFilter);
-            } else {
-                router.reload({ only: ['appointments'] });
+        onCalendarChanged: (event) => {
+            // Dentist filter optimization: if the user filtered by a specific dentist and the event is for another dentist, skip
+            if (dentistFilter > 0 && event.dentistUserId && event.dentistUserId !== dentistFilter) {
+                return;
+            }
+
+            const currentStart = activeRangeRef.current.start?.split('T')[0] || '';
+            const currentEnd = activeRangeRef.current.end?.split('T')[0] || '';
+
+            // If start/end range is known and dates are provided, only refetch if the visible range is affected
+            let isAffected = true;
+            if (currentStart && currentEnd && (event.previousDate || event.changeDate)) {
+                const prevInRange = event.previousDate ? (event.previousDate >= currentStart && event.previousDate <= currentEnd) : false;
+                const nextInRange = event.changeDate ? (event.changeDate >= currentStart && event.changeDate <= currentEnd) : false;
+                isAffected = prevInRange || nextInRange;
+            }
+
+            if (isAffected) {
+                if (activeRangeRef.current.start && activeRangeRef.current.end) {
+                    fetchRangeEvents(activeRangeRef.current.start, activeRangeRef.current.end, dentistFilter);
+                } else {
+                    router.reload({ only: ['appointments'] });
+                }
             }
         },
         onResyncRequired: () => {
