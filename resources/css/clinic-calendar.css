@@ -76,16 +76,27 @@
     min-width: 0;
 }
 
-/* Calendar Sidebar Clean Scroll Without Indicator */
+/* Calendar Sidebar Custom Elegant Scrollbar */
 #calendarSidebar {
-    scrollbar-width: none !important;
-    -ms-overflow-style: none !important;
+    scrollbar-width: thin;
+    scrollbar-color: #cbd5e1 transparent;
 }
 
 #calendarSidebar::-webkit-scrollbar {
-    display: none !important;
-    width: 0 !important;
-    height: 0 !important;
+    width: 5px;
+}
+
+#calendarSidebar::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+#calendarSidebar::-webkit-scrollbar-thumb {
+    background: #cbd5e1;
+    border-radius: 9999px;
+}
+
+#calendarSidebar::-webkit-scrollbar-thumb:hover {
+    background: #94a3b8;
 }
 
 /* Day Column Headers (Month, Week, Day) */
@@ -339,8 +350,8 @@ div[role="dialog"][data-date] .fc-dentra-day-cell [role="list"] {
     display: flex !important;
     flex-direction: column !important;
     gap: 4px !important;
-    scrollbar-width: none !important;
-    -ms-overflow-style: none !important;
+    scrollbar-width: thin !important;
+    scrollbar-color: #cbd5e1 transparent !important;
 }
 
 .dentra-calendar-container .fc-popover [role="list"]::-webkit-scrollbar,
@@ -348,9 +359,24 @@ div[role="dialog"][data-date] .fc-dentra-day-cell [role="list"] {
 .fc-popover [role="list"]::-webkit-scrollbar,
 .fc-dentra-popover [role="list"]::-webkit-scrollbar,
 div[role="dialog"][data-date] [role="list"]::-webkit-scrollbar {
-    display: none !important;
-    width: 0 !important;
-    height: 0 !important;
+    width: 6px !important;
+}
+
+.dentra-calendar-container .fc-popover [role="list"]::-webkit-scrollbar-thumb,
+.dentra-calendar-container .fc-dentra-popover [role="list"]::-webkit-scrollbar-thumb,
+.fc-popover [role="list"]::-webkit-scrollbar-thumb,
+.fc-dentra-popover [role="list"]::-webkit-scrollbar-thumb,
+div[role="dialog"][data-date] [role="list"]::-webkit-scrollbar-thumb {
+    background: #cbd5e1 !important;
+    border-radius: 999px !important;
+}
+
+.dentra-calendar-container .fc-popover [role="list"]::-webkit-scrollbar-thumb:hover,
+.dentra-calendar-container .fc-popover [role="list"]::-webkit-scrollbar-thumb:hover,
+.fc-popover [role="list"]::-webkit-scrollbar-thumb:hover,
+.fc-dentra-popover [role="list"]::-webkit-scrollbar-thumb:hover,
+div[role="dialog"][data-date] [role="list"]::-webkit-scrollbar-thumb:hover {
+    background: #94a3b8 !important;
 }
 
 /* Agenda / List View Day Headers & Rows (Legacy V1 Parity) */
@@ -476,61 +502,5 @@ div[role="dialog"][data-date] [role="list"]::-webkit-scrollbar {
     .dentra-calendar-container .fc-dentra-slot-header-inner {
         font-size: 0.62rem !important;
         padding: 2px 2px !important;
-    }
-
-    /* Mobile: Hide scrollbar indicators for Week, Day, Agenda & all mobile sections while preserving smooth scrolling */
-    .dentra-calendar-container,
-    .dentra-calendar-container *,
-    .dentra-calendar-container div[style*="overflow"],
-    .dentra-calendar-container .fc-scroller,
-    .dentra-calendar-container .fc-dentra-view-timeGridWeek,
-    .dentra-calendar-container .fc-dentra-view-timeGridDay,
-    .dentra-calendar-container .fc-dentra-view-listWeek,
-    #calendarSidebar {
-        scrollbar-width: none !important;
-        -ms-overflow-style: none !important;
-    }
-
-    .dentra-calendar-container::-webkit-scrollbar,
-    .dentra-calendar-container *::-webkit-scrollbar,
-    .dentra-calendar-container div[style*="overflow"]::-webkit-scrollbar,
-    .dentra-calendar-container .fc-scroller::-webkit-scrollbar,
-    .dentra-calendar-container .fc-dentra-view-timeGridWeek::-webkit-scrollbar,
-    .dentra-calendar-container .fc-dentra-view-timeGridDay::-webkit-scrollbar,
-    .dentra-calendar-container .fc-dentra-view-listWeek::-webkit-scrollbar,
-    #calendarSidebar::-webkit-scrollbar {
-        display: none !important;
-        width: 0 !important;
-        height: 0 !important;
-    }
-}
-
-/* Desktop mode: Fit 100% inside viewport without scrollbars */
-@media (min-width: 768px) {
-    .dentra-calendar-container .fc-dentra-view-dayGridMonth {
-        height: 100% !important;
-        overflow: hidden !important;
-    }
-
-    .dentra-calendar-container .fc-dentra-view-dayGridMonth div[style*="overflow"] {
-        overflow: hidden !important;
-    }
-
-    /* Clean time grid on desktop without visible scrollbar indicator */
-    .dentra-calendar-container .fc-dentra-view-timeGridWeek div[style*="overflow"],
-    .dentra-calendar-container .fc-dentra-view-timeGridDay div[style*="overflow"],
-    .dentra-calendar-container .fc-dentra-view-timeGridWeek,
-    .dentra-calendar-container .fc-dentra-view-timeGridDay {
-        scrollbar-width: none !important;
-        -ms-overflow-style: none !important;
-    }
-
-    .dentra-calendar-container .fc-dentra-view-timeGridWeek div[style*="overflow"]::-webkit-scrollbar,
-    .dentra-calendar-container .fc-dentra-view-timeGridDay div[style*="overflow"]::-webkit-scrollbar,
-    .dentra-calendar-container .fc-dentra-view-timeGridWeek::-webkit-scrollbar,
-    .dentra-calendar-container .fc-dentra-view-timeGridDay::-webkit-scrollbar {
-        display: none !important;
-        width: 0 !important;
-        height: 0 !important;
     }
 }
