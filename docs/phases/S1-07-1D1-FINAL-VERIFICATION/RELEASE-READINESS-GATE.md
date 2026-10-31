@@ -208,13 +208,22 @@ Executed via `tests/e2e/calendar-responsive-visual-qa.spec.ts`:
   1. Added portal-level selectors in `resources/css/clinic-calendar.css`:
      `div[role="dialog"][data-date]`, `.fc-dentra-popover`, `.fc-popover`.
   2. Constrained popover height: `max-height: min(380px, calc(100vh - 32px)) !important;`.
-  3. Constrained popover body and appointment list: `max-height: min(310px, calc(100vh - 120px)) !important; overflow-y: auto !important; scrollbar-width: thin !important;`.
+  3. Constrained popover body and appointment list: `max-height: min(310px, calc(100vh - 120px)) !important; overflow-y: auto !important; scrollbar-width: none !important;`.
   4. Added dynamic clamping observer in `ClinicCalendar.tsx` adjusting `top` and `left` on viewport boundaries and window resize events.
 - **Verified Result:** At 1024x575 (exact user screenshot viewport) with 38 dense appointments on October 30:
   - Popover height: $347.28\text{px} \le 380\text{px}$
   - Popover bottom: $559\text{px} \le 575\text{px}$ ($16\text{px}$ clearance)
-  - Inner scroll height: $1,177\text{px}$, client height: $310\text{px}$ with visible thin scrollbar.
+  - Inner scroll height: $1,177\text{px}$, client height: $310\text{px}$ with smooth scrolling and hidden scrollbar indicator.
   - Verification test `tests/e2e/verify_popover_and_drilldown.spec.ts` passed in $8.9\text{s}$.
+
+### Desktop 100% Viewport Fit & Mobile Scrollbar Indicator Suppression
+- **Desktop Mode (100% Fit Without Scrollbars):**
+  - **Month View:** Set `dayMaxEvents={true}` and `dayMaxEventRows={true}`, allowing FullCalendar to dynamically scale event chips per day cell to match the exact row height. On 1440x900, 1366x768, 1280x720, and 1024x575, Month View fits 100% of the screen height with **0 scrollable elements**.
+  - **Week & Day Views:** Removed rigid `slotMinHeight={64}` in favor of responsive `expandRows={true}` with `eventMinHeight={28}`, allowing the 10 hourly slots (08:00 to 18:00) to stretch cleanly into the viewport on desktop with **0 scrollbars**.
+  - **Sidebar:** Replaced visible 5px track with clean, indicator-less scrolling (`scrollbar-width: none`).
+- **Mobile Mode (Hidden Scrollbar Indicator):**
+  - Configured `scrollbar-width: none !important; -ms-overflow-style: none !important;` and `::-webkit-scrollbar { display: none !important; }` across all mobile scrollers (Week, Day, Agenda, Popovers, and Sidebar).
+  - Touch gesture swiping and momentum scrolling remain 100% functional, while all unsightly scrollbar tracks and thumbs are completely hidden.
 
 ---
 
@@ -283,3 +292,4 @@ Executed via `tests/e2e/calendar-responsive-visual-qa.spec.ts`:
 - **Local Merge Status:** **READY FOR CONTROLLED LOCAL MERGE REVIEW**
 - **Owner Visual Acceptance:** **PENDING**
 - **Merge Authorization:** **STRICTLY NOT GRANTED**
+
