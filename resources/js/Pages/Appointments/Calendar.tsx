@@ -1059,50 +1059,35 @@ export default function CalendarPage({
                                                                 scheduled_start_at: appt.scheduled_start_at,
                                                                 scheduled_end_at: appt.scheduled_end_at,
                                                             })}
-                                                            className="mobile-appt-card flex flex-col gap-1 rounded-xl border border-slate-200/90 bg-white p-2.5 shadow-2xs transition active:scale-[0.98] cursor-pointer hover:border-slate-300"
-                                                            style={{ borderLeft: `4px solid ${statusHex}` }}
+                                                            className="mobile-appt-card flex items-center justify-between gap-2 rounded-xl border border-slate-200/90 bg-white px-3 py-2.5 shadow-2xs transition active:scale-[0.98] cursor-pointer hover:border-slate-300"
+                                                            style={{ borderLeft: `3.5px solid ${statusHex}` }}
                                                             role="button"
                                                             tabIndex={0}
                                                         >
-                                                            {/* Line 1: Patient Name & Status Pill Badge */}
-                                                            <div className="flex items-center justify-between gap-2 min-w-0">
-                                                                <span className="truncate text-[13px] font-bold text-slate-900 leading-tight">
+                                                            {/* Left: Status Dot or Open Badge + Bold Patient Name */}
+                                                            <div className="flex items-center gap-2 min-w-0">
+                                                                {isOpenTime ? (
+                                                                    <span className="shrink-0 rounded bg-sky-100 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-tight text-sky-800">
+                                                                        Open
+                                                                    </span>
+                                                                ) : (
+                                                                    <span className={`h-2 w-2 shrink-0 rounded-full ${styling.dot}`} aria-hidden="true" />
+                                                                )}
+                                                                <span className="truncate text-xs font-bold text-slate-900 leading-tight">
                                                                     {appt.patient_name}
                                                                 </span>
+                                                            </div>
+
+                                                            {/* Right: Time Badge + Status Pill */}
+                                                            <div className="flex items-center gap-1.5 shrink-0">
+                                                                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                                                                    {isOpenTime ? 'Open' : (appt.time_label || 'Scheduled')}
+                                                                </span>
                                                                 <span
-                                                                    className={`shrink-0 rounded-full px-2 py-0.5 text-[9.5px] font-bold uppercase tracking-wider ${styling.bg} ${styling.text}`}
+                                                                    className={`rounded-full px-2 py-0.5 text-[9.5px] font-bold uppercase tracking-wider ${styling.bg} ${styling.text}`}
                                                                 >
                                                                     {styling.label}
                                                                 </span>
-                                                            </div>
-
-                                                            {/* Line 2: Time */}
-                                                            <div className="flex items-center gap-1.5 text-xs text-slate-700">
-                                                                <i className="bi bi-clock text-[#122a50] text-[11px]" aria-hidden="true" />
-                                                                <span className="font-semibold text-slate-800 text-[11.5px]">
-                                                                    {timeStr}
-                                                                </span>
-                                                                {isOpenTime && (
-                                                                    <span className="rounded bg-sky-100 px-1 py-0.2 text-[8px] font-bold text-sky-700">
-                                                                        Open
-                                                                    </span>
-                                                                )}
-                                                            </div>
-
-                                                            {/* Line 3: Procedure & Doctor */}
-                                                            <div className="flex items-center justify-between border-t border-slate-100 pt-1.5 mt-0.5 text-[11px] text-slate-500">
-                                                                <div className="flex items-center gap-1.5 truncate max-w-[60%]">
-                                                                    <i className={`bi ${procedureIcon} text-xs text-[#c5a059]`} aria-hidden="true" />
-                                                                    <span className="truncate font-medium text-slate-700 text-[11px]">
-                                                                        {procedure}
-                                                                    </span>
-                                                                </div>
-                                                                <div className="flex items-center gap-1 truncate text-slate-600 text-[10.5px]">
-                                                                    <i className="bi bi-person-badge text-[#122a50]" aria-hidden="true" />
-                                                                    <span className="truncate">
-                                                                        {appt.dentist_name || 'Dr. Assigned'}
-                                                                    </span>
-                                                                </div>
                                                             </div>
                                                         </div>
                                                     );
