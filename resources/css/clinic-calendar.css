@@ -141,12 +141,20 @@
 
 .dentra-calendar-container .fc-timegrid-slot {
     height: 60px !important;
-    border-bottom: 1px solid #f1f5f9 !important;
+    border-bottom: 1px solid #e2e8f0 !important;
 }
 
 .dentra-calendar-container .fc-timegrid-slot-minor {
     border-bottom-style: dotted !important;
-    border-bottom-color: #f8fafc !important;
+    border-bottom-color: #f1f5f9 !important;
+}
+
+/* TimeGrid column background MUST be transparent across all days (including Today / Saturday) so horizontal gridlines remain crisp & continuous */
+.dentra-calendar-container .fc-timegrid-col,
+.dentra-calendar-container .fc-timegrid-col.fc-dentra-day-today,
+.dentra-calendar-container .fc-timegrid-col.fc-day-today,
+.dentra-calendar-container .fc-timegrid-col-bg {
+    background: transparent !important;
 }
 
 .dentra-calendar-container .fc-dentra-day-cell:hover {
@@ -168,8 +176,9 @@
     line-height: 1.2 !important;
 }
 
-/* Today Highlight Pill */
-.dentra-calendar-container .fc-dentra-day-today {
+/* Today Highlight: Subtle tint for Month View day cells; TimeGrid columns remain transparent for horizontal gridline integrity */
+.dentra-calendar-container .fc-daygrid-day.fc-dentra-day-today,
+.dentra-calendar-container .fc-daygrid-day.fc-day-today {
     background-color: #f8fafc !important;
 }
 
