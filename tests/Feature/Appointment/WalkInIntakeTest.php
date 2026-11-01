@@ -20,11 +20,14 @@ use App\Models\User;
 use App\Models\WalkInIntake;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class WalkInIntakeTest extends TestCase
 {
     use RefreshDatabase;
+
+    private bool $wasCommitted = false;
 
     private Tenant $tenantA;
 
@@ -223,10 +226,48 @@ class WalkInIntakeTest extends TestCase
 
     protected function tearDown(): void
     {
-        TenantContext::clear();
-        BranchContext::clear();
-        MockSubscriptionProvider::clearOverrides();
-        parent::tearDown();
+        try {
+            if ($this->wasCommitted && isset($this->tenantA)) {
+                while (DB::transactionLevel() > 0) {
+                    DB::rollBack();
+                }
+
+                $tenantIds = array_filter([$this->tenantA->id ?? null, $this->tenantB->id ?? null]);
+
+                DB::statement('SET FOREIGN_KEY_CHECKS=0;');
+                try {
+                    DB::table('calendar_change_events')->whereIn('tenant_id', $tenantIds)->delete();
+                    DB::table('walk_in_intakes')->whereIn('tenant_id', $tenantIds)->delete();
+                    DB::table('appointments')->whereIn('tenant_id', $tenantIds)->delete();
+                    DB::table('dentist_profiles')->whereIn('tenant_id', $tenantIds)->delete();
+                    DB::table('patient_branch_assignments')->whereIn('tenant_id', $tenantIds)->delete();
+                    DB::table('patients')->whereIn('tenant_id', $tenantIds)->delete();
+                    DB::table('tenant_chart_sequences')->whereIn('tenant_id', $tenantIds)->delete();
+                    DB::table('tenant_subscriptions')->whereIn('tenant_id', $tenantIds)->delete();
+                    DB::table('branch_memberships')->whereIn('tenant_id', $tenantIds)->delete();
+                    DB::table('tenant_memberships')->whereIn('tenant_id', $tenantIds)->delete();
+                    DB::table('branches')->whereIn('tenant_id', $tenantIds)->delete();
+                    DB::table('tenants')->whereIn('id', $tenantIds)->delete();
+                    DB::table('users')->whereIn('id', array_filter([
+                        $this->orgAdminA->id ?? null,
+                        $this->receptionistA1->id ?? null,
+                        $this->receptionistA2->id ?? null,
+                        $this->dentistA1->id ?? null,
+                    ]))->delete();
+                } finally {
+                    DB::statement('SET FOREIGN_KEY_CHECKS=1;');
+                }
+
+                // Restore active transaction state so RefreshDatabase does not trigger migrate:fresh
+                DB::beginTransaction();
+                \Illuminate\Foundation\Testing\RefreshDatabaseState::$migrated = true;
+            }
+        } finally {
+            TenantContext::clear();
+            BranchContext::clear();
+            MockSubscriptionProvider::clearOverrides();
+            parent::tearDown();
+        }
     }
 
     private function createPatientRecord(Tenant $tenant, Branch $branch, array $attrs = []): Patient
@@ -468,5 +509,95 @@ class WalkInIntakeTest extends TestCase
             ]);
 
         $response->assertStatus(403);
+    }
+
+    /**
+     * Test: Real forked processes concurrency against MySQL ensures duplicate walk-in arrivals are prevented.
+     */
+    public function test_real_forked_processes_concurrent_walk_in_intake_prevents_duplicate(): void
+    {
+        if (! function_exists('pcntl_fork')) {
+            $this->markTestSkipped('pcntl extension is not available.');
+        }
+
+        $tenantId = $this->tenantA->id;
+        $branchId = $this->branchA1->id;
+        $patientId = $this->patientA1->id;
+        $actorId = $this->receptionistA1->id;
+
+        // Commit setUp() fixtures so forked children on fresh connections can see them
+        while (DB::transactionLevel() > 0) {
+            DB::commit();
+        }
+        $this->wasCommitted = true;
+        DB::disconnect();
+
+        $pid = pcntl_fork();
+        if ($pid == -1) {
+            $this->markTestSkipped('Could not fork child process.');
+        } elseif ($pid) {
+            // Parent process: reconnect fresh PDO
+            DB::reconnect();
+            $actor = User::find($actorId);
+            $tCtx = new TenantContext($tenantId, 'slug', 'name', 'active', $actorId, 'staff');
+            $bCtx = new BranchContext($branchId, $tenantId, 'branch', 'active', $actorId, 'staff');
+            TenantContext::set($tCtx);
+            BranchContext::set($bCtx);
+            $action = app(\App\Domains\Appointment\Actions\RegisterWalkInArrivalAction::class);
+
+            $parentSuccess = false;
+            $parentError = null;
+            try {
+                $action->execute([
+                    'patient_id' => $patientId,
+                ], $actor, $tCtx, $bCtx);
+                $parentSuccess = true;
+            } catch (\Throwable $e) {
+                $parentSuccess = false;
+                $parentError = $e->getMessage();
+            }
+
+            pcntl_waitpid($pid, $childStatus);
+            $childExitCode = pcntl_wexitstatus($childStatus);
+            $childSuccess = ($childExitCode === 0);
+
+            // Exactly one must succeed, and one must fail with 409 conflict
+            $this->assertTrue(
+                ($parentSuccess && ! $childSuccess) || (! $parentSuccess && $childSuccess),
+                "Exactly one concurrent walk-in registration must succeed. Parent: {$parentSuccess} ({$parentError}), Child: {$childSuccess} (exit: {$childExitCode})"
+            );
+
+            // MySQL must contain exactly 1 walk-in intake for this patient today
+            $count = WalkInIntake::where('tenant_id', $tenantId)
+                ->where('branch_id', $branchId)
+                ->where('patient_id', $patientId)
+                ->count();
+            $this->assertSame(1, $count);
+
+            // Clean up test walk-in intake and change events immediately
+            WalkInIntake::where('tenant_id', $tenantId)->where('patient_id', $patientId)->forceDelete();
+            DB::table('calendar_change_events')->where('tenant_id', $tenantId)->delete();
+
+            // Start a new transaction so tearDown doesn't fail
+            DB::beginTransaction();
+        } else {
+            // Child process: reconnect fresh PDO connection
+            DB::reconnect();
+            $actor = User::find($actorId);
+            $tCtx = new TenantContext($tenantId, 'slug', 'name', 'active', $actorId, 'staff');
+            $bCtx = new BranchContext($branchId, $tenantId, 'branch', 'active', $actorId, 'staff');
+            TenantContext::set($tCtx);
+            BranchContext::set($bCtx);
+            $action = app(\App\Domains\Appointment\Actions\RegisterWalkInArrivalAction::class);
+
+            try {
+                $action->execute([
+                    'patient_id' => $patientId,
+                ], $actor, $tCtx, $bCtx);
+                exit(0); // child succeeded
+            } catch (\Throwable $e) {
+                exit(1); // child failed with 409 duplicate_walk_in
+            }
+        }
     }
 }

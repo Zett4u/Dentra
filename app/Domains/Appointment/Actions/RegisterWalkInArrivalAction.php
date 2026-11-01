@@ -185,6 +185,12 @@ class RegisterWalkInArrivalAction
             $data,
             $actor
         ) {
+            // Atomically serialize concurrent walk-in intakes for the same patient via row-level lock
+            Patient::where('tenant_id', $tenantId)
+                ->where('id', $patientId)
+                ->lockForUpdate()
+                ->first();
+
             // Check if patient already has a pending walk-in intake for today in this branch
             $existingPendingIntake = WalkInIntake::where('tenant_id', $tenantId)
                 ->where('branch_id', $branchId)

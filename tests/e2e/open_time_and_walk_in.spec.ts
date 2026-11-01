@@ -144,7 +144,7 @@ test.describe('DENTRA V2 S1-07.2 Open-Time Appointments & Walk-In Intake End-to-
         // Check "+ Register New Patient" link
         const registerLink = page.getByTestId('register-new-patient-link');
         await expect(registerLink).toBeVisible();
-        await expect(registerLink).toHaveAttribute('href', '/app/patients-shell');
+        await expect(registerLink).toHaveAttribute('href', '/app/patients?action=register');
 
         // Capture Registry Handoff link on modal
         await page.screenshot({

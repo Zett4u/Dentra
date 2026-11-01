@@ -605,7 +605,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                         <div className="mt-1.5 flex items-center justify-between text-[11px]">
                                             <span className="text-slate-500">Unregistered patient?</span>
                                             <a
-                                                href="/app/patients-shell"
+                                                href="/app/patients?action=register"
                                                 target="_blank"
                                                 rel="noopener noreferrer"
                                                 className="flex items-center gap-1 font-semibold text-[#122a50] hover:underline"

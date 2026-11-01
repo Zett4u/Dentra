@@ -33,16 +33,19 @@ In clinical operations:
 
 ---
 
-## 3. Clinic Policy Decision Matrix
+## 3. Clinic Policy & Authority Classification Matrix
 
-| Policy Question | Confirmed Clinic Rule (S1-07.2) | Pending Clinic Decision (S1-08+) | Architectural Guardrail |
-| :--- | :--- | :--- | :--- |
-| **Must an Open-Time appointment specify a dentist?** | **YES.** Front desk selects a verified dentist for the branch who will oversee the patient. | Whether clinics can enable "Any Available Dentist" pool. | Enforced in `CreateOpenTimeAppointmentAction`; dentist must be verified and branch-assigned. |
-| **Can multiple Open-Time appointments exist on the same day?** | **YES for different patients.** A patient may only have **one active appointment per day** (Fixed or Open-Time). | Whether specialty follow-up procedures allow multiple encounters on one day. | Uniqueness invariant: duplicate active appointment for the same patient on `appointment_day` returns 409 Conflict. |
-| **Does an Open-Time appointment block dentist hourly availability?** | **NO.** Open-Time appointments do not decrement hourly slot availability in `DentistAvailabilityService`. | Dynamic daily clinic capacity limits (e.g. max 15 open-time visits/day). | Slots endpoint only checks `fixed_one_hour` appointments for overlap. |
-| **Who is authorized to record a Walk-In arrival?** | Authorized staff holding `appointments.create` or `reception.walk_in` capability within the active branch. | Self-service kiosk check-in by patient. | Authenticated user branch membership check; cross-branch intake rejected with 403. |
-| **What happens if a walk-in patient already has an appointment today?** | The walk-in arrival record links directly to the existing appointment (`appointment_id`), acknowledging arrival without creating a duplicate booking. | Automatic status change to `checked_in` upon arrival. | Both records remain correlated; audit trail tracks physical arrival timestamp. |
-| **Does Walk-In Intake assign a treatment chair or dentist immediately?** | **NO.** Walk-in records enter `pending_intake`. | Live Queue dispatch to dentist chair (Milestones S1-08 / S1-09). | No fake chair/treatment assignment created. Front desk sees verified pending walk-ins list. |
+To maintain strict operational clarity between confirmed clinical requirements, legacy code patterns, and transitional development defaults, each operational behavior is explicitly classified:
+
+| Policy Area | Clinic-Approved Rule (Operational Authority) | Legacy V1 Precedent (`ProjectClinic - Copy`) | Development Default (S1-07.2 Scope Boundary) | Technical Guardrail / Enforcement |
+| :--- | :--- | :--- | :--- | :--- |
+| **Dentist Assignment for Open-Time** | **Clinic-Approved:** Every scheduled appointment must have an assigned responsible dentist for medico-legal supervision. | Selected doctor from dropdown; did not check credentials or branch binding. | **Enforced:** Reception must pick a verified dentist assigned to the branch; pool unassigned is blocked. | `CreateOpenTimeAppointmentAction` checks `DentistProfile::isVerified()` and `BranchMembership`. |
+| **Daily Patient Appointment Limit** | **Clinic-Approved:** A patient may hold at most one active booking per calendar day per branch to prevent double reservations. | Allowed unrestricted multi-booking without cross-check. | **Enforced:** Same-day duplicate booking rejected with 409 Conflict. | Unique invariant check in DB transaction with `lockForUpdate()`. |
+| **Hourly Grid Availability Impact** | **Clinic-Approved:** Open-Time appointments must not block or decrement hourly booking slots on the dentist's calendar. | Stored in separate row; did not decrement time slots. | **Enforced:** Hourly slots remain 100% available for fixed-time bookings. | `DentistAvailabilityService` only evaluates `fixed_one_hour` records. |
+| **Walk-In Intake Initiation** | **Clinic-Approved:** Walk-ins are recorded physically at reception upon patient arrival. | Directly created `queue_tickets` entry with `is_walk_in = 1`. | **Enforced:** Dedicated `walk_in_intakes` record created with status `pending_intake`. | Prevents premature chair allocation or unapproved queue dispatch. |
+| **Existing Appointment Correlation** | **Clinic-Approved:** If a walk-in patient already has a booking today, reception acknowledges arrival against that record. | Required separate search and manual check-in script. | **Enforced:** Intake record automatically links `appointment_id` if active appointment exists today. | Correlates records atomically without creating duplicate booking. |
+| **Queue / Chair / Treatment Handoff** | **Clinic-Approved:** Walk-in intake strictly ends at reception intake acknowledgment; triage and chair seating occur downstream. | Instantly queued for all available doctors without triage state. | **Development Default:** Out-of-scope for S1-07.2. Handed off in upcoming S1-08 (Live Queue) and S1-09 (Dentist Workspace). | Zero fabrication of treatment encounters, chairs, or billing lines. |
+| **New Patient Intake Handoff** | **Clinic-Approved:** Unregistered walk-in patients must complete verified patient registration with chart allocation before booking or intake. | Redirected to `staff_create_patient.php` which generated unencrypted record. | **Enforced:** Deep-links to authorized `/app/patients?action=register` workflow with blind-index duplicate detection. | Modal link opens real registry; zero orphan or placeholder patients. |
 
 ---
 

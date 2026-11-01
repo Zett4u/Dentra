@@ -37,6 +37,8 @@ class ConcurrentSchedulingSafetyTest extends TestCase
 
     private DentistProfile $profile1;
 
+    private ?User $admin = null;
+
     private User $dentist2;
 
     private DentistProfile $profile2;
@@ -74,7 +76,7 @@ class ConcurrentSchedulingSafetyTest extends TestCase
             'timezone' => 'Asia/Manila',
         ]);
 
-        $admin = User::create([
+        $this->admin = User::create([
             'first_name' => 'Admin',
             'last_name' => 'Clinic',
             'email' => 'admin.'.uniqid().'@dentra.local',
@@ -84,7 +86,7 @@ class ConcurrentSchedulingSafetyTest extends TestCase
         ]);
         TenantMembership::create([
             'tenant_id' => $this->tenant->id,
-            'user_id' => $admin->id,
+            'user_id' => $this->admin->id,
             'role' => 'org_owner',
             'status' => 'active',
             'joined_at' => now(),
@@ -144,7 +146,7 @@ class ConcurrentSchedulingSafetyTest extends TestCase
             'can_prescribe' => true,
             'can_supervise' => true,
         ]);
-        $this->profile1->verify($admin);
+        $this->profile1->verify($this->admin);
 
         DentistSchedule::create([
             'tenant_id' => $this->tenant->id,
@@ -191,7 +193,7 @@ class ConcurrentSchedulingSafetyTest extends TestCase
             'can_prescribe' => true,
             'can_supervise' => true,
         ]);
-        $this->profile2->verify($admin);
+        $this->profile2->verify($this->admin);
 
         DentistSchedule::create([
             'tenant_id' => $this->tenant->id,
@@ -239,25 +241,34 @@ class ConcurrentSchedulingSafetyTest extends TestCase
                     DB::rollBack();
                 }
 
-                DB::table('calendar_change_events')->where('tenant_id', $this->tenant->id)->delete();
-                Appointment::withoutGlobalScopes()->where('tenant_id', $this->tenant->id)->forceDelete();
-                DentistSchedule::where('tenant_id', $this->tenant->id)->delete();
-                DentistProfile::where('tenant_id', $this->tenant->id)->delete();
-                DB::table('patient_branch_assignments')->where('tenant_id', $this->tenant->id)->delete();
-                Patient::withoutGlobalScopes()->where('tenant_id', $this->tenant->id)->forceDelete();
-                DB::table('tenant_chart_sequences')->where('tenant_id', $this->tenant->id)->delete();
-                BranchMembership::where('tenant_id', $this->tenant->id)->delete();
-                TenantMembership::where('tenant_id', $this->tenant->id)->delete();
-                Branch::where('tenant_id', $this->tenant->id)->delete();
-                Tenant::where('id', $this->tenant->id)->delete();
+                DB::statement('SET FOREIGN_KEY_CHECKS=0;');
+                try {
+                    DB::table('calendar_change_events')->where('tenant_id', $this->tenant->id)->delete();
+                    Appointment::withoutGlobalScopes()->where('tenant_id', $this->tenant->id)->forceDelete();
+                    DentistSchedule::where('tenant_id', $this->tenant->id)->delete();
+                    DentistProfile::where('tenant_id', $this->tenant->id)->delete();
+                    DB::table('patient_branch_assignments')->where('tenant_id', $this->tenant->id)->delete();
+                    Patient::withoutGlobalScopes()->where('tenant_id', $this->tenant->id)->forceDelete();
+                    DB::table('tenant_chart_sequences')->where('tenant_id', $this->tenant->id)->delete();
+                    BranchMembership::where('tenant_id', $this->tenant->id)->delete();
+                    TenantMembership::where('tenant_id', $this->tenant->id)->delete();
+                    Branch::where('tenant_id', $this->tenant->id)->delete();
+                    Tenant::where('id', $this->tenant->id)->delete();
 
-                if (! empty($this->receptionist) || ! empty($this->dentist1) || ! empty($this->dentist2)) {
-                    User::whereIn('id', array_filter([
-                        $this->receptionist->id ?? null,
-                        $this->dentist1->id ?? null,
-                        $this->dentist2->id ?? null,
-                    ]))->forceDelete();
+                    if (! empty($this->admin) || ! empty($this->receptionist) || ! empty($this->dentist1) || ! empty($this->dentist2)) {
+                        User::whereIn('id', array_filter([
+                            $this->admin->id ?? null,
+                            $this->receptionist->id ?? null,
+                            $this->dentist1->id ?? null,
+                            $this->dentist2->id ?? null,
+                        ]))->forceDelete();
+                    }
+                } finally {
+                    DB::statement('SET FOREIGN_KEY_CHECKS=1;');
                 }
+
+                // Restore active transaction state so RefreshDatabase does not trigger migrate:fresh
+                DB::beginTransaction();
             }
         } finally {
             TenantContext::clear();
