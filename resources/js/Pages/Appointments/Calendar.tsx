@@ -1171,6 +1171,14 @@ export default function CalendarPage({
                     branchName={branch.name}
                     canReschedule={canCreate && !isReadOnly}
                     onReschedule={handleOpenRescheduleDrawer}
+                    onStatusChanged={(updatedAppt) => {
+                        setSelectedAppointment(updatedAppt);
+                        if (activeRangeRef.current.start && activeRangeRef.current.end) {
+                            fetchRangeEvents(activeRangeRef.current.start, activeRangeRef.current.end, dentistFilter);
+                        } else {
+                            router.reload({ only: ['appointments'] });
+                        }
+                    }}
                     onClose={() => setSelectedAppointment(null)}
                 />
 

@@ -37,6 +37,8 @@ class CapabilityResolverService implements CapabilityResolver
         'portal_delegations.revoke',
         'appointments.create',
         'appointments.reschedule',
+        'appointments.manage_status',
+        'appointments.cancel',
         'appointments.create_portal',
         'queue.manage',
         'visits.open',
@@ -98,6 +100,8 @@ class CapabilityResolverService implements CapabilityResolver
         'appointments.create' => ['staff', 'doctor', 'admin', 'org_owner'],
         // S1-07.1C development default mirrors create; clinic policy for who may reschedule is PENDING.
         'appointments.reschedule' => ['staff', 'doctor', 'admin', 'org_owner'],
+        'appointments.manage_status' => ['staff', 'doctor', 'admin', 'org_owner'],
+        'appointments.cancel' => ['staff', 'doctor', 'admin', 'org_owner'],
         'queue.view' => ['staff', 'doctor', 'admin'],
         'queue.manage' => ['staff', 'doctor', 'admin'],
         'visits.open' => ['doctor'],

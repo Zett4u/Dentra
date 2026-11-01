@@ -17,7 +17,9 @@ use App\Models\TenantMembership;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 use Tests\TestCase;
 
 /**
@@ -218,7 +220,7 @@ class RealtimeCalendarTest extends TestCase
         }
         $res = $req->get('/app/calendar/stream'.$query);
 
-        return [$res, $res->baseResponse instanceof \Symfony\Component\HttpFoundation\StreamedResponse ? $res->streamedContent() : $res->getContent()];
+        return [$res, $res->baseResponse instanceof StreamedResponse ? $res->streamedContent() : $res->getContent()];
     }
 
     private function outbox(Tenant $t, Branch $b, string $type = 'appointment.rescheduled', ?int $apptId = 1): int
@@ -295,7 +297,7 @@ class RealtimeCalendarTest extends TestCase
     {
         $id = $this->outbox($this->tenantA, $this->branchA1);
         $this->outbox($this->tenantA, $this->branchA1);
-        \Illuminate\Support\Facades\Cache::forever('calendar_sse.pruned_through', $id + 1);
+        Cache::forever('calendar_sse.pruned_through', $id + 1);
 
         [, $body] = $this->streamBody($this->staff, $this->tenantA, $this->branchA1, ['Last-Event-ID' => (string) max(0, $id - 1)]);
 
@@ -651,6 +653,6 @@ class RealtimeCalendarTest extends TestCase
 
         $this->assertSame(0, DB::table('calendar_change_events')->where('id', $old)->count());
         $this->assertSame(1, DB::table('calendar_change_events')->where('id', $fresh)->count());
-        $this->assertSame($old, (int) \Illuminate\Support\Facades\Cache::get('calendar_sse.pruned_through'));
+        $this->assertSame($old, (int) Cache::get('calendar_sse.pruned_through'));
     }
 }

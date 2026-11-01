@@ -254,7 +254,7 @@ class AuthenticationTest extends TestCase
         $this->assertNotNull(BranchContext::current());
 
         // Invoke Octane flush listener
-        $listener = new FlushContextListener();
+        $listener = new FlushContextListener;
         $listener->handle();
 
         // Verify both contexts are completely flushed to prevent cross-request leakage

@@ -77,6 +77,14 @@ export const getStatusColorClasses = (status: string) => {
                 dot: 'bg-[#f43f5e]',
                 label: 'No-Show',
             };
+        case 'pending_confirmation':
+            return {
+                bg: 'bg-[#f1f5f9]',
+                border: 'border-l-[3.5px] border-[#354a78]',
+                text: 'text-[#122a50]',
+                dot: 'bg-[#354a78]',
+                label: 'Pending',
+            };
         case 'scheduled':
         default:
             return {

@@ -4,6 +4,7 @@ namespace Tests\Feature\Appointment;
 
 use App\Context\BranchContext;
 use App\Context\TenantContext;
+use App\Domains\Appointment\Actions\RegisterWalkInArrivalAction;
 use App\Domains\Patient\Services\PatientCryptoService;
 use App\Domains\Subscription\Enums\SubscriptionState;
 use App\Domains\Subscription\Models\TenantEffectiveAccess;
@@ -20,6 +21,7 @@ use App\Models\User;
 use App\Models\WalkInIntake;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
@@ -260,7 +262,7 @@ class WalkInIntakeTest extends TestCase
 
                 // Restore active transaction state so RefreshDatabase does not trigger migrate:fresh
                 DB::beginTransaction();
-                \Illuminate\Foundation\Testing\RefreshDatabaseState::$migrated = true;
+                RefreshDatabaseState::$migrated = true;
             }
         } finally {
             TenantContext::clear();
@@ -543,7 +545,7 @@ class WalkInIntakeTest extends TestCase
             $bCtx = new BranchContext($branchId, $tenantId, 'branch', 'active', $actorId, 'staff');
             TenantContext::set($tCtx);
             BranchContext::set($bCtx);
-            $action = app(\App\Domains\Appointment\Actions\RegisterWalkInArrivalAction::class);
+            $action = app(RegisterWalkInArrivalAction::class);
 
             $parentSuccess = false;
             $parentError = null;
@@ -588,7 +590,7 @@ class WalkInIntakeTest extends TestCase
             $bCtx = new BranchContext($branchId, $tenantId, 'branch', 'active', $actorId, 'staff');
             TenantContext::set($tCtx);
             BranchContext::set($bCtx);
-            $action = app(\App\Domains\Appointment\Actions\RegisterWalkInArrivalAction::class);
+            $action = app(RegisterWalkInArrivalAction::class);
 
             try {
                 $action->execute([

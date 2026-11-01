@@ -17,6 +17,12 @@ class CalendarChangePublisher
 
     public const RESCHEDULED = 'appointment.rescheduled';
 
+    public const CONFIRMED = 'appointment.confirmed';
+
+    public const CANCELLED = 'appointment.cancelled';
+
+    public const NO_SHOW = 'appointment.no_show';
+
     public const WALK_IN_REGISTERED = 'walk_in.registered';
 
     public function record(

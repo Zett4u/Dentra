@@ -529,4 +529,94 @@ describe('S1-07.1 Legacy-First Appointment Calendar & Scheduling UI', () => {
             expect(screen.getByText(/Unable to load practitioner availability/i)).toBeInTheDocument();
         });
     });
+
+    it('renders Confirm and Cancel buttons for pending_confirmation appointment and handles cancellation', async () => {
+        const pendingAppointments = [
+            {
+                id: 999,
+                patient_id: 101,
+                patient_name: 'Santos, Mateo M.',
+                patient_chart_number: 'SYNTH-1001',
+                dentist_user_id: 10,
+                dentist_name: 'Dr. Dentist Cruz',
+                scheduling_type: 'fixed_one_hour',
+                appointment_day: '2026-11-04',
+                scheduled_start_at: '2026-11-04 10:00:00',
+                scheduled_end_at: '2026-11-04 11:00:00',
+                time_label: '10:00 AM',
+                status: 'pending_confirmation',
+                revision: 1,
+                notes: 'Pending visit',
+            },
+        ];
+
+        render(
+            <CalendarPage
+                tenant={{ id: 1, name: 'Metro Dental Aesthetics' }}
+                branch={{ id: 1, name: 'Makati Main Branch', timezone: 'Asia/Manila' }}
+                dentists={mockDentists}
+                patients={mockPatients}
+                currentDate="2026-11-04"
+                currentMonth="2026-11"
+                selectedDentistId={0}
+                appointments={pendingAppointments}
+                canCreate={true}
+                isReadOnly={false}
+            />
+        );
+
+        fireEvent.click(screen.getByText('Santos, Mateo M.'));
+
+        await waitFor(() => {
+            expect(screen.getByRole('heading', { name: 'Appointment Details' })).toBeInTheDocument();
+            expect(screen.getByTestId('btnQuickViewConfirm')).toBeInTheDocument();
+            expect(screen.getByTestId('btnQuickViewCancel')).toBeInTheDocument();
+        });
+
+        // Click Cancel to open the Cancel Modal
+        fireEvent.click(screen.getByTestId('btnQuickViewCancel'));
+
+        await waitFor(() => {
+            expect(screen.getByTestId('cancelAppointmentModal')).toBeInTheDocument();
+            expect(screen.getByTestId('selectCancellationReason')).toBeInTheDocument();
+            expect(screen.getByTestId('btnConfirmCancelModal')).toBeInTheDocument();
+        });
+
+        // Select a cancellation reason and submit
+        global.fetch = vi.fn().mockResolvedValue({
+            ok: true,
+            status: 200,
+            json: () => Promise.resolve({
+                success: true,
+                appointment: {
+                    id: 999,
+                    status: 'cancelled',
+                    revision: 2,
+                },
+            }),
+        });
+
+        fireEvent.change(screen.getByTestId('selectCancellationReason'), {
+            target: { value: 'patient_illness' },
+        });
+        fireEvent.change(screen.getByTestId('inputCancellationNotes'), {
+            target: { value: 'Patient has fever' },
+        });
+
+        fireEvent.click(screen.getByTestId('btnConfirmCancelModal'));
+
+        await waitFor(() => {
+            expect(global.fetch).toHaveBeenCalledWith(
+                '/app/appointments/999/cancel',
+                expect.objectContaining({
+                    method: 'POST',
+                    body: JSON.stringify({
+                        expected_revision: 1,
+                        cancellation_reason: 'patient_illness',
+                        notes: 'Patient has fever',
+                    }),
+                })
+            );
+        });
+    });
 });

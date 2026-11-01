@@ -77,6 +77,11 @@ class Appointment extends Model
         return $this->hasMany(WalkInIntake::class);
     }
 
+    public function statusHistories(): HasMany
+    {
+        return $this->hasMany(AppointmentStatusHistory::class);
+    }
+
     public function scopeActive(Builder $query): Builder
     {
         return $query->whereNotIn('status', ['cancelled', 'no_show']);

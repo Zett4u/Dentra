@@ -46,4 +46,3 @@ class RescheduleAppointmentRequest extends FormRequest
         ];
     }
 }
-

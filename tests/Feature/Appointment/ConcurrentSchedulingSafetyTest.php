@@ -14,6 +14,7 @@ use App\Models\BranchMembership;
 use App\Models\DentistProfile;
 use App\Models\DentistSchedule;
 use App\Models\Patient;
+use App\Models\PatientBranchAssignment;
 use App\Models\Tenant;
 use App\Models\TenantMembership;
 use App\Models\User;
@@ -297,7 +298,7 @@ class ConcurrentSchedulingSafetyTest extends TestCase
             'status' => 'active',
         ]);
 
-        \App\Models\PatientBranchAssignment::create([
+        PatientBranchAssignment::create([
             'tenant_id' => $this->tenant->id,
             'patient_id' => $patient->id,
             'branch_id' => $this->branch->id,

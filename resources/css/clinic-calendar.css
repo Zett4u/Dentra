@@ -150,12 +150,17 @@
     border-bottom-color: #f1f5f9 !important;
 }
 
-/* TimeGrid column background MUST be transparent across all days (including Today / Saturday) so horizontal gridlines remain crisp & continuous */
+/* TimeGrid column background MUST be transparent across all days (including Today / Saturday / Sunday) so horizontal gridlines remain crisp & continuous */
 .dentra-calendar-container .fc-timegrid-col,
 .dentra-calendar-container .fc-timegrid-col.fc-dentra-day-today,
 .dentra-calendar-container .fc-timegrid-col.fc-day-today,
-.dentra-calendar-container .fc-timegrid-col-bg {
+.dentra-calendar-container .fc-timegrid-col-bg,
+.dentra-calendar-container .fc-dentra-view-timeGridWeek .fc-classic-hbn,
+.dentra-calendar-container .fc-dentra-view-timeGridDay .fc-classic-hbn,
+.dentra-calendar-container .fc-dentra-view-timeGridWeek [class*="fc-classic-hbn"],
+.dentra-calendar-container .fc-dentra-view-timeGridDay [class*="fc-classic-hbn"] {
     background: transparent !important;
+    background-color: transparent !important;
 }
 
 .dentra-calendar-container .fc-dentra-day-cell:hover {
