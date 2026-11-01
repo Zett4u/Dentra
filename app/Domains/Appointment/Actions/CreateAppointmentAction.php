@@ -27,7 +27,8 @@ class CreateAppointmentAction
         private readonly CapabilityResolver $capabilityResolver,
         private readonly EntitlementResolver $entitlementResolver,
         private readonly SecurityAuditService $auditService,
-        private readonly CalendarChangePublisher $changePublisher
+        private readonly CalendarChangePublisher $changePublisher,
+        private readonly CreateOpenTimeAppointmentAction $openTimeAction
     ) {}
 
     /**
@@ -170,6 +171,10 @@ class CreateAppointmentAction
         $schedulingType = $data['scheduling_type'] ?? 'fixed_one_hour';
         if (! in_array($schedulingType, ['fixed_one_hour', 'open_time'], true)) {
             $schedulingType = 'fixed_one_hour';
+        }
+
+        if ($schedulingType === 'open_time') {
+            return $this->openTimeAction->execute($data, $actor, $tenantContext, $branchContext);
         }
 
         $scheduledStartAt = null;

@@ -155,6 +155,16 @@ class Patient extends Model
         return $this->hasMany(Household::class, 'billing_guarantor_patient_id');
     }
 
+    public function appointments(): HasMany
+    {
+        return $this->hasMany(Appointment::class);
+    }
+
+    public function walkInIntakes(): HasMany
+    {
+        return $this->hasMany(WalkInIntake::class);
+    }
+
     public function isActive(): bool
     {
         return $this->status === 'active';

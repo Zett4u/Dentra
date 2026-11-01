@@ -119,7 +119,13 @@ export default function RegistryShell({
     const [searchQuery, setSearchQuery] = useState(filters?.search ?? '');
     const [viewMode, setViewMode] = useState<ViewMode>('normal');
     const [activeProfileTab, setActiveProfileTab] = useState<ProfileTab>('overview');
-    const [registrationModalOpen, setRegistrationModalOpen] = useState(false);
+    const [registrationModalOpen, setRegistrationModalOpen] = useState(() => {
+        if (typeof window !== 'undefined') {
+            const params = new URLSearchParams(window.location.search);
+            return params.get('action') === 'register' || params.get('register') === '1';
+        }
+        return false;
+    });
 
     // Profile Modal/Drawer State
     const [selectedLiveProfile, setSelectedLiveProfile] = useState<PatientProfileRecord | null>(null);

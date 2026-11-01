@@ -52,6 +52,7 @@ export interface CalendarPageProps {
     appointments: CalendarAppointment[];
     canCreate: boolean;
     isReadOnly: boolean;
+    walkInsTodayCount?: number;
     flash?: {
         type?: string;
         message?: string;
@@ -69,6 +70,7 @@ export default function CalendarPage({
     appointments,
     canCreate,
     isReadOnly,
+    walkInsTodayCount,
     flash,
 }: CalendarPageProps) {
     const calendarRef = useRef<CalendarHandle>(null);
@@ -112,6 +114,13 @@ export default function CalendarPage({
         flash?.message || null
     );
     const [feedErrorBanner, setFeedErrorBanner] = useState<string | null>(null);
+    const [walkInsCount, setWalkInsCount] = useState<number>(walkInsTodayCount ?? 0);
+
+    useEffect(() => {
+        if (typeof walkInsTodayCount === 'number') {
+            setWalkInsCount(walkInsTodayCount);
+        }
+    }, [walkInsTodayCount]);
 
     useEffect(() => {
         setCalendarAppointments(appointments);
@@ -184,6 +193,10 @@ export default function CalendarPage({
         tenantId: tenant.id,
         branchId: branch.id,
         onCalendarChanged: (event) => {
+            if (event.change === 'walk_in.registered') {
+                setWalkInsCount((prev) => prev + 1);
+            }
+
             // Dentist filter optimization: if the user filtered by a specific dentist and the event is for another dentist, skip
             if (dentistFilter > 0 && event.dentistUserId && event.dentistUserId !== dentistFilter) {
                 return;
@@ -901,6 +914,7 @@ export default function CalendarPage({
                             selectedStatuses={selectedStatuses}
                             onToggleStatus={handleToggleStatus}
                             summary={todaySummary}
+                            walkInsCount={walkInsCount}
                             currentDate={activeDate}
                             appointmentDates={appointmentDays}
                             onSelectDate={handleJumpToDate}

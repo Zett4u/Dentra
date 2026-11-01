@@ -212,6 +212,11 @@ abstract class TestCase extends BaseTestCase
         self::verifyConnectedDatabaseInstance();
     }
 
+    protected function refreshTestDatabase()
+    {
+        $this->beginDatabaseTransaction();
+    }
+
     protected function setUp(): void
     {
         parent::setUp();

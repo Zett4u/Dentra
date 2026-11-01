@@ -73,6 +73,7 @@ interface CalendarSidebarProps {
     selectedStatuses: string[];
     onToggleStatus: (statusKey: string) => void;
     summary: { dateLabel: string; total: number; confirmed: number; pending: number; cancelled: number };
+    walkInsCount?: number;
     currentDate?: string;
     appointmentDates?: string[];
     onSelectDate?: (dateStr: string) => void;
@@ -101,6 +102,7 @@ export const CalendarSidebar: React.FC<CalendarSidebarProps> = ({
     selectedStatuses,
     onToggleStatus,
     summary,
+    walkInsCount,
     currentDate,
     appointmentDates = [],
     onSelectDate,
@@ -292,6 +294,12 @@ export const CalendarSidebar: React.FC<CalendarSidebarProps> = ({
                                 <dd className={`m-0 font-bold ${tone}`}>{value}</dd>
                             </div>
                         ))}
+                        {typeof walkInsCount === 'number' && (
+                            <div className="flex items-center justify-between border-t border-slate-100 pt-1">
+                                <dt className="font-medium text-slate-600">Walk-Ins Today</dt>
+                                <dd data-testid="sidebar-walkins-count" className="m-0 font-bold text-sky-700">{walkInsCount}</dd>
+                            </div>
+                        )}
                     </dl>
                 </section>
 
