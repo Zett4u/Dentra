@@ -63,13 +63,20 @@ export default function LoginNotice({ devAuthEnabled, auth, tenant }: LoginNotic
                                     Establish a local test session to inspect the S1-05 Frontend Foundation
                                     and S1-06 Patient Registry UI Shell. Disabled in production (HTTP 404).
                                 </p>
-                                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                                     <Button
                                         variant="primary"
                                         size="sm"
                                         onClick={() => handleDevLogin('staff', '/app/foundation')}
                                     >
                                         Sign In as Receptionist (PoC)
+                                    </Button>
+                                    <Button
+                                        variant="secondary"
+                                        size="sm"
+                                        onClick={() => handleDevLogin('doctor', '/app/dcc')}
+                                    >
+                                        Sign In as Doctor (PoC)
                                     </Button>
                                     <Button
                                         variant="secondary"

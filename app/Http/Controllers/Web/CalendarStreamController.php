@@ -205,6 +205,7 @@ class CalendarStreamController extends Controller
                     'previous_date' => $row->previous_date ?? null,
                     'change_date' => $row->change_date ?? null,
                     'dentist_user_id' => $row->dentist_user_id !== null ? (int) $row->dentist_user_id : null,
+                    'queue_ticket_id' => $row->queue_ticket_id !== null ? (int) $row->queue_ticket_id : null,
                 ]);
                 $emitted = true;
             }

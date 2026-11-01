@@ -1,0 +1,922 @@
+import React, { useState, useEffect } from 'react';
+import { Head, router } from '@inertiajs/react';
+import axios from 'axios';
+import { AppShellLayout } from '@/Components/ui/AppShellLayout';
+import { AlertBanner } from '@/Components/ui/StateFeedback';
+
+interface DentistOption {
+    id: number;
+    name: string;
+    specialization: string;
+    license_number: string;
+    queue_status: 'available' | 'idle' | 'break_time' | 'rest_day';
+}
+
+interface PatientOption {
+    id: number;
+    name: string;
+    chart_number?: string;
+}
+
+interface QueueTicketItem {
+    id: number;
+    queue_code: string;
+    queue_number: number;
+    status: 'pending' | 'waiting' | 'current' | 'done' | 'cancelled' | 'no_show';
+    queue_type: string;
+    is_walk_in: boolean;
+    check_in_time: string | null;
+    started_at: string | null;
+    completed_time: string | null;
+    patient_id: number;
+    patient_name: string;
+    patient_phone?: string;
+    chart_number?: string;
+    dentist_user_id: number | null;
+    dentist_name: string;
+    scheduled_dentist_user_id: number | null;
+    scheduled_dentist_name: string | null;
+    appointment_id: number | null;
+    walk_in_intake_id: number | null;
+    notes?: string;
+}
+
+interface AppointmentItem {
+    id: number;
+    scheduling_type: string;
+    scheduled_start_at: string | null;
+    scheduled_end_at: string | null;
+    time_display: string;
+    status: string;
+    patient_id: number;
+    patient_name: string;
+    patient_phone?: string;
+    chart_number?: string;
+    dentist_user_id: number;
+    dentist_name: string;
+    has_active_ticket: boolean;
+    active_ticket_code?: string;
+    active_ticket_id?: number;
+}
+
+interface PendingWalkIns {
+    unassignedTickets: QueueTicketItem[];
+    pendingIntakes: Array<{
+        id: number;
+        patient_id: number;
+        patient_name: string;
+        patient_phone?: string;
+        chart_number?: string;
+        preferred_dentist_user_id: number | null;
+        preferred_dentist_name: string | null;
+        arrived_at: string | null;
+        notes?: string;
+    }>;
+}
+
+interface DashboardProps {
+    metrics: {
+        waiting: number;
+        current: number;
+        confirmed: number;
+        done: number;
+    };
+    queueTickets: QueueTicketItem[];
+    appointments: AppointmentItem[];
+    pendingWalkIns?: PendingWalkIns;
+    dentists: DentistOption[];
+    patientOptions?: PatientOption[];
+    branch?: {
+        id: number;
+        name: string;
+    };
+    currentDate?: string;
+}
+
+type AppointmentFilter = 'all' | 'in_consultation' | 'waiting' | 'walkin' | 'completed' | 'scheduled' | 'no_show';
+
+export default function StaffDashboard({
+    metrics,
+    queueTickets = [],
+    appointments = [],
+    dentists = [],
+    patientOptions = [],
+    branch,
+}: DashboardProps) {
+    const [apptFilter, setApptFilter] = useState<AppointmentFilter>('all');
+    const [actionMessage, setActionMessage] = useState<string | null>(null);
+    const [errorMessage, setErrorMessage] = useState<string | null>(null);
+    const [isSubmitting, setIsSubmitting] = useState(false);
+
+    // Walk-in form state
+    const [selectedPatientId, setSelectedPatientId] = useState<string>('');
+    const [assignToPrimary, setAssignToPrimary] = useState<boolean>(true);
+    const [selectedDoctorId, setSelectedDoctorId] = useState<string>('');
+
+    // Modals state
+    const [reassignTicket, setReassignTicket] = useState<QueueTicketItem | null>(null);
+    const [newDentistId, setNewDentistId] = useState<string>('');
+    const [reassignReason, setReassignReason] = useState<string>('');
+    const [cancelTicket, setCancelTicket] = useState<QueueTicketItem | null>(null);
+    const [cancelReason, setCancelReason] = useState<string>('');
+
+    // Real-time SSE synchronization
+    useEffect(() => {
+        const branchId = branch?.id || 1;
+        const eventSource = new EventSource(`/app/calendar/stream?branch_id=${branchId}`);
+
+        eventSource.onmessage = (event) => {
+            try {
+                const data = JSON.parse(event.data);
+                if (data.type && data.type.startsWith('queue.')) {
+                    router.reload({ only: ['metrics', 'queueTickets', 'appointments', 'pendingWalkIns'] });
+                }
+            } catch {
+                // Ignore ping or malformed payloads
+            }
+        };
+
+        return () => {
+            eventSource.close();
+        };
+    }, [branch?.id]);
+
+    // Handle Quick Check-In from Table
+    const handleCheckInSubmit = async (appt: AppointmentItem) => {
+        setIsSubmitting(true);
+        setActionMessage(null);
+        setErrorMessage(null);
+
+        try {
+            const res = await axios.post('/app/queue/tickets', {
+                patient_id: appt.patient_id,
+                appointment_id: appt.id,
+                dentist_user_id: appt.dentist_user_id,
+                queue_type: appt.scheduling_type,
+            });
+
+            if (res.data && res.data.success) {
+                setActionMessage(`Checked in successfully! Queue Code: ${res.data.queue_code}`);
+                router.reload({ only: ['metrics', 'queueTickets', 'appointments', 'pendingWalkIns'] });
+            } else {
+                setErrorMessage(res.data?.error || 'Failed to check in appointment.');
+            }
+        } catch (err: unknown) {
+            setErrorMessage(err instanceof Error ? err.message : 'Network error during check-in.');
+        } finally {
+            setIsSubmitting(false);
+        }
+    };
+
+    // Handle Add Walk-In Submit
+    const handleAddWalkIn = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!selectedPatientId) {
+            setErrorMessage('Please select a patient.');
+            return;
+        }
+
+        setIsSubmitting(true);
+        setActionMessage(null);
+        setErrorMessage(null);
+
+        try {
+            const docId = assignToPrimary && selectedDoctorId ? parseInt(selectedDoctorId, 10) : null;
+            const res = await axios.post('/app/queue/tickets', {
+                patient_id: parseInt(selectedPatientId, 10),
+                dentist_user_id: docId,
+                is_walk_in: true,
+                queue_type: 'walk_in',
+            });
+
+            if (res.data && res.data.success) {
+                setActionMessage(`Walk-in admitted! Ticket Code: ${res.data.queue_code}`);
+                setSelectedPatientId('');
+                router.reload({ only: ['metrics', 'queueTickets', 'appointments', 'pendingWalkIns'] });
+            } else {
+                setErrorMessage(res.data?.error || 'Failed to admit walk-in ticket.');
+            }
+        } catch (err: unknown) {
+            setErrorMessage(err instanceof Error ? err.message : 'Network error admitting walk-in.');
+        } finally {
+            setIsSubmitting(false);
+        }
+    };
+
+    // Handle Substitute Reassignment
+    const handleReassignSubmit = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!reassignTicket || !newDentistId) return;
+
+        setIsSubmitting(true);
+        setActionMessage(null);
+        setErrorMessage(null);
+
+        try {
+            const res = await axios.patch(`/app/queue/tickets/${reassignTicket.id}/assign`, {
+                dentist_user_id: parseInt(newDentistId, 10),
+                reason: reassignReason || 'Reassigned at front desk',
+            });
+
+            if (res.data && res.data.success) {
+                setActionMessage(`Ticket ${reassignTicket.queue_code} reassigned to Dr. ${res.data.ticket?.dentist?.first_name || 'selected dentist'}`);
+                setReassignTicket(null);
+                setReassignReason('');
+                setNewDentistId('');
+                router.reload({ only: ['metrics', 'queueTickets', 'appointments'] });
+            } else {
+                setErrorMessage(res.data?.error || 'Failed to reassign dentist.');
+            }
+        } catch (err: unknown) {
+            setErrorMessage(err instanceof Error ? err.message : 'Error during reassignment.');
+        } finally {
+            setIsSubmitting(false);
+        }
+    };
+
+    // Handle Ticket Cancellation
+    const handleCancelSubmit = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!cancelTicket) return;
+
+        setIsSubmitting(true);
+        setActionMessage(null);
+        setErrorMessage(null);
+
+        try {
+            const res = await axios.post(`/app/queue/tickets/${cancelTicket.id}/cancel`, {
+                reason: cancelReason || 'Cancelled at front desk',
+            });
+
+            if (res.data && res.data.success) {
+                setActionMessage(`Ticket ${cancelTicket.queue_code} has been cancelled.`);
+                setCancelTicket(null);
+                setCancelReason('');
+                router.reload({ only: ['metrics', 'queueTickets', 'appointments'] });
+            } else {
+                setErrorMessage(res.data?.error || 'Failed to cancel ticket.');
+            }
+        } catch (err: unknown) {
+            setErrorMessage(err instanceof Error ? err.message : 'Error cancelling ticket.');
+        } finally {
+            setIsSubmitting(false);
+        }
+    };
+
+    // Filter appointments
+    const filteredAppointments = appointments.filter((appt) => {
+        if (apptFilter === 'all') return true;
+        if (apptFilter === 'waiting') return appt.status === 'checked_in' || appt.has_active_ticket;
+        if (apptFilter === 'in_consultation') return appt.status === 'in_consultation';
+        if (apptFilter === 'walkin') return appt.scheduling_type === 'walk_in';
+        if (apptFilter === 'completed') return appt.status === 'completed';
+        if (apptFilter === 'scheduled') return appt.status === 'confirmed' && !appt.has_active_ticket;
+        if (apptFilter === 'no_show') return appt.status === 'no_show';
+        return true;
+    });
+
+    // Counts for filter pills
+    const waitingApptsCount = appointments.filter((a) => a.status === 'checked_in' || a.has_active_ticket).length;
+    const inConsultApptsCount = appointments.filter((a) => a.status === 'in_consultation').length;
+    const walkinApptsCount = appointments.filter((a) => a.scheduling_type === 'walk_in').length;
+    const completedApptsCount = appointments.filter((a) => a.status === 'completed').length;
+    const scheduledApptsCount = appointments.filter((a) => a.status === 'confirmed' && !a.has_active_ticket).length;
+    const noShowApptsCount = appointments.filter((a) => a.status === 'no_show').length;
+
+    return (
+        <AppShellLayout
+            activeSection="reception"
+        >
+            <Head title="Staff Dashboard — Reception & Queue" />
+
+            <div className="space-y-6 max-w-7xl mx-auto">
+                {/* State Feedback Banners */}
+                {actionMessage && (
+                    <AlertBanner
+                        tone="success"
+                        title="Success"
+                        action={
+                            <button
+                                type="button"
+                                onClick={() => setActionMessage(null)}
+                                className="text-xs font-semibold text-emerald-800 hover:text-emerald-950 underline"
+                            >
+                                Dismiss
+                            </button>
+                        }
+                    >
+                        {actionMessage}
+                    </AlertBanner>
+                )}
+                {errorMessage && (
+                    <AlertBanner
+                        tone="danger"
+                        title="Notice"
+                        action={
+                            <button
+                                type="button"
+                                onClick={() => setErrorMessage(null)}
+                                className="text-xs font-semibold text-rose-800 hover:text-rose-950 underline"
+                            >
+                                Dismiss
+                            </button>
+                        }
+                    >
+                        {errorMessage}
+                    </AlertBanner>
+                )}
+
+                {/* ═══════════════════════════════════════════════════════════
+                    1. ROW OF 4 UNIFORM KPI CARDS (Legacy V1 Parity)
+                    ═══════════════════════════════════════════════════════════ */}
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5 sm:gap-4">
+                    {/* Patients Waiting */}
+                    <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 shadow-xs hover:shadow-md transition-all">
+                        <div className="text-xs font-semibold text-slate-500 mb-1">
+                            Patients Waiting
+                        </div>
+                        <div className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight tabular-nums">
+                            {metrics.waiting}
+                        </div>
+                        <span className="inline-flex items-center px-2 py-0.5 mt-2 rounded-md text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200/70 ring-1 ring-amber-500/10">
+                            In Reception
+                        </span>
+                    </div>
+
+                    {/* In Consultation */}
+                    <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 shadow-xs hover:shadow-md transition-all">
+                        <div className="text-xs font-semibold text-slate-500 mb-1">
+                            In Consultation
+                        </div>
+                        <div className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight tabular-nums">
+                            {metrics.current}
+                        </div>
+                        <span className="inline-flex items-center px-2 py-0.5 mt-2 rounded-md text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200/70 ring-1 ring-blue-500/10">
+                            With Doctor
+                        </span>
+                    </div>
+
+                    {/* Completed Visits */}
+                    <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 shadow-xs hover:shadow-md transition-all">
+                        <div className="text-xs font-semibold text-slate-500 mb-1">
+                            Completed Visits
+                        </div>
+                        <div className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight tabular-nums">
+                            {metrics.done}
+                        </div>
+                        <span className="inline-flex items-center px-2 py-0.5 mt-2 rounded-md text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/70 ring-1 ring-emerald-500/10">
+                            Done Today
+                        </span>
+                    </div>
+
+                    {/* Today's Confirmed */}
+                    <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 shadow-xs hover:shadow-md transition-all border-l-4 border-l-purple-600">
+                        <div className="text-xs font-semibold text-slate-500 mb-1">
+                            Today's Confirmed
+                        </div>
+                        <div className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight tabular-nums">
+                            {metrics.confirmed}
+                        </div>
+                        <span className="inline-flex items-center px-2 py-0.5 mt-2 rounded-md text-[11px] font-semibold bg-purple-50 text-purple-700 border border-purple-200/70 ring-1 ring-purple-500/10">
+                            Scheduled
+                        </span>
+                    </div>
+                </div>
+
+                {/* ═══════════════════════════════════════════════════════════
+                    2. OPERATIONS ROW: TWO COLUMNS (Legacy V1 Parity)
+                    ═══════════════════════════════════════════════════════════ */}
+                <div className="grid grid-cols-12 gap-6">
+                    {/* Left Master Column: Today's Appointments (col-span-12 xl:col-span-8) */}
+                    <div className="col-span-12 xl:col-span-8 flex flex-col">
+                        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs flex flex-col h-full overflow-hidden">
+                            {/* Card Header with Title and Segmented Status Pills */}
+                            <div className="p-3 sm:p-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3 bg-slate-50/40">
+                                <div className="flex items-center justify-between">
+                                    <h2 className="text-base font-bold text-slate-900 whitespace-nowrap">
+                                        Appointments
+                                    </h2>
+                                </div>
+
+                                {/* Segmented Filter Pills (Single-line, horizontally scrollable on mobile) */}
+                                <div className="flex items-center gap-1 flex-nowrap overflow-x-auto pb-1 sm:pb-0 shrink-0 max-w-full">
+                                    <button
+                                        type="button"
+                                        onClick={() => setApptFilter('all')}
+                                        className={`px-2 py-1 rounded-full text-xs font-semibold transition-all flex items-center gap-1 whitespace-nowrap ${
+                                            apptFilter === 'all'
+                                                ? 'bg-blue-600 text-white shadow-xs'
+                                                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                                        }`}
+                                    >
+                                        <span>All</span>
+                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'all' ? 'bg-blue-700 text-white' : 'bg-slate-100 text-slate-700'}`}>
+                                            {appointments.length}
+                                        </span>
+                                    </button>
+
+                                    <button
+                                        type="button"
+                                        onClick={() => setApptFilter('in_consultation')}
+                                        className={`px-2 py-1 rounded-full text-xs font-semibold transition-all flex items-center gap-1 whitespace-nowrap ${
+                                            apptFilter === 'in_consultation'
+                                                ? 'bg-blue-600 text-white shadow-xs'
+                                                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                                        }`}
+                                    >
+                                        <span>In Consultation</span>
+                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'in_consultation' ? 'bg-blue-700 text-white' : 'bg-slate-100 text-slate-700'}`}>
+                                            {inConsultApptsCount}
+                                        </span>
+                                    </button>
+
+                                    <button
+                                        type="button"
+                                        onClick={() => setApptFilter('waiting')}
+                                        className={`px-2 py-1 rounded-full text-xs font-semibold transition-all flex items-center gap-1 whitespace-nowrap ${
+                                            apptFilter === 'waiting'
+                                                ? 'bg-blue-600 text-white shadow-xs'
+                                                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                                        }`}
+                                    >
+                                        <span>Waiting</span>
+                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'waiting' ? 'bg-blue-700 text-white' : 'bg-slate-100 text-slate-700'}`}>
+                                            {waitingApptsCount}
+                                        </span>
+                                    </button>
+
+                                    <button
+                                        type="button"
+                                        onClick={() => setApptFilter('walkin')}
+                                        className={`px-2 py-1 rounded-full text-xs font-semibold transition-all flex items-center gap-1 whitespace-nowrap ${
+                                            apptFilter === 'walkin'
+                                                ? 'bg-blue-600 text-white shadow-xs'
+                                                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                                        }`}
+                                    >
+                                        <span>Walk-in</span>
+                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'walkin' ? 'bg-blue-700 text-white' : 'bg-slate-100 text-slate-700'}`}>
+                                            {walkinApptsCount}
+                                        </span>
+                                    </button>
+
+                                    <button
+                                        type="button"
+                                        onClick={() => setApptFilter('completed')}
+                                        className={`px-2 py-1 rounded-full text-xs font-semibold transition-all flex items-center gap-1 whitespace-nowrap ${
+                                            apptFilter === 'completed'
+                                                ? 'bg-blue-600 text-white shadow-xs'
+                                                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                                        }`}
+                                    >
+                                        <span>Done</span>
+                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'completed' ? 'bg-blue-700 text-white' : 'bg-slate-100 text-slate-700'}`}>
+                                            {completedApptsCount}
+                                        </span>
+                                    </button>
+
+                                    <button
+                                        type="button"
+                                        onClick={() => setApptFilter('scheduled')}
+                                        className={`px-2 py-1 rounded-full text-xs font-semibold transition-all flex items-center gap-1 whitespace-nowrap ${
+                                            apptFilter === 'scheduled'
+                                                ? 'bg-blue-600 text-white shadow-xs'
+                                                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                                        }`}
+                                    >
+                                        <span>Scheduled</span>
+                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'scheduled' ? 'bg-blue-700 text-white' : 'bg-slate-100 text-slate-700'}`}>
+                                            {scheduledApptsCount}
+                                        </span>
+                                    </button>
+
+                                    <button
+                                        type="button"
+                                        onClick={() => setApptFilter('no_show')}
+                                        className={`px-2 py-1 rounded-full text-xs font-semibold transition-all flex items-center gap-1 whitespace-nowrap ${
+                                            apptFilter === 'no_show'
+                                                ? 'bg-blue-600 text-white shadow-xs'
+                                                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                                        }`}
+                                    >
+                                        <span>No Show</span>
+                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'no_show' ? 'bg-blue-700 text-white' : 'bg-slate-100 text-slate-700'}`}>
+                                            {noShowApptsCount}
+                                        </span>
+                                    </button>
+                                </div>
+                            </div>
+
+                            {/* Table of Appointments */}
+                            <div className="overflow-x-auto flex-grow">
+                                <table className="w-full text-left text-xs border-collapse">
+                                    <thead className="bg-slate-50/90 text-slate-500 font-bold uppercase tracking-wider text-[11px] border-b border-slate-200/80">
+                                        <tr>
+                                            <th className="py-3 px-3.5">CODE</th>
+                                            <th className="py-3 px-3.5">TIME</th>
+                                            <th className="py-3 px-4">PATIENT</th>
+                                            <th className="py-3 px-3.5">DOCTOR</th>
+                                            <th className="py-3 px-3.5">TYPE</th>
+                                            <th className="py-3 px-3.5">STATUS</th>
+                                            <th className="py-3 px-4 text-right">ACTION</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-100 text-slate-700">
+                                        {filteredAppointments.length === 0 ? (
+                                            <tr>
+                                                <td colSpan={7} className="py-12 text-center text-slate-400">
+                                                    <div className="flex flex-col items-center justify-center">
+                                                        <p className="font-semibold text-slate-600 text-sm">No matching appointments found today.</p>
+                                                        <p className="text-xs text-slate-400 mt-0.5">Appointments scheduled or walk-ins registered for today will appear here.</p>
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        ) : (
+                                            filteredAppointments.map((appt) => {
+                                                const ticket = queueTickets.find((t) => t.appointment_id === appt.id && ['waiting', 'current', 'pending'].includes(t.status));
+
+                                                return (
+                                                    <tr key={appt.id} className="hover:bg-slate-50/70 transition-colors">
+                                                        <td className="py-3.5 px-3.5 font-mono font-bold text-blue-700">
+                                                            {appt.active_ticket_code || ticket?.queue_code || (
+                                                                <span className="text-slate-300 font-normal">—</span>
+                                                            )}
+                                                        </td>
+                                                        <td className="py-3.5 px-3.5 font-medium text-slate-900 whitespace-nowrap tabular-nums">
+                                                            {appt.time_display}
+                                                        </td>
+                                                        <td className="py-3.5 px-4">
+                                                            <div className="font-bold text-slate-900 leading-tight">{appt.patient_name}</div>
+                                                            {appt.chart_number && (
+                                                                <span className="text-[10px] text-slate-400 font-mono font-medium">#{appt.chart_number}</span>
+                                                            )}
+                                                        </td>
+                                                        <td className="py-3.5 px-3.5 text-slate-700 font-medium whitespace-nowrap">
+                                                            {appt.dentist_name}
+                                                        </td>
+                                                        <td className="py-3.5 px-3.5">
+                                                            <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200 uppercase">
+                                                                {appt.scheduling_type === 'open_time' ? 'Open Time' : appt.scheduling_type === 'walk_in' ? 'Walk-in' : 'Fixed'}
+                                                            </span>
+                                                        </td>
+                                                        <td className="py-3.5 px-3.5 whitespace-nowrap">
+                                                            {appt.status === 'checked_in' || appt.has_active_ticket ? (
+                                                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200/80">
+                                                                    <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" />
+                                                                    <span>Waiting ({ticket?.queue_code || appt.active_ticket_code})</span>
+                                                                </span>
+                                                            ) : appt.status === 'in_consultation' ? (
+                                                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200/80">
+                                                                    <span className="h-1.5 w-1.5 rounded-full bg-blue-500 animate-pulse" />
+                                                                    <span>In Consultation</span>
+                                                                </span>
+                                                            ) : appt.status === 'completed' ? (
+                                                                <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/80">
+                                                                    Done
+                                                                </span>
+                                                            ) : appt.status === 'confirmed' ? (
+                                                                <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold bg-purple-50 text-purple-700 border border-purple-200/80">
+                                                                    Scheduled
+                                                                </span>
+                                                            ) : (
+                                                                <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
+                                                                    {appt.status}
+                                                                </span>
+                                                            )}
+                                                        </td>
+                                                        <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                                                            {(!appt.has_active_ticket && appt.status === 'confirmed') ? (
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={isSubmitting}
+                                                                    onClick={() => handleCheckInSubmit(appt)}
+                                                                    className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs shadow-xs transition-all inline-flex items-center justify-center hover:shadow-sm"
+                                                                >
+                                                                    Check In
+                                                                </button>
+                                                            ) : ticket ? (
+                                                                <div className="inline-flex items-center gap-1.5">
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => {
+                                                                            setReassignTicket(ticket);
+                                                                            setNewDentistId(ticket.dentist_user_id ? String(ticket.dentist_user_id) : '');
+                                                                        }}
+                                                                        className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg text-[11px] transition-colors"
+                                                                    >
+                                                                        Reassign
+                                                                    </button>
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => setCancelTicket(ticket)}
+                                                                        className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold rounded-lg text-[11px] transition-colors"
+                                                                    >
+                                                                        Cancel
+                                                                    </button>
+                                                                </div>
+                                                            ) : (
+                                                                <span className="text-slate-300 text-xs">—</span>
+                                                            )}
+                                                        </td>
+                                                    </tr>
+                                                );
+                                            })
+                                        )}
+                                    </tbody>
+                                </table>
+                            </div>
+
+                            {/* Card Footer */}
+                            <div className="p-3.5 px-5 border-t border-slate-100 text-xs text-slate-500 flex items-center justify-between bg-slate-50/50">
+                                <span className="font-medium">Showing {filteredAppointments.length} of {appointments.length} appointments</span>
+                                <span className="text-[11px] text-slate-400 flex items-center gap-1">
+                                    <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+                                    Auto-synchronized via Server-Sent Events
+                                </span>
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Right Column: Walk-in Widget (col-span-12 xl:col-span-4) */}
+                    <div className="col-span-12 xl:col-span-4 flex flex-col gap-6">
+                        {/* 1. Walk-In Intake Form Card (Legacy V1 Parity) */}
+                        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 flex flex-col">
+                            <div className="flex items-center justify-between mb-4 pb-3 border-b border-slate-100">
+                                <h3 className="font-bold text-slate-900 text-base">
+                                    Walk-in
+                                </h3>
+                            </div>
+
+                            <form onSubmit={handleAddWalkIn} className="space-y-4">
+                                <div>
+                                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                        Select Patient
+                                    </label>
+                                    <select
+                                        value={selectedPatientId}
+                                        onChange={(e) => setSelectedPatientId(e.target.value)}
+                                        className="w-full text-xs rounded-xl border-slate-200 shadow-2xs focus:border-blue-500 focus:ring-blue-500 p-2.5 bg-slate-50/60 font-medium"
+                                    >
+                                        <option value="">Select a patient...</option>
+                                        {patientOptions.map((p) => (
+                                            <option key={p.id} value={p.id}>
+                                                {p.name} {p.chart_number ? `(#${p.chart_number})` : ''}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+
+                                {/* Modern Toggle: Assign to Primary Doctor */}
+                                <div className="p-3 rounded-xl bg-slate-50/80 border border-slate-200/70">
+                                    <div className="flex items-center justify-between gap-3">
+                                        <div>
+                                            <span className="text-xs font-bold text-slate-900 block">Assign to Primary Doctor</span>
+                                            <p className="text-[11px] text-slate-500 leading-tight mt-0.5">
+                                                If off, placed in Unassigned Queue for any available doctor.
+                                            </p>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            role="switch"
+                                            aria-checked={assignToPrimary}
+                                            onClick={() => setAssignToPrimary(!assignToPrimary)}
+                                            className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 ${
+                                                assignToPrimary ? 'bg-blue-600' : 'bg-slate-300'
+                                            }`}
+                                        >
+                                            <span
+                                                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
+                                                    assignToPrimary ? 'translate-x-5' : 'translate-x-0'
+                                                }`}
+                                            />
+                                        </button>
+                                    </div>
+                                </div>
+
+                                {/* Doctor Selection (if assigned) */}
+                                {assignToPrimary && (
+                                    <div className="pt-1">
+                                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                            Select Attending Doctor
+                                        </label>
+                                        <select
+                                            value={selectedDoctorId}
+                                            onChange={(e) => setSelectedDoctorId(e.target.value)}
+                                            className="w-full text-xs rounded-xl border-slate-200 shadow-2xs focus:border-blue-500 focus:ring-blue-500 p-2.5 bg-slate-50/60 font-medium"
+                                        >
+                                            <option value="">Choose doctor on duty...</option>
+                                            {dentists.map((d) => (
+                                                <option key={d.id} value={d.id}>
+                                                    {d.name} ({d.specialization}) — {d.queue_status === 'available' ? 'Available' : d.queue_status === 'break_time' ? 'Break' : 'Busy'}
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                )}
+
+                                <button
+                                    type="submit"
+                                    disabled={isSubmitting || !selectedPatientId}
+                                    className="w-full py-2.5 px-4 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-xl text-xs shadow-xs transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center mt-2"
+                                >
+                                    <span>{isSubmitting ? 'Admitting...' : '+ Add Walk-in'}</span>
+                                </button>
+
+                                <p className="text-[11px] text-slate-400 text-center leading-tight">
+                                    Unassigned walk-ins appear in the queue for any doctor to claim.
+                                </p>
+                            </form>
+                        </div>
+
+                        {/* 2. Dentist Duty & Availability Status Card */}
+                        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 flex flex-col">
+                            <div className="flex items-center justify-between mb-3 pb-2.5 border-b border-slate-100">
+                                <h3 className="font-bold text-slate-900 text-xs uppercase tracking-wider">
+                                    Dentist Duty & Availability
+                                </h3>
+                                <span className="text-[11px] text-slate-500 font-semibold bg-slate-100 px-2 py-0.5 rounded-full">
+                                    {dentists.length} Doctors
+                                </span>
+                            </div>
+
+                            <div className="space-y-2">
+                                {dentists.map((doc) => (
+                                    <div key={doc.id} className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50/80 border border-slate-200/70 text-xs hover:bg-slate-50 transition-colors">
+                                        <div className="flex items-center gap-2.5">
+                                            <div className="h-7 w-7 rounded-full bg-blue-100 text-blue-800 font-bold flex items-center justify-center text-[11px]">
+                                                {doc.name.replace(/^(Dr\.|Doctor)\s*/i, '').charAt(0)}
+                                            </div>
+                                            <div>
+                                                <div className="font-bold text-slate-900 leading-tight">{doc.name}</div>
+                                                <div className="text-[10px] text-slate-500">{doc.specialization}</div>
+                                            </div>
+                                        </div>
+                                        <div>
+                                            {doc.queue_status === 'available' ? (
+                                                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                                    Available
+                                                </span>
+                                            ) : doc.queue_status === 'break_time' ? (
+                                                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
+                                                    Break Time
+                                                </span>
+                                            ) : doc.queue_status === 'rest_day' ? (
+                                                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200">
+                                                    Rest Day
+                                                </span>
+                                            ) : (
+                                                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
+                                                    Idle
+                                                </span>
+                                            )}
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            {/* MODAL: Alternate Dentist Reassignment */}
+            {reassignTicket && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+                    <div className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-md w-full p-6 animate-in fade-in zoom-in-95 duration-150">
+                        <div className="flex items-center justify-between pb-3.5 border-b border-slate-100 mb-4">
+                            <h3 className="font-bold text-slate-900 text-base">
+                                Reassign Substitute Dentist
+                            </h3>
+                            <button
+                                type="button"
+                                onClick={() => setReassignTicket(null)}
+                                className="text-slate-400 hover:text-slate-600 text-lg leading-none"
+                            >
+                                &times;
+                            </button>
+                        </div>
+
+                        <form onSubmit={handleReassignSubmit} className="space-y-4">
+                            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+                                <div className="font-semibold text-slate-800">
+                                    Ticket: <span className="font-mono text-blue-700">{reassignTicket.queue_code}</span>
+                                </div>
+                                <div className="text-slate-600 mt-1 font-medium">Patient: {reassignTicket.patient_name}</div>
+                                <div className="text-slate-500 text-[11px] mt-0.5">
+                                    Originally Assigned: {reassignTicket.dentist_name}
+                                </div>
+                            </div>
+
+                            <div>
+                                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                                    Select Alternate Dentist
+                                </label>
+                                <select
+                                    value={newDentistId}
+                                    onChange={(e) => setNewDentistId(e.target.value)}
+                                    required
+                                    className="w-full text-xs rounded-xl border-slate-200 shadow-2xs focus:border-blue-500 focus:ring-blue-500 p-2.5 bg-slate-50"
+                                >
+                                    <option value="">Choose an available dentist...</option>
+                                    {dentists
+                                        .filter((d) => d.id !== reassignTicket.dentist_user_id)
+                                        .map((d) => (
+                                            <option key={d.id} value={d.id} disabled={d.queue_status === 'rest_day'}>
+                                                {d.name} ({d.specialization}) — {d.queue_status === 'available' ? 'Available' : d.queue_status === 'break_time' ? 'Break' : d.queue_status === 'rest_day' ? 'Rest Day' : 'Idle'}
+                                            </option>
+                                        ))}
+                                </select>
+                            </div>
+
+                            <div>
+                                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                                    Reason for Reassignment
+                                </label>
+                                <textarea
+                                    value={reassignReason}
+                                    onChange={(e) => setReassignReason(e.target.value)}
+                                    placeholder="e.g. Scheduled dentist delayed or accommodating walk-in flow..."
+                                    rows={2}
+                                    className="w-full text-xs rounded-xl border-slate-200 shadow-2xs focus:border-blue-500 focus:ring-blue-500 p-2.5 bg-slate-50"
+                                />
+                            </div>
+
+                            <div className="flex items-center justify-end gap-2 pt-2">
+                                <button
+                                    type="button"
+                                    onClick={() => setReassignTicket(null)}
+                                    className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition-colors"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="submit"
+                                    disabled={isSubmitting || !newDentistId}
+                                    className="px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl shadow-xs transition-colors disabled:opacity-50"
+                                >
+                                    {isSubmitting ? 'Reassigning...' : 'Confirm Reassignment'}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
+
+            {/* MODAL: Cancel Queue Ticket */}
+            {cancelTicket && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+                    <div className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-md w-full p-6 animate-in fade-in zoom-in-95 duration-150">
+                        <div className="flex items-center justify-between pb-3.5 border-b border-slate-100 mb-4">
+                            <h3 className="font-bold text-rose-700 text-base">
+                                Cancel Queue Ticket
+                            </h3>
+                            <button
+                                type="button"
+                                onClick={() => setCancelTicket(null)}
+                                className="text-slate-400 hover:text-slate-600 text-lg leading-none"
+                            >
+                                &times;
+                            </button>
+                        </div>
+
+                        <form onSubmit={handleCancelSubmit} className="space-y-4">
+                            <p className="text-xs text-slate-600">
+                                Are you sure you want to cancel ticket <strong className="font-mono text-slate-900">{cancelTicket.queue_code}</strong> for patient <strong className="text-slate-900">{cancelTicket.patient_name}</strong>?
+                            </p>
+
+                            <div>
+                                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                                    Cancellation Reason
+                                </label>
+                                <textarea
+                                    value={cancelReason}
+                                    onChange={(e) => setCancelReason(e.target.value)}
+                                    placeholder="e.g. Patient left clinic, emergency cancellation..."
+                                    rows={2}
+                                    required
+                                    className="w-full text-xs rounded-xl border-slate-200 shadow-2xs focus:border-rose-500 focus:ring-rose-500 p-2.5 bg-slate-50"
+                                />
+                            </div>
+
+                            <div className="flex items-center justify-end gap-2 pt-2">
+                                <button
+                                    type="button"
+                                    onClick={() => setCancelTicket(null)}
+                                    className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition-colors"
+                                >
+                                    Keep Ticket
+                                </button>
+                                <button
+                                    type="submit"
+                                    disabled={isSubmitting}
+                                    className="px-4 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-xs transition-colors disabled:opacity-50"
+                                >
+                                    {isSubmitting ? 'Cancelling...' : 'Confirm Cancellation'}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
+        </AppShellLayout>
+    );
+}

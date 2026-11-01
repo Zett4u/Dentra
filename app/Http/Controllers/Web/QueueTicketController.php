@@ -1,0 +1,244 @@
+<?php
+
+namespace App\Http\Controllers\Web;
+
+use App\Context\BranchContext;
+use App\Context\TenantContext;
+use App\Domains\Queue\Actions\AssignAlternateDentistAction;
+use App\Domains\Queue\Actions\CallQueuePatientAction;
+use App\Domains\Queue\Actions\CancelQueueTicketAction;
+use App\Domains\Queue\Actions\CheckInQueueTicketAction;
+use App\Http\Controllers\Controller;
+use App\Http\Requests\AssignQueueDentistRequest;
+use App\Http\Requests\StoreQueueTicketRequest;
+use App\Models\QueueTicket;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
+
+class QueueTicketController extends Controller
+{
+    /**
+     * Reception check-in: Admittance to clinic queue.
+     */
+    public function store(
+        StoreQueueTicketRequest $request,
+        CheckInQueueTicketAction $action
+    ): JsonResponse {
+        $tenantId = (int) TenantContext::current()->getTenantId();
+        $branchId = (int) BranchContext::current()->getBranchId();
+
+        $data = array_merge($request->validated(), [
+            'tenant_id' => $tenantId,
+            'branch_id' => $branchId,
+        ]);
+
+        try {
+            $result = $action->execute($data, $request->user());
+
+            return response()->json([
+                'success' => true,
+                'queue_id' => $result['ticket']->id,
+                'ticket_id' => $result['ticket']->id,
+                'queue_code' => $result['ticket']->queue_code,
+                'queue_number' => $result['ticket']->queue_number,
+                'already_queued' => $result['already_queued'],
+                'message' => $result['message'],
+                'ticket' => $result['ticket']->load(['patient', 'dentist', 'scheduledDentist']),
+            ], $result['already_queued'] ? 200 : 201);
+        } catch (ValidationException $e) {
+            throw $e;
+        } catch (\DomainException $e) {
+            return response()->json([
+                'success' => false,
+                'error' => $e->getMessage(),
+            ], 422);
+        } catch (\Throwable $e) {
+            return response()->json([
+                'success' => false,
+                'error' => $e->getMessage(),
+            ], 500);
+        }
+    }
+
+    /**
+     * Assign or reassign an alternate dentist to a queue ticket.
+     */
+    public function assign(
+        string $ticketId,
+        AssignQueueDentistRequest $request,
+        AssignAlternateDentistAction $action
+    ): JsonResponse {
+        $tenantId = (int) TenantContext::current()->getTenantId();
+        $branchId = (int) BranchContext::current()->getBranchId();
+
+        $ticket = QueueTicket::where('id', (int) $ticketId)
+            ->where('tenant_id', $tenantId)
+            ->first();
+
+        if (! $ticket) {
+            abort(404);
+        }
+
+        if ((int) $ticket->branch_id !== $branchId) {
+            abort(403, 'Cross-branch queue ticket modification is forbidden.');
+        }
+
+        try {
+            $updatedTicket = $action->execute(
+                ticket: $ticket,
+                newDentistUserId: $request->input('dentist_user_id') ? (int) $request->input('dentist_user_id') : null,
+                actor: $request->user(),
+                reason: $request->input('reason')
+            );
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Dentist assignment updated successfully.',
+                'ticket' => $updatedTicket->load(['patient', 'dentist', 'scheduledDentist']),
+            ]);
+        } catch (\DomainException $e) {
+            return response()->json([
+                'success' => false,
+                'error' => $e->getMessage(),
+            ], 422);
+        }
+    }
+
+    /**
+     * Cancel an active waiting or pending queue ticket.
+     */
+    public function cancel(
+        string $ticketId,
+        Request $request,
+        CancelQueueTicketAction $action
+    ): JsonResponse {
+        $tenantId = (int) TenantContext::current()->getTenantId();
+        $branchId = (int) BranchContext::current()->getBranchId();
+
+        $ticket = QueueTicket::where('id', (int) $ticketId)
+            ->where('tenant_id', $tenantId)
+            ->first();
+
+        if (! $ticket) {
+            abort(404);
+        }
+
+        if ((int) $ticket->branch_id !== $branchId) {
+            abort(403, 'Cross-branch queue ticket modification is forbidden.');
+        }
+
+        $request->validate([
+            'reason' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        try {
+            $cancelledTicket = $action->execute(
+                ticket: $ticket,
+                actor: $request->user(),
+                reason: $request->input('reason')
+            );
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Queue ticket cancelled successfully.',
+                'ticket' => $cancelledTicket,
+            ]);
+        } catch (\DomainException $e) {
+            return response()->json([
+                'success' => false,
+                'error' => $e->getMessage(),
+            ], 422);
+        }
+    }
+
+    /**
+     * Doctor calls a waiting patient to current consultation.
+     */
+    public function callPatient(
+        string $ticketId,
+        Request $request,
+        CallQueuePatientAction $action
+    ): JsonResponse {
+        $tenantId = (int) TenantContext::current()->getTenantId();
+        $branchId = (int) BranchContext::current()->getBranchId();
+
+        $ticket = QueueTicket::where('id', (int) $ticketId)
+            ->where('tenant_id', $tenantId)
+            ->first();
+
+        if (! $ticket) {
+            abort(404);
+        }
+
+        if ((int) $ticket->branch_id !== $branchId) {
+            abort(403, 'Cross-branch queue ticket modification is forbidden.');
+        }
+
+        $dentistUserId = (int) ($request->input('dentist_user_id') ?: $request->user()->id);
+
+        try {
+            $calledTicket = $action->execute(
+                ticket: $ticket,
+                dentistUserId: $dentistUserId,
+                actor: $request->user()
+            );
+
+            return response()->json([
+                'success' => true,
+                'message' => "Patient called to consultation (Ticket: {$calledTicket->queue_code}).",
+                'ticket' => $calledTicket->load(['patient', 'dentist', 'scheduledDentist']),
+            ]);
+        } catch (\DomainException $e) {
+            return response()->json([
+                'success' => false,
+                'error' => $e->getMessage(),
+            ], 422);
+        }
+    }
+
+    /**
+     * Doctor accepts an unassigned walk-in ticket from DCC.
+     */
+    public function acceptWalkIn(
+        string $ticketId,
+        Request $request,
+        CallQueuePatientAction $action
+    ): JsonResponse {
+        $tenantId = (int) TenantContext::current()->getTenantId();
+        $branchId = (int) BranchContext::current()->getBranchId();
+
+        $ticket = QueueTicket::where('id', (int) $ticketId)
+            ->where('tenant_id', $tenantId)
+            ->first();
+
+        if (! $ticket) {
+            abort(404);
+        }
+
+        if ((int) $ticket->branch_id !== $branchId) {
+            abort(403, 'Cross-branch queue ticket modification is forbidden.');
+        }
+
+        $dentistUserId = (int) ($request->input('dentist_user_id') ?: $request->user()->id);
+
+        try {
+            $acceptedTicket = $action->acceptWalkIn(
+                ticket: $ticket,
+                dentistUserId: $dentistUserId,
+                actor: $request->user()
+            );
+
+            return response()->json([
+                'success' => true,
+                'message' => "Walk-in ticket {$acceptedTicket->queue_code} accepted into waiting queue.",
+                'ticket' => $acceptedTicket->load(['patient', 'dentist', 'scheduledDentist']),
+            ]);
+        } catch (\DomainException $e) {
+            return response()->json([
+                'success' => false,
+                'error' => $e->getMessage(),
+            ], 422);
+        }
+    }
+}

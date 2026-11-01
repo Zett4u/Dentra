@@ -1,0 +1,199 @@
+<?php
+
+namespace App\Http\Controllers\Web;
+
+use App\Context\BranchContext;
+use App\Context\TenantContext;
+use App\Domains\Subscription\Contracts\CapabilityResolver;
+use App\Http\Controllers\Controller;
+use App\Models\Appointment;
+use App\Models\Branch;
+use App\Models\Patient;
+use App\Models\QueueTicket;
+use App\Models\User;
+use App\Models\WalkInIntake;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Inertia\Inertia;
+use Inertia\Response;
+
+class StaffDashboardController extends Controller
+{
+    public function __construct(
+        private readonly CapabilityResolver $capabilityResolver
+    ) {}
+
+    public function index(Request $request): Response|JsonResponse
+    {
+        $tenantId = (int) TenantContext::current()->getTenantId();
+        $branchId = (int) BranchContext::current()->getBranchId();
+        $today = now()->toDateString();
+
+        // 1. Fetch Verified Branch Dentists with queue_status
+        $dentists = User::join('dentist_profiles', 'dentist_profiles.user_id', '=', 'users.id')
+            ->join('branch_memberships', 'branch_memberships.user_id', '=', 'users.id')
+            ->where('branch_memberships.branch_id', $branchId)
+            ->where('branch_memberships.status', 'active')
+            ->where('dentist_profiles.tenant_id', $tenantId)
+            ->where('dentist_profiles.verification_status', 'verified')
+            ->where('dentist_profiles.status', 'active')
+            ->select([
+                'users.id',
+                'users.first_name',
+                'users.last_name',
+                'dentist_profiles.specialization',
+                'dentist_profiles.license_number',
+                'dentist_profiles.queue_status',
+            ])
+            ->orderBy('users.first_name')
+            ->get()
+            ->map(function ($doc) {
+                return [
+                    'id' => (int) $doc->id,
+                    'name' => trim("Dr. {$doc->first_name} {$doc->last_name}"),
+                    'specialization' => $doc->specialization ?? 'General Dentistry',
+                    'license_number' => $doc->license_number,
+                    'queue_status' => $doc->queue_status ?? 'available',
+                ];
+            });
+
+        // 2. Fetch Today's Queue Tickets for Branch
+        $queueTickets = QueueTicket::where('tenant_id', $tenantId)
+            ->where('branch_id', $branchId)
+            ->whereDate('queue_date', $today)
+            ->with(['patient', 'dentist', 'scheduledDentist'])
+            ->orderByRaw("FIELD(status, 'current', 'waiting', 'pending', 'done', 'cancelled')")
+            ->orderBy('queue_number', 'asc')
+            ->get()
+            ->map(function (QueueTicket $qt) {
+                return [
+                    'id' => (int) $qt->id,
+                    'queue_code' => $qt->queue_code,
+                    'queue_number' => (int) $qt->queue_number,
+                    'status' => $qt->status,
+                    'queue_type' => $qt->queue_type,
+                    'is_walk_in' => (bool) $qt->is_walk_in,
+                    'check_in_time' => $qt->check_in_time ? $qt->check_in_time->format('h:i A') : null,
+                    'started_at' => $qt->started_at ? $qt->started_at->format('h:i A') : null,
+                    'completed_time' => $qt->completed_time ? $qt->completed_time->format('h:i A') : null,
+                    'patient_id' => (int) $qt->patient_id,
+                    'patient_name' => $qt->patient ? trim("{$qt->patient->first_name} {$qt->patient->last_name}") : 'Unknown',
+                    'patient_phone' => $qt->patient?->phone_number,
+                    'chart_number' => $qt->patient?->chart_number,
+                    'dentist_user_id' => $qt->dentist_user_id ? (int) $qt->dentist_user_id : null,
+                    'dentist_name' => $qt->dentist ? trim("Dr. {$qt->dentist->first_name} {$qt->dentist->last_name}") : 'Unassigned',
+                    'scheduled_dentist_user_id' => $qt->scheduled_dentist_user_id ? (int) $qt->scheduled_dentist_user_id : null,
+                    'scheduled_dentist_name' => $qt->scheduledDentist ? trim("Dr. {$qt->scheduledDentist->first_name} {$qt->scheduledDentist->last_name}") : null,
+                    'appointment_id' => $qt->appointment_id ? (int) $qt->appointment_id : null,
+                    'walk_in_intake_id' => $qt->walk_in_intake_id ? (int) $qt->walk_in_intake_id : null,
+                    'notes' => $qt->notes,
+                ];
+            });
+
+        // 3. Fetch Today's Appointments for Branch
+        $appointments = Appointment::where('tenant_id', $tenantId)
+            ->where('branch_id', $branchId)
+            ->whereDate('appointment_day', $today)
+            ->with(['patient', 'dentist', 'queueTickets'])
+            ->orderBy('scheduled_start_at', 'asc')
+            ->get()
+            ->map(function (Appointment $appt) {
+                $activeTicket = $appt->queueTickets
+                    ->whereIn('status', ['waiting', 'current', 'pending'])
+                    ->first();
+
+                return [
+                    'id' => (int) $appt->id,
+                    'scheduling_type' => $appt->scheduling_type,
+                    'scheduled_start_at' => $appt->scheduled_start_at ? $appt->scheduled_start_at->format('h:i A') : null,
+                    'scheduled_end_at' => $appt->scheduled_end_at ? $appt->scheduled_end_at->format('h:i A') : null,
+                    'time_display' => $appt->scheduling_type === 'open_time'
+                        ? 'Open Time (Anytime)'
+                        : ($appt->scheduled_start_at ? $appt->scheduled_start_at->format('h:i A').' - '.($appt->scheduled_end_at ? $appt->scheduled_end_at->format('h:i A') : '') : 'Flexible'),
+                    'status' => $appt->status,
+                    'patient_id' => (int) $appt->patient_id,
+                    'patient_name' => $appt->patient ? trim("{$appt->patient->first_name} {$appt->patient->last_name}") : 'Unknown',
+                    'patient_phone' => $appt->patient?->phone_number,
+                    'chart_number' => $appt->patient?->chart_number,
+                    'dentist_user_id' => (int) $appt->dentist_user_id,
+                    'dentist_name' => $appt->dentist ? trim("Dr. {$appt->dentist->first_name} {$appt->dentist->last_name}") : 'Unknown',
+                    'has_active_ticket' => (bool) $activeTicket,
+                    'active_ticket_code' => $activeTicket?->queue_code,
+                    'active_ticket_id' => $activeTicket?->id,
+                ];
+            });
+
+        // 4. Fetch Pending Walk-Ins (both unassigned queue tickets and pending walk_in_intakes)
+        $unassignedQueueTickets = $queueTickets->where('dentist_user_id', null)->whereIn('status', ['pending', 'waiting'])->values();
+
+        $pendingIntakes = WalkInIntake::where('tenant_id', $tenantId)
+            ->where('branch_id', $branchId)
+            ->whereDate('arrival_day', $today)
+            ->where('intake_status', 'pending_intake')
+            ->with(['patient', 'preferredDentist'])
+            ->orderBy('arrived_at', 'asc')
+            ->get()
+            ->map(function (WalkInIntake $intake) {
+                return [
+                    'id' => (int) $intake->id,
+                    'patient_id' => (int) $intake->patient_id,
+                    'patient_name' => $intake->patient ? trim("{$intake->patient->first_name} {$intake->patient->last_name}") : 'Unknown',
+                    'patient_phone' => $intake->patient?->phone_number,
+                    'chart_number' => $intake->patient?->chart_number,
+                    'preferred_dentist_user_id' => $intake->preferred_dentist_user_id ? (int) $intake->preferred_dentist_user_id : null,
+                    'preferred_dentist_name' => $intake->preferredDentist ? trim("Dr. {$intake->preferredDentist->first_name} {$intake->preferredDentist->last_name}") : null,
+                    'arrived_at' => $intake->arrived_at ? $intake->arrived_at->format('h:i A') : null,
+                    'notes' => $intake->notes,
+                ];
+            });
+
+        // 5. Calculate KPI Metrics
+        $waitingCount = $queueTickets->where('status', 'waiting')->count();
+        $currentCount = $queueTickets->where('status', 'current')->count();
+        $confirmedCount = $appointments->whereIn('status', ['confirmed', 'checked_in'])->count();
+        $doneCount = $queueTickets->where('status', 'done')->count();
+
+        $branch = Branch::find($branchId);
+
+        $patientOptions = Patient::where('tenant_id', $tenantId)
+            ->where('status', 'active')
+            ->orderBy('first_name', 'asc')
+            ->limit(100)
+            ->get()
+            ->map(function (Patient $p) {
+                return [
+                    'id' => (int) $p->id,
+                    'name' => trim("{$p->first_name} {$p->last_name}"),
+                    'chart_number' => $p->chart_number,
+                ];
+            });
+
+        $payload = [
+            'metrics' => [
+                'waiting' => $waitingCount,
+                'current' => $currentCount,
+                'confirmed' => $confirmedCount,
+                'done' => $doneCount,
+            ],
+            'queueTickets' => $queueTickets,
+            'appointments' => $appointments,
+            'pendingWalkIns' => [
+                'unassignedTickets' => $unassignedQueueTickets,
+                'pendingIntakes' => $pendingIntakes,
+            ],
+            'dentists' => $dentists,
+            'patientOptions' => $patientOptions,
+            'branch' => [
+                'id' => $branchId,
+                'name' => $branch?->name ?? 'Primary Branch',
+            ],
+            'currentDate' => $today,
+        ];
+
+        if ($request->wantsJson()) {
+            return response()->json(array_merge(['success' => true], $payload));
+        }
+
+        return Inertia::render('Staff/Dashboard', $payload);
+    }
+}

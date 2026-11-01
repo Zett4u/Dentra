@@ -256,6 +256,22 @@ class FrontendFoundationController extends Controller
             }
         }
 
+        if ($role === 'doctor') {
+            $userProfile = DentistProfile::where('tenant_id', $tenant->id)->where('user_id', $user->id)->first();
+            if (! $userProfile) {
+                $userProfile = DentistProfile::create([
+                    'tenant_id' => $tenant->id,
+                    'user_id' => $user->id,
+                    'license_number' => 'PRC-DENT-007788',
+                    'specialization' => 'General Clinical Dentistry',
+                    'queue_status' => 'available',
+                    'can_prescribe' => true,
+                    'can_supervise' => true,
+                ]);
+                $userProfile->verify($adminVerifier);
+            }
+        }
+
         Auth::guard('web')->login($user);
         $request->session()->regenerate();
         $request->session()->put('active_tenant_id', $tenant->id);

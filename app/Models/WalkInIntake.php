@@ -56,6 +56,11 @@ class WalkInIntake extends Model
         return $this->belongsTo(Appointment::class);
     }
 
+    public function queueTickets(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(QueueTicket::class);
+    }
+
     public function preferredDentist(): BelongsTo
     {
         return $this->belongsTo(User::class, 'preferred_dentist_user_id');

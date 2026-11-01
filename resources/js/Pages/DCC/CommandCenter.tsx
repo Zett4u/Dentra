@@ -1,0 +1,895 @@
+import React, { useState, useEffect } from 'react';
+import { Head, router } from '@inertiajs/react';
+import axios from 'axios';
+import { AppShellLayout } from '@/Components/ui/AppShellLayout';
+import { AlertBanner } from '@/Components/ui/StateFeedback';
+import type { SharedInertiaProps } from '@/types/inertia';
+
+interface PatientOption {
+    id: number;
+    name: string;
+    chart_number?: string;
+}
+
+interface DCCPatient {
+    id: number;
+    queue_code: string;
+    queue_number: number;
+    status: 'pending' | 'waiting' | 'current' | 'done' | 'cancelled' | 'no_show';
+    queue_type: string;
+    patient_id: number;
+    patient_name: string;
+    patient_phone?: string;
+    chart_number?: string;
+    check_in_time: string | null;
+    started_at: string | null;
+    completed_time: string | null;
+    appointment_id: number | null;
+    is_walk_in: boolean;
+    notes?: string;
+    scheduled_dentist_name?: string;
+    is_own_appointment?: boolean;
+}
+
+interface DCCAppointment {
+    id: number;
+    time: string;
+    patient_id: number;
+    patient_name: string;
+    patient_phone?: string;
+    chart_number?: string;
+    status: string;
+    scheduling_type: string;
+    queue_code: string;
+    queue_status: string | null;
+    queue_id: number | null;
+}
+
+interface WalkInItem {
+    id: number;
+    queue_code: string;
+    patient_id: number;
+    patient_name: string;
+    patient_phone?: string;
+    check_in_time: string | null;
+    notes?: string;
+}
+
+interface DoctorInfo {
+    id: number;
+    name: string;
+    specialization: string;
+    queue_status: 'available' | 'idle' | 'break_time' | 'rest_day';
+}
+
+interface CommandCenterProps extends SharedInertiaProps {
+    doctor: DoctorInfo;
+    currentPatient: DCCPatient | null;
+    waitingQueue: DCCPatient[];
+    completedQueue?: DCCPatient[];
+    availableWalkIns: WalkInItem[];
+    appointments: DCCAppointment[];
+    patientOptions?: PatientOption[];
+    stats?: {
+        totalScheduled: number;
+        waiting: number;
+        inConsultation: number;
+        completed: number;
+        availableWalkInsCount: number;
+    };
+    currentDate?: string;
+}
+
+type DCCApptFilter = 'all' | 'walkin' | 'waiting' | 'completed' | 'scheduled' | 'no_show';
+
+export default function DoctorCommandCenter({
+    doctor,
+    currentPatient: initialCurrentPatient,
+    waitingQueue: initialWaitingQueue = [],
+    availableWalkIns: initialWalkIns = [],
+    appointments: initialAppointments = [],
+    patientOptions = [],
+}: CommandCenterProps) {
+    const [currentPatient, setCurrentPatient] = useState<DCCPatient | null>(initialCurrentPatient);
+    const [waitingQueue, setWaitingQueue] = useState<DCCPatient[]>(initialWaitingQueue);
+    const [availableWalkIns, setAvailableWalkIns] = useState<WalkInItem[]>(initialWalkIns);
+    const [appointments, setAppointments] = useState<DCCAppointment[]>(initialAppointments);
+    const [doctorStatus, setDoctorStatus] = useState<DoctorInfo['queue_status']>(doctor.queue_status || 'available');
+
+    const [apptFilter, setApptFilter] = useState<DCCApptFilter>('all');
+    const [actionMessage, setActionMessage] = useState<string | null>(null);
+    const [errorMessage, setErrorMessage] = useState<string | null>(null);
+    const [isActionLoading, setIsActionLoading] = useState(false);
+
+    // Add Walk-In Modal
+    const [isAddWalkInOpen, setIsAddWalkInOpen] = useState(false);
+    const [walkInPatientId, setWalkInPatientId] = useState('');
+    const [assignToMe, setAssignToMe] = useState(true);
+
+    // Sync state with props
+    useEffect(() => {
+        setCurrentPatient(initialCurrentPatient);
+        setWaitingQueue(initialWaitingQueue);
+        setAvailableWalkIns(initialWalkIns);
+        setAppointments(initialAppointments);
+        setDoctorStatus(doctor.queue_status || 'available');
+    }, [initialCurrentPatient, initialWaitingQueue, initialWalkIns, initialAppointments, doctor.queue_status]);
+
+    // Real-time SSE listener
+    useEffect(() => {
+        const eventSource = new EventSource(`/app/calendar/stream`);
+
+        eventSource.onmessage = (event) => {
+            try {
+                const data = JSON.parse(event.data);
+                if (data.type && data.type.startsWith('queue.')) {
+                    router.reload({
+                        only: ['currentPatient', 'waitingQueue', 'availableWalkIns', 'appointments', 'stats', 'doctor'],
+                    });
+                }
+            } catch {
+                // Ignore ping / malformed
+            }
+        };
+
+        return () => {
+            eventSource.close();
+        };
+    }, []);
+
+    // Change Doctor Availability Status
+    const handleStatusChange = async (newStatus: DoctorInfo['queue_status']) => {
+        if (newStatus === doctorStatus) return;
+
+        setIsActionLoading(true);
+        setActionMessage(null);
+        setErrorMessage(null);
+
+        try {
+            const res = await axios.patch('/app/dentists/status', {
+                dentist_user_id: doctor.id,
+                status: newStatus,
+                queue_status: newStatus,
+            });
+
+            if (res.data && res.data.success) {
+                setDoctorStatus(newStatus);
+                setActionMessage(`Status updated to ${newStatus.replace('_', ' ').toUpperCase()}`);
+                router.reload({ only: ['doctor', 'currentPatient'] });
+            } else {
+                setErrorMessage(res.data?.error || 'Failed to update doctor status.');
+            }
+        } catch (err: unknown) {
+            setErrorMessage(err instanceof Error ? err.message : 'Error changing doctor status.');
+        } finally {
+            setIsActionLoading(false);
+        }
+    };
+
+    // Call Next Patient
+    const handleCallNext = async () => {
+        const nextTicket = waitingQueue[0];
+        if (!nextTicket) {
+            setErrorMessage('No patients waiting in queue.');
+            return;
+        }
+
+        handleCallTicket(nextTicket.id);
+    };
+
+    // Call specific ticket
+    const handleCallTicket = async (ticketId: number) => {
+        setIsActionLoading(true);
+        setActionMessage(null);
+        setErrorMessage(null);
+
+        try {
+            const res = await axios.post(`/app/queue/tickets/${ticketId}/call`);
+
+            if (res.data && res.data.success) {
+                setActionMessage(`Now Serving: ${res.data.ticket?.patient?.first_name || 'Patient'} (${res.data.ticket?.queue_code})`);
+                router.reload({ only: ['currentPatient', 'waitingQueue', 'appointments', 'stats'] });
+            } else {
+                setErrorMessage(res.data?.error || 'Failed to call patient.');
+            }
+        } catch (err: unknown) {
+            setErrorMessage(err instanceof Error ? err.message : 'Network error calling patient.');
+        } finally {
+            setIsActionLoading(false);
+        }
+    };
+
+    // Accept / Claim Unassigned Walk-In
+    const handleAcceptWalkIn = async (walkInId: number) => {
+        setIsActionLoading(true);
+        setActionMessage(null);
+        setErrorMessage(null);
+
+        try {
+            const res = await axios.post(`/app/queue/tickets/${walkInId}/accept-walkin`);
+
+            if (res.data && res.data.success) {
+                setActionMessage(`Accepted Walk-in ticket ${res.data.ticket?.queue_code}.`);
+                router.reload({ only: ['currentPatient', 'waitingQueue', 'availableWalkIns', 'appointments'] });
+            } else {
+                setErrorMessage(res.data?.error || 'Failed to accept walk-in.');
+            }
+        } catch (err: unknown) {
+            setErrorMessage(err instanceof Error ? err.message : 'Error accepting walk-in.');
+        } finally {
+            setIsActionLoading(false);
+        }
+    };
+
+    // Add Walk-In from DCC Modal
+    const handleAddWalkInSubmit = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!walkInPatientId) return;
+
+        setIsActionLoading(true);
+        setActionMessage(null);
+        setErrorMessage(null);
+
+        try {
+            const res = await axios.post('/app/queue/tickets', {
+                patient_id: parseInt(walkInPatientId, 10),
+                dentist_user_id: assignToMe ? doctor.id : null,
+                is_walk_in: true,
+                queue_type: 'walk_in',
+            });
+
+            if (res.data && res.data.success) {
+                setActionMessage(`Walk-in admitted! Ticket Code: ${res.data.queue_code}`);
+                setIsAddWalkInOpen(false);
+                setWalkInPatientId('');
+                router.reload({ only: ['waitingQueue', 'availableWalkIns', 'appointments'] });
+            } else {
+                setErrorMessage(res.data?.error || 'Failed to admit walk-in ticket.');
+            }
+        } catch (err: unknown) {
+            setErrorMessage(err instanceof Error ? err.message : 'Error submitting walk-in.');
+        } finally {
+            setIsActionLoading(false);
+        }
+    };
+
+    // Filter appointments
+    const filteredAppointments = appointments.filter((appt) => {
+        if (apptFilter === 'all') return true;
+        if (apptFilter === 'walkin') return appt.scheduling_type === 'walk_in';
+        if (apptFilter === 'waiting') return appt.status === 'checked_in' || appt.queue_status === 'waiting';
+        if (apptFilter === 'completed') return appt.status === 'completed' || appt.queue_status === 'done';
+        if (apptFilter === 'scheduled') return appt.status === 'confirmed' && !appt.queue_status;
+        if (apptFilter === 'no_show') return appt.status === 'no_show';
+        return true;
+    });
+
+    const walkinCount = appointments.filter((a) => a.scheduling_type === 'walk_in').length;
+    const waitingCount = appointments.filter((a) => a.status === 'checked_in' || a.queue_status === 'waiting').length;
+    const completedCount = appointments.filter((a) => a.status === 'completed' || a.queue_status === 'done').length;
+    const scheduledCount = appointments.filter((a) => a.status === 'confirmed' && !a.queue_status).length;
+    const noShowCount = appointments.filter((a) => a.status === 'no_show').length;
+
+    return (
+        <AppShellLayout
+            activeSection="dcc"
+        >
+            <Head title="Doctor Command Center (DCC)" />
+
+            <div className="space-y-6 max-w-7xl mx-auto">
+                {/* State Feedback Banners */}
+                {actionMessage && (
+                    <AlertBanner
+                        tone="success"
+                        title="Success"
+                        action={
+                            <button
+                                type="button"
+                                onClick={() => setActionMessage(null)}
+                                className="text-xs font-semibold text-emerald-800 hover:text-emerald-950 underline"
+                            >
+                                Dismiss
+                            </button>
+                        }
+                    >
+                        {actionMessage}
+                    </AlertBanner>
+                )}
+                {errorMessage && (
+                    <AlertBanner
+                        tone="danger"
+                        title="Notice"
+                        action={
+                            <button
+                                type="button"
+                                onClick={() => setErrorMessage(null)}
+                                className="text-xs font-semibold text-rose-800 hover:text-rose-950 underline"
+                            >
+                                Dismiss
+                            </button>
+                        }
+                    >
+                        {errorMessage}
+                    </AlertBanner>
+                )}
+
+                {/* ═══════════════════════════════════════════════════════════
+                    SECTION 1: HERO AREA (LIVE QUEUE CARD) — Exact Legacy V1 Parity
+                    ═══════════════════════════════════════════════════════════ */}
+                <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+                    {/* Live Queue Header */}
+                    <div className="p-4 px-5 border-b border-slate-100 flex items-center justify-between flex-wrap gap-3.5 bg-slate-50/40">
+                        <div className="flex items-center gap-2">
+                            <span className="font-bold text-slate-900 text-base tracking-tight">Live Queue</span>
+                            <span className="relative flex h-2 w-2">
+                                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                                <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
+                            </span>
+                            <span className="text-[10px] font-extrabold tracking-wider uppercase px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200/60">
+                                REAL-TIME
+                            </span>
+                        </div>
+
+                        {/* Doctor Availability Status Segmented Toggle */}
+                        <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200/60">
+                            <button
+                                type="button"
+                                disabled={isActionLoading}
+                                onClick={() => handleStatusChange('available')}
+                                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                                    doctorStatus === 'available'
+                                        ? 'bg-emerald-600 text-white shadow-xs'
+                                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/50'
+                                }`}
+                            >
+                                Available
+                            </button>
+
+                            <button
+                                type="button"
+                                disabled={isActionLoading}
+                                onClick={() => handleStatusChange('idle')}
+                                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                                    doctorStatus === 'idle'
+                                        ? 'bg-slate-700 text-white shadow-xs'
+                                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/50'
+                                }`}
+                            >
+                                Idle
+                            </button>
+
+                            <button
+                                type="button"
+                                disabled={isActionLoading}
+                                onClick={() => handleStatusChange('break_time')}
+                                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                                    doctorStatus === 'break_time'
+                                        ? 'bg-amber-600 text-white shadow-xs'
+                                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/50'
+                                }`}
+                            >
+                                Break Time
+                            </button>
+                        </div>
+                    </div>
+
+                    {/* Live Queue Card Interior: Two Columns (Left: Serving, Right: Next in Queue) */}
+                    <div className="p-5 sm:p-6 grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
+                        {/* Left Half: NOW SERVING / ACTIVE PATIENT */}
+                        <div className="border-b lg:border-b-0 lg:border-r border-slate-100 pb-5 lg:pb-0 lg:pr-6 flex flex-col justify-between">
+                            <div>
+                                <div className="text-[11px] font-bold tracking-wider uppercase text-blue-600 mb-3 flex items-center gap-1.5">
+                                    <span className="relative flex h-2 w-2">
+                                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75" />
+                                        <span className="relative inline-flex rounded-full h-2 w-2 bg-blue-600" />
+                                    </span>
+                                    <span>NOW SERVING</span>
+                                </div>
+
+                                {currentPatient ? (
+                                    <div>
+                                        <h3 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight mb-2 truncate">
+                                            {currentPatient.patient_name}
+                                        </h3>
+
+                                        <div className="flex items-center gap-2 mb-3.5">
+                                            <span className="px-2.5 py-1 rounded-md text-xs font-mono font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                                                {currentPatient.queue_code}
+                                            </span>
+                                            <span className="text-slate-300">&bull;</span>
+                                            <span className="text-xs font-semibold text-slate-600 bg-slate-100 px-2 py-0.5 rounded">
+                                                {currentPatient.is_walk_in ? 'Walk-in Intake' : currentPatient.queue_type === 'open_time' ? 'Open-Time' : 'Fixed Appointment'}
+                                            </span>
+                                        </div>
+
+                                        <div className="text-xs font-semibold text-emerald-700 flex items-center gap-1.5 mb-6">
+                                            <span>Started: {currentPatient.started_at || currentPatient.check_in_time || 'Just now'}</span>
+                                        </div>
+
+                                        {/* Action Buttons: Workspace, Refresh */}
+                                        <div className="flex items-center gap-2.5 flex-wrap">
+                                            <button
+                                                type="button"
+                                                className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-xs transition-all flex items-center justify-center hover:shadow-sm"
+                                            >
+                                                Workspace
+                                            </button>
+
+                                            <button
+                                                type="button"
+                                                onClick={() => handleCallTicket(currentPatient.id)}
+                                                className="px-3.5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs transition-colors flex items-center justify-center"
+                                            >
+                                                Refresh
+                                            </button>
+                                        </div>
+                                    </div>
+                                ) : (
+                                    <div className="flex flex-col items-center justify-center text-center py-6 h-full">
+                                        <h4 className="text-base font-bold text-slate-800 mb-1">
+                                            No Active Patient in Consultation
+                                        </h4>
+                                        <p className="text-xs text-slate-500 max-w-sm mb-5">
+                                            Select "Call Next" to advance the next waiting patient from your queue, or admit a walk-in below.
+                                        </p>
+
+                                        <button
+                                            type="button"
+                                            disabled={isActionLoading || waitingQueue.length === 0}
+                                            onClick={handleCallNext}
+                                            className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-xs transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center hover:shadow-sm"
+                                        >
+                                            Call Next ({waitingQueue.length})
+                                        </button>
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+
+                        {/* Right Half: NEXT IN QUEUE */}
+                        <div className="lg:pl-6 flex flex-col">
+                            <div className="flex items-center justify-between mb-3">
+                                <span className="text-xs font-extrabold tracking-wider uppercase text-blue-600">
+                                    NEXT IN QUEUE
+                                </span>
+                                <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                                    Waiting: {waitingQueue.length}
+                                </span>
+                            </div>
+
+                            <div className="overflow-x-auto flex-grow">
+                                <table className="w-full text-left text-xs">
+                                    <thead>
+                                        <tr className="border-b border-slate-100 text-slate-400 font-bold uppercase text-[10px]">
+                                            <th className="py-2.5 px-2 w-10">#</th>
+                                            <th className="py-2.5 px-3">PATIENT</th>
+                                            <th className="py-2.5 px-3">TYPE</th>
+                                            <th className="py-2.5 px-3">TIME</th>
+                                            <th className="py-2.5 px-3 text-right">ACTION</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-50 text-slate-700">
+                                        {waitingQueue.length === 0 ? (
+                                            <tr>
+                                                <td colSpan={5} className="py-8 text-center text-slate-400 text-xs">
+                                                    Queue is empty. New patient arrivals will appear here automatically.
+                                                </td>
+                                            </tr>
+                                        ) : (
+                                            waitingQueue.slice(0, 5).map((w, idx) => (
+                                                <tr key={w.id} className="hover:bg-slate-50/70 transition-colors">
+                                                    <td className="py-2.5 px-2 font-mono font-bold text-slate-400">
+                                                        {idx + 1}
+                                                    </td>
+                                                    <td className="py-2.5 px-3">
+                                                        <div className="font-bold text-slate-900 truncate max-w-[140px]">
+                                                            {w.patient_name}
+                                                        </div>
+                                                        <span className="text-[10px] text-blue-600 font-mono font-bold">
+                                                            {w.queue_code}
+                                                        </span>
+                                                    </td>
+                                                    <td className="py-2.5 px-3">
+                                                        <span className="text-[11px] font-medium text-slate-500">
+                                                            {w.is_walk_in ? 'Walk-in' : w.queue_type === 'open_time' ? 'Open Time' : 'Fixed'}
+                                                        </span>
+                                                    </td>
+                                                    <td className="py-2.5 px-3 font-mono text-slate-500 whitespace-nowrap">
+                                                        {w.check_in_time || '—'}
+                                                    </td>
+                                                    <td className="py-2.5 px-3 text-right">
+                                                        <button
+                                                            type="button"
+                                                            disabled={isActionLoading}
+                                                            onClick={() => handleCallTicket(w.id)}
+                                                            className="px-3 py-1 bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white font-bold rounded-lg text-[11px] transition-colors border border-blue-200 hover:border-transparent"
+                                                        >
+                                                            Call
+                                                        </button>
+                                                    </td>
+                                                </tr>
+                                            ))
+                                        )}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                {/* ═══════════════════════════════════════════════════════════
+                    SECTION 2: OPERATIONS LAYOUT (TWO COLUMNS) — Exact Legacy V1 Parity
+                    ═══════════════════════════════════════════════════════════ */}
+                <div className="grid grid-cols-12 gap-6">
+                    {/* Left Master Column: Today's Appointments (col-span-12 xl:col-span-8) */}
+                    <div className="col-span-12 xl:col-span-8 flex flex-col">
+                        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs flex flex-col h-full overflow-hidden">
+                            {/* Card Header with Title and Segmented Status Pills */}
+                            <div className="p-3 sm:p-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3 bg-slate-50/40">
+                                <div className="flex items-center justify-between">
+                                    <h3 className="text-base font-bold text-slate-900 whitespace-nowrap">
+                                        Appointments
+                                    </h3>
+                                </div>
+
+                                {/* Segmented Filter Pills (Single-line, horizontally scrollable on mobile) */}
+                                <div className="flex items-center gap-1.5 flex-nowrap overflow-x-auto pb-1 sm:pb-0 shrink-0 max-w-full">
+                                    <button
+                                        type="button"
+                                        onClick={() => setApptFilter('all')}
+                                        className={`px-2.5 py-1 rounded-full text-xs font-semibold transition-all flex items-center gap-1 whitespace-nowrap ${
+                                            apptFilter === 'all'
+                                                ? 'bg-blue-600 text-white shadow-xs'
+                                                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                                        }`}
+                                    >
+                                        <span>All</span>
+                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'all' ? 'bg-blue-700 text-white' : 'bg-slate-100 text-slate-700'}`}>
+                                            {appointments.length}
+                                        </span>
+                                    </button>
+
+                                    <button
+                                        type="button"
+                                        onClick={() => setApptFilter('walkin')}
+                                        className={`px-2.5 py-1 rounded-full text-xs font-semibold transition-all flex items-center gap-1 whitespace-nowrap ${
+                                            apptFilter === 'walkin'
+                                                ? 'bg-blue-600 text-white shadow-xs'
+                                                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                                        }`}
+                                    >
+                                        <span>Walk-in</span>
+                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'walkin' ? 'bg-blue-700 text-white' : 'bg-slate-100 text-slate-700'}`}>
+                                            {walkinCount}
+                                        </span>
+                                    </button>
+
+                                    <button
+                                        type="button"
+                                        onClick={() => setApptFilter('waiting')}
+                                        className={`px-2.5 py-1 rounded-full text-xs font-semibold transition-all flex items-center gap-1 whitespace-nowrap ${
+                                            apptFilter === 'waiting'
+                                                ? 'bg-blue-600 text-white shadow-xs'
+                                                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                                        }`}
+                                    >
+                                        <span>Waiting</span>
+                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'waiting' ? 'bg-blue-700 text-white' : 'bg-slate-100 text-slate-700'}`}>
+                                            {waitingCount}
+                                        </span>
+                                    </button>
+
+                                    <button
+                                        type="button"
+                                        onClick={() => setApptFilter('completed')}
+                                        className={`px-2.5 py-1 rounded-full text-xs font-semibold transition-all flex items-center gap-1 whitespace-nowrap ${
+                                            apptFilter === 'completed'
+                                                ? 'bg-blue-600 text-white shadow-xs'
+                                                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                                        }`}
+                                    >
+                                        <span>Done</span>
+                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'completed' ? 'bg-blue-700 text-white' : 'bg-slate-100 text-slate-700'}`}>
+                                            {completedCount}
+                                        </span>
+                                    </button>
+
+                                    <button
+                                        type="button"
+                                        onClick={() => setApptFilter('scheduled')}
+                                        className={`px-2.5 py-1 rounded-full text-xs font-semibold transition-all flex items-center gap-1 whitespace-nowrap ${
+                                            apptFilter === 'scheduled'
+                                                ? 'bg-blue-600 text-white shadow-xs'
+                                                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                                        }`}
+                                    >
+                                        <span>Scheduled</span>
+                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'scheduled' ? 'bg-blue-700 text-white' : 'bg-slate-100 text-slate-700'}`}>
+                                            {scheduledCount}
+                                        </span>
+                                    </button>
+
+                                    <button
+                                        type="button"
+                                        onClick={() => setApptFilter('no_show')}
+                                        className={`px-2.5 py-1 rounded-full text-xs font-semibold transition-all flex items-center gap-1 whitespace-nowrap ${
+                                            apptFilter === 'no_show'
+                                                ? 'bg-blue-600 text-white shadow-xs'
+                                                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                                        }`}
+                                    >
+                                        <span>No Show</span>
+                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'no_show' ? 'bg-blue-700 text-white' : 'bg-slate-100 text-slate-700'}`}>
+                                            {noShowCount}
+                                        </span>
+                                    </button>
+                                </div>
+                            </div>
+
+                            {/* Table of Appointments */}
+                            <div className="overflow-x-auto flex-grow">
+                                <table className="w-full text-left text-xs border-collapse">
+                                    <thead className="bg-slate-50/90 text-slate-500 font-bold uppercase tracking-wider text-[11px] border-b border-slate-200/80">
+                                        <tr>
+                                            <th className="py-3 px-3.5">CODE</th>
+                                            <th className="py-3 px-3.5">TIME</th>
+                                            <th className="py-3 px-4">PATIENT</th>
+                                            <th className="py-3 px-3.5">TYPE</th>
+                                            <th className="py-3 px-3.5">STATUS</th>
+                                            <th className="py-3 px-4 text-right">ACTION</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-100 text-slate-700">
+                                        {filteredAppointments.length === 0 ? (
+                                            <tr>
+                                                <td colSpan={6} className="py-10 text-center text-slate-400 text-xs">
+                                                    No appointments scheduled today
+                                                </td>
+                                            </tr>
+                                        ) : (
+                                            filteredAppointments.map((appt) => (
+                                                <tr key={appt.id} className="hover:bg-slate-50/70 transition-colors">
+                                                    <td className="py-3.5 px-3.5 font-mono font-bold text-blue-700">
+                                                        {appt.queue_code || '—'}
+                                                    </td>
+                                                    <td className="py-3.5 px-3.5 font-medium text-slate-900 whitespace-nowrap tabular-nums">
+                                                        {appt.time}
+                                                    </td>
+                                                    <td className="py-3.5 px-4">
+                                                        <div className="font-bold text-slate-900 leading-tight">{appt.patient_name}</div>
+                                                        {appt.chart_number && (
+                                                            <span className="text-[10px] text-slate-400 font-mono font-medium">#{appt.chart_number}</span>
+                                                        )}
+                                                    </td>
+                                                    <td className="py-3.5 px-3.5">
+                                                        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200 uppercase">
+                                                            {appt.scheduling_type === 'open_time' ? 'Open Time' : appt.scheduling_type === 'walk_in' ? 'Walk-in' : 'Fixed'}
+                                                        </span>
+                                                    </td>
+                                                    <td className="py-3.5 px-3.5 whitespace-nowrap">
+                                                        {appt.queue_status === 'current' ? (
+                                                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
+                                                                <span className="h-1.5 w-1.5 rounded-full bg-blue-500 animate-pulse" />
+                                                                <span>Serving</span>
+                                                            </span>
+                                                        ) : appt.queue_status === 'waiting' ? (
+                                                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
+                                                                <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" />
+                                                                <span>Waiting</span>
+                                                            </span>
+                                                        ) : appt.status === 'completed' || appt.queue_status === 'done' ? (
+                                                            <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                                                Done
+                                                            </span>
+                                                        ) : (
+                                                            <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold bg-purple-50 text-purple-700 border border-purple-200">
+                                                                Scheduled
+                                                            </span>
+                                                        )}
+                                                    </td>
+                                                    <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                                                        {appt.queue_id && appt.queue_status === 'waiting' ? (
+                                                            <button
+                                                                type="button"
+                                                                disabled={isActionLoading}
+                                                                onClick={() => handleCallTicket(appt.queue_id!)}
+                                                                className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-xs transition-colors"
+                                                            >
+                                                                Call
+                                                            </button>
+                                                        ) : (
+                                                            <span className="text-slate-300 text-xs">—</span>
+                                                        )}
+                                                    </td>
+                                                </tr>
+                                            ))
+                                        )}
+                                    </tbody>
+                                </table>
+                            </div>
+
+                            {/* Card Footer (Exact Legacy V1 Parity) */}
+                            <div className="p-3.5 px-5 border-t border-slate-100 text-xs text-slate-500 flex items-center justify-between bg-slate-50/50">
+                                <span className="font-medium">Master daily schedule</span>
+                                <span className="text-blue-600 font-semibold cursor-pointer hover:underline">
+                                    Full Modal List &rarr;
+                                </span>
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Right Column: Pending Walk-ins (col-span-12 xl:col-span-4) */}
+                    <div className="col-span-12 xl:col-span-4 flex flex-col">
+                        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs flex flex-col h-full overflow-hidden">
+                            {/* Card Header with Title, Badge, and Add Walk-In Button */}
+                            <div className="p-4 px-5 border-b border-slate-100 flex items-center justify-between gap-2 bg-slate-50/40">
+                                <div className="flex items-center gap-2">
+                                    <h3 className="text-base font-bold text-slate-900">
+                                        Pending Walk-ins
+                                    </h3>
+                                    <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                                        {availableWalkIns.length}
+                                    </span>
+                                </div>
+
+                                <button
+                                    type="button"
+                                    onClick={() => setIsAddWalkInOpen(true)}
+                                    className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-lg text-xs shadow-xs transition-colors inline-flex items-center justify-center"
+                                >
+                                    + Add Walk-In
+                                </button>
+                            </div>
+
+                            {/* Table of Walk-Ins */}
+                            <div className="overflow-x-auto flex-grow">
+                                <table className="w-full text-left text-xs">
+                                    <thead className="bg-slate-50/90 text-slate-500 font-bold uppercase tracking-wider text-[10px] border-b border-slate-200/80">
+                                        <tr>
+                                            <th className="py-2.5 px-3 w-8">#</th>
+                                            <th className="py-2.5 px-3">PATIENT</th>
+                                            <th className="py-2.5 px-3">DOCTOR</th>
+                                            <th className="py-2.5 px-2">CHECK-IN</th>
+                                            <th className="py-2.5 px-3 text-right">ACTION</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-100 text-slate-700">
+                                        {availableWalkIns.length === 0 ? (
+                                            <tr>
+                                                <td colSpan={5} className="py-8 text-center text-slate-400 text-xs">
+                                                    No pending walk-ins
+                                                </td>
+                                            </tr>
+                                        ) : (
+                                            availableWalkIns.map((wi, idx) => (
+                                                <tr key={wi.id} className="hover:bg-slate-50/70 transition-colors">
+                                                    <td className="py-3 px-3 font-mono font-bold text-slate-400">
+                                                        {idx + 1}
+                                                    </td>
+                                                    <td className="py-3 px-3">
+                                                        <div className="font-bold text-slate-900 truncate max-w-[110px]">
+                                                            {wi.patient_name}
+                                                        </div>
+                                                        <span className="text-[10px] text-blue-600 font-mono font-bold">
+                                                            {wi.queue_code}
+                                                        </span>
+                                                    </td>
+                                                    <td className="py-3 px-3 text-slate-500 text-[11px]">
+                                                        Unassigned
+                                                    </td>
+                                                    <td className="py-3 px-2 text-slate-500 font-mono whitespace-nowrap">
+                                                        {wi.check_in_time || '—'}
+                                                    </td>
+                                                    <td className="py-3 px-3 text-right">
+                                                        <button
+                                                            type="button"
+                                                            disabled={isActionLoading}
+                                                            onClick={() => handleAcceptWalkIn(wi.id)}
+                                                            className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-[11px] shadow-xs transition-colors hover:shadow-sm"
+                                                        >
+                                                            Accept
+                                                        </button>
+                                                    </td>
+                                                </tr>
+                                            ))
+                                        )}
+                                    </tbody>
+                                </table>
+                            </div>
+
+                            {/* Card Footer (Exact Legacy V1 Parity) */}
+                            <div className="p-3.5 px-5 border-t border-slate-100 text-xs text-slate-400 bg-slate-50/50">
+                                <span>Walk-in queue</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            {/* MODAL: Doctor Add Walk-in (Legacy V1 docAddWalkinModal parity) */}
+            {isAddWalkInOpen && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+                    <div className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-md w-full p-6 animate-in fade-in zoom-in-95 duration-150">
+                        <div className="flex items-center justify-between pb-3.5 border-b border-slate-100 mb-4">
+                            <h3 className="font-bold text-slate-900 text-base">
+                                Add Walk-In Patient
+                            </h3>
+                            <button
+                                type="button"
+                                onClick={() => setIsAddWalkInOpen(false)}
+                                className="text-slate-400 hover:text-slate-600 text-lg leading-none"
+                            >
+                                &times;
+                            </button>
+                        </div>
+
+                        <form onSubmit={handleAddWalkInSubmit} className="space-y-4">
+                            <div>
+                                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                    Select Patient
+                                </label>
+                                <select
+                                    value={walkInPatientId}
+                                    onChange={(e) => setWalkInPatientId(e.target.value)}
+                                    required
+                                    className="w-full text-xs rounded-xl border-slate-200 shadow-2xs focus:border-blue-500 focus:ring-blue-500 p-2.5 bg-slate-50"
+                                >
+                                    <option value="">Choose a patient...</option>
+                                    {patientOptions.map((p) => (
+                                        <option key={p.id} value={p.id}>
+                                            {p.name} {p.chart_number ? `(#${p.chart_number})` : ''}
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
+
+                            {/* Modern Toggle: Assign Directly to Me */}
+                            <div className="p-3 rounded-xl bg-slate-50/80 border border-slate-200/70">
+                                <div className="flex items-center justify-between gap-3">
+                                    <div>
+                                        <span className="text-xs font-bold text-slate-900 block">Assign Directly to Me</span>
+                                        <p className="text-[11px] text-slate-500 leading-tight mt-0.5">
+                                            If on, patient enters your personal queue immediately.
+                                        </p>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        role="switch"
+                                        aria-checked={assignToMe}
+                                        onClick={() => setAssignToMe(!assignToMe)}
+                                        className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 ${
+                                            assignToMe ? 'bg-blue-600' : 'bg-slate-300'
+                                        }`}
+                                    >
+                                        <span
+                                            className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
+                                                assignToMe ? 'translate-x-5' : 'translate-x-0'
+                                            }`}
+                                        />
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div className="flex items-center justify-end gap-2 pt-3">
+                                <button
+                                    type="button"
+                                    onClick={() => setIsAddWalkInOpen(false)}
+                                    className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition-colors"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="submit"
+                                    disabled={isActionLoading || !walkInPatientId}
+                                    className="px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl shadow-xs transition-colors disabled:opacity-50"
+                                >
+                                    {isActionLoading ? 'Adding...' : 'Add to Queue'}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
+        </AppShellLayout>
+    );
+}

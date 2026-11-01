@@ -4,9 +4,13 @@ use App\Http\Controllers\Auth\XoftwareOAuthController;
 use App\Http\Controllers\Web\AppointmentCalendarController;
 use App\Http\Controllers\Web\AppointmentLifecycleController;
 use App\Http\Controllers\Web\CalendarStreamController;
+use App\Http\Controllers\Web\DentistStatusController;
+use App\Http\Controllers\Web\DoctorCommandCenterController;
 use App\Http\Controllers\Web\FrontendFoundationController;
 use App\Http\Controllers\Web\PatientDirectoryController;
 use App\Http\Controllers\Web\PatientRegistrationController;
+use App\Http\Controllers\Web\QueueTicketController;
+use App\Http\Controllers\Web\StaffDashboardController;
 use App\Http\Controllers\Web\WalkInIntakeController;
 use Illuminate\Support\Facades\Route;
 
@@ -49,4 +53,21 @@ Route::middleware(['auth', 'tenant.context', 'branch.context'])->prefix('app')->
     // S1-07.2 Walk-In Intake
     Route::post('/walk-ins', [WalkInIntakeController::class, 'store'])->name('app.walk-ins.store');
     Route::get('/walk-ins/today', [WalkInIntakeController::class, 'today'])->name('app.walk-ins.today');
+
+    // S1-08 Reception & Staff Dashboard
+    Route::get('/staff/dashboard', [StaffDashboardController::class, 'index'])->name('app.staff.dashboard');
+
+    // S1-08 Doctor Command Center (DCC)
+    Route::get('/dcc', [DoctorCommandCenterController::class, 'index'])->name('app.dcc.index');
+    Route::get('/dcc/summary', [DoctorCommandCenterController::class, 'summary'])->name('app.dcc.summary');
+
+    // S1-08 Queue Ticket Management
+    Route::post('/queue/tickets', [QueueTicketController::class, 'store'])->name('app.queue.tickets.store');
+    Route::patch('/queue/tickets/{ticket}/assign', [QueueTicketController::class, 'assign'])->name('app.queue.tickets.assign');
+    Route::post('/queue/tickets/{ticket}/cancel', [QueueTicketController::class, 'cancel'])->name('app.queue.tickets.cancel');
+    Route::post('/queue/tickets/{ticket}/call', [QueueTicketController::class, 'callPatient'])->name('app.queue.tickets.call');
+    Route::post('/queue/tickets/{ticket}/accept-walkin', [QueueTicketController::class, 'acceptWalkIn'])->name('app.queue.tickets.accept-walkin');
+
+    // S1-08 Doctor Availability Status
+    Route::match(['post', 'patch'], '/dentists/status', [DentistStatusController::class, 'update'])->name('app.dentists.status.update');
 });

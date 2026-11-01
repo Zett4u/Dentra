@@ -14,7 +14,7 @@ export interface AppShellLayoutProps {
     tenant?: TenantSharedContext | null;
     branch?: BranchSharedContext | null;
     navigation?: NavigationModel | null;
-    activeSection: 'foundation' | 'patients' | 'calendar';
+    activeSection: 'foundation' | 'patients' | 'calendar' | 'reception' | 'dcc';
     children: React.ReactNode;
 }
 
@@ -83,6 +83,8 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
             label: 'Core Operations',
             items: [
                 { id: 'dashboard', label: 'Dashboard', href: '/app/foundation', icon: 'bi-speedometer2', active: activeSection === 'foundation', implemented: true },
+                { id: 'reception', label: 'Reception / Queue', href: '/app/staff/dashboard', icon: 'bi-clipboard2-pulse', active: activeSection === 'reception', implemented: true },
+                { id: 'dcc', label: 'Doctor Command Center', href: '/app/dcc', icon: 'bi-hospital', active: activeSection === 'dcc', implemented: true },
                 { id: 'calendar', label: 'Calendar', href: '/app/calendar', icon: 'bi-calendar-week', active: activeSection === 'calendar', implemented: true },
                 { id: 'follow-up', label: 'Follow-Up Center', href: '#follow-up', icon: 'bi-clock-history', active: false, implemented: false },
                 { id: 'sms', label: 'SMS', href: '#sms', icon: 'bi-chat-dots', active: false, implemented: false },

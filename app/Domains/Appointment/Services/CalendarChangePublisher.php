@@ -25,6 +25,16 @@ class CalendarChangePublisher
 
     public const WALK_IN_REGISTERED = 'walk_in.registered';
 
+    public const QUEUE_TICKET_CREATED = 'queue.ticket_created';
+
+    public const QUEUE_TICKET_CALLED = 'queue.ticket_called';
+
+    public const QUEUE_TICKET_CANCELLED = 'queue.ticket_cancelled';
+
+    public const QUEUE_DENTIST_ASSIGNED = 'queue.dentist_assigned';
+
+    public const QUEUE_STATUS_CHANGED = 'queue.status_changed';
+
     public function record(
         int $tenantId,
         int $branchId,
@@ -33,7 +43,8 @@ class CalendarChangePublisher
         ?int $revision,
         ?string $previousDate = null,
         ?string $changeDate = null,
-        ?int $dentistUserId = null
+        ?int $dentistUserId = null,
+        ?int $queueTicketId = null
     ): int {
         return (int) DB::table('calendar_change_events')->insertGetId([
             'tenant_id' => $tenantId,
@@ -44,6 +55,7 @@ class CalendarChangePublisher
             'previous_date' => $previousDate,
             'change_date' => $changeDate,
             'dentist_user_id' => $dentistUserId,
+            'queue_ticket_id' => $queueTicketId,
         ]);
     }
 

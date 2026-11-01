@@ -24,6 +24,7 @@ class DentistProfile extends Model
         'specialization',
         'can_prescribe',
         'can_supervise',
+        'queue_status',
         'expires_at',
     ];
 

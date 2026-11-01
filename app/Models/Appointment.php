@@ -82,6 +82,16 @@ class Appointment extends Model
         return $this->hasMany(AppointmentStatusHistory::class);
     }
 
+    public function queueTickets(): HasMany
+    {
+        return $this->hasMany(QueueTicket::class);
+    }
+
+    public function activeQueueTicket()
+    {
+        return $this->hasOne(QueueTicket::class)->whereIn('status', ['pending', 'waiting', 'current']);
+    }
+
     public function scopeActive(Builder $query): Builder
     {
         return $query->whereNotIn('status', ['cancelled', 'no_show']);
