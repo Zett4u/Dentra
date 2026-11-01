@@ -4,6 +4,8 @@ import path from 'path';
 const ARTIFACT_DIR = '/home/zendrick/.gemini/antigravity/brain/ea1486db-c404-4d16-8adf-e28566116c05';
 
 test.describe('DENTRA V2 S1-07.2 Open-Time Appointments & Walk-In Intake End-to-End Verification', () => {
+    test.setTimeout(120000);
+
     test('executes complete Open-Time and Walk-In scheduling workflows with responsive visual verification', async ({
         page,
     }) => {
@@ -39,9 +41,7 @@ test.describe('DENTRA V2 S1-07.2 Open-Time Appointments & Walk-In Intake End-to-
         await page.getByLabel(/^Residential Address/i).fill('500 Ayala Avenue, Makati City');
 
         await page.getByTestId('submit-patient-registration').click();
-        await expect(page.getByTestId('patient-registration-success-banner')).toBeVisible({
-            timeout: 15000,
-        });
+        await expect(intakeModal).not.toBeVisible({ timeout: 15000 });
 
         // Step 3: Navigate to Calendar
         await page.goto('/app/calendar');

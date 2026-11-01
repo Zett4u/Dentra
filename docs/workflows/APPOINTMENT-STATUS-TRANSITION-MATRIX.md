@@ -30,8 +30,8 @@ The table below describes all permitted and blocked transitions evaluated by `Ap
 | From Status | Permitted Target Statuses | Forbidden Target Statuses | Required Action / Validation |
 | :--- | :--- | :--- | :--- |
 | `pending_confirmation` | `confirmed`, `cancelled`, `no_show` | `checked_in`, `seated`, `in_progress`, `completed`, `transferred` | Confirmation sets status `confirmed`. Cancellation requires structured reason. No-show requires elapsed appointment time. |
-| `confirmed` | `cancelled`, `no_show` | `pending_confirmation`, `checked_in`, `seated`, `in_progress`, `completed`, `transferred` | Cancellation releases dentist slot. No-show requires elapsed appointment time. |
-| `checked_in` | `cancelled` | `pending_confirmation`, `confirmed`, `no_show` | Patient arrival physically acknowledged; cannot be marked no-show. Cancellation restricted to patient walk-out/emergency. |
+| `confirmed` | `cancelled`, `no_show` | `pending_confirmation`, `checked_in`, `seated`, `in_progress`, `completed`, `transferred` | Cancellation releases dentist slot. No-show requires elapsed appointment time and zero physical arrival evidence. |
+| `checked_in` | *None via Lifecycle* | All (`cancelled`, `no_show`, etc.) | Patient arrival physically acknowledged; cannot be marked no-show. Cancellation after arrival is blocked pending approved clinical administrative procedure. |
 | `seated` | *None via Lifecycle* | All | Active operatory care; managed by Chair/Operatory module in S1-08. |
 | `in_progress` | *None via Lifecycle* | All | Active operatory care; cannot be cancelled or marked no-show. |
 | `completed` | *None (Terminal)* | All | Terminal clinical record. Immutable. |
@@ -41,7 +41,31 @@ The table below describes all permitted and blocked transitions evaluated by `Ap
 
 ---
 
-## 3. Structured Cancellation Reasons
+## 3. Clinical Workflow Guards & Arrival Rules
+
+### A. Cancellation Guards
+1. **Active Arrival Guard (`ACTIVE_ARRIVAL_CANCELLATION_BLOCKED`)**:
+   - If a patient has physically arrived and possesses an active walk-in intake record (`WalkInIntake::where('appointment_id', $appointment->id)->pending()`), cancellation via the calendar lifecycle is blocked with `422 Unprocessable Entity`.
+   - Cancellation after arrival requires clinical administrative review and queue release to prevent leaving orphaned waiting room or queue records.
+2. **Availability Release**:
+   - Cancellation releases doctor slot availability **only** if the appointment is a fixed-hour booking (`scheduling_type === 'fixed'`). Open-Time appointments do not reserve specific hourly slots, so slot availability counters are not impacted.
+
+### B. No-Show Policies: Fixed-Time vs. Open-Time Semantics
+1. **Fixed-Time Appointments**:
+   - An appointment can only be marked as `no_show` after its scheduled start time has elapsed in the authoritative branch timezone (`scheduled_start_at <= now`). Future appointments reject no-show attempts with `422 Unprocessable Entity` (`FUTURE_APPOINTMENT_NO_SHOW_DENIED`).
+2. **Open-Time Appointments**:
+   - Open-Time appointments have no fixed hour intervals.
+   - For past days (`appointment_day < today`), no-show transitions are permitted.
+   - For same-day Open-Time appointments (`appointment_day === today`), marking as no-show during active clinic hours is strictly **blocked** with `422 Unprocessable Entity` (`OPEN_TIME_SAME_DAY_NO_SHOW_DENIED`), pending an explicit, approved clinic end-of-day closure policy.
+3. **Physical Arrival Evidence (`ARRIVAL_ALREADY_REGISTERED`)**:
+   - Before allowing a `no_show` transition, the system verifies physical arrival evidence in `walk_in_intakes` by checking:
+     1. Direct link: `appointment_id === $appointment->id`
+     2. Indirect link: `branch_id === $branchId AND patient_id === $appointment->patient_id AND arrival_day === $appointment->appointment_day`
+   - If either check finds an arrival record, the no-show transition is rejected with `422 Unprocessable Entity`.
+
+---
+
+## 4. Structured Cancellation Reasons
 
 All cancellations require a valid `cancellation_reason` selected from the authoritative domain dictionary:
 
@@ -57,7 +81,7 @@ All cancellations require a valid `cancellation_reason` selected from the author
 
 ---
 
-## 4. Concurrency, Optimistic Locking & Audit Model
+## 5. Concurrency, Optimistic Locking & Audit Model
 
 1. **Optimistic Locking (`revision`)**:
    - Every status transition checks `$appointment->revision === $expectedRevision`.
@@ -66,9 +90,9 @@ All cancellations require a valid `cancellation_reason` selected from the author
 2. **Idempotency**:
    - Every mutation accepts an optional or generated `Idempotency-Key` header.
    - Keys are recorded in `appointment_idempotency_keys` with a SHA-256 request fingerprint and cached response.
-   - Replayed requests return the exact previous response with zero side-effects.
-3. **Audit Ledger (`appointment_status_histories`)**:
+   - A valid retry of a previous cancellation returns the committed outcome (200) without creating duplicate audit rows.
+   - Independent attempts to cancel an already-cancelled appointment return `422 Unprocessable Entity` (`TERMINAL_STATUS_MUTATION_DENIED`).
+3. **Audit Ledger & PHI Governance**:
    - Schema: `(tenant_id, branch_id, appointment_id, from_status, to_status, actor_user_id, revision, reason_code, notes, created_at, updated_at)`.
-   - Strictly HIPAA compliant: stores zero PHI (no patient names, phone numbers, addresses, or medical descriptions).
-4. **Real-Time Notification**:
-   - Emits `CalendarChangePublisher` events (`appointment.confirmed`, `appointment.cancelled`, `appointment.no_show`) carrying strictly non-PHI identifiers (`appointment_id`, `status`, `actor_id`).
+   - Notes and reason codes stored in MySQL are recognized as IIHI/PHI under HIPAA and protected behind strict tenant/branch isolation and role capability checks.
+   - Filesystem logs (`storage/logs/laravel.log`) and SSE broadcast events (`GET /app/calendar/stream`) strictly enforce Zero PHI (only opaque IDs).

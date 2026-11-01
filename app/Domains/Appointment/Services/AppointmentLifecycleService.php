@@ -301,7 +301,23 @@ class AppointmentLifecycleService
                 return $appointment;
             }
 
-            // 7. Special Rules for No-Show Transition
+            // 7a. Special Rules for Cancellation Transition
+            if ($targetStatus === self::STATUS_CANCELLED) {
+                // If patient physically arrived and has an active walk-in intake, cancellation is blocked
+                $hasActiveArrival = WalkInIntake::where('tenant_id', $tenantId)
+                    ->where('appointment_id', $appointment->id)
+                    ->pending()
+                    ->exists();
+
+                if ($hasActiveArrival) {
+                    throw new HttpResponseException(response()->json([
+                        'message' => 'Cannot cancel appointment: patient has physically arrived and has an active intake record. Cancellation-after-arrival requires clinical administrative review.',
+                        'error' => 'ACTIVE_ARRIVAL_CANCELLATION_BLOCKED',
+                    ], 422));
+                }
+            }
+
+            // 7b. Special Rules for No-Show Transition
             if ($targetStatus === self::STATUS_NO_SHOW) {
                 $now = CarbonImmutable::now($timezone);
                 $apptDayStr = $appointment->appointment_day instanceof \DateTimeInterface
@@ -328,24 +344,29 @@ class AppointmentLifecycleService
                             ], 422));
                         }
                     } else {
-                        // For Open-Time appointments on today: only eligible after clinic day or past working hours (17:00)
-                        if ($now->hour < 17) {
-                            throw new HttpResponseException(response()->json([
-                                'message' => 'Open-Time appointments for today cannot be marked as no-show before the end of clinic operating hours (5:00 PM).',
-                                'error' => 'OPEN_TIME_SAME_DAY_NO_SHOW_DENIED',
-                            ], 422));
-                        }
+                        // Open-Time appointments do not have a fixed time slot; same-day no-show is blocked pending approved clinic closure policy
+                        throw new HttpResponseException(response()->json([
+                            'message' => 'Same-day Open-Time appointments cannot be marked as no-show during active clinic hours without an approved end-of-day closure policy.',
+                            'error' => 'OPEN_TIME_SAME_DAY_NO_SHOW_DENIED',
+                        ], 422));
                     }
                 }
 
-                // Check if patient already recorded an arrival today
+                // Check physical arrival evidence (either direct appointment link or patient arrival on that day at this branch)
                 $hasArrival = WalkInIntake::where('tenant_id', $tenantId)
-                    ->where('appointment_id', $appointment->id)
+                    ->where(function ($q) use ($appointment, $apptDayStr, $branchId) {
+                        $q->where('appointment_id', $appointment->id)
+                            ->orWhere(function ($q2) use ($appointment, $apptDayStr, $branchId) {
+                                $q2->where('branch_id', $branchId)
+                                    ->where('patient_id', $appointment->patient_id)
+                                    ->where('arrival_day', $apptDayStr);
+                            });
+                    })
                     ->exists();
 
                 if ($hasArrival) {
                     throw new HttpResponseException(response()->json([
-                        'message' => 'Cannot mark as no-show: patient has already registered arrival for this appointment.',
+                        'message' => 'Cannot mark as no-show: physical arrival evidence exists for this patient on the appointment date.',
                         'error' => 'ARRIVAL_ALREADY_REGISTERED',
                     ], 422));
                 }

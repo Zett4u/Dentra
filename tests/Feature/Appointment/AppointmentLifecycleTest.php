@@ -888,6 +888,154 @@ class AppointmentLifecycleTest extends TestCase
             ]);
     }
 
+    public function test_appointment_with_active_arrival_cannot_be_cancelled(): void
+    {
+        $timezone = 'Asia/Manila';
+        $today = CarbonImmutable::now($timezone)->format('Y-m-d');
+
+        $appointment = $this->createScheduledAppointment([
+            'appointment_day' => $today,
+            'scheduled_start_at' => "{$today} 14:00:00",
+            'scheduled_end_at' => "{$today} 15:00:00",
+            'status' => 'confirmed',
+            'revision' => 1,
+        ]);
+
+        // Patient arrived at clinic reception
+        WalkInIntake::create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $this->patientA1->id,
+            'appointment_id' => $appointment->id,
+            'arrival_day' => $today,
+            'arrived_at' => "{$today} 13:50:00",
+            'registered_by_user_id' => $this->receptionistA1->id,
+            'priority' => 'standard',
+            'intake_status' => 'pending_intake',
+            'status' => 'arrived',
+        ]);
+
+        $response = $this->authRequest($this->receptionistA1)
+            ->postJson("/app/appointments/{$appointment->id}/cancel", [
+                'expected_revision' => 1,
+                'cancellation_reason' => 'patient_request',
+            ]);
+
+        $response->assertStatus(422)
+            ->assertJson([
+                'error' => 'ACTIVE_ARRIVAL_CANCELLATION_BLOCKED',
+            ]);
+    }
+
+    public function test_same_day_open_time_appointment_cannot_be_marked_no_show_without_policy(): void
+    {
+        $timezone = 'Asia/Manila';
+        $today = CarbonImmutable::now($timezone)->format('Y-m-d');
+
+        $appointment = $this->createScheduledAppointment([
+            'scheduling_type' => 'open_time',
+            'appointment_day' => $today,
+            'status' => 'confirmed',
+            'revision' => 1,
+        ]);
+
+        $response = $this->authRequest($this->receptionistA1)
+            ->postJson("/app/appointments/{$appointment->id}/no-show", [
+                'expected_revision' => 1,
+            ]);
+
+        $response->assertStatus(422)
+            ->assertJson([
+                'error' => 'OPEN_TIME_SAME_DAY_NO_SHOW_DENIED',
+            ]);
+    }
+
+    public function test_appointment_where_patient_arrived_at_branch_cannot_be_marked_no_show_even_without_direct_link(): void
+    {
+        $timezone = 'Asia/Manila';
+        $yesterday = CarbonImmutable::now($timezone)->subDay()->format('Y-m-d');
+
+        $appointment = $this->createScheduledAppointment([
+            'appointment_day' => $yesterday,
+            'scheduled_start_at' => "{$yesterday} 10:00:00",
+            'scheduled_end_at' => "{$yesterday} 11:00:00",
+            'status' => 'confirmed',
+            'revision' => 1,
+        ]);
+
+        // Patient arrived at branch on that day, but intake record was not linked to appointment ID
+        WalkInIntake::create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $this->patientA1->id,
+            'appointment_id' => null,
+            'arrival_day' => $yesterday,
+            'arrived_at' => "{$yesterday} 10:05:00",
+            'registered_by_user_id' => $this->receptionistA1->id,
+            'priority' => 'standard',
+            'intake_status' => 'completed',
+            'status' => 'arrived',
+        ]);
+
+        $response = $this->authRequest($this->receptionistA1)
+            ->postJson("/app/appointments/{$appointment->id}/no-show", [
+                'expected_revision' => 1,
+            ]);
+
+        $response->assertStatus(422)
+            ->assertJson([
+                'error' => 'ARRIVAL_ALREADY_REGISTERED',
+            ]);
+    }
+
+    public function test_valid_retry_after_cancellation_returns_committed_outcome(): void
+    {
+        $appointment = $this->createScheduledAppointment([
+            'status' => 'confirmed',
+            'revision' => 1,
+        ]);
+
+        $idempotencyKey = 'idem-cancel-'.uniqid();
+
+        // 1. Initial successful cancellation
+        $res1 = $this->authRequest($this->receptionistA1)
+            ->withHeader('Idempotency-Key', $idempotencyKey)
+            ->postJson("/app/appointments/{$appointment->id}/cancel", [
+                'expected_revision' => 1,
+                'cancellation_reason' => 'patient_request',
+                'notes' => 'Initial cancel note',
+            ]);
+
+        $res1->assertStatus(200);
+
+        // 2. Client retry with identical idempotency key and payload on now-terminal cancelled appointment
+        $res2 = $this->authRequest($this->receptionistA1)
+            ->withHeader('Idempotency-Key', $idempotencyKey)
+            ->postJson("/app/appointments/{$appointment->id}/cancel", [
+                'expected_revision' => 1,
+                'cancellation_reason' => 'patient_request',
+                'notes' => 'Initial cancel note',
+            ]);
+
+        // Returns 200 with previously committed state
+        $res2->assertStatus(200);
+        $this->assertEquals('cancelled', $appointment->fresh()->status);
+        $this->assertEquals(2, $appointment->fresh()->revision);
+
+        // 3. Independent non-idempotent attempt to cancel an already-cancelled appointment returns 422
+        $this->flushHeaders();
+        $res3 = $this->authRequest($this->receptionistA1)
+            ->postJson("/app/appointments/{$appointment->id}/cancel", [
+                'expected_revision' => 2,
+                'cancellation_reason' => 'patient_request',
+            ]);
+
+        $res3->assertStatus(422)
+            ->assertJson([
+                'error' => 'TERMINAL_STATUS_MUTATION_DENIED',
+            ]);
+    }
+
     public function test_real_forked_processes_concurrent_cancellation_vs_rescheduling(): void
     {
         if (! function_exists('pcntl_fork')) {

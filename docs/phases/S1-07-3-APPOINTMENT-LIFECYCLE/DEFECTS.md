@@ -17,3 +17,15 @@
 - **Symptom**: Cancelling an already cancelled appointment via idempotency key returned 200, but without an idempotency key returned 200 instead of 422.
 - **Root Cause**: Terminal state guard was evaluated after checking `fromStatus === toStatus`.
 - **Resolution**: Moved terminal state check before idempotency re-evaluation in `AppointmentLifecycleService.php`.
+
+## Defect 4: Cancellation After Physical Arrival Allowed Prematurely
+- **Severity**: Medium (Clinical Governance)
+- **Symptom**: If a patient had physically arrived and registered a walk-in intake, the calendar allowed staff to cancel the scheduled appointment, leaving an active intake record awaiting care in reception without a corresponding appointment.
+- **Root Cause**: Cancellation guard evaluated appointment status (`pending_confirmation`, `confirmed`) but did not inspect active physical intake records.
+- **Resolution**: Implemented check blocking cancellation when a patient has an active walk-in intake record (`ACTIVE_ARRIVAL_CANCELLATION_BLOCKED`, 422). Cancellation after physical arrival is blocked pending approved clinical administrative review and queue release.
+
+## Defect 5: Same-Day Open-Time No-Show Inferred During Active Operating Hours
+- **Severity**: Medium (Clinical Semantics)
+- **Symptom**: Open-Time appointments (which have no fixed hourly intervals) could be marked as no-show during active operating hours.
+- **Root Cause**: Time comparison attempted to use 17:00 hardcoded threshold or inferred missing timestamps as no-show eligibility.
+- **Resolution**: Implemented explicit check blocking same-day Open-Time no-show during active clinic operating hours (`OPEN_TIME_SAME_DAY_NO_SHOW_DENIED`, 422). Expanded physical arrival verification to inspect both direct `appointment_id` and indirect `(tenant_id, branch_id, patient_id, arrival_day)` in `walk_in_intakes` (`ARRIVAL_ALREADY_REGISTERED`, 422).

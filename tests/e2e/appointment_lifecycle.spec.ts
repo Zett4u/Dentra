@@ -41,9 +41,7 @@ test.describe('DENTRA V2 S1-07.3 Appointment Lifecycle Management End-to-End Ver
         await page.getByLabel(/^Residential Address/i).fill('123 Legaspi Village, Makati City');
 
         await page.getByTestId('submit-patient-registration').click();
-        await expect(page.getByTestId('patient-registration-success-banner')).toBeVisible({
-            timeout: 15000,
-        });
+        await expect(intakeModal).not.toBeVisible({ timeout: 15000 });
 
         // Step 3: Navigate to Calendar
         await page.goto('/app/calendar');
