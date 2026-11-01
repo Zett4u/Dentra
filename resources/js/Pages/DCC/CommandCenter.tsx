@@ -25,6 +25,7 @@ interface DCCPatient {
     started_at: string | null;
     completed_time: string | null;
     appointment_id: number | null;
+    visit_id?: number | null;
     is_walk_in: boolean;
     notes?: string;
     scheduled_dentist_name?: string;
@@ -106,6 +107,9 @@ export default function DoctorCommandCenter({
     const [walkInPatientId, setWalkInPatientId] = useState('');
     const [assignToMe, setAssignToMe] = useState(true);
 
+    // Consultation Workspace Modal (Legacy V1 Parity)
+    const [isWorkspaceOpen, setIsWorkspaceOpen] = useState(false);
+
     // Sync state with props
     useEffect(() => {
         setCurrentPatient(initialCurrentPatient);
@@ -166,15 +170,29 @@ export default function DoctorCommandCenter({
         }
     };
 
-    // Call Next Patient
+    // Call Next Patient (Server-Authoritative Legacy V1 3-Tier Priority)
     const handleCallNext = async () => {
-        const nextTicket = waitingQueue[0];
-        if (!nextTicket) {
-            setErrorMessage('No patients waiting in queue.');
-            return;
-        }
+        setIsActionLoading(true);
+        setActionMessage(null);
+        setErrorMessage(null);
 
-        handleCallTicket(nextTicket.id);
+        try {
+            const res = await axios.post('/app/queue/call-next');
+
+            if (res.data && res.data.success) {
+                const patientName = res.data.ticket?.patient ? `${res.data.ticket.patient.first_name} ${res.data.ticket.patient.last_name}` : 'Patient';
+                setActionMessage(`Now Serving: ${patientName} (${res.data.ticket?.queue_code})`);
+                router.reload({ only: ['currentPatient', 'waitingQueue', 'appointments', 'availableWalkIns'] });
+            } else if (res.data && res.data.no_patient) {
+                setErrorMessage(res.data.message || 'No eligible waiting patients in queue.');
+            } else {
+                setErrorMessage(res.data?.error || 'Failed to call next patient.');
+            }
+        } catch (err: unknown) {
+            setErrorMessage(err instanceof Error ? err.message : 'Network error calling next patient.');
+        } finally {
+            setIsActionLoading(false);
+        }
     };
 
     // Call specific ticket
@@ -410,6 +428,7 @@ export default function DoctorCommandCenter({
                                         <div className="flex items-center gap-2.5 flex-wrap">
                                             <button
                                                 type="button"
+                                                onClick={() => setIsWorkspaceOpen(true)}
                                                 className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-xs transition-all flex items-center justify-center hover:shadow-sm"
                                             >
                                                 Workspace
@@ -887,6 +906,78 @@ export default function DoctorCommandCenter({
                                 </button>
                             </div>
                         </form>
+                    </div>
+                </div>
+            )}
+            {/* MODAL: Active Consultation Workspace (Legacy V1 Parity) */}
+            {isWorkspaceOpen && currentPatient && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+                    <div className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-lg w-full p-6 animate-in fade-in zoom-in-95 duration-150">
+                        <div className="flex items-center justify-between pb-3.5 border-b border-slate-100 mb-4">
+                            <div>
+                                <h3 className="font-bold text-slate-900 text-base">
+                                    Consultation Workspace
+                                </h3>
+                                <p className="text-[11px] text-slate-500">
+                                    Active encounter handoff for {currentPatient.patient_name}
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setIsWorkspaceOpen(false)}
+                                className="text-slate-400 hover:text-slate-600 text-lg leading-none"
+                            >
+                                &times;
+                            </button>
+                        </div>
+
+                        <div className="space-y-4">
+                            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-2">
+                                <div className="flex justify-between items-center">
+                                    <span className="font-semibold text-slate-500">Patient:</span>
+                                    <span className="font-bold text-slate-900 text-sm">{currentPatient.patient_name}</span>
+                                </div>
+                                {currentPatient.chart_number && (
+                                    <div className="flex justify-between items-center">
+                                        <span className="font-semibold text-slate-500">Chart Number:</span>
+                                        <span className="font-mono text-slate-700">#{currentPatient.chart_number}</span>
+                                    </div>
+                                )}
+                                <div className="flex justify-between items-center">
+                                    <span className="font-semibold text-slate-500">Queue Code:</span>
+                                    <span className="font-mono font-bold text-blue-700">{currentPatient.queue_code}</span>
+                                </div>
+                                <div className="flex justify-between items-center">
+                                    <span className="font-semibold text-slate-500">Encounter / Visit ID:</span>
+                                    <span className="font-mono text-slate-700">#{currentPatient.visit_id || 'Active'}</span>
+                                </div>
+                                <div className="flex justify-between items-center">
+                                    <span className="font-semibold text-slate-500">Consultation Started:</span>
+                                    <span className="text-slate-700">{currentPatient.started_at || currentPatient.check_in_time || 'Just now'}</span>
+                                </div>
+                                <div className="flex justify-between items-center">
+                                    <span className="font-semibold text-slate-500">Chair Allocation:</span>
+                                    <span className="font-medium text-emerald-700">Dental Chair 1 (Occupied)</span>
+                                </div>
+                            </div>
+
+                            <div className="p-3.5 rounded-xl bg-blue-50 border border-blue-100 text-xs text-blue-800">
+                                <span className="font-bold block mb-1">Clinical Documentation Handoff</span>
+                                <p className="text-[11px] leading-relaxed text-blue-700">
+                                    Patient is actively seated in the clinical operatory. Comprehensive electronic dental record (EDR), odontogram, procedure charting, and billing will be activated in Sprint S1-09.
+                                </p>
+                            </div>
+
+                            <div className="flex items-center justify-end gap-2 pt-2">
+                                <button
+                                    type="button"
+                                    onClick={() => setIsWorkspaceOpen(false)}
+                                    className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors"
+                                >
+                                    Close Workspace
+                                </button>
+                            </div>
+                        </div>
                     </div>
                 </div>
             )}

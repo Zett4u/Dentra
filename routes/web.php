@@ -62,6 +62,7 @@ Route::middleware(['auth', 'tenant.context', 'branch.context'])->prefix('app')->
     Route::get('/dcc/summary', [DoctorCommandCenterController::class, 'summary'])->name('app.dcc.summary');
 
     // S1-08 Queue Ticket Management
+    Route::post('/queue/call-next', [QueueTicketController::class, 'callNext'])->name('app.queue.call-next');
     Route::post('/queue/tickets', [QueueTicketController::class, 'store'])->name('app.queue.tickets.store');
     Route::patch('/queue/tickets/{ticket}/assign', [QueueTicketController::class, 'assign'])->name('app.queue.tickets.assign');
     Route::post('/queue/tickets/{ticket}/cancel', [QueueTicketController::class, 'cancel'])->name('app.queue.tickets.cancel');

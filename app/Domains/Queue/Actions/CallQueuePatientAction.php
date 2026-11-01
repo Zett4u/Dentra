@@ -3,6 +3,9 @@
 namespace App\Domains\Queue\Actions;
 
 use App\Domains\Appointment\Services\CalendarChangePublisher;
+use App\Models\DentistChairSession;
+use App\Models\DentistProfile;
+use App\Models\PatientVisit;
 use App\Models\QueueTicket;
 use App\Models\User;
 use DomainException;
@@ -17,15 +20,23 @@ class CallQueuePatientAction
     /**
      * Advances a queue ticket to 'current' consultation state for the doctor.
      * Marks any previous 'current' ticket for this doctor as 'done'.
-     *
-     * In accordance with S1-08 bounded milestone boundaries, actual clinical visit
-     * note creation and chair hardware allocation are prepared for S1-09.
+     * Creates an authorized PatientVisit encounter record and updates DentistChairSession.
      */
     public function execute(
         QueueTicket $ticket,
         int $dentistUserId,
         User $actor
     ): QueueTicket {
+        // 1. Verify dentist availability
+        $profile = DentistProfile::where('tenant_id', $ticket->tenant_id)
+            ->where('user_id', $dentistUserId)
+            ->first();
+
+        if ($profile && in_array($profile->queue_status, ['break_time', 'rest_day'], true)) {
+            $formattedStatus = ucfirst(str_replace('_', ' ', $profile->queue_status));
+            throw new DomainException("Cannot call patient while on {$formattedStatus}.");
+        }
+
         return DB::transaction(function () use ($ticket, $dentistUserId) {
             $ticket = QueueTicket::where('id', $ticket->id)
                 ->where('tenant_id', $ticket->tenant_id)
@@ -38,7 +49,7 @@ class CallQueuePatientAction
 
             $today = now()->toDateString();
 
-            // 1. Conclude any previous 'current' ticket for this doctor today
+            // 2. Conclude any previous 'current' ticket for this doctor today
             $previousCurrent = QueueTicket::where('tenant_id', $ticket->tenant_id)
                 ->where('branch_id', $ticket->branch_id)
                 ->where('dentist_user_id', $dentistUserId)
@@ -54,6 +65,13 @@ class CallQueuePatientAction
                     'revision' => $previousCurrent->revision + 1,
                 ]);
 
+                if ($previousCurrent->visit_id) {
+                    PatientVisit::where('id', $previousCurrent->visit_id)->update([
+                        'status' => 'completed',
+                        'completed_at' => now(),
+                    ]);
+                }
+
                 $this->calendarChangePublisher->record(
                     tenantId: $previousCurrent->tenant_id,
                     branchId: $previousCurrent->branch_id,
@@ -66,14 +84,48 @@ class CallQueuePatientAction
                 );
             }
 
-            // 2. Set this ticket to current and assign to doctor if not yet assigned
+            // 3. Create Patient Visit record
+            $scheduledDoctorId = $ticket->scheduled_dentist_user_id ?: ($ticket->dentist_user_id ?: $dentistUserId);
+            $visit = PatientVisit::create([
+                'tenant_id' => $ticket->tenant_id,
+                'branch_id' => $ticket->branch_id,
+                'patient_id' => $ticket->patient_id,
+                'doctor_id' => $scheduledDoctorId,
+                'treating_doctor_id' => $dentistUserId,
+                'appointment_id' => $ticket->appointment_id,
+                'queue_ticket_id' => $ticket->id,
+                'status' => 'open',
+                'visit_type' => $ticket->is_walk_in ? 'walk_in' : ($ticket->queue_type === 'open_time' ? 'open_time' : 'consultation'),
+                'started_at' => now(),
+            ]);
+
+            // 4. Set this ticket to current and assign to doctor if not yet assigned
             $ticket->dentist_user_id = $dentistUserId;
             $ticket->status = 'current';
             $ticket->started_at = now();
+            $ticket->visit_id = $visit->id;
             $ticket->revision += 1;
             $ticket->save();
 
-            // 3. Emit real-time synchronization event
+            // 5. Update Dentist Chair Session
+            DentistChairSession::updateOrCreate(
+                [
+                    'tenant_id' => $ticket->tenant_id,
+                    'branch_id' => $ticket->branch_id,
+                    'dentist_user_id' => $dentistUserId,
+                    'chair_number' => 1,
+                ],
+                [
+                    'status' => 'occupied',
+                    'queue_ticket_id' => $ticket->id,
+                    'patient_id' => $ticket->patient_id,
+                    'visit_id' => $visit->id,
+                    'occupied_at' => now(),
+                    'released_at' => null,
+                ]
+            );
+
+            // 6. Emit real-time synchronization event
             $this->calendarChangePublisher->record(
                 tenantId: $ticket->tenant_id,
                 branchId: $ticket->branch_id,

@@ -8,6 +8,7 @@ use App\Domains\Queue\Actions\AssignAlternateDentistAction;
 use App\Domains\Queue\Actions\CallQueuePatientAction;
 use App\Domains\Queue\Actions\CancelQueueTicketAction;
 use App\Domains\Queue\Actions\CheckInQueueTicketAction;
+use App\Domains\Queue\Actions\ClaimNextQueuePatientAction;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\AssignQueueDentistRequest;
 use App\Http\Requests\StoreQueueTicketRequest;
@@ -149,6 +150,54 @@ class QueueTicketController extends Controller
                 'success' => false,
                 'error' => $e->getMessage(),
             ], 422);
+        }
+    }
+
+    /**
+     * Doctor calls the next eligible waiting patient using Legacy V1 3-tier priority.
+     */
+    public function callNext(
+        Request $request,
+        ClaimNextQueuePatientAction $action
+    ): JsonResponse {
+        $tenantId = (int) TenantContext::current()->getTenantId();
+        $branchId = (int) BranchContext::current()->getBranchId();
+
+        $dentistUserId = (int) ($request->input('dentist_user_id') ?: $request->user()->id);
+
+        try {
+            $result = $action->execute(
+                dentistUserId: $dentistUserId,
+                tenantId: $tenantId,
+                branchId: $branchId,
+                actor: $request->user()
+            );
+
+            if (! $result['success'] && ! empty($result['no_patient'])) {
+                return response()->json([
+                    'success' => false,
+                    'no_patient' => true,
+                    'message' => $result['message'],
+                ], 200);
+            }
+
+            return response()->json([
+                'success' => true,
+                'message' => "Next patient called: {$result['ticket']->patient?->first_name} ({$result['ticket']->queue_code})",
+                'ticket' => $result['ticket'],
+                'visit_id' => $result['visit_id'],
+                'patient_id' => $result['patient_id'],
+            ]);
+        } catch (\DomainException $e) {
+            return response()->json([
+                'success' => false,
+                'error' => $e->getMessage(),
+            ], 422);
+        } catch (\Throwable $e) {
+            return response()->json([
+                'success' => false,
+                'error' => $e->getMessage(),
+            ], 500);
         }
     }
 

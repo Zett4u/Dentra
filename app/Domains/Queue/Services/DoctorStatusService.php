@@ -3,8 +3,10 @@
 namespace App\Domains\Queue\Services;
 
 use App\Domains\Appointment\Services\CalendarChangePublisher;
+use App\Models\DentistChairSession;
 use App\Models\DentistProfile;
 use App\Models\DentistStatusLog;
+use App\Models\PatientVisit;
 use App\Models\QueueTicket;
 use App\Models\User;
 use DomainException;
@@ -78,7 +80,7 @@ class DoctorStatusService
 
             $today = now()->toDateString();
 
-            // 1. Clinical safety validation: Block Rest Day if active consultation exists
+            // 1. Clinical safety validation: Block Rest Day if active consultation or occupied chair exists
             if ($newStatus === 'rest_day') {
                 $hasActiveConsultation = QueueTicket::where('tenant_id', $tenantId)
                     ->where('branch_id', $branchId)
@@ -87,8 +89,14 @@ class DoctorStatusService
                     ->where('status', 'current')
                     ->exists();
 
-                if ($hasActiveConsultation) {
-                    throw new DomainException('Cannot set Rest Day. Doctor currently has an active consultation.');
+                $hasOccupiedChair = DentistChairSession::where('tenant_id', $tenantId)
+                    ->where('branch_id', $branchId)
+                    ->where('dentist_user_id', $dentistUserId)
+                    ->where('status', 'occupied')
+                    ->exists();
+
+                if ($hasActiveConsultation || $hasOccupiedChair) {
+                    throw new DomainException('Cannot set Rest Day. Doctor currently has an active consultation or occupied chair.');
                 }
             }
 
@@ -104,9 +112,17 @@ class DoctorStatusService
                     ->get();
 
                 foreach ($currentTickets as $ticket) {
+                    if ($ticket->visit_id) {
+                        PatientVisit::where('id', $ticket->visit_id)->update([
+                            'status' => 'interrupted',
+                            'notes' => trim(($ticket->notes ?? '')." [Interrupted: Doctor transitioned to {$newStatus}]"),
+                        ]);
+                    }
+
                     $ticket->update([
                         'status' => 'waiting',
                         'started_at' => null,
+                        'visit_id' => null,
                         'notes' => trim(($ticket->notes ?? '')." [Paused: Doctor transitioned to {$newStatus}]"),
                         'revision' => $ticket->revision + 1,
                     ]);
@@ -118,6 +134,61 @@ class DoctorStatusService
                         appointmentId: $ticket->appointment_id,
                         revision: $ticket->revision,
                         changeDate: $today,
+                        dentistUserId: $dentistUserId,
+                        queueTicketId: $ticket->id
+                    );
+                }
+
+                // Release chair session
+                DentistChairSession::where('tenant_id', $tenantId)
+                    ->where('branch_id', $branchId)
+                    ->where('dentist_user_id', $dentistUserId)
+                    ->update([
+                        'status' => 'available',
+                        'queue_ticket_id' => null,
+                        'patient_id' => null,
+                        'visit_id' => null,
+                        'released_at' => now(),
+                    ]);
+            }
+
+            // 3. Persist new status
+            $profile->update([
+                'queue_status' => $newStatus,
+            ]);
+
+            // 4. Record audit log
+            DentistStatusLog::create([
+                'tenant_id' => $tenantId,
+                'branch_id' => $branchId,
+                'dentist_user_id' => $dentistUserId,
+                'old_status' => $oldStatus,
+                'new_status' => $newStatus,
+                'changed_by_user_id' => $actor->id,
+                'notes' => $notes,
+                'created_at' => now(),
+            ]);
+
+            // 5. Publish real-time queue status change notification via outbox
+            $this->calendarChangePublisher->record(
+                tenantId: $tenantId,
+                branchId: $branchId,
+                changeType: CalendarChangePublisher::QUEUE_STATUS_CHANGED,
+                appointmentId: null,
+                revision: null,
+                changeDate: $today,
+                dentistUserId: $dentistUserId,
+                queueTicketId: null
+            );
+
+            return [
+                'dentist_user_id' => $dentistUserId,
+                'old_status' => $oldStatus,
+                'new_status' => $newStatus,
+                'message' => 'Doctor status updated to '.ucfirst(str_replace('_', ' ', $newStatus)),
+            ];
+        });
+    }
                         dentistUserId: $dentistUserId,
                         queueTicketId: $ticket->id
                     );

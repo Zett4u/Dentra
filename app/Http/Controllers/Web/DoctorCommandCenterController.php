@@ -174,6 +174,7 @@ class DoctorCommandCenterController extends Controller
                 'started_at' => $ticket->started_at ? $ticket->started_at->format('h:i A') : null,
                 'completed_time' => $ticket->completed_time ? $ticket->completed_time->format('h:i A') : null,
                 'appointment_id' => $ticket->appointment_id ? (int) $ticket->appointment_id : null,
+                'visit_id' => $ticket->visit_id ? (int) $ticket->visit_id : null,
                 'is_walk_in' => (bool) $ticket->is_walk_in,
                 'notes' => $ticket->notes,
             ];

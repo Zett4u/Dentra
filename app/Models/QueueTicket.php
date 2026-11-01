@@ -34,6 +34,7 @@ class QueueTicket extends Model
         'check_in_time',
         'started_at',
         'completed_time',
+        'visit_id',
         'cancelled_at',
         'cancelled_by_user_id',
         'cancellation_reason',
@@ -101,6 +102,11 @@ class QueueTicket extends Model
     public function cancelledBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'cancelled_by_user_id');
+    }
+
+    public function visit(): BelongsTo
+    {
+        return $this->belongsTo(PatientVisit::class, 'visit_id');
     }
 
     public function assignmentLogs(): HasMany
