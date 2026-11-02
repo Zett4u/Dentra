@@ -1087,7 +1087,7 @@ export default function DoctorCommandCenter({
                                 </button>
                                 {currentPatient.visit_id && (
                                     <Link
-                                        href={`/clinical/encounters/${currentPatient.visit_id}`}
+                                        href={`/app/clinical/encounters/${currentPatient.visit_id}`}
                                         className="px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition-colors"
                                     >
                                         Open Full Clinical Workspace →

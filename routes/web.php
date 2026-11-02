@@ -4,6 +4,8 @@ use App\Http\Controllers\Auth\XoftwareOAuthController;
 use App\Http\Controllers\Web\AppointmentCalendarController;
 use App\Http\Controllers\Web\AppointmentLifecycleController;
 use App\Http\Controllers\Web\CalendarStreamController;
+use App\Http\Controllers\Web\ClinicalAttachmentController;
+use App\Http\Controllers\Web\ClinicalLedgerController;
 use App\Http\Controllers\Web\ClinicalWorkspaceController;
 use App\Http\Controllers\Web\DentistStatusController;
 use App\Http\Controllers\Web\DoctorCommandCenterController;
@@ -90,4 +92,9 @@ Route::middleware(['auth', 'tenant.context', 'branch.context'])->prefix('app')->
     Route::get('/clinical/encounters/{visit}', [ClinicalWorkspaceController::class, 'show'])->name('app.clinical.encounters.show');
     Route::post('/clinical/encounters/{visit}/notes', [ClinicalWorkspaceController::class, 'saveNotes'])->name('app.clinical.encounters.save-notes');
     Route::post('/clinical/encounters/{visit}/amendments', [ClinicalWorkspaceController::class, 'addAmendment'])->name('app.clinical.encounters.amendments');
+    Route::post('/clinical/encounters/{visit}/attachments', [ClinicalAttachmentController::class, 'store'])->name('app.clinical.attachments.store');
+    Route::get('/clinical/encounters/{visit}/attachments/{attachment}', [ClinicalAttachmentController::class, 'show'])->name('app.clinical.attachments.show');
+    Route::delete('/clinical/encounters/{visit}/attachments/{attachment}', [ClinicalAttachmentController::class, 'destroy'])->name('app.clinical.attachments.destroy');
+    Route::get('/clinical/encounters/{visit}/ledger', [ClinicalLedgerController::class, 'index'])->name('app.clinical.ledger.index');
+    Route::post('/clinical/encounters/{visit}/ledger', [ClinicalLedgerController::class, 'save'])->name('app.clinical.ledger.save');
 });

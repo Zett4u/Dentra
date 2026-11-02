@@ -3,6 +3,8 @@ import { Head } from '@inertiajs/react';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { WorkspaceHeader, EncounterPatient, EncounterVisit } from '@/Components/Clinical/WorkspaceHeader';
 import { SoapNotesEditor, ClinicalNoteData } from '@/Components/Clinical/SoapNotesEditor';
+import { VisitAttachments, EncounterAttachment } from '@/Components/Clinical/VisitAttachments';
+import { TreatmentLedger, TreatmentLedgerRow, LedgerTotals, PatientBalanceSummary } from '@/Components/Clinical/TreatmentLedger';
 
 interface EncounterPayload {
     visit: EncounterVisit;
@@ -24,6 +26,13 @@ interface EncounterPayload {
         service_name: string;
     } | null;
     clinical_note: ClinicalNoteData;
+    attachments?: EncounterAttachment[];
+    ledger?: {
+        rows: TreatmentLedgerRow[];
+        visit_totals: LedgerTotals;
+        patient_history: TreatmentLedgerRow[];
+        patient_balance_summary: PatientBalanceSummary;
+    };
 }
 
 interface WorkspaceProps {
@@ -31,8 +40,9 @@ interface WorkspaceProps {
 }
 
 export default function Workspace({ encounter }: WorkspaceProps) {
-    const { visit, patient, treating_doctor, scheduled_doctor, queue_ticket, appointment, clinical_note } = encounter;
+    const { visit, patient, treating_doctor, scheduled_doctor, queue_ticket, appointment, clinical_note, attachments, ledger } = encounter;
     const [activeTab, setActiveTab] = useState<'clinical' | 'overview' | 'timeline' | 'billing'>('clinical');
+    const [currentBalance, setCurrentBalance] = useState<PatientBalanceSummary | undefined>(ledger?.patient_balance_summary);
 
     return (
         <AppShellLayout activeSection="dcc">
@@ -171,31 +181,31 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                 </div>
                             </div>
 
-                            {/* SOAP Notes Component */}
+                            {/* SOAP Notes Component (S1-09.1 & S1-09.2 Quick Tags) */}
                             <SoapNotesEditor
                                 visitId={visit.id}
                                 initialNote={clinical_note}
                             />
 
-                            {/* Odontogram & Treatment Ledger Placeholder (Scheduled for Sprint S1-10) */}
-                            <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs">
-                                <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
-                                    <div>
-                                        <h3 className="text-sm font-bold text-slate-900">
-                                            Interactive Odontogram & Treatment Ledger
-                                        </h3>
-                                        <p className="text-xs text-slate-500">
-                                            FDI 32-tooth permanent / deciduous charting and Google Sheets-style treatment ledger
-                                        </p>
-                                    </div>
-                                    <span className="px-2.5 py-1 text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200 rounded-md">
-                                        Roadmap Phase 4 (S1-10)
-                                    </span>
-                                </div>
-                                <div className="py-8 text-center text-slate-400 bg-slate-50 rounded-lg border border-dashed border-slate-200 text-xs">
-                                    Odontogram interactive tooth visualizer and tabular procedure ledger will be activated in Milestone S1-10.1.
-                                </div>
-                            </div>
+                            {/* Clinical File Attachments & Photos (S1-09.2, Manual pp. 80–88) */}
+                            <VisitAttachments
+                                visitId={visit.id}
+                                isLocked={clinical_note.is_locked}
+                                initialAttachments={attachments || []}
+                            />
+
+                            {/* Treatment Ledger & Digital Index Card (S1-09.3, Manual pp. 70–77) */}
+                            <TreatmentLedger
+                                visitId={visit.id}
+                                patientName={patient.name}
+                                isLocked={clinical_note.is_locked}
+                                initialRows={ledger?.rows || []}
+                                initialVisitTotals={ledger?.visit_totals || { fee: 0, discount: 0, net: 0, paid: 0, balance: 0 }}
+                                initialPatientHistory={ledger?.patient_history || []}
+                                initialBalanceSummary={ledger?.patient_balance_summary}
+                                currentDoctor={{ id: treating_doctor.id, name: treating_doctor.name }}
+                                onBalanceUpdated={(summary) => setCurrentBalance(summary)}
+                            />
                         </div>
                     )}
 
@@ -250,14 +260,52 @@ export default function Workspace({ encounter }: WorkspaceProps) {
 
                     {/* TAB 4: Invoices & Billing */}
                     {activeTab === 'billing' && (
-                        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs text-center py-12">
-                            <svg className="w-8 h-8 text-slate-400 mx-auto mb-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z" />
-                            </svg>
-                            <h3 className="text-sm font-bold text-slate-900">Financial Ledger & Billing</h3>
-                            <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-                                Invoice line items, POS payments and package installments are scheduled for Roadmap Phase 5 (Sprint S1-11).
-                            </p>
+                        <div className="space-y-6">
+                            {/* Running Balance Banner */}
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
+                                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                                        Lifetime Billed
+                                    </span>
+                                    <div className="mt-1 text-xl font-bold font-mono text-slate-900">
+                                        ₱{(currentBalance?.lifetime_net || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                    </div>
+                                    <span className="text-[11px] text-slate-400">Total net clinical fees</span>
+                                </div>
+
+                                <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
+                                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                                        Lifetime Paid
+                                    </span>
+                                    <div className="mt-1 text-xl font-bold font-mono text-emerald-700">
+                                        ₱{(currentBalance?.lifetime_paid || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                    </div>
+                                    <span className="text-[11px] text-slate-400">Recorded payments received</span>
+                                </div>
+
+                                <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
+                                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                                        Outstanding Balance
+                                    </span>
+                                    <div className={`mt-1 text-xl font-bold font-mono ${(currentBalance?.running_balance || 0) > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
+                                        ₱{(currentBalance?.running_balance || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                    </div>
+                                    <span className="text-[11px] text-slate-400">Current account balance</span>
+                                </div>
+                            </div>
+
+                            {/* Treatment Ledger Mirror in Billing Tab */}
+                            <TreatmentLedger
+                                visitId={visit.id}
+                                patientName={patient.name}
+                                isLocked={clinical_note.is_locked}
+                                initialRows={ledger?.rows || []}
+                                initialVisitTotals={ledger?.visit_totals || { fee: 0, discount: 0, net: 0, paid: 0, balance: 0 }}
+                                initialPatientHistory={ledger?.patient_history || []}
+                                initialBalanceSummary={currentBalance}
+                                currentDoctor={{ id: treating_doctor.id, name: treating_doctor.name }}
+                                onBalanceUpdated={(summary) => setCurrentBalance(summary)}
+                            />
                         </div>
                     )}
                 </main>

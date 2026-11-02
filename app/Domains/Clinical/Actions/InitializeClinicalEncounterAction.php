@@ -7,6 +7,8 @@ use App\Context\TenantContext;
 use App\Models\ClinicalNote;
 use App\Models\PatientVisit;
 use App\Models\User;
+use App\Models\VisitAttachment;
+use App\Models\VisitTreatmentLedger;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
@@ -64,6 +66,48 @@ class InitializeClinicalEncounterAction
         });
 
         $note->load(['amendments.doctor', 'doctor']);
+
+        // Load Attachments (S1-09.2)
+        $attachments = VisitAttachment::where('visit_id', $visit->id)
+            ->where('tenant_id', $tenantId)
+            ->with('uploader')
+            ->orderBy('created_at', 'asc')
+            ->get();
+
+        // Load Treatment Ledger Rows & Running Balance (S1-09.3)
+        $currentLedgerRows = VisitTreatmentLedger::where('visit_id', $visit->id)
+            ->where('tenant_id', $tenantId)
+            ->where('is_deleted', false)
+            ->orderBy('sort_order')
+            ->orderBy('id')
+            ->with(['doctor', 'signer'])
+            ->get();
+
+        $visitFee = (float) $currentLedgerRows->sum('fee');
+        $visitDiscount = (float) $currentLedgerRows->sum('discount_amount');
+        $visitNet = max(0, $visitFee - $visitDiscount);
+        $visitPaid = (float) $currentLedgerRows->sum('paid_amount');
+        $visitBalance = max(0, $visitNet - $visitPaid);
+
+        $patientHistoryLedger = VisitTreatmentLedger::where('patient_id', $visit->patient_id)
+            ->where('tenant_id', $tenantId)
+            ->where('is_deleted', false)
+            ->where('visit_id', '!=', $visit->id)
+            ->orderBy('ledger_date', 'desc')
+            ->orderBy('id', 'desc')
+            ->with(['doctor', 'signer'])
+            ->get();
+
+        $allActiveLedger = VisitTreatmentLedger::where('patient_id', $visit->patient_id)
+            ->where('tenant_id', $tenantId)
+            ->where('is_deleted', false)
+            ->get();
+
+        $lifetimeFee = (float) $allActiveLedger->sum('fee');
+        $lifetimeDiscount = (float) $allActiveLedger->sum('discount_amount');
+        $lifetimeNet = max(0, $lifetimeFee - $lifetimeDiscount);
+        $lifetimePaid = (float) $allActiveLedger->sum('paid_amount');
+        $runningBalance = max(0, $lifetimeNet - $lifetimePaid);
 
         return [
             'visit' => [
@@ -130,6 +174,70 @@ class InitializeClinicalEncounterAction
                     'signed_at' => $a->signed_at?->toIso8601String(),
                     'doctor_name' => $a->doctor->name,
                 ])->values()->all(),
+            ],
+            'attachments' => $attachments->map(fn ($att) => [
+                'id' => $att->id,
+                'attachment_type' => $att->attachment_type,
+                'caption' => $att->caption,
+                'description' => $att->description,
+                'file_name' => $att->file_name,
+                'file_size' => $att->file_size,
+                'mime_type' => $att->mime_type,
+                'view_url' => route('app.clinical.attachments.show', ['visit' => $visit->id, 'attachment' => $att->id]),
+                'uploaded_at' => $att->created_at->toIso8601String(),
+                'uploader_name' => $att->uploader?->name,
+            ])->values()->all(),
+            'ledger' => [
+                'rows' => $currentLedgerRows->map(fn ($r) => [
+                    'id' => $r->id,
+                    'visit_id' => $r->visit_id,
+                    'ledger_date' => $r->ledger_date?->format('Y-m-d') ?: date('Y-m-d'),
+                    'tooth_number' => $r->tooth_number,
+                    'finding' => $r->finding,
+                    'fee' => round((float) $r->fee, 2),
+                    'discount_amount' => round((float) $r->discount_amount, 2),
+                    'net_fee' => round(max(0, (float) $r->fee - (float) $r->discount_amount), 2),
+                    'paid_amount' => round((float) $r->paid_amount, 2),
+                    'balance' => round(max(0, ((float) $r->fee - (float) $r->discount_amount) - (float) $r->paid_amount), 2),
+                    'doctor_id' => $r->doctor_id,
+                    'doctor_name' => $r->doctor?->name,
+                    'signed_by_user_id' => $r->signed_by_user_id,
+                    'signed_by_name' => $r->signer?->name,
+                    'sort_order' => $r->sort_order,
+                    'created_at' => $r->created_at?->toIso8601String(),
+                ])->values()->all(),
+                'visit_totals' => [
+                    'fee' => round($visitFee, 2),
+                    'discount' => round($visitDiscount, 2),
+                    'net' => round($visitNet, 2),
+                    'paid' => round($visitPaid, 2),
+                    'balance' => round($visitBalance, 2),
+                ],
+                'patient_history' => $patientHistoryLedger->map(fn ($r) => [
+                    'id' => $r->id,
+                    'visit_id' => $r->visit_id,
+                    'ledger_date' => $r->ledger_date?->format('Y-m-d') ?: date('Y-m-d'),
+                    'tooth_number' => $r->tooth_number,
+                    'finding' => $r->finding,
+                    'fee' => round((float) $r->fee, 2),
+                    'discount_amount' => round((float) $r->discount_amount, 2),
+                    'net_fee' => round(max(0, (float) $r->fee - (float) $r->discount_amount), 2),
+                    'paid_amount' => round((float) $r->paid_amount, 2),
+                    'balance' => round(max(0, ((float) $r->fee - (float) $r->discount_amount) - (float) $r->paid_amount), 2),
+                    'doctor_id' => $r->doctor_id,
+                    'doctor_name' => $r->doctor?->name,
+                    'signed_by_user_id' => $r->signed_by_user_id,
+                    'signed_by_name' => $r->signer?->name,
+                    'sort_order' => $r->sort_order,
+                    'created_at' => $r->created_at?->toIso8601String(),
+                ])->values()->all(),
+                'patient_balance_summary' => [
+                    'lifetime_fee' => round($lifetimeFee, 2),
+                    'lifetime_discount' => round($lifetimeDiscount, 2),
+                    'lifetime_net' => round($lifetimeNet, 2),
+                    'lifetime_paid' => round($lifetimePaid, 2),
+                    'running_balance' => round($runningBalance, 2),
+                ],
             ],
         ];
     }
