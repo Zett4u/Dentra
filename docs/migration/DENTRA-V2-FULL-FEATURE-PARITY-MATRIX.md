@@ -110,12 +110,11 @@ Following a source-grounded audit against the 119-page working manual and the li
 
 ### Feature B3: Appointment Confirmation Workflow & Patient Email Loop
 - **Evidence:** `[MANUAL-DEMONSTRATED pp. 35, 39–49]` (Queued confirmation email, branded email with signed token, public landing page, patient confirmation action, Confirmations roster update).
-- **DENTRA V2 Source:** `app/Http/Controllers/Web/AppointmentLifecycleController.php`, `app/Domains/Appointment/Actions/`
-- **User Roles:** `staff`, `patient` (via email).
-- **Status:** **Partial**
-  - *Complete:* Staff-initiated lifecycle FSM transition (`pending_confirmation → confirmed`) with audit log.
-  - *Pending:* Patient-facing public confirmation link (`/confirm-appointment?token=...`), transactional email queueing, token expiration/replay protection (Milestone S1-07.4).
-- **Test Coverage:** `tests/Feature/Appointment/AppointmentLifecycleTest.php`
+- **DENTRA V2 Source:** `app/Http/Controllers/Web/PatientAppointmentConfirmationController.php`, `app/Domains/Appointment/Services/AppointmentTokenService.php`, `app/Jobs/SendAppointmentConfirmationEmailJob.php`, `resources/js/Pages/Appointments/PatientConfirmation.tsx`
+- **User Roles:** `staff`, `patient` (via secure token link).
+- **Status:** **Verified Complete**
+  - *Complete:* Patient-facing public confirmation page with zero PHI plaintext leaks, cryptographic sha256 token hashing, 72-hour TTL expiration, replay-safe idempotent submissions, transactional email queuing, calendar outbox publication, and staff resend endpoint with 60-second cooldown rate limit.
+- **Test Coverage:** `tests/Feature/Appointment/AppointmentConfirmationLoopTest.php` (10 tests, 67 assertions)
 
 ### Feature B4: Appointment Cancellation & Reason Capture
 - **Evidence:** `[LEGACY-SOURCE-VERIFIED]` (Source: `cancel_appointment.php`). *Note: Manual pp. 41–43 demonstrate appointment rescheduling.*
@@ -133,12 +132,11 @@ Following a source-grounded audit against the 119-page working manual and the li
 
 ### Feature B6: Appointment Rescheduling & History
 - **Evidence:** `[MANUAL-DEMONSTRATED pp. 36–40]` (Reschedule button in detail drawer, slot picker, email dispatch, Send Reminder button).
-- **DENTRA V2 Source:** `app/Domains/Appointment/Actions/RescheduleAppointmentAction.php`, `resources/js/Pages/Appointments/CreateAppointmentModal.tsx`
+- **DENTRA V2 Source:** `app/Domains/Appointment/Actions/RescheduleAppointmentAction.php`, `app/Http/Controllers/Web/AppointmentLifecycleController.php` (`resendConfirmation`), `app/Domains/Appointment/Services/AppointmentTokenService.php`
 - **User Roles:** `staff`, `doctor`, `admin`.
-- **Status:** **Partial**
-  - *Complete:* Rescheduling slot validation, optimistic lock revisions, calendar drag-and-drop.
-  - *Pending:* Automated reschedule notification email to patient and standalone "Send Reminder / Resend Email" button (Milestone S1-07.4).
-- **Test Coverage:** `tests/Feature/Appointment/AppointmentLifecycleTest.php`
+- **Status:** **Verified Complete**
+  - *Complete:* Rescheduling slot validation, optimistic lock revisions, calendar drag-and-drop, automatic token revocation of stale links, re-issuance of new confirmation tokens, and staff resend confirmation with 60-second cooldown rate limit.
+- **Test Coverage:** `tests/Feature/Appointment/AppointmentLifecycleTest.php`, `tests/Feature/Appointment/AppointmentConfirmationLoopTest.php`
 
 ---
 
@@ -327,9 +325,10 @@ Following a source-grounded audit against the 119-page working manual and the li
 
 ### Feature I1: Transactional Email Gateway & Patient Confirmation Links
 - **Evidence:** `[MANUAL-DEMONSTRATED pp. 35, 39–49]` (Branded emails with signed confirmation links, reschedule notices, reminders).
-- **DENTRA V2 Source:** Scheduled for Milestone S1-07.4.
+- **DENTRA V2 Source:** `app/Jobs/SendAppointmentConfirmationEmailJob.php`, `app/Mail/AppointmentConfirmationMail.php`, `resources/views/emails/appointment_confirmation.blade.php`, `app/Domains/Appointment/Services/AppointmentTokenService.php`
 - **User Roles:** Automated queue worker, `staff`.
-- **Status:** **Missing / Planned (Roadmap)**
+- **Status:** **Verified Complete**
+- **Test Coverage:** `tests/Feature/Appointment/AppointmentConfirmationLoopTest.php`
 
 ### Feature I2: Meta Facebook Messenger Platform Gateway
 - **Evidence:** `[PERMANENT OWNER DIRECTIVE]` (Replaces Legacy SMS with Meta Facebook Messenger Platform API; tenant Page connection, messaging window, webhook security).
