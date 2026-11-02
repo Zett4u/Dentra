@@ -25,19 +25,19 @@ Following a source-grounded audit against the 119-page working manual and the li
 
 | Module | Module Name | Total Capabilities | Verified Complete | Partial | In Progress | Missing (Roadmap) | Verified Complete % | Multi-Tenant Scoping Rule |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| **A** | Patient Management & Identity | 5 | 3 | 1 | 0 | 1 | 60.0% | Strict `tenant_id` query scoping & blind-index encryption |
-| **B** | Appointment Scheduling & Follow-Up | 6 | 2 | 4 | 0 | 0 | 33.3% | Tenant & branch scheduling boundary; signed tenant tokens |
-| **C** | Reception & Live Queue Operations | 4 | 1 | 2 | 0 | 1 | 25.0% | Branch-filtered tickets; zero-PHI public display |
+| **A** | Patient Management & Identity | 5 | 4 | 0 | 0 | 1 | 80.0% | Strict `tenant_id` query scoping & blind-index encryption |
+| **B** | Appointment Scheduling & Follow-Up | 6 | 5 | 1 | 0 | 0 | 83.3% | Tenant & branch scheduling boundary; signed tenant tokens |
+| **C** | Reception & Live Queue Operations | 4 | 4 | 0 | 0 | 0 | 100.0% | Branch-filtered tickets; zero-PHI public display |
 | **D** | Doctor Command Center (DCC) | 4 | 4 | 0 | 0 | 0 | 100.0% | Chair sessions bound to branch & doctor membership |
 | **E** | Clinical Encounters & Doctor Workspace | 5 | 0 | 0 | 3 | 2 | 0.0% | AES-256-GCM encrypted notes; tenant encounter scope |
 | **F** | Odontogram & Dental Charting | 3 | 0 | 0 | 0 | 3 | 0.0% | Odontogram conditions & index card ledger per tenant |
 | **G** | Financial Transactions, Billing & Packages | 4 | 0 | 0 | 0 | 4 | 0.0% | Sequential tenant invoice numbers; immutable contracts |
 | **H** | Clinic Administration & Schedules | 2 | 1 | 0 | 0 | 1 | 50.0% | Doctor profiles & fee catalog strictly per tenant |
-| **I** | Notifications, Printing & Communications | 3 | 0 | 0 | 0 | 3 | 0.0% | Tenant-branded mailer & Meta Page bindings |
-| **Total** | **All Modules** | **36** | **11** | **7** | **3** | **15** | **30.6%** | **Cross-Tenant Access Strictly Denied (Fail-Closed)** |
+| **I** | Notifications, Printing & Communications | 3 | 1 | 0 | 0 | 2 | 33.3% | Tenant-branded mailer & Meta Page bindings |
+| **Total** | **All Modules** | **36** | **19** | **1** | **3** | **13** | **52.8%** | **Cross-Tenant Access Strictly Denied (Fail-Closed)** |
 
 > [!IMPORTANT]
-> **Audit Finding on Completion Arithmetic:** The detailed capability rows yield strictly: **11 capabilities verified complete (30.6%)**, **7 capabilities partial (19.4%)**, **3 in active progress (8.3%)**, and **15 scheduled in roadmap (41.7%)**. Module A totals **3 complete, 1 partial, 1 missing** (A5 is missing). Module D totals **4 complete, 0 partial, 0 missing** (D1–D4 are fully implemented and verified).
+> **Audit Finding on Completion Arithmetic:** The detailed capability rows yield strictly: **19 capabilities verified complete (52.8%)**, **1 capability partial (2.8%)**, **3 in active progress (8.3%)**, and **13 scheduled in roadmap (36.1%)**. Every capability requires both operational workflow parity and strict multi-tenant / multi-branch isolation before receiving a Complete verdict.
 
 ---
 

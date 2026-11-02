@@ -11,13 +11,14 @@ use Throwable;
 
 class AppointmentTokenService
 {
-    public const CONFIRMATION_TOKEN_TTL_HOURS = 72;
+    public const CONFIRMATION_TOKEN_TTL_HOURS = 48;
     public const TOKEN_TYPE_CONFIRM = 'confirm';
     public const TOKEN_TYPE_RESCHEDULE = 'reschedule';
 
     /**
-     * Calculate token expiration following Legacy V1 business rules.
-     * Default: min(now + 72h, appointment_start), with a minimum 24h grace period for imminent bookings.
+     * Calculate token expiration following Legacy V1 business rules and Roadmap S1-07.4.
+     * Hard bound: min(now + 48h, appointment_start).
+     * If the appointment is already past or at start time, expires immediately (now).
      */
     public function calculateExpiry(Appointment $appointment, ?CarbonImmutable $now = null): CarbonImmutable
     {
@@ -28,7 +29,7 @@ class AppointmentTokenService
         if ($appointment->scheduled_start_at) {
             $appointmentDateTime = CarbonImmutable::parse($appointment->scheduled_start_at);
         } elseif ($appointment->appointment_day) {
-            $appointmentDateTime = CarbonImmutable::parse($appointment->appointment_day)->setTime(18, 0, 0);
+            $appointmentDateTime = CarbonImmutable::parse($appointment->appointment_day)->setTime(17, 0, 0);
         }
 
         if ($appointmentDateTime && $appointmentDateTime->isBefore($candidateExpiry)) {
@@ -37,9 +38,8 @@ class AppointmentTokenService
             $expiresAt = $candidateExpiry;
         }
 
-        // If appointment is today or imminent, ensure at least 24 hours to respond
-        if ($expiresAt->lte($now) || $expiresAt->diffInHours($now) < 24) {
-            $expiresAt = $now->addHours(24);
+        if ($expiresAt->isBefore($now)) {
+            $expiresAt = $now;
         }
 
         return $expiresAt;
@@ -210,6 +210,17 @@ class AppointmentTokenService
                 'error' => 'APPOINTMENT_CANCELLED',
                 'status_code' => 422,
                 'message' => 'This appointment has been cancelled.',
+                'token' => $token,
+                'appointment' => $appointment,
+            ];
+        }
+
+        if ($appointment->scheduled_start_at && CarbonImmutable::parse($appointment->scheduled_start_at)->isPast()) {
+            return [
+                'valid' => false,
+                'error' => 'APPOINTMENT_ALREADY_STARTED',
+                'status_code' => 410,
+                'message' => 'This appointment has already passed its scheduled start time and can no longer be confirmed online.',
                 'token' => $token,
                 'appointment' => $appointment,
             ];

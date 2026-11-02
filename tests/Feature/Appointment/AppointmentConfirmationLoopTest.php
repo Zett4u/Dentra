@@ -705,4 +705,75 @@ class AppointmentConfirmationLoopTest extends TestCase
 
         $response->assertStatus(404);
     }
+
+    public function test_imminent_appointment_expiry_is_bounded_by_start_time_not_grace_period(): void
+    {
+        $now = CarbonImmutable::parse('2026-11-10 09:00:00');
+        $imminentStart = $now->addHours(4); // 13:00 today
+
+        $appointment = Appointment::create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $this->patientA1->id,
+            'dentist_user_id' => $this->dentistA1->id,
+            'scheduling_type' => 'fixed_one_hour',
+            'appointment_day' => $now->toDateString(),
+            'scheduled_start_at' => $imminentStart->toDateTimeString(),
+            'scheduled_end_at' => $imminentStart->addHour()->toDateTimeString(),
+            'status' => 'pending_confirmation',
+            'revision' => 1,
+            'notes' => 'Urgent toothache',
+            'booked_by_user_id' => $this->receptionistA1->id,
+        ]);
+
+        $expiry = $this->tokenService->calculateExpiry($appointment, $now);
+
+        // Expiry must be precisely at scheduled start time (13:00), NOT now + 24h
+        $this->assertSame($imminentStart->toDateTimeString(), $expiry->toDateTimeString());
+    }
+
+    public function test_confirmation_attempt_after_appointment_start_time_returns_410(): void
+    {
+        $pastDay = CarbonImmutable::now()->subDays(1);
+        $appointment = Appointment::create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $this->patientA1->id,
+            'dentist_user_id' => $this->dentistA1->id,
+            'scheduling_type' => 'fixed_one_hour',
+            'appointment_day' => $pastDay->toDateString(),
+            'scheduled_start_at' => $pastDay->setTime(9, 0, 0)->toDateTimeString(),
+            'scheduled_end_at' => $pastDay->setTime(10, 0, 0)->toDateTimeString(),
+            'status' => 'pending_confirmation',
+            'revision' => 1,
+            'notes' => 'Yesterday appointment',
+            'booked_by_user_id' => $this->receptionistA1->id,
+        ]);
+
+        // Manually create token with future expires_at to test start_at guard specifically
+        $rawToken = bin2hex(random_bytes(32));
+        $token = AppointmentToken::create([
+            'tenant_id' => $appointment->tenant_id,
+            'branch_id' => $appointment->branch_id,
+            'appointment_id' => $appointment->id,
+            'token_hash' => hash('sha256', $rawToken),
+            'token_type' => AppointmentTokenService::TOKEN_TYPE_CONFIRM,
+            'expires_at' => CarbonImmutable::now()->addHour(),
+            'created_by' => $this->receptionistA1->id,
+        ]);
+
+        // Validation returns APPOINTMENT_ALREADY_STARTED
+        $validation = $this->tokenService->validateConfirmationToken($rawToken);
+        $this->assertFalse($validation['valid']);
+        $this->assertSame('APPOINTMENT_ALREADY_STARTED', $validation['error']);
+        $this->assertSame(410, $validation['status_code']);
+
+        // POST returns 410
+        $postRes = $this->postJson('/confirm-appointment', ['token' => $rawToken]);
+        $postRes->assertStatus(410);
+        $postRes->assertJson([
+            'success' => false,
+            'error' => 'APPOINTMENT_ALREADY_STARTED',
+        ]);
+    }
 }

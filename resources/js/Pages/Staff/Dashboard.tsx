@@ -12,6 +12,14 @@ interface DentistOption {
     queue_status: 'available' | 'idle' | 'break_time' | 'rest_day';
 }
 
+interface WalkInSuccessTicket {
+    queue_code: string;
+    queue_number: number;
+    patient_name: string;
+    doctor_name: string;
+    arrival_time: string;
+}
+
 interface PatientOption {
     id: number;
     name: string;
@@ -114,6 +122,7 @@ export default function StaffDashboard({
     const [selectedDoctorId, setSelectedDoctorId] = useState<string>('');
 
     // Modals state
+    const [walkInSuccess, setWalkInSuccess] = useState<WalkInSuccessTicket | null>(null);
     const [reassignTicket, setReassignTicket] = useState<QueueTicketItem | null>(null);
     const [newDentistId, setNewDentistId] = useState<string>('');
     const [reassignReason, setReassignReason] = useState<string>('');
@@ -190,6 +199,19 @@ export default function StaffDashboard({
             });
 
             if (res.data && res.data.success) {
+                const patientObj = patientOptions.find((p) => String(p.id) === selectedPatientId);
+                const doctorObj = dentists.find((d) => String(d.id) === selectedDoctorId);
+                const docName = assignToPrimary && doctorObj ? doctorObj.name : 'Next Available Doctor';
+                const patName = patientObj ? patientObj.name : 'Valued Patient';
+                const timeStr = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+
+                setWalkInSuccess({
+                    queue_code: res.data.queue_code,
+                    queue_number: res.data.queue_number,
+                    patient_name: patName,
+                    doctor_name: docName,
+                    arrival_time: timeStr,
+                });
                 setActionMessage(`Walk-in admitted! Ticket Code: ${res.data.queue_code}`);
                 setSelectedPatientId('');
                 router.reload({ only: ['metrics', 'queueTickets', 'appointments', 'pendingWalkIns'] });
@@ -325,6 +347,26 @@ export default function StaffDashboard({
                         {errorMessage}
                     </AlertBanner>
                 )}
+
+                {/* Header Action Bar */}
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                        <h2 className="text-xl font-black text-slate-900 tracking-tight">Reception & Queue Operations</h2>
+                        <p className="text-xs text-slate-500 font-medium">Live patient check-in, walk-in admittance, and doctor queue management.</p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                        <button
+                            type="button"
+                            onClick={() => window.open('/app/queue/public-display', '_blank')}
+                            className="inline-flex items-center gap-2 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold shadow-xs transition-all cursor-pointer"
+                        >
+                            <svg className="w-3.5 h-3.5 text-blue-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+                            </svg>
+                            <span>Open Public TV Display</span>
+                        </button>
+                    </div>
+                </div>
 
                 {/* ═══════════════════════════════════════════════════════════
                     1. ROW OF 4 UNIFORM KPI CARDS (Legacy V1 Parity)
@@ -951,6 +993,142 @@ export default function StaffDashboard({
                                 </button>
                             </div>
                         </form>
+                    </div>
+                </div>
+            )}
+
+            {/* MODAL: Walk-In Ticket Success & Thermal Print */}
+            {walkInSuccess && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+                    <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-md w-full p-6 animate-in fade-in zoom-in-95 duration-150">
+                        <div className="text-center mb-5">
+                            <div className="mx-auto w-12 h-12 rounded-2xl bg-emerald-100 text-emerald-600 flex items-center justify-center text-xl font-bold mb-3 shadow-inner">
+                                ✓
+                            </div>
+                            <h3 className="text-xl font-black text-slate-900 tracking-tight">
+                                Walk-In Ticket Created
+                            </h3>
+                            <p className="text-xs text-slate-500 mt-1">
+                                Patient is now registered in the live queue.
+                            </p>
+                        </div>
+
+                        {/* High-Contrast Ticket Slip Preview */}
+                        <div className="rounded-2xl bg-gradient-to-br from-blue-50/80 to-slate-50 border-2 border-dashed border-blue-200 p-5 text-center mb-6 shadow-inner">
+                            <div className="text-[11px] font-bold text-slate-500 uppercase tracking-widest mb-1">
+                                Queue Ticket Number
+                            </div>
+                            <div className="text-5xl font-black font-mono text-blue-700 tracking-tight py-1">
+                                {walkInSuccess.queue_code}
+                            </div>
+                            <div className="text-xs font-semibold text-blue-600 mt-0.5">
+                                Position #{walkInSuccess.queue_number} in Waiting Line
+                            </div>
+
+                            <div className="mt-4 pt-3.5 border-t border-blue-200/60 text-left space-y-1.5 text-xs">
+                                <div className="flex justify-between">
+                                    <span className="text-slate-500 font-medium">Patient:</span>
+                                    <span className="font-bold text-slate-900">{walkInSuccess.patient_name}</span>
+                                </div>
+                                <div className="flex justify-between">
+                                    <span className="text-slate-500 font-medium">Attending:</span>
+                                    <span className="font-bold text-slate-900">{walkInSuccess.doctor_name}</span>
+                                </div>
+                                <div className="flex justify-between">
+                                    <span className="text-slate-500 font-medium">Arrival Time:</span>
+                                    <span className="font-mono text-slate-700">{walkInSuccess.arrival_time}</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Action Buttons */}
+                        <div className="space-y-2.5">
+                            <button
+                                type="button"
+                                onClick={() => window.print()}
+                                className="w-full py-3 px-4 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-sm shadow-sm transition-all flex items-center justify-center gap-2 cursor-pointer"
+                            >
+                                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
+                                </svg>
+                                <span>Print Thermal Ticket</span>
+                            </button>
+
+                            <div className="flex gap-2">
+                                <button
+                                    type="button"
+                                    onClick={() => window.open('/app/queue/public-display', '_blank')}
+                                    className="flex-1 py-2.5 px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition-colors flex items-center justify-center gap-1.5"
+                                >
+                                    <span>📺 TV Screen</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setWalkInSuccess(null)}
+                                    className="flex-1 py-2.5 px-3 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-xl text-xs transition-colors"
+                                >
+                                    Done
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Hidden Thermal Ticket Slip for 80mm Print */}
+            {walkInSuccess && (
+                <div id="thermal-ticket-print" className="hidden print:block font-mono text-black">
+                    <style>{`
+                        @media print {
+                            body * {
+                                visibility: hidden !important;
+                            }
+                            #thermal-ticket-print, #thermal-ticket-print * {
+                                visibility: visible !important;
+                            }
+                            #thermal-ticket-print {
+                                position: fixed !important;
+                                left: 0 !important;
+                                top: 0 !important;
+                                width: 80mm !important;
+                                display: block !important;
+                                padding: 12px !important;
+                                font-family: monospace !important;
+                                color: #000 !important;
+                            }
+                        }
+                    `}</style>
+                    <div style={{ textAlign: 'center', width: '74mm', margin: '0 auto' }}>
+                        <h2 style={{ fontSize: '15px', fontWeight: 'bold', margin: '0 0 2px', textTransform: 'uppercase' }}>
+                            {branch?.name ? `Dominguez Dental Aesthetics` : 'Dental Aesthetics Clinic'}
+                        </h2>
+                        <div style={{ fontSize: '11px', color: '#333', marginBottom: '6px' }}>
+                            {branch?.name || 'Main Branch'}
+                        </div>
+                        <div style={{ borderTop: '1px dashed #000', borderBottom: '1px dashed #000', padding: '10px 0', margin: '8px 0' }}>
+                            <div style={{ fontSize: '11px', fontWeight: 'bold', letterSpacing: '1px' }}>QUEUE TICKET</div>
+                            <div style={{ fontSize: '36px', fontWeight: '900', letterSpacing: '2px', margin: '4px 0' }}>
+                                {walkInSuccess.queue_code}
+                            </div>
+                            <div style={{ fontSize: '11px' }}>Position #{walkInSuccess.queue_number} in Line</div>
+                        </div>
+                        <table style={{ width: '100%', fontSize: '11px', textAlign: 'left', margin: '8px 0' }}>
+                            <tbody>
+                                <tr>
+                                    <td style={{ color: '#444' }}>Time:</td>
+                                    <td style={{ fontWeight: 'bold', textAlign: 'right' }}>{walkInSuccess.arrival_time}</td>
+                                </tr>
+                                <tr>
+                                    <td style={{ color: '#444' }}>Doctor:</td>
+                                    <td style={{ fontWeight: 'bold', textAlign: 'right' }}>{walkInSuccess.doctor_name}</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                        <div style={{ borderTop: '1px dashed #000', paddingTop: '8px', marginTop: '8px', fontSize: '10px', color: '#333' }}>
+                            Please watch the waiting room screen.<br />
+                            Your ticket number will be called.<br />
+                            Thank you for your patience!
+                        </div>
                     </div>
                 </div>
             )}

@@ -185,6 +185,14 @@ class PatientAppointmentConfirmationController extends Controller
                 ], 422);
             }
 
+            if ($appointment->scheduled_start_at && CarbonImmutable::parse($appointment->scheduled_start_at)->isPast()) {
+                return response()->json([
+                    'success' => false,
+                    'error' => 'APPOINTMENT_ALREADY_STARTED',
+                    'message' => 'This appointment has already passed its scheduled start time and can no longer be confirmed online.',
+                ], 410);
+            }
+
             $fromRevision = (int) $appointment->revision;
             $fromStatus = (string) $appointment->status;
             $newRevision = $fromRevision + 1;

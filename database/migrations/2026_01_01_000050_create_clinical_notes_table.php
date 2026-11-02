@@ -12,9 +12,6 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::dropIfExists('clinical_note_amendments');
-        Schema::dropIfExists('clinical_notes');
-
         Schema::create('clinical_notes', function (Blueprint $table) {
             $table->id();
             $table->foreignId('tenant_id')->constrained('tenants')->onDelete('cascade');

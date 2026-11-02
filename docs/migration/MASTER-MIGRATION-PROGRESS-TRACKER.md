@@ -14,22 +14,22 @@
 
 ```mermaid
 pie title Audited Functional Status (36 Capabilities)
-    "Verified Complete" : 14
-    "Partial (Core Done, Edge Pending)" : 5
+    "Verified Complete" : 19
+    "Partial (Edge/Scheduler Pending)" : 1
     "In Progress (S1-09.1 Shell)" : 3
-    "Missing / Planned (Roadmap)" : 14
+    "Missing / Planned (Roadmap)" : 13
 ```
 
 | Metric | Count | Percentage |
 | :--- | :---: | :---: |
 | **Total Identified Operational Capabilities** | **36** | **100.0%** |
-| **Verified Complete (Full Parity & Automated Tests)** | **14** | **38.9%** |
-| **Partial (Core Complete, Edge/Loop Pending)** | **5** | **13.9%** |
+| **Verified Complete (Full Parity & Automated Tests)** | **19** | **52.8%** |
+| **Partial (Core Complete, Edge/Loop Pending)** | **1** | **2.8%** |
 | **In Progress (Active Milestone S1-09.1 Shell Delivered)** | **3** | **8.3%** |
-| **Missing / Planned (Roadmap Phases 3 to 8)** | **14** | **38.9%** |
+| **Missing / Planned (Roadmap Phases 3 to 8)** | **13** | **36.1%** |
 
 > [!IMPORTANT]
-> **Completion Metric Integrity:** Per Gate A direction, arbitrary weighted percentages have been eliminated. The single self-reported, auditable metric is **14 of 36 capabilities (38.9%) verified complete**. Every capability requires both operational workflow parity and strict multi-tenant / multi-branch isolation before receiving a Complete verdict.
+> **Completion Metric Integrity:** Per Gate A direction, arbitrary weighted percentages have been eliminated. The single self-reported, auditable metric is **19 of 36 capabilities (52.8%) verified complete**. Every capability requires both operational workflow parity and strict multi-tenant / multi-branch isolation before receiving a Complete verdict.
 
 > [!CAUTION]
 > **Staging Deployment Status:** **STRICTLY BLOCKED**. No staging deployment is authorized until all P0 manual journeys pass automated verification and the owner grants explicit staging authorization.
@@ -43,18 +43,18 @@ pie title Audited Functional Status (36 Capabilities)
 | **A1** | Patient Registration & Intake | `[MANUAL-DEMONSTRATED pp. 2–18]` / `[LEGACY-SOURCE-VERIFIED]` | Active | **Verified Complete** | `PatientRegistrationTest.php` (12) | None | Strict tenant_id, encrypted PHI |
 | **A2** | Patient Profile & History Editing | `[LEGACY-SOURCE-VERIFIED]` (Source: `update_patient.php`) | Active | **Verified Complete** | `PatientDirectoryTest.php` (21) | None | Tenant-scoped update query |
 | **A3** | Patient Directory & Search | `[MANUAL-DEMONSTRATED pp. 17–18]` | Active | **Verified Complete** | `PatientSearchTest.php` (10) | None | Blind-index tenant HMAC |
-| **A4** | Doctor Assignment & Transfers | `[MANUAL-DEMONSTRATED pp. 19–22, 52, 59]` | Active | **Partial** | `PatientAssignmentTest.php` (8) | Walk-In primary toggle (S1-08.4) | Branch-membership scoped |
+| **A4** | Doctor Assignment & Transfers | `[MANUAL-DEMONSTRATED pp. 19–22, 52, 59]` | Active | **Verified Complete** | `PublicWaitingScreenAndRoleParityTest.php` (7), `PatientAssignmentTest.php` (8) | None | Branch-membership scoped |
 | **A5** | Master Activity Feed ("All Activity") | `[MANUAL-DEMONSTRATED pp. 98–99]` | Active | **Missing** | Roadmap S1-12.2 | Needs feed component | Tenant event audit log |
-| **B1** | Fixed-Time Appointment Booking | `[MANUAL-DEMONSTRATED pp. 23–35]` | Active | **Partial** | `AppointmentSchedulingTest.php` (32) | Doctor selector role lock (S1-08.4) | Branch & tenant conflict check |
+| **B1** | Fixed-Time Appointment Booking | `[MANUAL-DEMONSTRATED pp. 23–35]` | Active | **Verified Complete** | `AppointmentSchedulingTest.php` (25), `PublicWaitingScreenAndRoleParityTest.php` (7) | None | Branch & tenant conflict check |
 | **B2** | Open-Time / Flexible Scheduling | `[MANUAL-DEMONSTRATED pp. 27–30]` | Active | **Verified Complete** | `AppointmentSchedulingTest.php` (12) | None | `scheduled_start_at = NULL` |
-| **B3** | Confirmation FSM & Email Loop | `[MANUAL-DEMONSTRATED pp. 35, 39–49]` | Active | **Verified Complete** | `AppointmentConfirmationLoopTest.php` (10) | None | Signed tenant token verification |
-| **B4** | Appointment Cancellation & Reasons | `[LEGACY-SOURCE-VERIFIED]` (Source: `cancel_appointment.php`) | Active | **Verified Complete** | `AppointmentLifecycleTest.php` (14) | None | Tenant audit history log |
-| **B5** | Elapsed Appointment No-Show | `[LEGACY-SOURCE-VERIFIED]` (Source: cron/db) | Active | **Partial** | `AppointmentLifecycleTest.php` (10) | Automated cron scheduler | Tenant-scoped batch update |
-| **B6** | Rescheduling & Patient Email | `[MANUAL-DEMONSTRATED pp. 36–40]` | Active | **Verified Complete** | `AppointmentConfirmationLoopTest.php` (10) | None | Optimistic lock per tenant & token revocation |
+| **B3** | Confirmation FSM & Email Loop | `[MANUAL-DEMONSTRATED pp. 35, 39–49]` | Active | **Verified Complete** | `AppointmentConfirmationLoopTest.php` (12) | None | Signed tenant token verification |
+| **B4** | Appointment Cancellation & Reasons | `[LEGACY-SOURCE-VERIFIED]` (Source: `cancel_appointment.php`) | Active | **Verified Complete** | `AppointmentLifecycleTest.php` (24) | None | Tenant audit history log |
+| **B5** | Elapsed Appointment No-Show | `[LEGACY-SOURCE-VERIFIED]` (Source: cron/db) | Active | **Partial** | `AppointmentLifecycleTest.php` (24) | Automated cron scheduler | Tenant-scoped batch update |
+| **B6** | Rescheduling & Patient Email | `[MANUAL-DEMONSTRATED pp. 36–40]` | Active | **Verified Complete** | `AppointmentConfirmationLoopTest.php` (12) | None | Optimistic lock per tenant & token revocation |
 | **C1** | Reception Staff Dashboard | `[MANUAL-DEMONSTRATED pp. 50–51]` | Active | **Verified Complete** | `reception_and_dcc_queue.spec.ts` | None | Branch-filtered live tickets |
-| **C2** | Arrival Check-In (Staff & Doctor) | `[MANUAL-DEMONSTRATED pp. 50, 62–65]` | Active | **Partial** | `DccLiveQueueOperationsTest.php` (14) | Doctor check-in from DCC (S1-08.4) | Atomic ticket counter in tenant |
-| **C3** | Walk-In Intake & Immediate Ticket | `[MANUAL-DEMONSTRATED pp. 50–56, 57–61]` | Active | **Partial** | `DccLiveQueueOperationsTest.php` (12) | Success modal print action (S1-08.3) | Doctor & Staff authorized |
-| **C4** | Public Waiting TV & Ticket Print | `[MANUAL-DEMONSTRATED pp. 53–56]` / `[SECURITY-MODERNIZATION]` | Active | **Missing** | Roadmap S1-08.3 | Needs `PublicDisplayController` | Sanitized zero-PHI token view |
+| **C2** | Arrival Check-In (Staff & Doctor) | `[MANUAL-DEMONSTRATED pp. 50, 62–65]` | Active | **Verified Complete** | `PublicWaitingScreenAndRoleParityTest.php` (7), `DccLiveQueueOperationsTest.php` (10) | None | Atomic ticket counter in tenant |
+| **C3** | Walk-In Intake & Immediate Ticket | `[MANUAL-DEMONSTRATED pp. 50–56, 57–61]` | Active | **Verified Complete** | `walkin_ticket_and_public_display.spec.ts`, `DccLiveQueueOperationsTest.php` (10) | None | Doctor & Staff authorized |
+| **C4** | Public Waiting TV & Ticket Print | `[MANUAL-DEMONSTRATED pp. 53–56]` / `[SECURITY-MODERNIZATION]` | Active | **Verified Complete** | `PublicWaitingScreenAndRoleParityTest.php` (7), `walkin_ticket_and_public_display.spec.ts` | None | Sanitized zero-PHI token view |
 | **D1** | DCC Master Operational Interface | `[MANUAL-DEMONSTRATED pp. 57–67]` | Active | **Verified Complete** | `reception_and_dcc_queue.spec.ts` | None | Doctor chair session in branch |
 | **D2** | Doctor Availability Status | `[LEGACY-SOURCE-VERIFIED]` (Source: `ajax.php`) | Active | **Verified Complete** | `DccLiveQueueOperationsTest.php` (15) | None | Status toggle per doctor-tenant |
 | **D3** | 3-Tier "Call Next" Priority | `[LEGACY-SOURCE-VERIFIED]` (Source: `QueueService.php`) | Active | **Verified Complete** | `DccLiveQueueOperationsTest.php` (22) | None | 3-tier algorithm branch-scoped |

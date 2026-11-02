@@ -11,6 +11,7 @@ use App\Http\Controllers\Web\FrontendFoundationController;
 use App\Http\Controllers\Web\PatientAppointmentConfirmationController;
 use App\Http\Controllers\Web\PatientDirectoryController;
 use App\Http\Controllers\Web\PatientRegistrationController;
+use App\Http\Controllers\Web\PublicQueueDisplayController;
 use App\Http\Controllers\Web\QueueTicketController;
 use App\Http\Controllers\Web\StaffDashboardController;
 use App\Http\Controllers\Web\WalkInIntakeController;
@@ -29,6 +30,10 @@ Route::get('/login', [FrontendFoundationController::class, 'loginNotice'])->name
 // S1-07.4 Public Patient Appointment Confirmation Loop
 Route::get('/confirm-appointment', [PatientAppointmentConfirmationController::class, 'show'])->name('web.appointment.confirm.view');
 Route::post('/confirm-appointment', [PatientAppointmentConfirmationController::class, 'confirm'])->middleware('throttle:20,1')->name('web.appointment.confirm.submit');
+
+// S1-08.3 Public Waiting TV Display (Zero-PHI Waiting Room Screen)
+Route::get('/display/{tenantSlug}/{branchSlug}', [PublicQueueDisplayController::class, 'display'])->name('web.queue.display');
+Route::get('/display/{tenantSlug}/{branchSlug}/state', [PublicQueueDisplayController::class, 'publicState'])->name('web.queue.display.state');
 
 // Non-Production Development Session Helper (Hard-blocked with 404 outside local/testing)
 Route::post('/dev/session-login', [FrontendFoundationController::class, 'establishDevSession'])->name('dev.session.login');
@@ -75,6 +80,8 @@ Route::middleware(['auth', 'tenant.context', 'branch.context'])->prefix('app')->
     Route::post('/queue/tickets/{ticket}/cancel', [QueueTicketController::class, 'cancel'])->name('app.queue.tickets.cancel');
     Route::post('/queue/tickets/{ticket}/call', [QueueTicketController::class, 'callPatient'])->name('app.queue.tickets.call');
     Route::post('/queue/tickets/{ticket}/accept-walkin', [QueueTicketController::class, 'acceptWalkIn'])->name('app.queue.tickets.accept-walkin');
+    Route::get('/queue/public-display', [PublicQueueDisplayController::class, 'index'])->name('app.queue.public-display');
+    Route::get('/queue/public-display/state', [PublicQueueDisplayController::class, 'state'])->name('app.queue.public-display.state');
 
     // S1-08 Doctor Availability Status
     Route::match(['post', 'patch'], '/dentists/status', [DentistStatusController::class, 'update'])->name('app.dentists.status.update');

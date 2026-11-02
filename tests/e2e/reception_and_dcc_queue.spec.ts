@@ -106,6 +106,12 @@ test.describe('DENTRA V2 S1-08 Legacy-First DCC and Reception Queue Workflow Ver
         ]);
         expect([200, 201]).toContain(addWalkInResponse.status());
 
+        // Close Walk-In Success Modal
+        const doneButton = page.getByRole('button', { name: 'Done', exact: true });
+        await expect(doneButton).toBeVisible({ timeout: 5000 });
+        await doneButton.click();
+        await expect(doneButton).not.toBeVisible();
+
         // Verify patient appears in waiting queue / Call Next button is enabled
         await expect(page.getByRole('button', { name: /Call Next/i })).toBeEnabled({ timeout: 5000 });
 
