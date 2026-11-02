@@ -4,11 +4,14 @@ namespace App\Http\Controllers\Web;
 
 use App\Context\BranchContext;
 use App\Context\TenantContext;
+use App\Domains\Patient\Services\PatientCryptoService;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Http\Controllers\Controller;
 use App\Models\Branch;
 use App\Models\BranchMembership;
 use App\Models\DentistProfile;
+use App\Models\Patient;
+use App\Models\PatientBranchAssignment;
 use App\Models\Tenant;
 use App\Models\TenantMembership;
 use App\Models\User;
@@ -269,6 +272,44 @@ class FrontendFoundationController extends Controller
                     'can_supervise' => true,
                 ]);
                 $userProfile->verify($adminVerifier);
+            }
+        }
+
+        // Ensure dev patients exist for walk-in / queue testing in local/testing environment
+        $patientCount = Patient::withoutGlobalScopes()->where('tenant_id', $tenant->id)->count();
+        if ($patientCount === 0) {
+            $crypto = app(PatientCryptoService::class);
+            $devPatients = [
+                ['first_name' => 'Juan', 'last_name' => 'Dela Cruz', 'phone' => '09171234567'],
+                ['first_name' => 'Maria', 'last_name' => 'Santos', 'phone' => '09187654321'],
+                ['first_name' => 'Carlos', 'last_name' => 'Reyes', 'phone' => '09191112233'],
+            ];
+
+            foreach ($devPatients as $idx => $pData) {
+                $phoneEnc = $crypto->encryptPhone($pData['phone']);
+                $emailEnc = $crypto->encryptEmail("dev.patient{$idx}@dentra.local");
+
+                $pat = Patient::create([
+                    'tenant_id' => $tenant->id,
+                    'chart_number' => 'DEV-'.str_pad((string) ($idx + 1), 4, '0', STR_PAD_LEFT),
+                    'first_name' => $pData['first_name'],
+                    'last_name' => $pData['last_name'],
+                    'dob' => '1990-05-15',
+                    'gender' => 'other',
+                    'phone_ciphertext' => $phoneEnc['ciphertext'],
+                    'phone_lookup_hmac' => $phoneEnc['hmac'],
+                    'email_ciphertext' => $emailEnc['ciphertext'],
+                    'email_lookup_hmac' => $emailEnc['hmac'],
+                    'status' => 'active',
+                ]);
+
+                PatientBranchAssignment::create([
+                    'tenant_id' => $tenant->id,
+                    'patient_id' => $pat->id,
+                    'branch_id' => $branch->id,
+                    'assignment_type' => 'primary',
+                    'assigned_at' => now(),
+                ]);
             }
         }
 

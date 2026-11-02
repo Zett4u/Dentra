@@ -85,7 +85,7 @@ test.describe('DENTRA V2 S1-08 Legacy-First DCC and Reception Queue Workflow Ver
         });
 
         // -------------------------------------------------------------
-        // Step 3: Open Add Walk-In Modal on DCC
+        // Step 3: Admit Walk-In Patient to Doctor's Queue
         // -------------------------------------------------------------
         await page.getByRole('button', { name: /Add Walk-In/i }).click();
         await expect(page.getByRole('heading', { name: 'Add Walk-In Patient' })).toBeVisible({ timeout: 5000 });
@@ -96,12 +96,56 @@ test.describe('DENTRA V2 S1-08 Legacy-First DCC and Reception Queue Workflow Ver
             path: path.join(ARTIFACT_DIR, 's1-08-dcc-add-walkin-modal.png'),
         });
 
-        // Close modal
-        await page.getByRole('button', { name: 'Cancel' }).click();
-        await expect(page.getByRole('heading', { name: 'Add Walk-In Patient' })).not.toBeVisible();
+        // Select a patient from dropdown and submit to personal queue
+        const patientSelect = page.locator('select').first();
+        await patientSelect.selectOption({ index: 1 });
+
+        const [addWalkInResponse] = await Promise.all([
+            page.waitForResponse(resp => resp.url().includes('/app/queue/tickets') && (resp.status() === 200 || resp.status() === 201)),
+            page.getByRole('button', { name: 'Add to Queue' }).click(),
+        ]);
+        expect([200, 201]).toContain(addWalkInResponse.status());
+
+        // Verify patient appears in waiting queue / Call Next button is enabled
+        await expect(page.getByRole('button', { name: /Call Next/i })).toBeEnabled({ timeout: 5000 });
 
         // -------------------------------------------------------------
-        // Step 4: Interact with Doctor Availability Status Toggle
+        // Step 4: Call Next Patient to Operatory & Open Workspace
+        // -------------------------------------------------------------
+        const [callNextResponse] = await Promise.all([
+            page.waitForResponse(resp => resp.url().includes('/app/queue/call-next') && resp.status() === 200),
+            page.getByRole('button', { name: /Call Next/i }).click(),
+        ]);
+        expect(callNextResponse.status()).toBe(200);
+
+        // Verify NOW SERVING is active with action buttons
+        await expect(page.getByText('IN CONSULTATION')).toBeVisible({ timeout: 5000 });
+        await expect(page.getByRole('button', { name: 'Workspace' })).toBeVisible();
+
+        // Capture Called Patient screenshot
+        await page.screenshot({
+            path: path.join(ARTIFACT_DIR, 's1-08-dcc-called-patient.png'),
+            fullPage: true,
+        });
+
+        // Open Consultation Workspace modal
+        await page.getByRole('button', { name: 'Workspace' }).click();
+        await expect(page.getByRole('heading', { name: 'Consultation Workspace' })).toBeVisible({ timeout: 5000 });
+        await expect(page.getByText('Encounter / Visit ID:')).toBeVisible();
+        await expect(page.getByText('Dental Chair 1 (Occupied)')).toBeVisible();
+        await expect(page.getByText('Clinical Documentation Handoff')).toBeVisible();
+
+        // Capture Workspace Modal screenshot
+        await page.screenshot({
+            path: path.join(ARTIFACT_DIR, 's1-08-dcc-workspace-modal.png'),
+        });
+
+        // Close Workspace modal
+        await page.getByRole('button', { name: 'Close Workspace' }).click();
+        await expect(page.getByRole('heading', { name: 'Consultation Workspace' })).not.toBeVisible();
+
+        // -------------------------------------------------------------
+        // Step 5: Interact with Doctor Availability Status Toggle
         // -------------------------------------------------------------
         const [statusResponse] = await Promise.all([
             page.waitForResponse(resp => resp.url().includes('/app/dentists/status')),
@@ -121,7 +165,7 @@ test.describe('DENTRA V2 S1-08 Legacy-First DCC and Reception Queue Workflow Ver
         await page.waitForTimeout(1000);
 
         // -------------------------------------------------------------
-        // Step 5: Mobile Viewport Verification (320px, 360px, 390px, 430px)
+        // Step 6: Mobile Viewport Verification (320px, 360px, 390px, 430px)
         // -------------------------------------------------------------
         const mobileViewports = [
             { width: 320, height: 640, name: '320px' },

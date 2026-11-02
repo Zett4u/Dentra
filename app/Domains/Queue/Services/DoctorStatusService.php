@@ -95,8 +95,12 @@ class DoctorStatusService
                     ->where('status', 'occupied')
                     ->exists();
 
-                if ($hasActiveConsultation || $hasOccupiedChair) {
-                    throw new DomainException('Cannot set Rest Day. Doctor currently has an active consultation or occupied chair.');
+                if ($hasActiveConsultation) {
+                    throw new DomainException('Cannot set Rest Day. Doctor currently has an active consultation.');
+                }
+
+                if ($hasOccupiedChair) {
+                    throw new DomainException('Cannot set Rest Day. Doctor currently has an occupied chair.');
                 }
             }
 
@@ -150,49 +154,6 @@ class DoctorStatusService
                         'visit_id' => null,
                         'released_at' => now(),
                     ]);
-            }
-
-            // 3. Persist new status
-            $profile->update([
-                'queue_status' => $newStatus,
-            ]);
-
-            // 4. Record audit log
-            DentistStatusLog::create([
-                'tenant_id' => $tenantId,
-                'branch_id' => $branchId,
-                'dentist_user_id' => $dentistUserId,
-                'old_status' => $oldStatus,
-                'new_status' => $newStatus,
-                'changed_by_user_id' => $actor->id,
-                'notes' => $notes,
-                'created_at' => now(),
-            ]);
-
-            // 5. Publish real-time queue status change notification via outbox
-            $this->calendarChangePublisher->record(
-                tenantId: $tenantId,
-                branchId: $branchId,
-                changeType: CalendarChangePublisher::QUEUE_STATUS_CHANGED,
-                appointmentId: null,
-                revision: null,
-                changeDate: $today,
-                dentistUserId: $dentistUserId,
-                queueTicketId: null
-            );
-
-            return [
-                'dentist_user_id' => $dentistUserId,
-                'old_status' => $oldStatus,
-                'new_status' => $newStatus,
-                'message' => 'Doctor status updated to '.ucfirst(str_replace('_', ' ', $newStatus)),
-            ];
-        });
-    }
-                        dentistUserId: $dentistUserId,
-                        queueTicketId: $ticket->id
-                    );
-                }
             }
 
             // 3. Persist new status

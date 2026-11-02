@@ -6,7 +6,6 @@ use App\Context\BranchContext;
 use App\Context\TenantContext;
 use App\Domains\Patient\Services\PatientCryptoService;
 use App\Domains\Subscription\Providers\MockSubscriptionProvider;
-use App\Models\Appointment;
 use App\Models\Branch;
 use App\Models\BranchMembership;
 use App\Models\DentistChairSession;
@@ -18,7 +17,6 @@ use App\Models\QueueTicket;
 use App\Models\Tenant;
 use App\Models\TenantMembership;
 use App\Models\User;
-use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -255,13 +253,25 @@ class DccLiveQueueOperationsTest extends TestCase
         return $patient;
     }
 
+    private function createQueueTicket(array $attrs): QueueTicket
+    {
+        return QueueTicket::create(array_merge([
+            'checked_in_by_user_id' => $this->orgAdminA->id,
+            'check_in_time' => now(),
+            'queue_date' => now()->toDateString(),
+            'revision' => 1,
+            'status' => 'waiting',
+            'queue_type' => 'fixed_one_hour',
+        ], $attrs));
+    }
+
     public function test_call_next_tier_1_claims_own_due_appointment_and_creates_visit(): void
     {
         $today = now()->toDateString();
         $dueTime = now()->addMinutes(5);
 
         // Create waiting ticket for dentist 1
-        $ticket = QueueTicket::create([
+        $ticket = $this->createQueueTicket([
             'tenant_id' => $this->tenantA->id,
             'branch_id' => $this->branchA1->id,
             'patient_id' => $this->patientA1->id,
@@ -271,7 +281,7 @@ class DccLiveQueueOperationsTest extends TestCase
             'queue_code' => 'T-101',
             'queue_date' => $today,
             'status' => 'waiting',
-            'queue_type' => 'fixed',
+            'queue_type' => 'fixed_one_hour',
             'scheduled_start_at' => $dueTime,
             'check_in_time' => now()->subMinutes(10),
             'revision' => 1,
@@ -289,7 +299,7 @@ class DccLiveQueueOperationsTest extends TestCase
         $this->assertNotNull($freshTicket->visit_id);
 
         // Verify PatientVisit was created
-        $visit = PatientVisit::find($freshTicket->visit_id);
+        $visit = PatientVisit::withoutGlobalScopes()->find($freshTicket->visit_id);
         $this->assertNotNull($visit);
         $this->assertSame($this->tenantA->id, $visit->tenant_id);
         $this->assertSame($this->branchA1->id, $visit->branch_id);
@@ -299,7 +309,7 @@ class DccLiveQueueOperationsTest extends TestCase
         $this->assertSame('open', $visit->status);
 
         // Verify Chair Session is occupied
-        $chair = DentistChairSession::where('tenant_id', $this->tenantA->id)
+        $chair = DentistChairSession::withoutGlobalScopes()->where('tenant_id', $this->tenantA->id)
             ->where('branch_id', $this->branchA1->id)
             ->where('dentist_user_id', $this->dentistA1->id)
             ->where('chair_number', 1)
@@ -318,7 +328,7 @@ class DccLiveQueueOperationsTest extends TestCase
         $dueTime = now()->addMinutes(5);
 
         // Ticket is scheduled with dentist 2, but dentist 1 calls next
-        $ticket = QueueTicket::create([
+        $ticket = $this->createQueueTicket([
             'tenant_id' => $this->tenantA->id,
             'branch_id' => $this->branchA1->id,
             'patient_id' => $this->patientA2->id,
@@ -328,7 +338,7 @@ class DccLiveQueueOperationsTest extends TestCase
             'queue_code' => 'T-102',
             'queue_date' => $today,
             'status' => 'waiting',
-            'queue_type' => 'fixed',
+            'queue_type' => 'fixed_one_hour',
             'scheduled_start_at' => $dueTime,
             'check_in_time' => now()->subMinutes(15),
             'revision' => 1,
@@ -348,7 +358,7 @@ class DccLiveQueueOperationsTest extends TestCase
         $this->assertSame($this->dentistA2->id, $freshTicket->scheduled_dentist_user_id);
 
         // Verify PatientVisit preserves scheduled doctor vs treating doctor
-        $visit = PatientVisit::find($freshTicket->visit_id);
+        $visit = PatientVisit::withoutGlobalScopes()->find($freshTicket->visit_id);
         $this->assertNotNull($visit);
         $this->assertSame($this->dentistA2->id, $visit->doctor_id);
         $this->assertSame($this->dentistA1->id, $visit->treating_doctor_id);
@@ -361,7 +371,7 @@ class DccLiveQueueOperationsTest extends TestCase
         // Scheduled 3 hours later, outside the 15-minute due window
         $futureTime = now()->addHours(3);
 
-        $ticket = QueueTicket::create([
+        $ticket = $this->createQueueTicket([
             'tenant_id' => $this->tenantA->id,
             'branch_id' => $this->branchA1->id,
             'patient_id' => $this->patientA1->id,
@@ -371,7 +381,7 @@ class DccLiveQueueOperationsTest extends TestCase
             'queue_code' => 'T-103',
             'queue_date' => $today,
             'status' => 'waiting',
-            'queue_type' => 'fixed',
+            'queue_type' => 'fixed_one_hour',
             'scheduled_start_at' => $futureTime,
             'check_in_time' => now()->subMinutes(20),
             'revision' => 1,
@@ -400,7 +410,7 @@ class DccLiveQueueOperationsTest extends TestCase
     {
         $today = now()->toDateString();
 
-        $ticket = QueueTicket::create([
+        $ticket = $this->createQueueTicket([
             'tenant_id' => $this->tenantA->id,
             'branch_id' => $this->branchA1->id,
             'patient_id' => $this->patientA1->id,
@@ -410,7 +420,7 @@ class DccLiveQueueOperationsTest extends TestCase
             'queue_code' => 'T-104',
             'queue_date' => $today,
             'status' => 'waiting',
-            'queue_type' => 'fixed',
+            'queue_type' => 'fixed_one_hour',
             'check_in_time' => now()->subMinutes(5),
             'revision' => 1,
         ]);
@@ -425,7 +435,7 @@ class DccLiveQueueOperationsTest extends TestCase
         $this->assertSame('current', $fresh->status);
         $this->assertNotNull($fresh->visit_id);
 
-        $visit = PatientVisit::find($fresh->visit_id);
+        $visit = PatientVisit::withoutGlobalScopes()->find($fresh->visit_id);
         $this->assertNotNull($visit);
         $this->assertSame('open', $visit->status);
     }
@@ -446,7 +456,7 @@ class DccLiveQueueOperationsTest extends TestCase
             'started_at' => now()->subMinutes(30),
         ]);
 
-        $priorTicket = QueueTicket::create([
+        $priorTicket = $this->createQueueTicket([
             'tenant_id' => $this->tenantA->id,
             'branch_id' => $this->branchA1->id,
             'patient_id' => $this->patientA1->id,
@@ -456,7 +466,7 @@ class DccLiveQueueOperationsTest extends TestCase
             'queue_code' => 'T-100',
             'queue_date' => $today,
             'status' => 'current',
-            'queue_type' => 'fixed',
+            'queue_type' => 'fixed_one_hour',
             'visit_id' => $priorVisit->id,
             'started_at' => now()->subMinutes(30),
             'revision' => 1,
@@ -476,7 +486,7 @@ class DccLiveQueueOperationsTest extends TestCase
         ]);
 
         // 2. Next waiting ticket
-        $nextTicket = QueueTicket::create([
+        $nextTicket = $this->createQueueTicket([
             'tenant_id' => $this->tenantA->id,
             'branch_id' => $this->branchA1->id,
             'patient_id' => $this->patientA2->id,
@@ -486,7 +496,7 @@ class DccLiveQueueOperationsTest extends TestCase
             'queue_code' => 'T-105',
             'queue_date' => $today,
             'status' => 'waiting',
-            'queue_type' => 'fixed',
+            'queue_type' => 'fixed_one_hour',
             'check_in_time' => now()->subMinutes(5),
             'revision' => 1,
         ]);
@@ -498,15 +508,16 @@ class DccLiveQueueOperationsTest extends TestCase
         // Assert prior ticket is done and prior visit is completed
         $this->assertSame('done', $priorTicket->fresh()->status);
         $this->assertNotNull($priorTicket->fresh()->completed_time);
-        $this->assertSame('completed', $priorVisit->fresh()->status);
-        $this->assertNotNull($priorVisit->fresh()->completed_at);
+        $freshPriorVisit = PatientVisit::withoutGlobalScopes()->find($priorVisit->id);
+        $this->assertSame('completed', $freshPriorVisit->status);
+        $this->assertNotNull($freshPriorVisit->completed_at);
 
         // Assert new ticket is current
         $this->assertSame('current', $nextTicket->fresh()->status);
         $this->assertNotNull($nextTicket->fresh()->visit_id);
 
         // Assert chair session now points to new ticket and new visit
-        $chair = DentistChairSession::where('tenant_id', $this->tenantA->id)
+        $chair = DentistChairSession::withoutGlobalScopes()->where('tenant_id', $this->tenantA->id)
             ->where('branch_id', $this->branchA1->id)
             ->where('dentist_user_id', $this->dentistA1->id)
             ->first();
@@ -518,7 +529,7 @@ class DccLiveQueueOperationsTest extends TestCase
     {
         $this->profileA1->update(['queue_status' => 'break_time']);
 
-        $ticket = QueueTicket::create([
+        $ticket = $this->createQueueTicket([
             'tenant_id' => $this->tenantA->id,
             'branch_id' => $this->branchA1->id,
             'patient_id' => $this->patientA1->id,
@@ -527,7 +538,7 @@ class DccLiveQueueOperationsTest extends TestCase
             'queue_code' => 'T-106',
             'queue_date' => now()->toDateString(),
             'status' => 'waiting',
-            'queue_type' => 'fixed',
+            'queue_type' => 'fixed_one_hour',
             'revision' => 1,
         ]);
 
@@ -553,7 +564,7 @@ class DccLiveQueueOperationsTest extends TestCase
             'started_at' => now()->subMinutes(10),
         ]);
 
-        $ticket = QueueTicket::create([
+        $ticket = $this->createQueueTicket([
             'tenant_id' => $this->tenantA->id,
             'branch_id' => $this->branchA1->id,
             'patient_id' => $this->patientA1->id,
@@ -562,7 +573,7 @@ class DccLiveQueueOperationsTest extends TestCase
             'queue_code' => 'T-107',
             'queue_date' => $today,
             'status' => 'current',
-            'queue_type' => 'fixed',
+            'queue_type' => 'fixed_one_hour',
             'visit_id' => $visit->id,
             'started_at' => now()->subMinutes(10),
             'revision' => 1,
@@ -595,13 +606,13 @@ class DccLiveQueueOperationsTest extends TestCase
         $this->assertStringContainsString('Paused: Doctor transitioned to break_time', $freshTicket->notes);
 
         // Verify visit record is NOT deleted, but marked interrupted with note
-        $freshVisit = $visit->fresh();
+        $freshVisit = PatientVisit::withoutGlobalScopes()->find($visit->id);
         $this->assertNotNull($freshVisit);
         $this->assertSame('interrupted', $freshVisit->status);
         $this->assertStringContainsString('Interrupted: Doctor transitioned to break_time', $freshVisit->notes);
 
         // Verify chair session is released
-        $chair = DentistChairSession::where('tenant_id', $this->tenantA->id)
+        $chair = DentistChairSession::withoutGlobalScopes()->where('tenant_id', $this->tenantA->id)
             ->where('branch_id', $this->branchA1->id)
             ->where('dentist_user_id', $this->dentistA1->id)
             ->first();
@@ -613,7 +624,7 @@ class DccLiveQueueOperationsTest extends TestCase
     {
         $today = now()->toDateString();
 
-        $ticket = QueueTicket::create([
+        $ticket = $this->createQueueTicket([
             'tenant_id' => $this->tenantA->id,
             'branch_id' => $this->branchA1->id,
             'patient_id' => $this->patientA1->id,
@@ -622,7 +633,7 @@ class DccLiveQueueOperationsTest extends TestCase
             'queue_code' => 'T-108',
             'queue_date' => $today,
             'status' => 'current',
-            'queue_type' => 'fixed',
+            'queue_type' => 'fixed_one_hour',
             'started_at' => now()->subMinutes(10),
             'revision' => 1,
         ]);
@@ -633,13 +644,13 @@ class DccLiveQueueOperationsTest extends TestCase
 
         $response->assertStatus(422)
             ->assertJsonPath('success', false)
-            ->assertJsonPath('error', 'Cannot set Rest Day. Doctor currently has an active consultation or occupied chair.');
+            ->assertJsonPath('error', 'Cannot set Rest Day. Doctor currently has an active consultation.');
     }
 
     public function test_cross_branch_or_cross_tenant_queue_calling_is_blocked(): void
     {
         // Ticket in Branch A2
-        $ticketA2 = QueueTicket::create([
+        $ticketA2 = $this->createQueueTicket([
             'tenant_id' => $this->tenantA->id,
             'branch_id' => $this->branchA2->id,
             'patient_id' => $this->patientA1->id,
@@ -648,7 +659,7 @@ class DccLiveQueueOperationsTest extends TestCase
             'queue_code' => 'T-201',
             'queue_date' => now()->toDateString(),
             'status' => 'waiting',
-            'queue_type' => 'fixed',
+            'queue_type' => 'fixed_one_hour',
             'revision' => 1,
         ]);
 
@@ -657,4 +668,3 @@ class DccLiveQueueOperationsTest extends TestCase
         $response->assertStatus(403);
     }
 }
-
