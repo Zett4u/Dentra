@@ -47,7 +47,13 @@ class PatientAppointmentConfirmationController extends Controller
         $appointment = $validation['appointment'];
 
         $dentist = $appointment->dentist;
-        $doctorName = $dentist ? "Dr. {$dentist->first_name} {$dentist->last_name}" : 'Attending Dentist';
+        if ($dentist) {
+            $rawName = trim("{$dentist->first_name} {$dentist->last_name}");
+            $cleanName = trim((string) preg_replace('/^Dr\.\s*/i', '', $rawName));
+            $doctorName = "Dr. {$cleanName}";
+        } else {
+            $doctorName = 'Attending Dentist';
+        }
         $clinicName = $appointment->tenant?->name ?? 'Dentra Dental Aesthetics';
         $branchName = $appointment->branch?->name ?? 'Main Branch';
         $branchAddress = $appointment->branch?->address ?? 'Clinic Branch';
@@ -192,6 +198,13 @@ class PatientAppointmentConfirmationController extends Controller
                 'revision' => $newRevision,
             ]);
 
+            $actorUserId = $token->created_by
+                ?? $appointment->booked_by_user_id
+                ?? $appointment->dentist_user_id
+                ?? DB::table('appointments')->where('id', $token->appointment_id)->value('dentist_user_id')
+                ?? DB::table('appointments')->where('id', $token->appointment_id)->value('booked_by_user_id')
+                ?? DB::table('users')->where('status', 'active')->value('id');
+
             // Record status history
             AppointmentStatusHistory::create([
                 'tenant_id' => $appointment->tenant_id,
@@ -199,9 +212,10 @@ class PatientAppointmentConfirmationController extends Controller
                 'appointment_id' => $appointment->id,
                 'from_status' => $fromStatus,
                 'to_status' => AppointmentLifecycleService::STATUS_CONFIRMED,
-                'reason_code' => 'patient_confirmed',
+                'actor_user_id' => $actorUserId,
                 'revision' => $newRevision,
-                'changed_by_user_id' => null, // Public patient action
+                'reason_code' => 'patient_confirmed',
+                'notes' => 'Confirmed by patient via secure token link',
             ]);
 
             // Record security audit event
@@ -237,7 +251,13 @@ class PatientAppointmentConfirmationController extends Controller
             );
 
             $dentist = $appointment->dentist;
-            $doctorName = $dentist ? "Dr. {$dentist->first_name} {$dentist->last_name}" : 'Attending Dentist';
+            if ($dentist) {
+                $rawName = trim("{$dentist->first_name} {$dentist->last_name}");
+                $cleanName = trim((string) preg_replace('/^Dr\.\s*/i', '', $rawName));
+                $doctorName = "Dr. {$cleanName}";
+            } else {
+                $doctorName = 'Attending Dentist';
+            }
 
             return response()->json([
                 'success' => true,

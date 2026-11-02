@@ -9,7 +9,7 @@ use App\Domains\Appointment\Actions\RescheduleAppointmentAction;
 use App\Domains\Appointment\Services\AppointmentLifecycleService;
 use App\Domains\Appointment\Services\AppointmentTokenService;
 use App\Domains\Patient\Services\PatientCryptoService;
-use App\Domains\Subscription\Tests\Support\MockSubscriptionProvider;
+use App\Domains\Subscription\Providers\MockSubscriptionProvider;
 use App\Jobs\SendAppointmentConfirmationEmailJob;
 use App\Mail\AppointmentConfirmationMail;
 use App\Models\Appointment;
@@ -32,8 +32,6 @@ use Tests\TestCase;
 
 class AppointmentConfirmationLoopTest extends TestCase
 {
-    use RefreshDatabase;
-
     private Tenant $tenantA;
     private Tenant $tenantB;
     private Branch $branchA1;
@@ -208,18 +206,17 @@ class AppointmentConfirmationLoopTest extends TestCase
             'role' => 'doctor',
             'status' => 'active',
         ]);
-        DentistProfile::create([
-            'user_id' => $this->dentistA1->id,
+        $dentistProfile = DentistProfile::create([
             'tenant_id' => $this->tenantA->id,
+            'user_id' => $this->dentistA1->id,
+            'license_number' => 'PRC-'.rand(100000, 999999),
             'specialization' => 'General Dentistry & Aesthetics',
-            'prc_license_number' => 'PRC-'.rand(100000, 999999),
-            'ptr_number' => 'PTR-'.rand(100000, 999999),
-            's2_license_number' => 'S2-'.rand(100000, 999999),
-            'credential_verified_at' => now(),
-            'status' => 'active',
-            'queue_status' => 'available',
+            'can_prescribe' => true,
+            'can_supervise' => true,
         ]);
+        $dentistProfile->verify($this->orgAdminA);
         DentistSchedule::create([
+            'tenant_id' => $this->tenantA->id,
             'dentist_user_id' => $this->dentistA1->id,
             'branch_id' => $this->branchA1->id,
             'mon_working' => true,
@@ -283,9 +280,9 @@ class AppointmentConfirmationLoopTest extends TestCase
             'first_name' => $attrs['first_name'] ?? 'Mateo',
             'last_name' => $attrs['last_name'] ?? 'Santos',
             'email_ciphertext' => $emailEnc['ciphertext'],
-            'email_lookup_hmac' => $emailEnc['lookup_hmac'],
+            'email_lookup_hmac' => $emailEnc['hmac'],
             'phone_ciphertext' => $phoneEnc['ciphertext'],
-            'phone_lookup_hmac' => $phoneEnc['lookup_hmac'],
+            'phone_lookup_hmac' => $phoneEnc['hmac'],
             'status' => 'active',
         ]);
 
@@ -580,20 +577,17 @@ class AppointmentConfirmationLoopTest extends TestCase
 
         $tokenData1 = $this->tokenService->createConfirmationToken($appointment, $this->receptionistA1->id);
 
-        // Reschedule appointment to day2
-        $rescheduleAction = app(RescheduleAppointmentAction::class);
-        $rescheduleAction->execute(
-            $appointment,
-            [
+        // Reschedule appointment to day2 via HTTP endpoint
+        $rescheduleRes = $this->actingAs($this->receptionistA1)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
+            ->patchJson("/app/appointments/{$appointment->id}/reschedule", [
                 'appointment_day' => $day2Str,
                 'selected_slot' => '14:00:00',
                 'expected_revision' => 1,
                 'requires_confirmation' => true,
-            ],
-            $this->receptionistA1,
-            TenantContext::current(),
-            BranchContext::current()
-        );
+            ]);
+        $rescheduleRes->assertStatus(200);
 
         // Old token must be revoked
         $token1 = AppointmentToken::find($tokenData1['token_id']);

@@ -39,7 +39,13 @@ class AppointmentConfirmationMail extends Mailable
         $dentist = $this->appointment->dentist;
 
         $patientName = $patient ? $patient->first_name : 'Valued Patient';
-        $doctorName = $dentist ? "Dr. {$dentist->first_name} {$dentist->last_name}" : 'Attending Dentist';
+        if ($dentist) {
+            $rawDoctorName = trim("{$dentist->first_name} {$dentist->last_name}");
+            $cleanDoctorName = trim((string) preg_replace('/^Dr\.\s*/i', '', $rawDoctorName));
+            $doctorName = "Dr. {$cleanDoctorName}";
+        } else {
+            $doctorName = 'Attending Dentist';
+        }
         $clinicName = $tenant?->name ?? 'Dental Aesthetics Clinic';
         $branchName = $branch?->name ?? 'Main Branch';
         $purpose = $this->appointment->notes ?? 'Dental Consultation & Assessment';
