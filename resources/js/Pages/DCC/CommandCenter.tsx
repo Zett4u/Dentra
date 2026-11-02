@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Head, router } from '@inertiajs/react';
+import { Head, router, Link } from '@inertiajs/react';
 import axios from 'axios';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { AlertBanner } from '@/Components/ui/StateFeedback';
@@ -266,6 +266,33 @@ export default function DoctorCommandCenter({
             }
         } catch (err: unknown) {
             setErrorMessage(err instanceof Error ? err.message : 'Error submitting walk-in.');
+        } finally {
+            setIsActionLoading(false);
+        }
+    };
+
+    // Doctor Direct Check-In for Scheduled Patient (Legacy V1 Manual pp. 62–65)
+    const handleDoctorCheckInScheduled = async (appt: DCCAppointment) => {
+        setIsActionLoading(true);
+        setActionMessage(null);
+        setErrorMessage(null);
+
+        try {
+            const res = await axios.post('/app/queue/tickets', {
+                patient_id: appt.patient_id,
+                appointment_id: appt.id,
+                dentist_user_id: doctor.id,
+                queue_type: appt.scheduling_type,
+            });
+
+            if (res.data && res.data.success) {
+                setActionMessage(`Patient checked in! Ticket Code: ${res.data.queue_code}`);
+                router.reload({ only: ['currentPatient', 'waitingQueue', 'availableWalkIns', 'appointments'] });
+            } else {
+                setErrorMessage(res.data?.error || 'Failed to check in scheduled patient.');
+            }
+        } catch (err: unknown) {
+            setErrorMessage(err instanceof Error ? err.message : 'Error checking in patient.');
         } finally {
             setIsActionLoading(false);
         }
@@ -545,25 +572,28 @@ export default function DoctorCommandCenter({
                         <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs flex flex-col h-full overflow-hidden">
                             {/* Card Header with Title and Segmented Status Pills */}
                             <div className="p-3 sm:p-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3 bg-slate-50/40">
-                                <div className="flex items-center justify-between">
+                                <div className="flex items-center gap-2">
+                                    <svg className="w-4 h-4 text-blue-600 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                                    </svg>
                                     <h3 className="text-base font-bold text-slate-900 whitespace-nowrap">
                                         Appointments
                                     </h3>
                                 </div>
 
-                                {/* Segmented Filter Pills (Single-line, horizontally scrollable on mobile) */}
-                                <div className="flex items-center gap-1.5 flex-nowrap overflow-x-auto pb-1 sm:pb-0 shrink-0 max-w-full">
+                                {/* Segmented Filter Pills Rail (Single-line, horizontally scrollable on mobile) */}
+                                <div className="bg-slate-100/90 p-0.5 sm:p-1 rounded-full border border-slate-200/80 inline-flex items-center gap-1 flex-nowrap overflow-x-auto pb-1 sm:pb-0 shrink-0 max-w-full">
                                     <button
                                         type="button"
                                         onClick={() => setApptFilter('all')}
-                                        className={`px-2.5 py-1 rounded-full text-xs font-semibold transition-all flex items-center gap-1 whitespace-nowrap ${
+                                        className={`px-2.5 py-1 rounded-full text-xs transition-all flex items-center gap-1 whitespace-nowrap ${
                                             apptFilter === 'all'
-                                                ? 'bg-blue-600 text-white shadow-xs'
-                                                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                                                ? 'bg-white text-slate-900 shadow-xs font-bold'
+                                                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 font-semibold'
                                         }`}
                                     >
                                         <span>All</span>
-                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'all' ? 'bg-blue-700 text-white' : 'bg-slate-100 text-slate-700'}`}>
+                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'all' ? 'bg-blue-600 text-white' : 'bg-slate-200/80 text-slate-700'}`}>
                                             {appointments.length}
                                         </span>
                                     </button>
@@ -571,14 +601,14 @@ export default function DoctorCommandCenter({
                                     <button
                                         type="button"
                                         onClick={() => setApptFilter('walkin')}
-                                        className={`px-2.5 py-1 rounded-full text-xs font-semibold transition-all flex items-center gap-1 whitespace-nowrap ${
+                                        className={`px-2.5 py-1 rounded-full text-xs transition-all flex items-center gap-1 whitespace-nowrap ${
                                             apptFilter === 'walkin'
-                                                ? 'bg-blue-600 text-white shadow-xs'
-                                                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                                                ? 'bg-white text-slate-900 shadow-xs font-bold'
+                                                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 font-semibold'
                                         }`}
                                     >
                                         <span>Walk-in</span>
-                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'walkin' ? 'bg-blue-700 text-white' : 'bg-slate-100 text-slate-700'}`}>
+                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'walkin' ? 'bg-blue-600 text-white' : 'bg-slate-200/80 text-slate-700'}`}>
                                             {walkinCount}
                                         </span>
                                     </button>
@@ -586,14 +616,14 @@ export default function DoctorCommandCenter({
                                     <button
                                         type="button"
                                         onClick={() => setApptFilter('waiting')}
-                                        className={`px-2.5 py-1 rounded-full text-xs font-semibold transition-all flex items-center gap-1 whitespace-nowrap ${
+                                        className={`px-2.5 py-1 rounded-full text-xs transition-all flex items-center gap-1 whitespace-nowrap ${
                                             apptFilter === 'waiting'
-                                                ? 'bg-blue-600 text-white shadow-xs'
-                                                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                                                ? 'bg-white text-slate-900 shadow-xs font-bold'
+                                                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 font-semibold'
                                         }`}
                                     >
                                         <span>Waiting</span>
-                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'waiting' ? 'bg-blue-700 text-white' : 'bg-slate-100 text-slate-700'}`}>
+                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'waiting' ? 'bg-blue-600 text-white' : 'bg-slate-200/80 text-slate-700'}`}>
                                             {waitingCount}
                                         </span>
                                     </button>
@@ -601,14 +631,14 @@ export default function DoctorCommandCenter({
                                     <button
                                         type="button"
                                         onClick={() => setApptFilter('completed')}
-                                        className={`px-2.5 py-1 rounded-full text-xs font-semibold transition-all flex items-center gap-1 whitespace-nowrap ${
+                                        className={`px-2.5 py-1 rounded-full text-xs transition-all flex items-center gap-1 whitespace-nowrap ${
                                             apptFilter === 'completed'
-                                                ? 'bg-blue-600 text-white shadow-xs'
-                                                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                                                ? 'bg-white text-slate-900 shadow-xs font-bold'
+                                                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 font-semibold'
                                         }`}
                                     >
                                         <span>Done</span>
-                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'completed' ? 'bg-blue-700 text-white' : 'bg-slate-100 text-slate-700'}`}>
+                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'completed' ? 'bg-blue-600 text-white' : 'bg-slate-200/80 text-slate-700'}`}>
                                             {completedCount}
                                         </span>
                                     </button>
@@ -616,14 +646,14 @@ export default function DoctorCommandCenter({
                                     <button
                                         type="button"
                                         onClick={() => setApptFilter('scheduled')}
-                                        className={`px-2.5 py-1 rounded-full text-xs font-semibold transition-all flex items-center gap-1 whitespace-nowrap ${
+                                        className={`px-2.5 py-1 rounded-full text-xs transition-all flex items-center gap-1 whitespace-nowrap ${
                                             apptFilter === 'scheduled'
-                                                ? 'bg-blue-600 text-white shadow-xs'
-                                                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                                                ? 'bg-white text-slate-900 shadow-xs font-bold'
+                                                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 font-semibold'
                                         }`}
                                     >
                                         <span>Scheduled</span>
-                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'scheduled' ? 'bg-blue-700 text-white' : 'bg-slate-100 text-slate-700'}`}>
+                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'scheduled' ? 'bg-blue-600 text-white' : 'bg-slate-200/80 text-slate-700'}`}>
                                             {scheduledCount}
                                         </span>
                                     </button>
@@ -631,14 +661,14 @@ export default function DoctorCommandCenter({
                                     <button
                                         type="button"
                                         onClick={() => setApptFilter('no_show')}
-                                        className={`px-2.5 py-1 rounded-full text-xs font-semibold transition-all flex items-center gap-1 whitespace-nowrap ${
+                                        className={`px-2.5 py-1 rounded-full text-xs transition-all flex items-center gap-1 whitespace-nowrap ${
                                             apptFilter === 'no_show'
-                                                ? 'bg-blue-600 text-white shadow-xs'
-                                                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                                                ? 'bg-white text-slate-900 shadow-xs font-bold'
+                                                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 font-semibold'
                                         }`}
                                     >
                                         <span>No Show</span>
-                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'no_show' ? 'bg-blue-700 text-white' : 'bg-slate-100 text-slate-700'}`}>
+                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'no_show' ? 'bg-blue-600 text-white' : 'bg-slate-200/80 text-slate-700'}`}>
                                             {noShowCount}
                                         </span>
                                     </button>
@@ -661,8 +691,14 @@ export default function DoctorCommandCenter({
                                     <tbody className="divide-y divide-slate-100 text-slate-700">
                                         {filteredAppointments.length === 0 ? (
                                             <tr>
-                                                <td colSpan={6} className="py-10 text-center text-slate-400 text-xs">
-                                                    No appointments scheduled today
+                                                <td colSpan={6} className="py-14 text-center text-slate-400">
+                                                    <div className="flex flex-col items-center justify-center">
+                                                        <svg className="w-10 h-10 mb-2.5 text-slate-300 stroke-[1.5]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                                            <path strokeLinecap="round" strokeLinejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                                                        </svg>
+                                                        <p className="font-semibold text-slate-700 text-sm">No Appointments Scheduled</p>
+                                                        <p className="text-xs text-slate-400 mt-0.5">No appointments scheduled today</p>
+                                                    </div>
                                                 </td>
                                             </tr>
                                         ) : (
@@ -716,6 +752,15 @@ export default function DoctorCommandCenter({
                                                             >
                                                                 Call
                                                             </button>
+                                                        ) : (!appt.queue_id && appt.status === 'confirmed') ? (
+                                                            <button
+                                                                type="button"
+                                                                disabled={isActionLoading}
+                                                                onClick={() => handleDoctorCheckInScheduled(appt)}
+                                                                className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs shadow-xs transition-all inline-flex items-center justify-center hover:shadow-sm"
+                                                            >
+                                                                Check In
+                                                            </button>
                                                         ) : (
                                                             <span className="text-slate-300 text-xs">—</span>
                                                         )}
@@ -730,9 +775,12 @@ export default function DoctorCommandCenter({
                             {/* Card Footer (Exact Legacy V1 Parity) */}
                             <div className="p-3.5 px-5 border-t border-slate-100 text-xs text-slate-500 flex items-center justify-between bg-slate-50/50">
                                 <span className="font-medium">Master daily schedule</span>
-                                <span className="text-blue-600 font-semibold cursor-pointer hover:underline">
-                                    Full Modal List &rarr;
-                                </span>
+                                <Link
+                                    href="/app/calendar"
+                                    className="text-blue-600 font-semibold hover:underline inline-flex items-center gap-1"
+                                >
+                                    Full Schedule Calendar &rarr;
+                                </Link>
                             </div>
                         </div>
                     </div>
@@ -741,8 +789,11 @@ export default function DoctorCommandCenter({
                     <div className="col-span-12 xl:col-span-4 flex flex-col">
                         <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs flex flex-col h-full overflow-hidden">
                             {/* Card Header with Title, Badge, and Add Walk-In Button */}
-                            <div className="p-4 px-5 border-b border-slate-100 flex items-center justify-between gap-2 bg-slate-50/40">
+                            <div className="p-3.5 sm:p-4 px-4 sm:px-5 border-b border-slate-100 flex items-center justify-between gap-2 bg-slate-50/40">
                                 <div className="flex items-center gap-2">
+                                    <svg className="w-4 h-4 text-blue-600 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+                                    </svg>
                                     <h3 className="text-base font-bold text-slate-900">
                                         Pending Walk-ins
                                     </h3>
@@ -754,9 +805,12 @@ export default function DoctorCommandCenter({
                                 <button
                                     type="button"
                                     onClick={() => setIsAddWalkInOpen(true)}
-                                    className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-lg text-xs shadow-xs transition-colors inline-flex items-center justify-center"
+                                    className="px-3.5 py-1.5 bg-[#122a50] hover:bg-[#1a3a6e] text-white font-bold rounded-xl text-xs shadow-xs transition-all inline-flex items-center gap-1.5 hover:shadow-sm"
                                 >
-                                    + Add Walk-In
+                                    <svg className="w-3.5 h-3.5" viewBox="0 0 20 20" fill="currentColor">
+                                        <path d="M10 5a1 1 0 011 1v3h3a1 1 0 110 2h-3v3a1 1 0 11-2 0v-3H6a1 1 0 110-2h3V6a1 1 0 011-1z" />
+                                    </svg>
+                                    Add Walk-In
                                 </button>
                             </div>
 
@@ -775,8 +829,14 @@ export default function DoctorCommandCenter({
                                     <tbody className="divide-y divide-slate-100 text-slate-700">
                                         {availableWalkIns.length === 0 ? (
                                             <tr>
-                                                <td colSpan={5} className="py-8 text-center text-slate-400 text-xs">
-                                                    No pending walk-ins
+                                                <td colSpan={5} className="py-14 text-center text-slate-400">
+                                                    <div className="flex flex-col items-center justify-center">
+                                                        <svg className="w-10 h-10 mb-2.5 text-slate-300 stroke-[1.5]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                                            <path strokeLinecap="round" strokeLinejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+                                                        </svg>
+                                                        <p className="font-semibold text-slate-700 text-sm">No Pending Walk-ins</p>
+                                                        <p className="text-xs text-slate-400 mt-0.5">Walk-in queue is currently clear</p>
+                                                    </div>
                                                 </td>
                                             </tr>
                                         ) : (
@@ -976,6 +1036,14 @@ export default function DoctorCommandCenter({
                                 >
                                     Close Workspace
                                 </button>
+                                {currentPatient.visit_id && (
+                                    <Link
+                                        href={`/clinical/encounters/${currentPatient.visit_id}`}
+                                        className="px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition-colors"
+                                    >
+                                        Open Full Clinical Workspace →
+                                    </Link>
+                                )}
                             </div>
                         </div>
                     </div>

@@ -1075,4 +1075,50 @@ class AppointmentSchedulingTest extends TestCase
         $response->assertStatus(409);
         $response->assertJson(['error' => 'overlapping_appointment']);
     }
+
+    public function test_doctor_cannot_book_appointment_for_another_dentist(): void
+    {
+        $day = Carbon::now()->addDays(3)->format('Y-m-d');
+        if (Carbon::parse($day)->isSunday()) {
+            $day = Carbon::parse($day)->addDay()->format('Y-m-d');
+        }
+
+        // Create a second dentist in Branch A1
+        $dentistB = User::factory()->create(['role' => 'doctor', 'status' => 'active']);
+        TenantMembership::create([
+            'tenant_id' => $this->tenantA->id,
+            'user_id' => $dentistB->id,
+            'role' => 'doctor',
+            'status' => 'active',
+        ]);
+        BranchMembership::create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'user_id' => $dentistB->id,
+            'role' => 'doctor',
+            'status' => 'active',
+        ]);
+        DentistProfile::create([
+            'tenant_id' => $this->tenantA->id,
+            'user_id' => $dentistB->id,
+            'verification_status' => 'verified',
+            'specialization' => 'Orthodontics',
+            'license_number' => 'PRC-TEST-002',
+        ]);
+
+        // Dentist A attempts to book an appointment for Dentist B (prohibited per Manual p. 28)
+        $response = $this->actingAs($this->dentistA1)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
+            ->postJson('/app/appointments', [
+                'patient_id' => $this->patientA1->id,
+                'dentist_user_id' => $dentistB->id,
+                'appointment_day' => $day,
+                'scheduling_type' => 'fixed_one_hour',
+                'selected_slot' => '10:00:00',
+            ]);
+
+        $response->assertStatus(403);
+        $response->assertJson(['error' => 'DOCTOR_BOOKING_ROLE_LOCKED']);
+    }
 }

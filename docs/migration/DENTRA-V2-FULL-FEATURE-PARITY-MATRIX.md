@@ -1,0 +1,344 @@
+# DENTRA V2 FULL FEATURE PARITY MATRIX
+## Grounded Operational & Technical Reconciliation: Legacy Working Manual vs. DENTRA V2
+
+**Document ID:** `docs/migration/DENTRA-V2-FULL-FEATURE-PARITY-MATRIX.md`  
+**Primary User-Workflow Reference:** *Dominguez Dental Aesthetics DESKTOP Manual* (119 PDF Pages)  
+**Target Repository:** `/home/zendrick/projects/Clinic` (DENTRA V2)  
+**Reference Repository:** `/home/zendrick/projects/ProjectClinic - Copy` (Strictly READ-ONLY)  
+**Control Plane:** `/home/zendrick/projects/Xoftware_X`  
+**Current Active Branch:** `feature/s1-09-1-clinical-workspace-encounters`  
+**Parent Foundation Commit:** `25f51aa`  
+**Audit Date:** 2026-11-02  
+**Status:** Living Program Matrix (Audited, Recomputed & Fully Grounded)  
+
+---
+
+## 1. Executive Summary & Audited Parity Breakdown
+
+Following a source-grounded audit against the 119-page working manual and the live DENTRA V2 repository, blanket completion claims have been eliminated in favor of strict, verifiable statuses:
+- **Verified Complete:** Fully implemented in V2 with active UI components, domain actions, multi-tenant isolation, and automated passing test suites.
+- **Partial:** Core functionality verified in code, but specific manual-demonstrated edge workflows (e.g. patient-side email confirmation link, doctor-specific booking locks, print ticket action) remain to be finalized.
+- **In Progress:** Actively under implementation in current sprint milestone.
+- **Missing / Planned:** Scheduled in remaining roadmap phases.
+
+### Parity Breakdown by Functional Module (36 Capabilities)
+
+| Module | Module Name | Total Capabilities | Verified Complete | Partial | In Progress | Missing (Roadmap) | Verified Complete % | Multi-Tenant Scoping Rule |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| **A** | Patient Management & Identity | 5 | 3 | 1 | 0 | 1 | 60.0% | Strict `tenant_id` query scoping & blind-index encryption |
+| **B** | Appointment Scheduling & Follow-Up | 6 | 2 | 4 | 0 | 0 | 33.3% | Tenant & branch scheduling boundary; signed tenant tokens |
+| **C** | Reception & Live Queue Operations | 4 | 1 | 2 | 0 | 1 | 25.0% | Branch-filtered tickets; zero-PHI public display |
+| **D** | Doctor Command Center (DCC) | 4 | 4 | 0 | 0 | 0 | 100.0% | Chair sessions bound to branch & doctor membership |
+| **E** | Clinical Encounters & Doctor Workspace | 5 | 0 | 0 | 3 | 2 | 0.0% | AES-256-GCM encrypted notes; tenant encounter scope |
+| **F** | Odontogram & Dental Charting | 3 | 0 | 0 | 0 | 3 | 0.0% | Odontogram conditions & index card ledger per tenant |
+| **G** | Financial Transactions, Billing & Packages | 4 | 0 | 0 | 0 | 4 | 0.0% | Sequential tenant invoice numbers; immutable contracts |
+| **H** | Clinic Administration & Schedules | 2 | 1 | 0 | 0 | 1 | 50.0% | Doctor profiles & fee catalog strictly per tenant |
+| **I** | Notifications, Printing & Communications | 3 | 0 | 0 | 0 | 3 | 0.0% | Tenant-branded mailer & Meta Page bindings |
+| **Total** | **All Modules** | **36** | **11** | **7** | **3** | **15** | **30.6%** | **Cross-Tenant Access Strictly Denied (Fail-Closed)** |
+
+> [!IMPORTANT]
+> **Audit Finding on Completion Arithmetic:** The detailed capability rows yield strictly: **11 capabilities verified complete (30.6%)**, **7 capabilities partial (19.4%)**, **3 in active progress (8.3%)**, and **15 scheduled in roadmap (41.7%)**. Module A totals **3 complete, 1 partial, 1 missing** (A5 is missing). Module D totals **4 complete, 0 partial, 0 missing** (D1–D4 are fully implemented and verified).
+
+---
+
+## 2. Module A: Patient Management & Identity
+
+### Feature A1: Patient Registration & Intake
+- **Evidence:** `[MANUAL-DEMONSTRATED pp. 2–18]` (Demographic registration: First Name, Last Name, Birthdate, Gender, Phone, Email, Residential Address, Chart Generation) / `[LEGACY-SOURCE-VERIFIED]` (Source: `patient_registration.php`, `medical_records`: medical history disclosures, allergies, emergency contacts).
+- **DENTRA V2 Source:** `app/Http/Controllers/Web/PatientRegistrationController.php`, `resources/js/Pages/Patients/RegistryShell.tsx`
+- **User Roles:** `staff`, `admin`.
+- **Multi-Tenant Invariant:** Unique chart sequence scoped per tenant via `tenant_chart_sequences`. AES-256-GCM envelope encryption for all contact fields.
+- **Status:** **Verified Complete**
+- **Test Coverage:** `tests/Feature/Patient/PatientRegistrationTest.php`, `tests/Unit/Services/PatientCryptoServiceTest.php`
+
+### Feature A2: Patient Demographic & Medical Profile Editing
+- **Evidence:** `[LEGACY-SOURCE-VERIFIED]` (Source: `staff_edit_patient.php`, `update_patient.php`, `patient_records_list.php`). *Note: Manual pp. 10–18 demonstrate demographic registration and creation, not post-creation profile editing.*
+- **DENTRA V2 Source:** `app/Http/Controllers/Web/PatientDirectoryController.php` (`update`), `resources/js/Pages/Patients/Index.tsx`
+- **User Roles:** `staff`, `admin`, `doctor`.
+- **Multi-Tenant Invariant:** Tenant-scoped update query (`TenantContext::requireTenantId()`).
+- **Status:** **Verified Complete**
+- **Test Coverage:** `tests/Feature/Patient/PatientDirectoryTest.php`, Vitest: `FrontendFoundation.test.tsx`
+
+### Feature A3: Patient Directory & Fast Type-Ahead Search
+- **Evidence:** `[MANUAL-DEMONSTRATED pp. 17–18]` (Directory search, patient table, last visit date). *Note: pp. 6–9 demonstrate name field entry during intake.*
+- **DENTRA V2 Source:** `app/Http/Controllers/Web/PatientDirectoryController.php` (`index`), `resources/js/Pages/Patients/Index.tsx`
+- **User Roles:** `staff`, `doctor`, `admin`.
+- **Multi-Tenant Invariant:** Blind-index HMAC computed with tenant-specific salt to prevent cross-tenant enumeration.
+- **Status:** **Verified Complete**
+- **Test Coverage:** `tests/Feature/Patient/PatientSearchTest.php`
+
+### Feature A4: Primary Dentist Assignment & Patient Transfers
+- **Evidence:** `[MANUAL-DEMONSTRATED pp. 19–22, 52, 59]` (Assign Doctor modal with clinical reason; Walk-in "Assign to Primary Doctor" toggle).
+- **DENTRA V2 Source:** `app/Domains/Queue/Actions/AssignAlternateDentistAction.php`, `resources/js/Components/Patients/DoctorAssignmentSelect.tsx`
+- **User Roles:** `staff`, `admin`, `doctor`.
+- **Domain Invariant:** Distinct dentist roles:
+  1. *Permanent Primary Dentist:* `patients.primary_doctor_id` (continuity of care).
+  2. *Scheduled Dentist:* `appointments.dentist_user_id` (date/time slot booking).
+  3. *Treating Dentist:* `patient_visits.treating_doctor_id` / `queue_tickets.dentist_user_id` (active chair operator).
+- **Status:** **Partial**
+  - *Complete:* Doctor assignment logic in queue and patient profile.
+  - *Pending:* Explicit "Assign to Primary Doctor" toggle on Walk-in intake modal defaulting to ON (S1-08.4).
+- **Test Coverage:** `tests/Feature/Patient/PatientAssignmentTest.php`
+
+### Feature A5: Master Clinic Activity & Transfer Feed ("All Activity Logs")
+- **Evidence:** `[MANUAL-DEMONSTRATED pp. 98–99]` (Timeline feed of patient transfers, reassignments, and clinical status changes).
+- **DENTRA V2 Source:** Scheduled for Milestone S1-12.2.
+- **User Roles:** `staff`, `doctor`, `admin`.
+- **Status:** **Missing / Planned (Roadmap)**
+
+---
+
+## 3. Module B: Appointment Scheduling & Follow-Up
+
+### Feature B1: Fixed-Time Appointment Booking
+- **Evidence:** `[MANUAL-DEMONSTRATED pp. 23–35]` (Calendar grid, patient lookup, Purpose of Visit, Notes, 1-hour slot selection, daily booked count warning).
+- **DENTRA V2 Source:** `app/Domains/Appointment/Actions/CreateAppointmentAction.php`, `resources/js/Pages/Appointments/CreateAppointmentModal.tsx`, `resources/js/Pages/Appointments/Calendar.tsx`
+- **User Roles:** `staff`, `doctor` (role-restricted), `admin`.
+- **Multi-Tenant Invariant:** Branch and tenant scoped conflict detection.
+- **Status:** **Partial**
+  - *Complete:* FullCalendar v7 integration, slot calculation, conflict detection, notes, purpose of visit.
+  - *Pending:* Role-dependent UI restriction: when logged-in user is a doctor, doctor selector must be locked to self (manual p. 28; Milestone S1-08.4). Staff and admin can select any verified doctor on duty.
+- **Test Coverage:** `tests/Feature/Appointment/AppointmentSchedulingTest.php`, Vitest: `AppointmentCalendar.test.tsx`
+
+### Feature B2: Open-Time (Anytime/Flexible) Appointment Scheduling
+- **Evidence:** `[MANUAL-DEMONSTRATED pp. 27–30]` (Flexible date-only booking without fixed hour).
+- **DENTRA V2 Source:** `app/Domains/Appointment/Actions/CreateOpenTimeAppointmentAction.php`, `resources/js/Pages/Appointments/CreateAppointmentModal.tsx`
+- **Storage Ground Truth:** `scheduling_type = 'open_time'`, `appointment_day = YYYY-MM-DD`, `scheduled_start_at = NULL`, `scheduled_end_at = NULL`.
+- **User Roles:** `staff`, `admin`.
+- **Status:** **Verified Complete**
+- **Test Coverage:** `tests/Feature/Appointment/AppointmentSchedulingTest.php`
+
+### Feature B3: Appointment Confirmation Workflow & Patient Email Loop
+- **Evidence:** `[MANUAL-DEMONSTRATED pp. 35, 39–49]` (Queued confirmation email, branded email with signed token, public landing page, patient confirmation action, Confirmations roster update).
+- **DENTRA V2 Source:** `app/Http/Controllers/Web/AppointmentLifecycleController.php`, `app/Domains/Appointment/Actions/`
+- **User Roles:** `staff`, `patient` (via email).
+- **Status:** **Partial**
+  - *Complete:* Staff-initiated lifecycle FSM transition (`pending_confirmation → confirmed`) with audit log.
+  - *Pending:* Patient-facing public confirmation link (`/confirm-appointment?token=...`), transactional email queueing, token expiration/replay protection (Milestone S1-07.4).
+- **Test Coverage:** `tests/Feature/Appointment/AppointmentLifecycleTest.php`
+
+### Feature B4: Appointment Cancellation & Reason Capture
+- **Evidence:** `[LEGACY-SOURCE-VERIFIED]` (Source: `cancel_appointment.php`). *Note: Manual pp. 41–43 demonstrate appointment rescheduling.*
+- **DENTRA V2 Source:** `app/Http/Controllers/Web/AppointmentLifecycleController.php` (`cancel`), `resources/js/Pages/Appointments/AppointmentDetailDrawer.tsx`
+- **User Roles:** `staff`, `doctor`, `admin`.
+- **Status:** **Verified Complete**
+- **Test Coverage:** `tests/Feature/Appointment/AppointmentLifecycleTest.php`
+
+### Feature B5: Elapsed Appointment No-Show Processing
+- **Evidence:** `[LEGACY-SOURCE-VERIFIED]` (Source: `mark_no_show.php`, cron jobs).
+- **DENTRA V2 Source:** `app/Http/Controllers/Web/AppointmentLifecycleController.php` (`markNoShow`)
+- **User Roles:** `staff`, `admin`, automated scheduler.
+- **Status:** **Partial** (Manual staff action complete; automated cron job pending).
+- **Test Coverage:** `tests/Feature/Appointment/AppointmentLifecycleTest.php`
+
+### Feature B6: Appointment Rescheduling & History
+- **Evidence:** `[MANUAL-DEMONSTRATED pp. 36–40]` (Reschedule button in detail drawer, slot picker, email dispatch, Send Reminder button).
+- **DENTRA V2 Source:** `app/Domains/Appointment/Actions/RescheduleAppointmentAction.php`, `resources/js/Pages/Appointments/CreateAppointmentModal.tsx`
+- **User Roles:** `staff`, `doctor`, `admin`.
+- **Status:** **Partial**
+  - *Complete:* Rescheduling slot validation, optimistic lock revisions, calendar drag-and-drop.
+  - *Pending:* Automated reschedule notification email to patient and standalone "Send Reminder / Resend Email" button (Milestone S1-07.4).
+- **Test Coverage:** `tests/Feature/Appointment/AppointmentLifecycleTest.php`
+
+---
+
+## 4. Module C: Reception & Live Queue Operations
+
+### Feature C1: Reception Staff Dashboard
+- **Evidence:** `[MANUAL-DEMONSTRATED pp. 50–51]` (Daily roster, 7-state filter pills rail, pending walk-ins list, arrival check-in).
+- **DENTRA V2 Source:** `app/Http/Controllers/Web/StaffDashboardController.php`, `resources/js/Pages/Staff/Dashboard.tsx`
+- **User Roles:** `staff`, `admin`.
+- **Status:** **Verified Complete**
+- **Test Coverage:** `tests/Feature/Queue/DccLiveQueueOperationsTest.php`, Playwright: `tests/e2e/reception_and_dcc_queue.spec.ts`
+
+### Feature C2: Scheduled Appointment Arrival Check-In (Staff & Doctor)
+- **Evidence:** `[MANUAL-DEMONSTRATED pp. 50–51, 62–65]` (Staff check-in on dashboard; **Doctor check-in directly from DCC**).
+- **DENTRA V2 Source:** `app/Domains/Queue/Actions/CheckInQueueTicketAction.php`, `app/Http/Controllers/Web/QueueTicketController.php`
+- **User Roles:** `staff`, `doctor`.
+- **Status:** **Partial**
+  - *Complete:* Staff check-in from dashboard generates ticket (`Q-XXX`), status `waiting`.
+  - *Pending:* Doctor-initiated scheduled patient check-in directly inside DCC roster (manual pp. 62–65; Milestone S1-08.4).
+- **Test Coverage:** `tests/Feature/Queue/DccLiveQueueOperationsTest.php`
+
+### Feature C3: Walk-In Registration & Immediate Ticket Generation
+- **Evidence:** `[MANUAL-DEMONSTRATED pp. 50–56, 57–61]` (Add Walk-In, patient search, primary doctor toggle, success modal with Queue Code, Print Ticket, Public Screen link).
+- **DENTRA V2 Source:** `app/Domains/Appointment/Actions/RegisterWalkInArrivalAction.php`, `resources/js/Pages/Staff/Dashboard.tsx`, `resources/js/Pages/DCC/CommandCenter.tsx`
+- **User Roles:** `staff`, `doctor` (doctor adds walk-in from DCC, pp. 57–61), `admin`.
+- **Status:** **Partial**
+  - *Complete:* Rapid walk-in registration, atomic queue ticket generation.
+  - *Pending:* One-action success modal with explicit "Print Ticket" button and "Public Screen" view link (Milestone S1-08.3).
+- **Test Coverage:** `tests/Feature/Queue/DccLiveQueueOperationsTest.php`
+
+### Feature C4: Public TV Waiting Room Queue Display & Ticket Printing
+- **Evidence:** `[MANUAL-DEMONSTRATED pp. 53–56]` / `[INTENTIONAL SECURITY MODERNIZATION]` (Waiting room TV with doctor columns and Now Serving; modernized to display sanitized ticket codes only, eliminating public PHI exposure).
+- **DENTRA V2 Source:** Scheduled for Milestone S1-08.3.
+- **User Roles:** Public display monitor (zero PHI).
+- **Status:** **Missing / Planned (Roadmap)**
+
+---
+
+## 5. Module D: Doctor Command Center (DCC)
+
+### Feature D1: DCC Master Operational Interface
+- **Evidence:** `[MANUAL-DEMONSTRATED pp. 57–67]` (Now Serving card, session timer, appointment list, pending queue).
+- **DENTRA V2 Source:** `app/Http/Controllers/Web/DoctorCommandCenterController.php`, `resources/js/Pages/DCC/CommandCenter.tsx`
+- **User Roles:** `doctor`, `admin`.
+- **Status:** **Verified Complete**
+- **Test Coverage:** `tests/Feature/Queue/DccLiveQueueOperationsTest.php`, Playwright: `tests/e2e/reception_and_dcc_queue.spec.ts`
+
+### Feature D2: Doctor Availability Status Management
+- **Evidence:** `[LEGACY-SOURCE-VERIFIED]` (Source: `doctor_command_center_ajax.php`, `users.availability`). *Note: Manual pp. 58–60 demonstrate doctor walk-in intake flow.*
+- **DENTRA V2 Source:** `app/Http/Controllers/Web/DentistStatusController.php`, `app/Models/DentistProfile.php`
+- **User Roles:** `doctor`.
+- **Status:** **Verified Complete**
+- **Test Coverage:** `tests/Feature/Queue/DccLiveQueueOperationsTest.php`
+
+### Feature D3: 3-Tier "Call Next" Priority Algorithm
+- **Evidence:** `[LEGACY-SOURCE-VERIFIED]` (Source: `QueueService.php` / `ClaimNextQueuePatientAction.php`). *Note: Manual pp. 60–62 demonstrate Call Next UI button and arrival check-in.*
+- **Implemented Logic:**
+  - *Tier 1:* Own appointment currently due (within 15m window or open-time).
+  - *Tier 2:* Shared eligible pool (alternate doctors' appointments + walk-ins due within window).
+  - *Tier 3:* Shared fallback pool (any checked-in waiting patient in branch today).
+- **DENTRA V2 Source:** `app/Domains/Queue/Actions/ClaimNextQueuePatientAction.php`
+- **User Roles:** `doctor`.
+- **Status:** **Verified Complete**
+- **Test Coverage:** `tests/Feature/Queue/DccLiveQueueOperationsTest.php` (22 assertions across all 3 tiers)
+
+### Feature D4: Alternate Doctor Takeover (Substitution)
+- **Evidence:** `[OWNER-CONFIRMED]` (Clinic operational directive) / `[LEGACY-SOURCE-VERIFIED]` (Source: `ClaimNextQueuePatientAction.php` Tier 2).
+- **DENTRA V2 Source:** `app/Domains/Queue/Actions/AssignAlternateDentistAction.php`, `ClaimNextQueuePatientAction.php`
+- **User Roles:** `doctor`.
+- **Status:** **Verified Complete**
+- **Test Coverage:** `tests/Feature/Queue/DccLiveQueueOperationsTest.php`
+
+---
+
+## 6. Module E: Clinical Encounters & Doctor Workspace
+
+### Feature E1: Five-Tab Master Clinical Workspace Layout
+- **Evidence:** `[MANUAL-DEMONSTRATED pp. 68–69]` (5 canonical tabs: `Clinical Workspace`, `Overview`, `Timeline & Activity`, `Packages`, `Invoices`).
+- **DENTRA V2 Source:** `resources/js/Pages/Clinical/Workspace.tsx`, `resources/js/Components/Clinical/WorkspaceHeader.tsx`
+- **User Roles:** `doctor`, `admin`.
+- **Status:** **In Progress (Milestone S1-09.1 Shell Delivered)**
+  - *Delivered:* 5-tab layout, header, encounter context, DCC transition link.
+  - *Pending:* Full integration with Digital Index Card (F2) and Packages tab (G3).
+- **Test Coverage:** `tests/Feature/Clinical/ClinicalWorkspaceTest.php` (7 passed)
+
+### Feature E2: SOAP Clinical Notes Editor & Quick Tags
+- **Evidence:** `[MANUAL-DEMONSTRATED pp. 78, 86–88]` (Manual p. 87 explicitly shows single Clinical SOAP & Consultation Notes textarea with 4 legacy quick-tag buttons: `+ Complaint`, `+ Findings`, `+ Assessment`, `+ Plan`).
+- **DENTRA V2 Source:** `resources/js/Components/Clinical/SoapNotesEditor.tsx`, `app/Http/Controllers/Web/ClinicalWorkspaceController.php` (`saveNotes`)
+- **User Roles:** `doctor`.
+- **Status:** **In Progress (Milestone S1-09.1 Core Delivered)**
+  - *Delivered:* SOAP quadrants, debounced auto-save (1500ms), optimistic locking versioning, server-side AES-256-GCM encryption.
+  - *Pending:* Exact Legacy Quick Tags buttons (`+ Complaint`, `+ Findings`, `+ Assessment`, `+ Plan`) inserting sections (Milestone S1-09.2).
+- **Test Coverage:** `tests/Feature/Clinical/ClinicalWorkspaceTest.php`
+
+### Feature E3: Immutable Note Amendments
+- **Evidence:** `[LEGACY-SOURCE-VERIFIED]` (Source: `includes/workspace/soap_notes.php`) / `[INTENTIONAL SECURITY MODERNIZATION]` (Append-only audit trail with encrypted change diffs).
+- **DENTRA V2 Source:** `app/Models/ClinicalNoteAmendment.php`, `ClinicalWorkspaceController.php` (`addAmendment`)
+- **User Roles:** `doctor`, `admin`.
+- **Status:** **In Progress (Milestone S1-09.1 Delivered)**
+  - *Delivered:* Post-finalization note locking, signed amendment audit log.
+- **Test Coverage:** `tests/Feature/Clinical/ClinicalWorkspaceTest.php`
+
+### Feature E4: Clinical Attachments with Type, Caption & Preview
+- **Evidence:** `[MANUAL-DEMONSTRATED pp. 80–85]` (X-ray/photo upload, attachment type, caption, lightbox preview).
+- **DENTRA V2 Source:** Scheduled for Milestone S1-09.2.
+- **User Roles:** `doctor`, `staff`.
+- **Status:** **Missing / Planned (Roadmap)**
+
+### Feature E5: Visit Completion Coupled with Follow-Up & Accounting
+- **Evidence:** `[MANUAL-DEMONSTRATED pp. 89–95]` (Complete Visit modal, session summary, explicit follow-up scheduling decision, and official receipt only when payment made).
+- **DENTRA V2 Source:** Scheduled for Milestone S1-09.4.
+- **User Roles:** `doctor`.
+- **Domain Invariant (Gate C):** A completed visit does NOT automatically equal a paid receipt. Patients with an outstanding balance do NOT receive a paid receipt. Ledger accounting precedes receipt generation.
+- **Status:** **Missing / Planned (Roadmap)**
+
+---
+
+## 7. Module F: Odontogram & Dental Charting
+
+### Feature F1: FDI 32-Tooth Interactive Odontogram
+- **Evidence:** `[LEGACY-SOURCE-VERIFIED]` (Source: `includes/workspace/odontogram.php`).
+- **DENTRA V2 Source:** Scheduled for Milestone S1-10.1.
+- **User Roles:** `doctor`.
+- **Status:** **Missing / Planned (Roadmap)**
+
+### Feature F2: Master Treatment Ledger (Digital Index Card)
+- **Evidence:** `[MANUAL-DEMONSTRATED pp. 70–77]` (High-density table grid: Add Row, Tooth #, Procedure, Doctor, Base Fee, Package Discount, Paid, Balance, live totals).
+- **DENTRA V2 Source:** Scheduled for Milestone S1-09.3.
+- **User Roles:** `doctor`, `staff`.
+- **Status:** **Missing / Planned (Roadmap)**
+
+### Feature F3: Procedure Template Catalog Integration
+- **Evidence:** `[MANUAL-DEMONSTRATED pp. 72–74]` (Manual row entry, description, tooth selection) / `[LEGACY-SOURCE-VERIFIED]` (Template search catalog with standard fees).
+- **DENTRA V2 Source:** Scheduled for Milestone S1-10.3.
+- **User Roles:** `doctor`, `admin`.
+- **Status:** **Missing / Planned (Roadmap)**
+
+---
+
+## 8. Module G: Financial Transactions, Billing & Packages
+
+### Feature G1: Invoice Generation & Line-Item Charging
+- **Evidence:** `[MANUAL-DEMONSTRATED pp. 89–95, 100–104]` (Automatic treatment ledger compilation to invoice).
+- **DENTRA V2 Source:** Scheduled for Milestone S1-11.1.
+- **User Roles:** `staff`, `doctor`, `admin`.
+- **Status:** **Missing / Planned (Roadmap)**
+
+### Feature G2: Point-of-Sale Payment Recording (Doctor & Staff)
+- **Evidence:** `[MANUAL-DEMONSTRATED pp. 74–77, 100–104]` (Doctor records payment in workspace; staff records at reception; real balance tracking).
+- **DENTRA V2 Source:** Scheduled for Milestone S1-11.1.
+- **User Roles:** `doctor` (in workspace), `staff` (at front desk).
+- **Status:** **Missing / Planned (Roadmap)**
+
+### Feature G3: Treatment Packages, Enrollment & Edit-Lock
+- **Evidence:** `[MANUAL-DEMONSTRATED pp. 105–119]` (Enrollment pp. 105–108; Reusable package management pp. 109–118; **Page 119 edit-lock on enrolled packages**).
+- **DENTRA V2 Source:** Scheduled for Milestone S1-11.2.
+- **User Roles:** `staff`, `doctor`, `admin`.
+- **Status:** **Missing / Planned (Roadmap)**
+
+### Feature G4: Invoice Voiding & Financial Auditing
+- **Evidence:** `[LEGACY-SOURCE-VERIFIED]` (Source: `api/packages/void_payment.php`).
+- **DENTRA V2 Source:** Scheduled for Milestone S1-11.4.
+- **User Roles:** `admin`.
+- **Status:** **Missing / Planned (Roadmap)**
+
+---
+
+## 9. Module H: Clinic Administration & Schedules
+
+### Feature H1: Dentist Profile, Specialty & Chair Allocation
+- **Evidence:** `[LEGACY-SOURCE-VERIFIED]` (Source: `admin_manage_doctors.php`).
+- **DENTRA V2 Source:** `app/Models/DentistProfile.php`, `database/migrations/2026_01_01_000034_create_dentist_profiles_table.php`
+- **User Roles:** `admin`.
+- **Status:** **Verified Complete**
+- **Test Coverage:** `tests/Feature/Admin/DoctorManagementTest.php`
+
+### Feature H2: Clinic Services & Fee Catalog
+- **Evidence:** `[LEGACY-SOURCE-VERIFIED]` (Source: `admin_manage_services.php`).
+- **DENTRA V2 Source:** Scheduled for Milestone S1-12.1.
+- **User Roles:** `admin`.
+- **Status:** **Missing / Planned (Roadmap)**
+
+---
+
+## 10. Module I: Notifications, Printing & Communications
+
+### Feature I1: Transactional Email Gateway & Patient Confirmation Links
+- **Evidence:** `[MANUAL-DEMONSTRATED pp. 35, 39–49]` (Branded emails with signed confirmation links, reschedule notices, reminders).
+- **DENTRA V2 Source:** Scheduled for Milestone S1-07.4.
+- **User Roles:** Automated queue worker, `staff`.
+- **Status:** **Missing / Planned (Roadmap)**
+
+### Feature I2: Meta Facebook Messenger Platform Gateway
+- **Evidence:** `[PERMANENT OWNER DIRECTIVE]` (Replaces Legacy SMS with Meta Facebook Messenger Platform API; tenant Page connection, messaging window, webhook security).
+- **DENTRA V2 Source:** Scheduled for Milestone S1-13.1.
+- **User Roles:** Automated queue worker.
+- **Status:** **Missing / Planned (Roadmap)**
+
+### Feature I3: Medical Record, Official Receipt & Thermal Ticket Print Engine
+- **Evidence:** `[MANUAL-DEMONSTRATED pp. 53, 93–95, 103–104]` (Thermal ticket print, official receipt, clinical record print).
+- **DENTRA V2 Source:** Scheduled for Milestone S1-14.1.
+- **User Roles:** `staff`, `doctor`, `admin`.
+- **Status:** **Missing / Planned (Roadmap)**

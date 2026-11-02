@@ -331,55 +331,83 @@ export default function StaffDashboard({
                     ═══════════════════════════════════════════════════════════ */}
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5 sm:gap-4">
                     {/* Patients Waiting */}
-                    <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 shadow-xs hover:shadow-md transition-all">
-                        <div className="text-xs font-semibold text-slate-500 mb-1">
-                            Patients Waiting
+                    <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 shadow-xs hover:shadow-md transition-all flex items-center justify-between">
+                        <div>
+                            <div className="text-xs font-semibold text-slate-500 mb-1">
+                                Patients Waiting
+                            </div>
+                            <div className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight tabular-nums">
+                                {metrics.waiting}
+                            </div>
+                            <span className="inline-flex items-center px-2 py-0.5 mt-2 rounded-md text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200/70">
+                                In Reception
+                            </span>
                         </div>
-                        <div className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight tabular-nums">
-                            {metrics.waiting}
+                        <div className="w-10 h-10 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center shrink-0 shadow-xs">
+                            <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                            </svg>
                         </div>
-                        <span className="inline-flex items-center px-2 py-0.5 mt-2 rounded-md text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200/70 ring-1 ring-amber-500/10">
-                            In Reception
-                        </span>
                     </div>
 
                     {/* In Consultation */}
-                    <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 shadow-xs hover:shadow-md transition-all">
-                        <div className="text-xs font-semibold text-slate-500 mb-1">
-                            In Consultation
+                    <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 shadow-xs hover:shadow-md transition-all flex items-center justify-between">
+                        <div>
+                            <div className="text-xs font-semibold text-slate-500 mb-1">
+                                In Consultation
+                            </div>
+                            <div className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight tabular-nums">
+                                {metrics.current}
+                            </div>
+                            <span className="inline-flex items-center px-2 py-0.5 mt-2 rounded-md text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200/70">
+                                With Doctor
+                            </span>
                         </div>
-                        <div className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight tabular-nums">
-                            {metrics.current}
+                        <div className="w-10 h-10 rounded-full bg-blue-100 text-blue-600 flex items-center justify-center shrink-0 shadow-xs">
+                            <svg className="w-5 h-5 fill-current" viewBox="0 0 20 20">
+                                <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM9.555 7.168A1 1 0 008 8v4a1 1 0 001.555.832l3-2a1 1 0 000-1.664l-3-2z" clipRule="evenodd" />
+                            </svg>
                         </div>
-                        <span className="inline-flex items-center px-2 py-0.5 mt-2 rounded-md text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200/70 ring-1 ring-blue-500/10">
-                            With Doctor
-                        </span>
                     </div>
 
                     {/* Completed Visits */}
-                    <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 shadow-xs hover:shadow-md transition-all">
-                        <div className="text-xs font-semibold text-slate-500 mb-1">
-                            Completed Visits
+                    <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 shadow-xs hover:shadow-md transition-all flex items-center justify-between">
+                        <div>
+                            <div className="text-xs font-semibold text-slate-500 mb-1">
+                                Completed Visits
+                            </div>
+                            <div className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight tabular-nums">
+                                {metrics.done}
+                            </div>
+                            <span className="inline-flex items-center px-2 py-0.5 mt-2 rounded-md text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/70">
+                                Done Today
+                            </span>
                         </div>
-                        <div className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight tabular-nums">
-                            {metrics.done}
+                        <div className="w-10 h-10 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center shrink-0 shadow-xs">
+                            <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                            </svg>
                         </div>
-                        <span className="inline-flex items-center px-2 py-0.5 mt-2 rounded-md text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/70 ring-1 ring-emerald-500/10">
-                            Done Today
-                        </span>
                     </div>
 
                     {/* Today's Confirmed */}
-                    <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 shadow-xs hover:shadow-md transition-all border-l-4 border-l-purple-600">
-                        <div className="text-xs font-semibold text-slate-500 mb-1">
-                            Today's Confirmed
+                    <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 shadow-xs hover:shadow-md transition-all border-l-4 border-l-purple-600 flex items-center justify-between">
+                        <div>
+                            <div className="text-xs font-semibold text-slate-500 mb-1">
+                                Today's Confirmed
+                            </div>
+                            <div className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight tabular-nums">
+                                {metrics.confirmed}
+                            </div>
+                            <span className="inline-flex items-center px-2 py-0.5 mt-2 rounded-md text-[11px] font-semibold bg-purple-50 text-purple-700 border border-purple-200/70">
+                                Scheduled
+                            </span>
                         </div>
-                        <div className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight tabular-nums">
-                            {metrics.confirmed}
+                        <div className="w-10 h-10 rounded-full bg-purple-100 text-purple-600 flex items-center justify-center shrink-0 shadow-xs">
+                            <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                            </svg>
                         </div>
-                        <span className="inline-flex items-center px-2 py-0.5 mt-2 rounded-md text-[11px] font-semibold bg-purple-50 text-purple-700 border border-purple-200/70 ring-1 ring-purple-500/10">
-                            Scheduled
-                        </span>
                     </div>
                 </div>
 
@@ -392,25 +420,28 @@ export default function StaffDashboard({
                         <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs flex flex-col h-full overflow-hidden">
                             {/* Card Header with Title and Segmented Status Pills */}
                             <div className="p-3 sm:p-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3 bg-slate-50/40">
-                                <div className="flex items-center justify-between">
+                                <div className="flex items-center gap-2">
+                                    <svg className="w-4 h-4 text-blue-600 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                                    </svg>
                                     <h2 className="text-base font-bold text-slate-900 whitespace-nowrap">
                                         Appointments
                                     </h2>
                                 </div>
 
-                                {/* Segmented Filter Pills (Single-line, horizontally scrollable on mobile) */}
-                                <div className="flex items-center gap-1 flex-nowrap overflow-x-auto pb-1 sm:pb-0 shrink-0 max-w-full">
+                                {/* Segmented Filter Pills Rail (Single-line, horizontally scrollable on mobile) */}
+                                <div className="bg-slate-100/90 p-0.5 rounded-full border border-slate-200/80 inline-flex items-center gap-0.5 flex-nowrap overflow-x-auto pb-0 shrink-0 max-w-full">
                                     <button
                                         type="button"
                                         onClick={() => setApptFilter('all')}
-                                        className={`px-2 py-1 rounded-full text-xs font-semibold transition-all flex items-center gap-1 whitespace-nowrap ${
+                                        className={`px-2 py-0.5 rounded-full text-[11px] transition-all flex items-center gap-1 whitespace-nowrap ${
                                             apptFilter === 'all'
-                                                ? 'bg-blue-600 text-white shadow-xs'
-                                                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                                                ? 'bg-white text-slate-900 shadow-xs font-bold'
+                                                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 font-semibold'
                                         }`}
                                     >
                                         <span>All</span>
-                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'all' ? 'bg-blue-700 text-white' : 'bg-slate-100 text-slate-700'}`}>
+                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'all' ? 'bg-blue-600 text-white' : 'bg-slate-200/80 text-slate-700'}`}>
                                             {appointments.length}
                                         </span>
                                     </button>
@@ -418,14 +449,14 @@ export default function StaffDashboard({
                                     <button
                                         type="button"
                                         onClick={() => setApptFilter('in_consultation')}
-                                        className={`px-2 py-1 rounded-full text-xs font-semibold transition-all flex items-center gap-1 whitespace-nowrap ${
+                                        className={`px-2 py-0.5 rounded-full text-[11px] transition-all flex items-center gap-1 whitespace-nowrap ${
                                             apptFilter === 'in_consultation'
-                                                ? 'bg-blue-600 text-white shadow-xs'
-                                                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                                                ? 'bg-white text-slate-900 shadow-xs font-bold'
+                                                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 font-semibold'
                                         }`}
                                     >
                                         <span>In Consultation</span>
-                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'in_consultation' ? 'bg-blue-700 text-white' : 'bg-slate-100 text-slate-700'}`}>
+                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'in_consultation' ? 'bg-blue-600 text-white' : 'bg-slate-200/80 text-slate-700'}`}>
                                             {inConsultApptsCount}
                                         </span>
                                     </button>
@@ -433,14 +464,14 @@ export default function StaffDashboard({
                                     <button
                                         type="button"
                                         onClick={() => setApptFilter('waiting')}
-                                        className={`px-2 py-1 rounded-full text-xs font-semibold transition-all flex items-center gap-1 whitespace-nowrap ${
+                                        className={`px-2 py-0.5 rounded-full text-[11px] transition-all flex items-center gap-1 whitespace-nowrap ${
                                             apptFilter === 'waiting'
-                                                ? 'bg-blue-600 text-white shadow-xs'
-                                                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                                                ? 'bg-white text-slate-900 shadow-xs font-bold'
+                                                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 font-semibold'
                                         }`}
                                     >
                                         <span>Waiting</span>
-                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'waiting' ? 'bg-blue-700 text-white' : 'bg-slate-100 text-slate-700'}`}>
+                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'waiting' ? 'bg-blue-600 text-white' : 'bg-slate-200/80 text-slate-700'}`}>
                                             {waitingApptsCount}
                                         </span>
                                     </button>
@@ -448,14 +479,14 @@ export default function StaffDashboard({
                                     <button
                                         type="button"
                                         onClick={() => setApptFilter('walkin')}
-                                        className={`px-2 py-1 rounded-full text-xs font-semibold transition-all flex items-center gap-1 whitespace-nowrap ${
+                                        className={`px-2 py-0.5 rounded-full text-[11px] transition-all flex items-center gap-1 whitespace-nowrap ${
                                             apptFilter === 'walkin'
-                                                ? 'bg-blue-600 text-white shadow-xs'
-                                                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                                                ? 'bg-white text-slate-900 shadow-xs font-bold'
+                                                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 font-semibold'
                                         }`}
                                     >
                                         <span>Walk-in</span>
-                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'walkin' ? 'bg-blue-700 text-white' : 'bg-slate-100 text-slate-700'}`}>
+                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'walkin' ? 'bg-blue-600 text-white' : 'bg-slate-200/80 text-slate-700'}`}>
                                             {walkinApptsCount}
                                         </span>
                                     </button>
@@ -463,14 +494,14 @@ export default function StaffDashboard({
                                     <button
                                         type="button"
                                         onClick={() => setApptFilter('completed')}
-                                        className={`px-2 py-1 rounded-full text-xs font-semibold transition-all flex items-center gap-1 whitespace-nowrap ${
+                                        className={`px-2 py-0.5 rounded-full text-[11px] transition-all flex items-center gap-1 whitespace-nowrap ${
                                             apptFilter === 'completed'
-                                                ? 'bg-blue-600 text-white shadow-xs'
-                                                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                                                ? 'bg-white text-slate-900 shadow-xs font-bold'
+                                                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 font-semibold'
                                         }`}
                                     >
                                         <span>Done</span>
-                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'completed' ? 'bg-blue-700 text-white' : 'bg-slate-100 text-slate-700'}`}>
+                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'completed' ? 'bg-blue-600 text-white' : 'bg-slate-200/80 text-slate-700'}`}>
                                             {completedApptsCount}
                                         </span>
                                     </button>
@@ -478,14 +509,14 @@ export default function StaffDashboard({
                                     <button
                                         type="button"
                                         onClick={() => setApptFilter('scheduled')}
-                                        className={`px-2 py-1 rounded-full text-xs font-semibold transition-all flex items-center gap-1 whitespace-nowrap ${
+                                        className={`px-2 py-0.5 rounded-full text-[11px] transition-all flex items-center gap-1 whitespace-nowrap ${
                                             apptFilter === 'scheduled'
-                                                ? 'bg-blue-600 text-white shadow-xs'
-                                                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                                                ? 'bg-white text-slate-900 shadow-xs font-bold'
+                                                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 font-semibold'
                                         }`}
                                     >
                                         <span>Scheduled</span>
-                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'scheduled' ? 'bg-blue-700 text-white' : 'bg-slate-100 text-slate-700'}`}>
+                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'scheduled' ? 'bg-blue-600 text-white' : 'bg-slate-200/80 text-slate-700'}`}>
                                             {scheduledApptsCount}
                                         </span>
                                     </button>
@@ -493,14 +524,14 @@ export default function StaffDashboard({
                                     <button
                                         type="button"
                                         onClick={() => setApptFilter('no_show')}
-                                        className={`px-2 py-1 rounded-full text-xs font-semibold transition-all flex items-center gap-1 whitespace-nowrap ${
+                                        className={`px-2 py-0.5 rounded-full text-[11px] transition-all flex items-center gap-1 whitespace-nowrap ${
                                             apptFilter === 'no_show'
-                                                ? 'bg-blue-600 text-white shadow-xs'
-                                                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                                                ? 'bg-white text-slate-900 shadow-xs font-bold'
+                                                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 font-semibold'
                                         }`}
                                     >
                                         <span>No Show</span>
-                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'no_show' ? 'bg-blue-700 text-white' : 'bg-slate-100 text-slate-700'}`}>
+                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'no_show' ? 'bg-blue-600 text-white' : 'bg-slate-200/80 text-slate-700'}`}>
                                             {noShowApptsCount}
                                         </span>
                                     </button>
@@ -524,9 +555,12 @@ export default function StaffDashboard({
                                     <tbody className="divide-y divide-slate-100 text-slate-700">
                                         {filteredAppointments.length === 0 ? (
                                             <tr>
-                                                <td colSpan={7} className="py-12 text-center text-slate-400">
+                                                <td colSpan={7} className="py-14 text-center text-slate-400">
                                                     <div className="flex flex-col items-center justify-center">
-                                                        <p className="font-semibold text-slate-600 text-sm">No matching appointments found today.</p>
+                                                        <svg className="w-10 h-10 mb-2.5 text-slate-300 stroke-[1.5]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                                            <path strokeLinecap="round" strokeLinejoin="round" d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4" />
+                                                        </svg>
+                                                        <p className="font-semibold text-slate-700 text-sm">No matching appointments found today.</p>
                                                         <p className="text-xs text-slate-400 mt-0.5">Appointments scheduled or walk-ins registered for today will appear here.</p>
                                                     </div>
                                                 </td>
@@ -641,7 +675,10 @@ export default function StaffDashboard({
                     <div className="col-span-12 xl:col-span-4 flex flex-col gap-6">
                         {/* 1. Walk-In Intake Form Card (Legacy V1 Parity) */}
                         <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 flex flex-col">
-                            <div className="flex items-center justify-between mb-4 pb-3 border-b border-slate-100">
+                            <div className="flex items-center gap-2 mb-4 pb-3 border-b border-slate-100">
+                                <svg className="w-4 h-4 text-blue-600 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+                                </svg>
                                 <h3 className="font-bold text-slate-900 text-base">
                                     Walk-in
                                 </h3>

@@ -121,6 +121,15 @@ class CreateAppointmentAction
 
         // 5. Dentist Validation (Verified Profile + Active Branch Membership)
         $dentistUserId = (int) $data['dentist_user_id'];
+
+        // Gate B Parity Rule (Manual p. 28): Doctor can only book for themselves
+        if ($actor->role === 'doctor' && $dentistUserId !== (int) $actor->id) {
+            throw new HttpResponseException(response()->json([
+                'message' => 'Doctors may only book appointments assigned to themselves.',
+                'error' => 'DOCTOR_BOOKING_ROLE_LOCKED',
+            ], 403));
+        }
+
         $dentistUser = User::where('id', $dentistUserId)->first();
         if (! $dentistUser || $dentistUser->status !== 'active') {
             throw new HttpResponseException(response()->json([

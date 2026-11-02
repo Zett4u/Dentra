@@ -6,6 +6,7 @@ use App\Traits\BelongsToTenant;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 class PatientVisit extends Model
@@ -58,5 +59,10 @@ class PatientVisit extends Model
     public function queueTicket(): BelongsTo
     {
         return $this->belongsTo(QueueTicket::class, 'queue_ticket_id');
+    }
+
+    public function clinicalNote(): HasOne
+    {
+        return $this->hasOne(ClinicalNote::class, 'visit_id');
     }
 }

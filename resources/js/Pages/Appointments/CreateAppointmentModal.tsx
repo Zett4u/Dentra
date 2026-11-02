@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { router } from '@inertiajs/react';
+import { router, usePage } from '@inertiajs/react';
 import { Button } from '@/Components/ui/Button';
 import { CalendarEventProps } from '@/Pages/Appointments/Components/AppointmentEvent';
+import type { SharedInertiaProps } from '@/types/inertia';
 
 export interface DentistOption {
     id: number;
@@ -54,10 +55,16 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
     const today = new Date().toISOString().split('T')[0] ?? '';
     const isReschedule = Boolean(rescheduleAppointment && rescheduleAppointment.id > 0);
 
+    const page = usePage<SharedInertiaProps>();
+    const currentUser = page.props.auth?.user;
+    const isDoctor = currentUser?.role === 'doctor';
+
+    const resolvedInitialDentistId = isDoctor && currentUser?.id
+        ? currentUser.id
+        : (defaultDentistId ?? (dentists[0]?.id ?? ''));
+
     const [patientId, setPatientId] = useState<number | string>(patients[0]?.id ?? '');
-    const [dentistId, setDentistId] = useState<number | string>(
-        defaultDentistId ?? (dentists[0]?.id ?? '')
-    );
+    const [dentistId, setDentistId] = useState<number | string>(resolvedInitialDentistId);
     const [appointmentDay, setAppointmentDay] = useState<string>(defaultDate ?? today);
     const [schedulingType, setSchedulingType] = useState<'fixed_one_hour' | 'open_time' | 'walk_in'>('fixed_one_hour');
     const [patientSearch, setPatientSearch] = useState<string>('');
@@ -114,7 +121,11 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
             setAppointmentDay(apptDate);
             setNotes(rescheduleAppointment.notes || '');
         } else {
-            if (defaultDentistId) setDentistId(defaultDentistId);
+            if (isDoctor && currentUser?.id) {
+                setDentistId(currentUser.id);
+            } else if (defaultDentistId) {
+                setDentistId(defaultDentistId);
+            }
             if (defaultDate) setAppointmentDay(defaultDate);
             if (patients.length > 0 && !patientId && patients[0]) setPatientId(patients[0].id);
             setNotes('');
@@ -630,18 +641,28 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                     )}
                                 </div>
                                 <div className="rounded-[10px] border border-[#e5e5ea] bg-white p-2.5">
-                                    <label
-                                        htmlFor="staffCreateAppointmentDoctorId"
-                                        className="mb-1 block text-xs font-semibold text-[#1c1c1e]"
-                                    >
-                                        {schedulingType === 'walk_in' ? 'Preferred Dentist (Optional)' : 'Assigned Dentist'} {schedulingType !== 'walk_in' && <span className="text-red-600">*</span>}
-                                    </label>
+                                    <div className="flex items-center justify-between mb-1">
+                                        <label
+                                            htmlFor="staffCreateAppointmentDoctorId"
+                                            className="block text-xs font-semibold text-[#1c1c1e]"
+                                        >
+                                            {schedulingType === 'walk_in' ? 'Preferred Dentist (Optional)' : 'Assigned Dentist'} {schedulingType !== 'walk_in' && <span className="text-red-600">*</span>}
+                                        </label>
+                                        {isDoctor && (
+                                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">
+                                                <svg className="w-2.5 h-2.5 shrink-0" fill="currentColor" viewBox="0 0 20 20">
+                                                    <path fillRule="evenodd" d="M5 9V7a5 5 0 0110 0v2a2 2 0 012 2v5a2 2 0 01-2 2H5a2 2 0 01-2-2v-5a2 2 0 012-2zm8-2v2H7V7a3 3 0 016 0z" clipRule="evenodd" />
+                                                </svg>
+                                                Locked to Self
+                                            </span>
+                                        )}
+                                    </div>
                                     <select
                                         id="staffCreateAppointmentDoctorId"
                                         name="doctor_id"
                                         value={dentistId}
                                         onChange={(e) => setDentistId(e.target.value)}
-                                        disabled={isReschedule}
+                                        disabled={isReschedule || isDoctor}
                                         required={schedulingType !== 'walk_in'}
                                         className="min-h-9 w-full rounded-lg border border-slate-200 bg-[#f8fafc] px-3 py-1.5 text-sm font-medium text-[#122a50] focus:border-[#122a50] focus:outline-none focus:ring-2 focus:ring-[#122a50] disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-600"
                                     >
@@ -652,6 +673,11 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                             </option>
                                         ))}
                                     </select>
+                                    {isDoctor && (
+                                        <p className="mt-1 text-[11px] text-slate-500">
+                                            Per clinic manual (p. 28), doctor bookings are assigned to the authenticated dentist.
+                                        </p>
+                                    )}
                                 </div>
                             </div>
 

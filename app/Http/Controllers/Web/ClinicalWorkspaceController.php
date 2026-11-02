@@ -1,0 +1,138 @@
+<?php
+
+namespace App\Http\Controllers\Web;
+
+use App\Context\TenantContext;
+use App\Domains\Clinical\Actions\InitializeClinicalEncounterAction;
+use App\Http\Controllers\Controller;
+use App\Models\ClinicalNote;
+use App\Models\ClinicalNoteAmendment;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Inertia\Inertia;
+use Inertia\Response;
+use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
+
+class ClinicalWorkspaceController extends Controller
+{
+    public function __construct(
+        private readonly InitializeClinicalEncounterAction $initializeEncounterAction
+    ) {}
+
+    /**
+     * Display the clinical workspace encounter for a patient visit.
+     */
+    public function show(Request $request, int $visit): Response|JsonResponse
+    {
+        $actor = $request->user();
+        $encounter = $this->initializeEncounterAction->execute($visit, $actor);
+
+        if ($request->wantsJson()) {
+            return response()->json([
+                'success' => true,
+                'encounter' => $encounter,
+            ]);
+        }
+
+        return Inertia::render('Clinical/Workspace', [
+            'encounter' => $encounter,
+        ]);
+    }
+
+    /**
+     * Auto-save or update SOAP clinical notes for an open visit.
+     */
+    public function saveNotes(Request $request, int $visit): JsonResponse
+    {
+        $tenantId = (int) TenantContext::current()->getTenantId();
+        $actor = $request->user();
+        $validated = $request->validate([
+            'subjective' => ['nullable', 'string'],
+            'objective' => ['nullable', 'string'],
+            'assessment' => ['nullable', 'string'],
+            'plan' => ['nullable', 'string'],
+            'version' => ['nullable', 'integer'],
+        ]);
+
+        $note = ClinicalNote::where('visit_id', $visit)
+            ->where('tenant_id', $tenantId)
+            ->first();
+
+        if (! $note) {
+            throw new NotFoundHttpException('Clinical note not found for this encounter.');
+        }
+
+        if ($note->is_locked) {
+            return response()->json([
+                'success' => false,
+                'message' => 'This clinical note is finalized and locked. Please append an amendment.',
+            ], 422);
+        }
+
+        // Optimistic locking check
+        if (isset($validated['version']) && (int) $validated['version'] !== (int) $note->version) {
+            throw new ConflictHttpException('The clinical note was modified by another session. Please reload to avoid overwriting changes.');
+        }
+
+        DB::transaction(function () use ($note, $validated, $actor) {
+            $note->fill([
+                'subjective' => $validated['subjective'] ?? $note->subjective,
+                'objective' => $validated['objective'] ?? $note->objective,
+                'assessment' => $validated['assessment'] ?? $note->assessment,
+                'plan' => $validated['plan'] ?? $note->plan,
+                'doctor_id' => $actor->id,
+                'version' => $note->version + 1,
+            ]);
+            $note->save();
+        });
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Clinical notes saved successfully.',
+            'version' => $note->version,
+            'updated_at' => $note->updated_at?->toIso8601String(),
+        ]);
+    }
+
+    /**
+     * Append an immutable amendment to a finalized or locked clinical note.
+     */
+    public function addAmendment(Request $request, int $visit): JsonResponse
+    {
+        $tenantId = (int) TenantContext::current()->getTenantId();
+        $actor = $request->user();
+        $validated = $request->validate([
+            'amendment_text' => ['required', 'string', 'min:3', 'max:5000'],
+            'reason' => ['required', 'string', 'min:3', 'max:255'],
+        ]);
+
+        $note = ClinicalNote::where('visit_id', $visit)
+            ->where('tenant_id', $tenantId)
+            ->firstOrFail();
+
+        $amendment = DB::transaction(function () use ($note, $actor, $validated) {
+            return ClinicalNoteAmendment::create([
+                'tenant_id' => $note->tenant_id,
+                'clinical_note_id' => $note->id,
+                'doctor_id' => $actor->id,
+                'amendment_text' => $validated['amendment_text'],
+                'reason' => $validated['reason'],
+                'signed_at' => now(),
+            ]);
+        });
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Clinical note amendment appended and signed.',
+            'amendment' => [
+                'id' => $amendment->id,
+                'amendment_text' => $amendment->amendment_text,
+                'reason' => $amendment->reason,
+                'signed_at' => $amendment->signed_at->toIso8601String(),
+                'doctor_name' => $actor->name,
+            ],
+        ]);
+    }
+}
