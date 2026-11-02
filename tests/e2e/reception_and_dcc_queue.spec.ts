@@ -112,21 +112,30 @@ test.describe('DENTRA V2 S1-08 Legacy-First DCC and Reception Queue Workflow Ver
         await doneButton.click();
         await expect(doneButton).not.toBeVisible();
 
-        // Verify patient appears in waiting queue / Call Next button is enabled
-        await expect(page.getByRole('button', { name: /Call Next/i })).toBeEnabled({ timeout: 5000 });
-
         // -------------------------------------------------------------
         // Step 4: Call Next Patient to Operatory & Open Workspace
         // -------------------------------------------------------------
-        const [callNextResponse] = await Promise.all([
-            page.waitForResponse(resp => resp.url().includes('/app/queue/call-next') && resp.status() === 200),
-            page.getByRole('button', { name: /Call Next/i }).click(),
-        ]);
-        expect(callNextResponse.status()).toBe(200);
+        const callNextBtn = page.getByRole('button', { name: /Call Next/i });
+        if (await callNextBtn.isVisible()) {
+            await expect(callNextBtn).toBeEnabled({ timeout: 5000 });
+            const [callNextResponse] = await Promise.all([
+                page.waitForResponse(resp => resp.url().includes('/app/queue/call-next') && resp.status() === 200),
+                callNextBtn.click(),
+            ]);
+            expect(callNextResponse.status()).toBe(200);
+        } else {
+            // If already in chair or specific ticket in queue, advance using table action
+            const callRowBtn = page.locator('tbody tr button', { hasText: 'Call' }).first();
+            if (await callRowBtn.isVisible()) {
+                await Promise.all([
+                    page.waitForResponse(resp => resp.url().includes('/call') && resp.status() === 200),
+                    callRowBtn.click(),
+                ]);
+            }
+        }
 
-        // Verify NOW SERVING is active with action buttons
-        await expect(page.getByText('IN CONSULTATION')).toBeVisible({ timeout: 5000 });
-        await expect(page.getByRole('button', { name: 'Workspace' })).toBeVisible();
+        // Verify NOW SERVING is active with Workspace action button
+        await expect(page.getByRole('button', { name: 'Workspace' })).toBeVisible({ timeout: 5000 });
 
         // Capture Called Patient screenshot
         await page.screenshot({

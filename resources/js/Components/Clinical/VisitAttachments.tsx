@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import axios from 'axios';
 
 export interface EncounterAttachment {
     id: number;
@@ -82,18 +83,15 @@ export const VisitAttachments: React.FC<VisitAttachmentsProps> = ({
                 formData.append('caption', caption.trim());
             }
 
-            const response = await fetch(`/app/clinical/encounters/${visitId}/attachments`, {
-                method: 'POST',
+            const response = await axios.post(`/app/clinical/encounters/${visitId}/attachments`, formData, {
                 headers: {
-                    'Accept': 'application/json',
-                    'X-CSRF-TOKEN': (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement)?.content || '',
+                    'Content-Type': 'multipart/form-data',
                 },
-                body: formData,
             });
 
-            const data = await response.json();
+            const data = response.data;
 
-            if (response.ok && data.success && data.attachment) {
+            if (data.success && data.attachment) {
                 setAttachments(prev => [...prev, data.attachment]);
                 setSelectedFile(null);
                 setCaption('');
@@ -104,8 +102,8 @@ export const VisitAttachments: React.FC<VisitAttachmentsProps> = ({
             } else {
                 setUploadError(data.message || 'Failed to upload attachment.');
             }
-        } catch (err: unknown) {
-            const msg = err instanceof Error ? err.message : 'Network error during upload.';
+        } catch (err: any) {
+            const msg = err.response?.data?.message || err.message || 'Network error during upload.';
             setUploadError(msg);
         } finally {
             setIsUploading(false);
@@ -118,16 +116,9 @@ export const VisitAttachments: React.FC<VisitAttachmentsProps> = ({
         if (!confirm('Are you sure you want to delete this attachment?')) return;
 
         try {
-            const response = await fetch(`/app/clinical/encounters/${visitId}/attachments/${attachmentId}`, {
-                method: 'DELETE',
-                headers: {
-                    'Accept': 'application/json',
-                    'X-CSRF-TOKEN': (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement)?.content || '',
-                },
-            });
-
-            const data = await response.json();
-            if (response.ok && data.success) {
+            const response = await axios.delete(`/app/clinical/encounters/${visitId}/attachments/${attachmentId}`);
+            const data = response.data;
+            if (data.success) {
                 setAttachments(prev => prev.filter(a => a.id !== attachmentId));
                 if (activeLightboxIndex !== null) {
                     setActiveLightboxIndex(null);
@@ -135,8 +126,9 @@ export const VisitAttachments: React.FC<VisitAttachmentsProps> = ({
             } else {
                 alert(data.message || 'Failed to delete attachment.');
             }
-        } catch {
-            alert('Network error deleting attachment.');
+        } catch (err: any) {
+            const msg = err.response?.data?.message || err.message || 'Network error deleting attachment.';
+            alert(msg);
         }
     };
 

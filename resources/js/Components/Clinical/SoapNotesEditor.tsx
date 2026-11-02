@@ -1,4 +1,5 @@
 import React, { useState, useRef, useCallback } from 'react';
+import axios from 'axios';
 
 export interface ClinicalNoteData {
     id: number;
@@ -81,25 +82,17 @@ export const SoapNotesEditor: React.FC<SoapNotesEditorProps> = ({
         setErrorMessage(null);
 
         try {
-            const response = await fetch(`/app/clinical/encounters/${visitId}/notes`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Accept': 'application/json',
-                    'X-CSRF-TOKEN': (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement)?.content || '',
-                },
-                body: JSON.stringify({
-                    subjective,
-                    objective,
-                    assessment,
-                    plan,
-                    version,
-                }),
+            const response = await axios.post(`/app/clinical/encounters/${visitId}/notes`, {
+                subjective,
+                objective,
+                assessment,
+                plan,
+                version,
             });
 
-            const data = await response.json();
+            const data = response.data;
 
-            if (response.ok && data.success) {
+            if (data.success) {
                 setSaveStatus('saved');
                 if (data.version) {
                     setVersion(data.version);
@@ -109,9 +102,9 @@ export const SoapNotesEditor: React.FC<SoapNotesEditorProps> = ({
                 setSaveStatus('error');
                 setErrorMessage(data.message || 'Failed to save notes.');
             }
-        } catch (err: unknown) {
+        } catch (err: any) {
             setSaveStatus('error');
-            const msg = err instanceof Error ? err.message : 'Network error saving clinical notes.';
+            const msg = err.response?.data?.message || err.message || 'Network error saving clinical notes.';
             setErrorMessage(msg);
         }
     }, [visitId, subjective, objective, assessment, plan, version, isLocked, onNoteSaved]);
@@ -136,21 +129,13 @@ export const SoapNotesEditor: React.FC<SoapNotesEditorProps> = ({
 
         setIsSubmittingAmendment(true);
         try {
-            const response = await fetch(`/app/clinical/encounters/${visitId}/amendments`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Accept': 'application/json',
-                    'X-CSRF-TOKEN': (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement)?.content || '',
-                },
-                body: JSON.stringify({
-                    amendment_text: amendmentText,
-                    reason: amendmentReason,
-                }),
+            const response = await axios.post(`/app/clinical/encounters/${visitId}/amendments`, {
+                amendment_text: amendmentText,
+                reason: amendmentReason,
             });
 
-            const data = await response.json();
-            if (response.ok && data.success) {
+            const data = response.data;
+            if (data.success) {
                 setAmendments(prev => [...prev, data.amendment]);
                 setAmendmentText('');
                 setAmendmentReason('');
@@ -158,8 +143,8 @@ export const SoapNotesEditor: React.FC<SoapNotesEditorProps> = ({
             } else {
                 alert(data.message || 'Failed to add amendment.');
             }
-        } catch (err: unknown) {
-            const msg = err instanceof Error ? err.message : 'Network error adding amendment.';
+        } catch (err: any) {
+            const msg = err.response?.data?.message || err.message || 'Network error adding amendment.';
             alert(msg);
         } finally {
             setIsSubmittingAmendment(false);

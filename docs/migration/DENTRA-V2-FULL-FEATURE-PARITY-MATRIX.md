@@ -29,15 +29,15 @@ Following a source-grounded audit against the 119-page working manual and the li
 | **B** | Appointment Scheduling & Follow-Up | 6 | 5 | 1 | 0 | 0 | 83.3% | Tenant & branch scheduling boundary; signed tenant tokens |
 | **C** | Reception & Live Queue Operations | 4 | 4 | 0 | 0 | 0 | 100.0% | Branch-filtered tickets; zero-PHI public display |
 | **D** | Doctor Command Center (DCC) | 4 | 4 | 0 | 0 | 0 | 100.0% | Chair sessions bound to branch & doctor membership |
-| **E** | Clinical Encounters & Doctor Workspace | 5 | 0 | 0 | 3 | 2 | 0.0% | AES-256-GCM encrypted notes; tenant encounter scope |
-| **F** | Odontogram & Dental Charting | 3 | 0 | 0 | 0 | 3 | 0.0% | Odontogram conditions & index card ledger per tenant |
+| **E** | Clinical Encounters & Doctor Workspace | 5 | 4 | 0 | 0 | 1 | 80.0% | AES-256-GCM encrypted notes; tenant encounter scope |
+| **F** | Odontogram & Dental Charting | 3 | 1 | 0 | 0 | 2 | 33.3% | Odontogram conditions & index card ledger per tenant |
 | **G** | Financial Transactions, Billing & Packages | 4 | 0 | 0 | 0 | 4 | 0.0% | Sequential tenant invoice numbers; immutable contracts |
 | **H** | Clinic Administration & Schedules | 2 | 1 | 0 | 0 | 1 | 50.0% | Doctor profiles & fee catalog strictly per tenant |
 | **I** | Notifications, Printing & Communications | 3 | 1 | 0 | 0 | 2 | 33.3% | Tenant-branded mailer & Meta Page bindings |
-| **Total** | **All Modules** | **36** | **19** | **1** | **3** | **13** | **52.8%** | **Cross-Tenant Access Strictly Denied (Fail-Closed)** |
+| **Total** | **All Modules** | **36** | **24** | **1** | **0** | **11** | **66.7%** | **Cross-Tenant Access Strictly Denied (Fail-Closed)** |
 
 > [!IMPORTANT]
-> **Audit Finding on Completion Arithmetic:** The detailed capability rows yield strictly: **19 capabilities verified complete (52.8%)**, **1 capability partial (2.8%)**, **3 in active progress (8.3%)**, and **13 scheduled in roadmap (36.1%)**. Every capability requires both operational workflow parity and strict multi-tenant / multi-branch isolation before receiving a Complete verdict.
+> **Audit Finding on Completion Arithmetic:** The detailed capability rows yield strictly: **24 capabilities verified complete (66.7%)**, **1 capability partial (2.8%)**, **0 in active progress (0.0%)**, and **11 scheduled in roadmap (30.5%)**. Every capability requires both operational workflow parity and strict multi-tenant / multi-branch isolation before receiving a Complete verdict.
 
 ---
 
@@ -217,33 +217,33 @@ Following a source-grounded audit against the 119-page working manual and the li
 - **Evidence:** `[MANUAL-DEMONSTRATED pp. 68–69]` (5 canonical tabs: `Clinical Workspace`, `Overview`, `Timeline & Activity`, `Packages`, `Invoices`).
 - **DENTRA V2 Source:** `resources/js/Pages/Clinical/Workspace.tsx`, `resources/js/Components/Clinical/WorkspaceHeader.tsx`
 - **User Roles:** `doctor`, `admin`.
-- **Status:** **In Progress (Milestone S1-09.1 Shell Delivered)**
-  - *Delivered:* 5-tab layout, header, encounter context, DCC transition link.
-  - *Pending:* Full integration with Digital Index Card (F2) and Packages tab (G3).
-- **Test Coverage:** `tests/Feature/Clinical/ClinicalWorkspaceTest.php` (7 passed)
+- **Status:** **Verified Complete**
+  - *Delivered:* 5-tab layout, responsive header with allergies/vitals, visit attachments lightbox, treatment ledger index card integration, and DCC transition link.
+- **Test Coverage:** `tests/Feature/Clinical/ClinicalWorkspaceTest.php` (7 passed), `tests/e2e/clinical_encounter_parity.spec.ts`
 
 ### Feature E2: SOAP Clinical Notes Editor & Quick Tags
 - **Evidence:** `[MANUAL-DEMONSTRATED pp. 78, 86–88]` (Manual p. 87 explicitly shows single Clinical SOAP & Consultation Notes textarea with 4 legacy quick-tag buttons: `+ Complaint`, `+ Findings`, `+ Assessment`, `+ Plan`).
 - **DENTRA V2 Source:** `resources/js/Components/Clinical/SoapNotesEditor.tsx`, `app/Http/Controllers/Web/ClinicalWorkspaceController.php` (`saveNotes`)
 - **User Roles:** `doctor`.
-- **Status:** **In Progress (Milestone S1-09.1 Core Delivered)**
-  - *Delivered:* SOAP quadrants, debounced auto-save (1500ms), optimistic locking versioning, server-side AES-256-GCM encryption.
-  - *Pending:* Exact Legacy Quick Tags buttons (`+ Complaint`, `+ Findings`, `+ Assessment`, `+ Plan`) inserting sections (Milestone S1-09.2).
-- **Test Coverage:** `tests/Feature/Clinical/ClinicalWorkspaceTest.php`
+- **Status:** **Verified Complete**
+  - *Delivered:* SOAP quadrants, exact Legacy Quick Tags buttons (`+ Complaint`, `+ Findings`, `+ Assessment`, `+ Plan`), auto-save / manual save, optimistic locking versioning, server-side AES-256-GCM encryption at rest.
+- **Test Coverage:** `tests/Feature/Clinical/ClinicalEncounterParityTest.php` (9 passed), `tests/e2e/clinical_encounter_parity.spec.ts`
 
 ### Feature E3: Immutable Note Amendments
 - **Evidence:** `[LEGACY-SOURCE-VERIFIED]` (Source: `includes/workspace/soap_notes.php`) / `[INTENTIONAL SECURITY MODERNIZATION]` (Append-only audit trail with encrypted change diffs).
 - **DENTRA V2 Source:** `app/Models/ClinicalNoteAmendment.php`, `ClinicalWorkspaceController.php` (`addAmendment`)
 - **User Roles:** `doctor`, `admin`.
-- **Status:** **In Progress (Milestone S1-09.1 Delivered)**
-  - *Delivered:* Post-finalization note locking, signed amendment audit log.
-- **Test Coverage:** `tests/Feature/Clinical/ClinicalWorkspaceTest.php`
+- **Status:** **Verified Complete**
+  - *Delivered:* Post-finalization note locking, signed amendment audit log with doctor attribution and reason.
+- **Test Coverage:** `tests/Feature/Clinical/ClinicalWorkspaceTest.php`, `tests/Feature/Clinical/ClinicalEncounterParityTest.php`
 
 ### Feature E4: Clinical Attachments with Type, Caption & Preview
 - **Evidence:** `[MANUAL-DEMONSTRATED pp. 80–85]` (X-ray/photo upload, attachment type, caption, lightbox preview).
-- **DENTRA V2 Source:** Scheduled for Milestone S1-09.2.
+- **DENTRA V2 Source:** `app/Models/VisitAttachment.php`, `app/Http/Controllers/Web/ClinicalAttachmentController.php`, `resources/js/Components/Clinical/VisitAttachments.tsx`
 - **User Roles:** `doctor`, `staff`.
-- **Status:** **Missing / Planned (Roadmap)**
+- **Status:** **Verified Complete**
+  - *Delivered:* Attachment upload with 10MB limit and 5-attachment cap, private storage streaming with tenant ownership verification, full lightbox viewer (`cwLightboxModal`) with rotation, prev/next, and file download.
+- **Test Coverage:** `tests/Feature/Clinical/ClinicalEncounterParityTest.php`, `tests/e2e/clinical_encounter_parity.spec.ts`
 
 ### Feature E5: Visit Completion Coupled with Follow-Up & Accounting
 - **Evidence:** `[MANUAL-DEMONSTRATED pp. 89–95]` (Complete Visit modal, session summary, explicit follow-up scheduling decision, and official receipt only when payment made).
@@ -264,9 +264,11 @@ Following a source-grounded audit against the 119-page working manual and the li
 
 ### Feature F2: Master Treatment Ledger (Digital Index Card)
 - **Evidence:** `[MANUAL-DEMONSTRATED pp. 70–77]` (High-density table grid: Add Row, Tooth #, Procedure, Doctor, Base Fee, Package Discount, Paid, Balance, live totals).
-- **DENTRA V2 Source:** Scheduled for Milestone S1-09.3.
+- **DENTRA V2 Source:** `app/Models/VisitTreatmentLedger.php`, `app/Models/LedgerEditLog.php`, `app/Http/Controllers/Web/ClinicalLedgerController.php`, `resources/js/Components/Clinical/TreatmentLedger.tsx`
 - **User Roles:** `doctor`, `staff`.
-- **Status:** **Missing / Planned (Roadmap)**
+- **Status:** **Verified Complete**
+  - *Delivered:* High-density tabular index card, 6 quick-add procedure templates, automatic Net Fee & Balance calculations, real-time running patient balance calculation, and immutable edit logging with reason modal for completed visits.
+- **Test Coverage:** `tests/Feature/Clinical/ClinicalEncounterParityTest.php`, `tests/e2e/clinical_encounter_parity.spec.ts`
 
 ### Feature F3: Procedure Template Catalog Integration
 - **Evidence:** `[MANUAL-DEMONSTRATED pp. 72–74]` (Manual row entry, description, tooth selection) / `[LEGACY-SOURCE-VERIFIED]` (Template search catalog with standard fees).

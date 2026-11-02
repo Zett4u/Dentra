@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import axios from 'axios';
 
 export interface TreatmentLedgerRow {
     id?: number;
@@ -159,19 +160,11 @@ export const TreatmentLedger: React.FC<TreatmentLedgerProps> = ({
                 })),
             };
 
-            const response = await fetch(`/app/clinical/encounters/${visitId}/ledger`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Accept': 'application/json',
-                    'X-CSRF-TOKEN': (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement)?.content || '',
-                },
-                body: JSON.stringify(payload),
-            });
+            const response = await axios.post(`/app/clinical/encounters/${visitId}/ledger`, payload);
 
-            const data = await response.json();
+            const data = response.data;
 
-            if (response.ok && data.success) {
+            if (data.success) {
                 setSaveStatus('saved');
                 if (data.rows) setRows(data.rows);
                 if (data.patient_balance_summary) {
@@ -184,9 +177,9 @@ export const TreatmentLedger: React.FC<TreatmentLedgerProps> = ({
                 setSaveStatus('error');
                 setErrorMessage(data.message || 'Failed to save treatment ledger.');
             }
-        } catch (err: unknown) {
+        } catch (err: any) {
             setSaveStatus('error');
-            const msg = err instanceof Error ? err.message : 'Network error saving treatment ledger.';
+            const msg = err.response?.data?.message || err.message || 'Network error saving treatment ledger.';
             setErrorMessage(msg);
         }
     };

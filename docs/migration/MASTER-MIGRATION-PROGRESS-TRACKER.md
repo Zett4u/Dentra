@@ -14,22 +14,22 @@
 
 ```mermaid
 pie title Audited Functional Status (36 Capabilities)
-    "Verified Complete" : 19
+    "Verified Complete" : 24
     "Partial (Edge/Scheduler Pending)" : 1
-    "In Progress (S1-09.1 Shell)" : 3
-    "Missing / Planned (Roadmap)" : 13
+    "In Progress" : 0
+    "Missing / Planned (Roadmap)" : 11
 ```
 
 | Metric | Count | Percentage |
 | :--- | :---: | :---: |
 | **Total Identified Operational Capabilities** | **36** | **100.0%** |
-| **Verified Complete (Full Parity & Automated Tests)** | **19** | **52.8%** |
+| **Verified Complete (Full Parity & Automated Tests)** | **24** | **66.7%** |
 | **Partial (Core Complete, Edge/Loop Pending)** | **1** | **2.8%** |
-| **In Progress (Active Milestone S1-09.1 Shell Delivered)** | **3** | **8.3%** |
-| **Missing / Planned (Roadmap Phases 3 to 8)** | **13** | **36.1%** |
+| **In Progress** | **0** | **0.0%** |
+| **Missing / Planned (Roadmap Phases 3 to 8)** | **11** | **30.5%** |
 
 > [!IMPORTANT]
-> **Completion Metric Integrity:** Per Gate A direction, arbitrary weighted percentages have been eliminated. The single self-reported, auditable metric is **19 of 36 capabilities (52.8%) verified complete**. Every capability requires both operational workflow parity and strict multi-tenant / multi-branch isolation before receiving a Complete verdict.
+> **Completion Metric Integrity:** Per Gate A direction, arbitrary weighted percentages have been eliminated. The single self-reported, auditable metric is **24 of 36 capabilities (66.7%) verified complete**. Every capability requires both operational workflow parity and strict multi-tenant / multi-branch isolation before receiving a Complete verdict.
 
 > [!CAUTION]
 > **Staging Deployment Status:** **STRICTLY BLOCKED**. No staging deployment is authorized until all P0 manual journeys pass automated verification and the owner grants explicit staging authorization.
@@ -59,13 +59,13 @@ pie title Audited Functional Status (36 Capabilities)
 | **D2** | Doctor Availability Status | `[LEGACY-SOURCE-VERIFIED]` (Source: `ajax.php`) | Active | **Verified Complete** | `DccLiveQueueOperationsTest.php` (15) | None | Status toggle per doctor-tenant |
 | **D3** | 3-Tier "Call Next" Priority | `[LEGACY-SOURCE-VERIFIED]` (Source: `QueueService.php`) | Active | **Verified Complete** | `DccLiveQueueOperationsTest.php` (22) | None | 3-tier algorithm branch-scoped |
 | **D4** | Doctor Takeover / Substitution | `[OWNER-CONFIRMED]` / `[LEGACY-SOURCE-VERIFIED]` | Active | **Verified Complete** | `DccLiveQueueOperationsTest.php` (12) | None | Treating vs Scheduled dentist |
-| **E1** | 5-Tab Workspace Shell & Layout | `[MANUAL-DEMONSTRATED pp. 68–69]` | Active | **In Progress** | `ClinicalWorkspaceTest.php` (7) | Index card integration (S1-09.3) | Encounter tenant context |
-| **E2** | SOAP Clinical Notes & Quick Tags | `[MANUAL-DEMONSTRATED pp. 78, 86–88]` | Active | **In Progress** | `ClinicalWorkspaceTest.php` (7) | Legacy Quick Tags (`+ Complaint`, etc.) | Encrypted AES-256 at rest |
-| **E3** | Immutable Note Amendments | `[LEGACY-SOURCE-VERIFIED]` / `[SECURITY-MODERNIZATION]` | Active | **In Progress** | `ClinicalWorkspaceTest.php` (7) | Delivered in S1-09.1 | Append-only signed audit |
-| **E4** | Clinical Attachments & Preview | `[MANUAL-DEMONSTRATED pp. 80–85]` | Active | **Missing** | Roadmap S1-09.2 | Private presigned storage | Tenant storage directory |
+| **E1** | 5-Tab Workspace Shell & Layout | `[MANUAL-DEMONSTRATED pp. 68–69]` | Active | **Verified Complete** | `ClinicalWorkspaceTest.php` (7), `clinical_encounter_parity.spec.ts` | None | Encounter tenant context |
+| **E2** | SOAP Clinical Notes & Quick Tags | `[MANUAL-DEMONSTRATED pp. 78, 86–88]` | Active | **Verified Complete** | `ClinicalEncounterParityTest.php` (9), `clinical_encounter_parity.spec.ts` | None | Encrypted AES-256 at rest |
+| **E3** | Immutable Note Amendments | `[LEGACY-SOURCE-VERIFIED]` / `[SECURITY-MODERNIZATION]` | Active | **Verified Complete** | `ClinicalWorkspaceTest.php` (7), `ClinicalEncounterParityTest.php` (9) | None | Append-only signed audit |
+| **E4** | Clinical Attachments & Preview | `[MANUAL-DEMONSTRATED pp. 80–85]` | Active | **Verified Complete** | `ClinicalEncounterParityTest.php` (9), `clinical_encounter_parity.spec.ts` | None | Tenant storage directory |
 | **E5** | Visit Completion & Follow-Up | `[MANUAL-DEMONSTRATED pp. 89–95]` | Active | **Missing** | Roadmap S1-09.4 | Coupled to ledger & accounting | Explicit follow-up decision |
 | **F1** | FDI 32-Tooth Odontogram Chart | `[LEGACY-SOURCE-VERIFIED]` (Source: `odontogram.php`) | Active | **Missing** | Roadmap S1-10.1 | Interactive SVG chart | Tooth condition per tenant |
-| **F2** | Digital Index Card Ledger | `[MANUAL-DEMONSTRATED pp. 70–77]` | Active | **Missing** | Roadmap S1-09.3 | High-density grid & fee totals | Immutable financial rows |
+| **F2** | Digital Index Card Ledger | `[MANUAL-DEMONSTRATED pp. 70–77]` | Active | **Verified Complete** | `ClinicalEncounterParityTest.php` (9), `clinical_encounter_parity.spec.ts` | None | Immutable financial rows |
 | **F3** | Procedure Catalog & Templates | `[MANUAL-DEMONSTRATED pp. 72–74]` / `[LEGACY-SOURCE-VERIFIED]` | Active | **Missing** | Roadmap S1-10.3 | Procedure quick insert | Tenant service pricing |
 | **G1** | Invoice Generation & Charging | `[MANUAL-DEMONSTRATED pp. 100–104]` | Active | **Missing** | Roadmap S1-11.1 | Ledger to invoice compilation | Sequential tenant invoice # |
 | **G2** | POS Payment Recording (Doc/Staff) | `[MANUAL-DEMONSTRATED pp. 74, 100]` | Active | **Missing** | Roadmap S1-11.1 | Doctor workspace payments | Real payment balance posting |
