@@ -6,6 +6,7 @@ use App\Http\Controllers\Web\AppointmentLifecycleController;
 use App\Http\Controllers\Web\CalendarStreamController;
 use App\Http\Controllers\Web\ClinicalAttachmentController;
 use App\Http\Controllers\Web\ClinicalLedgerController;
+use App\Http\Controllers\Web\ClinicalOdontogramController;
 use App\Http\Controllers\Web\ClinicalWorkspaceController;
 use App\Http\Controllers\Web\DentistStatusController;
 use App\Http\Controllers\Web\DoctorCommandCenterController;
@@ -98,4 +99,9 @@ Route::middleware(['auth', 'tenant.context', 'branch.context'])->prefix('app')->
     Route::get('/clinical/encounters/{visit}/ledger', [ClinicalLedgerController::class, 'index'])->name('app.clinical.ledger.index');
     Route::post('/clinical/encounters/{visit}/ledger', [ClinicalLedgerController::class, 'save'])->name('app.clinical.ledger.save');
     Route::post('/clinical/encounters/{visit}/complete', [ClinicalWorkspaceController::class, 'complete'])->name('app.clinical.encounters.complete');
+
+    // S1-10 Odontogram & Dental Charting
+    Route::get('/clinical/encounters/{visit}/odontogram', [ClinicalOdontogramController::class, 'show'])->name('app.clinical.odontogram.show');
+    Route::post('/clinical/encounters/{visit}/odontogram/conditions', [ClinicalOdontogramController::class, 'store'])->name('app.clinical.odontogram.store');
+    Route::post('/clinical/encounters/{visit}/odontogram/clear', [ClinicalOdontogramController::class, 'clear'])->name('app.clinical.odontogram.clear');
 });

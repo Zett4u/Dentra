@@ -157,6 +157,63 @@ test.describe('DENTRA V2 S1-09.2 & S1-09.3 Clinical Workspace & Parity Verificat
         await expect(lightboxModal).not.toBeVisible();
 
         // -------------------------------------------------------------
+        // Step 4B: Test FDI 32-Tooth Interactive Odontogram (Manual pp. 68–79, S1-10.1)
+        // -------------------------------------------------------------
+        const odontogramSection = page.getByTestId('odontogram-section');
+        await expect(odontogramSection).toBeVisible();
+        await expect(page.getByText('Interactive Odontogram')).toBeVisible();
+        await expect(page.getByText(/Upper Arch \(Maxillary\)/i)).toBeVisible();
+        await expect(page.getByText(/Lower Arch \(Mandibular\)/i)).toBeVisible();
+
+        // Select Tooth 16 and Tooth 26
+        const tooth16 = page.getByTestId('tooth-item-16');
+        const tooth26 = page.getByTestId('tooth-item-26');
+        await tooth16.click();
+        await tooth26.click();
+
+        const selectedBadge = page.getByTestId('odontogram-selected-badge');
+        await expect(selectedBadge).toHaveText('Selected: 16, 26');
+
+        await page.screenshot({
+            path: path.join(ARTIFACT_DIR, 's1-10-odontogram-adult-chart.png'),
+        });
+
+        // Open Mark Condition modal
+        const markConditionBtn = page.getByTestId('odontogram-mark-condition-btn');
+        await markConditionBtn.click();
+        await expect(page.getByText('Record Tooth Condition')).toBeVisible();
+
+        // Select Caries and surface M
+        await page.getByRole('button', { name: /Mesial \(M\)/i }).click();
+
+        await page.screenshot({
+            path: path.join(ARTIFACT_DIR, 's1-10-odontogram-condition-modal.png'),
+        });
+
+        // Save condition
+        await Promise.all([
+            page.waitForResponse(resp => resp.url().includes('/odontogram/conditions') && resp.status() === 200),
+            page.getByRole('button', { name: 'Save Condition' }).click(),
+        ]);
+        await expect(page.getByText('Record Tooth Condition')).not.toBeVisible();
+
+        // Test "Add Row for Selected" bridge to Treatment Ledger (Legacy V1 Parity)
+        const tooth14 = page.getByTestId('tooth-item-14');
+        await tooth14.click();
+        await expect(selectedBadge).toHaveText('Selected: 14');
+
+        const addRowForSelectedBtn = page.getByTestId('odontogram-add-row-btn');
+        await expect(addRowForSelectedBtn).toBeEnabled();
+        await addRowForSelectedBtn.click();
+
+        // Selection should be cleared
+        await expect(selectedBadge).toHaveText('Selected: None');
+
+        await page.screenshot({
+            path: path.join(ARTIFACT_DIR, 's1-10-odontogram-add-row-bridge.png'),
+        });
+
+        // -------------------------------------------------------------
         // Step 5: Test Treatment Ledger & Digital Index Card (Manual pp. 70–77)
         // -------------------------------------------------------------
         await expect(page.getByText('Treatment Ledger & Digital Index Card')).toBeVisible();

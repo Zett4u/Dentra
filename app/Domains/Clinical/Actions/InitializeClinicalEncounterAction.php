@@ -109,6 +109,10 @@ class InitializeClinicalEncounterAction
         $lifetimePaid = (float) $allActiveLedger->sum('paid_amount');
         $runningBalance = max(0, $lifetimeNet - $lifetimePaid);
 
+        // Load 32-Tooth Odontogram Chart (S1-10.1, Manual pp. 68–79)
+        $odontogramAction = new GetPatientOdontogramAction();
+        $odontogramData = $odontogramAction->execute($visit->patient_id, $tenantId);
+
         return [
             'visit' => [
                 'id' => $visit->id,
@@ -247,6 +251,7 @@ class InitializeClinicalEncounterAction
                     'running_balance' => round($runningBalance, 2),
                 ],
             ],
+            'odontogram' => $odontogramData,
         ];
     }
 }

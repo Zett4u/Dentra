@@ -30,14 +30,14 @@ Following a source-grounded audit against the 119-page working manual and the li
 | **C** | Reception & Live Queue Operations | 4 | 4 | 0 | 0 | 0 | 100.0% | Branch-filtered tickets; zero-PHI public display |
 | **D** | Doctor Command Center (DCC) | 4 | 4 | 0 | 0 | 0 | 100.0% | Chair sessions bound to branch & doctor membership |
 | **E** | Clinical Encounters & Doctor Workspace | 5 | 5 | 0 | 0 | 0 | 100.0% | AES-256-GCM encrypted notes; tenant encounter scope |
-| **F** | Odontogram & Dental Charting | 3 | 1 | 0 | 0 | 2 | 33.3% | Odontogram conditions & index card ledger per tenant |
+| **F** | Odontogram & Dental Charting | 3 | 2 | 0 | 0 | 1 | 66.7% | Odontogram conditions & index card ledger per tenant |
 | **G** | Financial Transactions, Billing & Packages | 4 | 0 | 0 | 0 | 4 | 0.0% | Sequential tenant invoice numbers; immutable contracts |
 | **H** | Clinic Administration & Schedules | 2 | 1 | 0 | 0 | 1 | 50.0% | Doctor profiles & fee catalog strictly per tenant |
 | **I** | Notifications, Printing & Communications | 3 | 1 | 0 | 0 | 2 | 33.3% | Tenant-branded mailer & Meta Page bindings |
-| **Total** | **All Modules** | **36** | **25** | **1** | **0** | **10** | **69.4%** | **Cross-Tenant Access Strictly Denied (Fail-Closed)** |
+| **Total** | **All Modules** | **36** | **26** | **1** | **0** | **9** | **72.2%** | **Cross-Tenant Access Strictly Denied (Fail-Closed)** |
 
 > [!IMPORTANT]
-> **Audit Finding on Completion Arithmetic:** The detailed capability rows yield strictly: **25 capabilities verified complete (69.4%)**, **1 capability partial (2.8%)**, **0 in active progress (0.0%)**, and **10 scheduled in roadmap (27.8%)**. Every capability requires both operational workflow parity and strict multi-tenant / multi-branch isolation before receiving a Complete verdict.
+> **Audit Finding on Completion Arithmetic:** The detailed capability rows yield strictly: **26 capabilities verified complete (72.2%)**, **1 capability partial (2.8%)**, **0 in active progress (0.0%)**, and **9 scheduled in roadmap (25.0%)**. Every capability requires both operational workflow parity and strict multi-tenant / multi-branch isolation before receiving a Complete verdict.
 
 ---
 
@@ -259,10 +259,12 @@ Following a source-grounded audit against the 119-page working manual and the li
 ## 7. Module F: Odontogram & Dental Charting
 
 ### Feature F1: FDI 32-Tooth Interactive Odontogram
-- **Evidence:** `[LEGACY-SOURCE-VERIFIED]` (Source: `includes/workspace/odontogram.php`).
-- **DENTRA V2 Source:** Scheduled for Milestone S1-10.1.
+- **Evidence:** `[LEGACY-SOURCE-VERIFIED]` (Source: `includes/workspace/odontogram.php`, `workspace-odontogram.js`).
+- **DENTRA V2 Source:** `app/Models/PatientToothRecord.php`, `app/Domains/Clinical/Actions/GetPatientOdontogramAction.php`, `app/Domains/Clinical/Actions/SaveToothConditionAction.php`, `app/Http/Controllers/Web/ClinicalOdontogramController.php`, `resources/js/Components/Clinical/Odontogram/OdontogramChart.tsx`
 - **User Roles:** `doctor`.
-- **Status:** **Missing / Planned (Roadmap)**
+- **Status:** **Verified Complete**
+  - *Delivered:* Full adult FDI 32-tooth interactive chart across Maxillary (Q1/Q2) and Mandibular (Q4/Q3) arches; status color coding (Sound, Caries, Restored, Crown, RCT, Missing strikethrough, Extraction Indicated, Implant); multi-tooth selection with live badge; "Add Row for Selected" bridge button to Treatment Ledger prefilling tooth numbers; surface selection modal (M, O/I, D, B, L, Whole Tooth); legacy keyword inference from treatment ledger rows with explicit records precedence; strict tenant boundary enforcement.
+- **Test Coverage:** `tests/Feature/Clinical/OdontogramTest.php` (6 tests), `resources/js/__tests__/OdontogramParity.test.tsx` (5 tests), `tests/e2e/clinical_encounter_parity.spec.ts`
 
 ### Feature F2: Master Treatment Ledger (Digital Index Card)
 - **Evidence:** `[MANUAL-DEMONSTRATED pp. 70–77]` (High-density table grid: Add Row, Tooth #, Procedure, Doctor, Base Fee, Package Discount, Paid, Balance, live totals).

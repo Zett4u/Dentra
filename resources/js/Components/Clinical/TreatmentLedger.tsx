@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, forwardRef, useImperativeHandle } from 'react';
 import axios from 'axios';
 
 export interface TreatmentLedgerRow {
@@ -34,7 +34,7 @@ export interface PatientBalanceSummary {
     running_balance: number;
 }
 
-interface TreatmentLedgerProps {
+export interface TreatmentLedgerProps {
     visitId: number;
     patientName: string;
     isLocked: boolean;
@@ -47,7 +47,11 @@ interface TreatmentLedgerProps {
     onLedgerUpdated?: (rows: TreatmentLedgerRow[], totals: LedgerTotals) => void;
 }
 
-export const TreatmentLedger: React.FC<TreatmentLedgerProps> = ({
+export interface TreatmentLedgerHandle {
+    addRowWithTooth: (toothStr: string, procedureName?: string, baseFee?: number) => void;
+}
+
+export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedgerProps>(({
     visitId,
     patientName,
     isLocked,
@@ -57,7 +61,7 @@ export const TreatmentLedger: React.FC<TreatmentLedgerProps> = ({
     currentDoctor,
     onBalanceUpdated,
     onLedgerUpdated,
-}) => {
+}, ref) => {
     const [rows, setRows] = useState<TreatmentLedgerRow[]>(initialRows || []);
     const [patientHistory] = useState<TreatmentLedgerRow[]>(initialPatientHistory);
     const [balanceSummary, setBalanceSummary] = useState<PatientBalanceSummary | undefined>(initialBalanceSummary);
@@ -128,6 +132,12 @@ export const TreatmentLedger: React.FC<TreatmentLedgerProps> = ({
         setRows(prev => [...prev, newRow]);
         setSaveStatus('dirty');
     };
+
+    useImperativeHandle(ref, () => ({
+        addRowWithTooth: (toothStr: string, procedureName = '', baseFee = 0) => {
+            handleAddRow(procedureName, baseFee, toothStr);
+        },
+    }));
 
     const handleUpdateRow = (index: number, field: keyof TreatmentLedgerRow, value: any) => {
         setRows(prev => {
@@ -620,4 +630,6 @@ export const TreatmentLedger: React.FC<TreatmentLedgerProps> = ({
             )}
         </div>
     );
-};
+});
+
+TreatmentLedger.displayName = 'TreatmentLedger';

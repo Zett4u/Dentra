@@ -1,10 +1,11 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef } from 'react';
 import { Head } from '@inertiajs/react';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { WorkspaceHeader, EncounterPatient, EncounterVisit } from '@/Components/Clinical/WorkspaceHeader';
 import { SoapNotesEditor, ClinicalNoteData } from '@/Components/Clinical/SoapNotesEditor';
 import { VisitAttachments, EncounterAttachment } from '@/Components/Clinical/VisitAttachments';
-import { TreatmentLedger, TreatmentLedgerRow, LedgerTotals, PatientBalanceSummary } from '@/Components/Clinical/TreatmentLedger';
+import { TreatmentLedger, TreatmentLedgerRow, LedgerTotals, PatientBalanceSummary, TreatmentLedgerHandle } from '@/Components/Clinical/TreatmentLedger';
+import { OdontogramChart, OdontogramPayload } from '@/Components/Clinical/Odontogram/OdontogramChart';
 import { CompleteVisitModal } from '@/Components/Clinical/CompleteVisitModal';
 import { VisitReceiptModal } from '@/Components/Clinical/VisitReceiptModal';
 
@@ -35,6 +36,7 @@ interface EncounterPayload {
         patient_history: TreatmentLedgerRow[];
         patient_balance_summary: PatientBalanceSummary;
     };
+    odontogram?: OdontogramPayload;
 }
 
 interface WorkspaceProps {
@@ -54,6 +56,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
     const [latestVisitTotals, setLatestVisitTotals] = useState<LedgerTotals>(ledger?.visit_totals || { fee: 0, discount: 0, net: 0, paid: 0, balance: 0 });
     const [completedReceipt, setCompletedReceipt] = useState<any>(null);
     const [followUpInfo, setFollowUpInfo] = useState<any>(null);
+    const ledgerRef = useRef<TreatmentLedgerHandle>(null);
 
     const handleCompleteSuccess = useCallback((result: any) => {
         setCurrentVisit(prev => ({
@@ -228,8 +231,19 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                 initialAttachments={attachments || []}
                             />
 
+                            {/* 32-Tooth Interactive Odontogram Chart (S1-10.1, Manual pp. 68–79) */}
+                            <OdontogramChart
+                                visitId={currentVisit.id}
+                                initialOdontogram={encounter.odontogram}
+                                isLocked={isEncounterLocked}
+                                onAddRowForSelected={(teethStr) => {
+                                    ledgerRef.current?.addRowWithTooth(teethStr);
+                                }}
+                            />
+
                             {/* Treatment Ledger & Digital Index Card (S1-09.3, Manual pp. 70–77) */}
                             <TreatmentLedger
+                                ref={ledgerRef}
                                 visitId={currentVisit.id}
                                 patientName={patient.name}
                                 isLocked={isEncounterLocked}
