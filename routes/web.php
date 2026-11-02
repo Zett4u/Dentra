@@ -97,4 +97,5 @@ Route::middleware(['auth', 'tenant.context', 'branch.context'])->prefix('app')->
     Route::delete('/clinical/encounters/{visit}/attachments/{attachment}', [ClinicalAttachmentController::class, 'destroy'])->name('app.clinical.attachments.destroy');
     Route::get('/clinical/encounters/{visit}/ledger', [ClinicalLedgerController::class, 'index'])->name('app.clinical.ledger.index');
     Route::post('/clinical/encounters/{visit}/ledger', [ClinicalLedgerController::class, 'save'])->name('app.clinical.ledger.save');
+    Route::post('/clinical/encounters/{visit}/complete', [ClinicalWorkspaceController::class, 'complete'])->name('app.clinical.encounters.complete');
 });

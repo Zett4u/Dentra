@@ -40,6 +40,8 @@ export interface WorkspaceHeaderProps {
         is_walk_in: boolean;
         checkin_time: string | null;
     } | null;
+    onOpenCompleteModal?: () => void;
+    onViewReceipt?: () => void;
 }
 
 export const WorkspaceHeader: React.FC<WorkspaceHeaderProps> = ({
@@ -48,6 +50,8 @@ export const WorkspaceHeader: React.FC<WorkspaceHeaderProps> = ({
     treatingDoctor,
     scheduledDoctor,
     queueTicket,
+    onOpenCompleteModal,
+    onViewReceipt,
 }) => {
     // Calculate Age if date of birth available
     const calculateAge = (dobString: string | null) => {
@@ -67,7 +71,7 @@ export const WorkspaceHeader: React.FC<WorkspaceHeaderProps> = ({
                     {/* Left: Back Link & Patient Identity */}
                     <div className="flex items-start sm:items-center gap-3">
                         <Link
-                            href="/dcc"
+                            href="/app/dcc"
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors border border-slate-200"
                         >
                             <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -132,8 +136,8 @@ export const WorkspaceHeader: React.FC<WorkspaceHeaderProps> = ({
                         </div>
                     </div>
 
-                    {/* Right: Alerts & Session Info */}
-                    <div className="flex items-center gap-3 self-end md:self-center">
+                    {/* Right: Alerts, Session Info & Complete Visit Action */}
+                    <div className="flex items-center gap-3 self-end md:self-center flex-wrap">
                         {patient.allergies && patient.allergies.length > 0 && (
                             <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
                                 <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -149,6 +153,42 @@ export const WorkspaceHeader: React.FC<WorkspaceHeaderProps> = ({
                             </svg>
                             <span>Visit #{visit.id}</span>
                         </div>
+
+                        {/* Complete Visit Button (Manual pp. 89–95) */}
+                        {visit.status === 'open' && onOpenCompleteModal && (
+                            <button
+                                type="button"
+                                id="cwCompleteVisitHeaderBtn"
+                                onClick={onOpenCompleteModal}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition-colors"
+                            >
+                                <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                                </svg>
+                                <span>Complete Visit</span>
+                            </button>
+                        )}
+
+                        {visit.status === 'completed' && (
+                            <div className="inline-flex items-center gap-2">
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 border border-slate-200 text-xs font-semibold">
+                                    <svg className="w-3.5 h-3.5 text-emerald-600" fill="currentColor" viewBox="0 0 20 20">
+                                        <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
+                                    </svg>
+                                    <span>Completed</span>
+                                </span>
+                                {onViewReceipt && (
+                                    <button
+                                        type="button"
+                                        id="cwViewReceiptHeaderBtn"
+                                        onClick={onViewReceipt}
+                                        className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-2xs transition-colors"
+                                    >
+                                        Receipt
+                                    </button>
+                                )}
+                            </div>
+                        )}
                     </div>
                 </div>
             </div>

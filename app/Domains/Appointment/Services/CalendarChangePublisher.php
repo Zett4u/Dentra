@@ -31,6 +31,10 @@ class CalendarChangePublisher
 
     public const QUEUE_TICKET_CANCELLED = 'queue.ticket_cancelled';
 
+    public const QUEUE_TICKET_COMPLETED = 'queue.ticket_completed';
+
+    public const VISIT_COMPLETED = 'clinical.visit_completed';
+
     public const QUEUE_DENTIST_ASSIGNED = 'queue.dentist_assigned';
 
     public const QUEUE_STATUS_CHANGED = 'queue.status_changed';

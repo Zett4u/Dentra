@@ -28,12 +28,25 @@ class PatientVisit extends Model
         'started_at',
         'completed_at',
         'chief_complaint',
+        'clinical_summary',
         'notes',
+        'follow_up_decision',
+        'follow_up_date',
+        'follow_up_notes',
+        'follow_up_appointment_id',
+        'receipt_number',
+        'total_billed',
+        'total_paid',
+        'balance_due',
     ];
 
     protected $casts = [
         'started_at' => 'datetime',
         'completed_at' => 'datetime',
+        'follow_up_date' => 'date',
+        'total_billed' => 'decimal:2',
+        'total_paid' => 'decimal:2',
+        'balance_due' => 'decimal:2',
     ];
 
     public function patient(): BelongsTo
@@ -64,5 +77,10 @@ class PatientVisit extends Model
     public function clinicalNote(): HasOne
     {
         return $this->hasOne(ClinicalNote::class, 'visit_id');
+    }
+
+    public function followUpAppointment(): BelongsTo
+    {
+        return $this->belongsTo(Appointment::class, 'follow_up_appointment_id');
     }
 }

@@ -216,5 +216,60 @@ test.describe('DENTRA V2 S1-09.2 & S1-09.3 Clinical Workspace & Parity Verificat
             path: path.join(ARTIFACT_DIR, 's1-09-billing-tab-summary.png'),
             fullPage: true,
         });
+
+        // -------------------------------------------------------------
+        // Step 7: Complete Visit with Follow-Up Scheduling & Official Receipt (Manual pp. 89–95)
+        // -------------------------------------------------------------
+        const completeVisitBtn = page.locator('#cwCompleteVisitHeaderBtn');
+        await expect(completeVisitBtn).toBeVisible();
+        await completeVisitBtn.click();
+
+        // Verify Complete Visit Modal opens
+        const completeModal = page.locator('#cwCompleteVisitModal');
+        await expect(completeModal).toBeVisible();
+        await expect(page.getByText('Complete Visit & Discharge Patient')).toBeVisible();
+
+        // Select 'Schedule Follow-Up'
+        const scheduleCard = completeModal.getByText('Schedule Follow-Up');
+        await scheduleCard.click();
+
+        // Fill in follow-up notes & checkout instructions
+        const followUpNotesInput = completeModal.locator('input[placeholder*="Suture removal"]');
+        await followUpNotesInput.fill('Composite restoration continuation for tooth #16');
+
+        const dischargeTextarea = completeModal.locator('textarea[placeholder*="clinical summary"]');
+        await dischargeTextarea.fill('Scaling and initial assessment completed. Patient advised on proper brushing technique.');
+
+        await page.screenshot({
+            path: path.join(ARTIFACT_DIR, 's1-09-complete-visit-modal.png'),
+        });
+
+        // Submit visit completion
+        const finalizeBtn = completeModal.locator('#cwFinalizeCompleteVisitBtn');
+        await Promise.all([
+            page.waitForResponse(resp => resp.url().includes('/complete') && resp.status() === 200),
+            finalizeBtn.click(),
+        ]);
+
+        // Verify receipt modal opens with official visit receipt
+        const receiptModal = page.locator('#cwReceiptModal');
+        await expect(receiptModal).toBeVisible({ timeout: 5000 });
+        await expect(receiptModal.getByText('Official Clinical Visit Receipt')).toBeVisible();
+        await expect(receiptModal.getByText('Print Receipt')).toBeVisible();
+
+        await page.screenshot({
+            path: path.join(ARTIFACT_DIR, 's1-09-official-visit-receipt.png'),
+        });
+
+        // Click Return to DCC
+        await receiptModal.getByRole('link', { name: /Return to DCC/i }).click();
+        await expect(page).toHaveURL(/.*\/app\/dcc/);
+
+        // Verify DCC shows chair released
+        await expect(page.getByRole('button', { name: /Call Next/i })).toBeVisible({ timeout: 5000 });
+
+        await page.screenshot({
+            path: path.join(ARTIFACT_DIR, 's1-09-dcc-chair-released.png'),
+        });
     });
 });

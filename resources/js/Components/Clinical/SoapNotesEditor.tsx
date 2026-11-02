@@ -22,12 +22,14 @@ export interface ClinicalNoteData {
 interface SoapNotesEditorProps {
     visitId: number;
     initialNote: ClinicalNoteData;
+    isLocked?: boolean;
     onNoteSaved?: (version: number) => void;
 }
 
 export const SoapNotesEditor: React.FC<SoapNotesEditorProps> = ({
     visitId,
     initialNote,
+    isLocked: propIsLocked,
     onNoteSaved,
 }) => {
     const [subjective, setSubjective] = useState(initialNote.subjective || '');
@@ -35,7 +37,7 @@ export const SoapNotesEditor: React.FC<SoapNotesEditorProps> = ({
     const [assessment, setAssessment] = useState(initialNote.assessment || '');
     const [plan, setPlan] = useState(initialNote.plan || '');
     const [version, setVersion] = useState(initialNote.version);
-    const isLocked = initialNote.is_locked;
+    const isLocked = propIsLocked ?? initialNote.is_locked;
     const [amendments, setAmendments] = useState(initialNote.amendments || []);
 
     const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'dirty' | 'error'>('saved');

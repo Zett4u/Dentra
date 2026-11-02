@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import axios from 'axios';
 
 export interface TreatmentLedgerRow {
@@ -44,6 +44,7 @@ interface TreatmentLedgerProps {
     initialBalanceSummary?: PatientBalanceSummary;
     currentDoctor: { id: number; name: string };
     onBalanceUpdated?: (summary: PatientBalanceSummary) => void;
+    onLedgerUpdated?: (rows: TreatmentLedgerRow[], totals: LedgerTotals) => void;
 }
 
 export const TreatmentLedger: React.FC<TreatmentLedgerProps> = ({
@@ -55,6 +56,7 @@ export const TreatmentLedger: React.FC<TreatmentLedgerProps> = ({
     initialBalanceSummary,
     currentDoctor,
     onBalanceUpdated,
+    onLedgerUpdated,
 }) => {
     const [rows, setRows] = useState<TreatmentLedgerRow[]>(initialRows || []);
     const [patientHistory] = useState<TreatmentLedgerRow[]>(initialPatientHistory);
@@ -104,6 +106,10 @@ export const TreatmentLedger: React.FC<TreatmentLedgerProps> = ({
             balance: Math.round(balance * 100) / 100,
         };
     }, [rows]);
+
+    useEffect(() => {
+        onLedgerUpdated?.(rows, visitTotals);
+    }, [rows, visitTotals, onLedgerUpdated]);
 
     const handleAddRow = (procedureName = '', baseFee = 0, defaultTooth = '') => {
         const todayStr = new Date().toISOString().split('T')[0] || '';

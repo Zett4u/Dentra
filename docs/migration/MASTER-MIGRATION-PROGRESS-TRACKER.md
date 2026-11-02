@@ -14,22 +14,22 @@
 
 ```mermaid
 pie title Audited Functional Status (36 Capabilities)
-    "Verified Complete" : 24
+    "Verified Complete" : 25
     "Partial (Edge/Scheduler Pending)" : 1
     "In Progress" : 0
-    "Missing / Planned (Roadmap)" : 11
+    "Missing / Planned (Roadmap)" : 10
 ```
 
 | Metric | Count | Percentage |
 | :--- | :---: | :---: |
 | **Total Identified Operational Capabilities** | **36** | **100.0%** |
-| **Verified Complete (Full Parity & Automated Tests)** | **24** | **66.7%** |
+| **Verified Complete (Full Parity & Automated Tests)** | **25** | **69.4%** |
 | **Partial (Core Complete, Edge/Loop Pending)** | **1** | **2.8%** |
 | **In Progress** | **0** | **0.0%** |
-| **Missing / Planned (Roadmap Phases 3 to 8)** | **11** | **30.5%** |
+| **Missing / Planned (Roadmap Phases 4 to 8)** | **10** | **27.8%** |
 
 > [!IMPORTANT]
-> **Completion Metric Integrity:** Per Gate A direction, arbitrary weighted percentages have been eliminated. The single self-reported, auditable metric is **24 of 36 capabilities (66.7%) verified complete**. Every capability requires both operational workflow parity and strict multi-tenant / multi-branch isolation before receiving a Complete verdict.
+> **Completion Metric Integrity:** Per Gate A direction, arbitrary weighted percentages have been eliminated. The single self-reported, auditable metric is **25 of 36 capabilities (69.4%) verified complete**. Every capability requires both operational workflow parity and strict multi-tenant / multi-branch isolation before receiving a Complete verdict.
 
 > [!CAUTION]
 > **Staging Deployment Status:** **STRICTLY BLOCKED**. No staging deployment is authorized until all P0 manual journeys pass automated verification and the owner grants explicit staging authorization.
@@ -63,7 +63,7 @@ pie title Audited Functional Status (36 Capabilities)
 | **E2** | SOAP Clinical Notes & Quick Tags | `[MANUAL-DEMONSTRATED pp. 78, 86–88]` | Active | **Verified Complete** | `ClinicalEncounterParityTest.php` (9), `clinical_encounter_parity.spec.ts` | None | Encrypted AES-256 at rest |
 | **E3** | Immutable Note Amendments | `[LEGACY-SOURCE-VERIFIED]` / `[SECURITY-MODERNIZATION]` | Active | **Verified Complete** | `ClinicalWorkspaceTest.php` (7), `ClinicalEncounterParityTest.php` (9) | None | Append-only signed audit |
 | **E4** | Clinical Attachments & Preview | `[MANUAL-DEMONSTRATED pp. 80–85]` | Active | **Verified Complete** | `ClinicalEncounterParityTest.php` (9), `clinical_encounter_parity.spec.ts` | None | Tenant storage directory |
-| **E5** | Visit Completion & Follow-Up | `[MANUAL-DEMONSTRATED pp. 89–95]` | Active | **Missing** | Roadmap S1-09.4 | Coupled to ledger & accounting | Explicit follow-up decision |
+| **E5** | Visit Completion & Follow-Up | `[MANUAL-DEMONSTRATED pp. 89–95]` | Active | **Verified Complete** | `VisitCompletionTest.php` (6), `clinical_encounter_parity.spec.ts` | None | Explicit follow-up & receipt boundary |
 | **F1** | FDI 32-Tooth Odontogram Chart | `[LEGACY-SOURCE-VERIFIED]` (Source: `odontogram.php`) | Active | **Missing** | Roadmap S1-10.1 | Interactive SVG chart | Tooth condition per tenant |
 | **F2** | Digital Index Card Ledger | `[MANUAL-DEMONSTRATED pp. 70–77]` | Active | **Verified Complete** | `ClinicalEncounterParityTest.php` (9), `clinical_encounter_parity.spec.ts` | None | Immutable financial rows |
 | **F3** | Procedure Catalog & Templates | `[MANUAL-DEMONSTRATED pp. 72–74]` / `[LEGACY-SOURCE-VERIFIED]` | Active | **Missing** | Roadmap S1-10.3 | Procedure quick insert | Tenant service pricing |

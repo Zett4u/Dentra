@@ -3,10 +3,12 @@
 namespace App\Http\Controllers\Web;
 
 use App\Context\TenantContext;
+use App\Domains\Clinical\Actions\CompleteClinicalEncounterAction;
 use App\Domains\Clinical\Actions\InitializeClinicalEncounterAction;
 use App\Http\Controllers\Controller;
 use App\Models\ClinicalNote;
 use App\Models\ClinicalNoteAmendment;
+use App\Models\PatientVisit;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -134,5 +136,36 @@ class ClinicalWorkspaceController extends Controller
                 'doctor_name' => $actor->name,
             ],
         ]);
+    }
+
+    /**
+     * Complete the clinical visit encounter, release chair, record follow-up decision,
+     * and calculate receipt/outstanding balance (Manual pp. 89–95).
+     */
+    public function complete(
+        Request $request,
+        int $visit,
+        CompleteClinicalEncounterAction $action
+    ): JsonResponse {
+        $tenantId = (int) TenantContext::current()->getTenantId();
+        $actor = $request->user();
+
+        $patientVisit = PatientVisit::where('id', $visit)
+            ->where('tenant_id', $tenantId)
+            ->firstOrFail();
+
+        $validated = $request->validate([
+            'follow_up_decision' => ['required', 'string', 'in:none,scheduled,recall'],
+            'follow_up_date' => ['nullable', 'date', 'after_or_equal:today'],
+            'follow_up_time' => ['nullable', 'string', 'max:10'],
+            'follow_up_scheduling_type' => ['nullable', 'string', 'in:fixed_one_hour,open_time'],
+            'follow_up_notes' => ['nullable', 'string', 'max:1000'],
+            'follow_up_dentist_id' => ['nullable', 'integer'],
+            'clinical_summary' => ['nullable', 'string', 'max:2000'],
+        ]);
+
+        $result = $action->execute($patientVisit, $actor, $validated);
+
+        return response()->json($result);
     }
 }

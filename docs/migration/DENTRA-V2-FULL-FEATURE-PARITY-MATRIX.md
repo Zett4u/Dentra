@@ -29,15 +29,15 @@ Following a source-grounded audit against the 119-page working manual and the li
 | **B** | Appointment Scheduling & Follow-Up | 6 | 5 | 1 | 0 | 0 | 83.3% | Tenant & branch scheduling boundary; signed tenant tokens |
 | **C** | Reception & Live Queue Operations | 4 | 4 | 0 | 0 | 0 | 100.0% | Branch-filtered tickets; zero-PHI public display |
 | **D** | Doctor Command Center (DCC) | 4 | 4 | 0 | 0 | 0 | 100.0% | Chair sessions bound to branch & doctor membership |
-| **E** | Clinical Encounters & Doctor Workspace | 5 | 4 | 0 | 0 | 1 | 80.0% | AES-256-GCM encrypted notes; tenant encounter scope |
+| **E** | Clinical Encounters & Doctor Workspace | 5 | 5 | 0 | 0 | 0 | 100.0% | AES-256-GCM encrypted notes; tenant encounter scope |
 | **F** | Odontogram & Dental Charting | 3 | 1 | 0 | 0 | 2 | 33.3% | Odontogram conditions & index card ledger per tenant |
 | **G** | Financial Transactions, Billing & Packages | 4 | 0 | 0 | 0 | 4 | 0.0% | Sequential tenant invoice numbers; immutable contracts |
 | **H** | Clinic Administration & Schedules | 2 | 1 | 0 | 0 | 1 | 50.0% | Doctor profiles & fee catalog strictly per tenant |
 | **I** | Notifications, Printing & Communications | 3 | 1 | 0 | 0 | 2 | 33.3% | Tenant-branded mailer & Meta Page bindings |
-| **Total** | **All Modules** | **36** | **24** | **1** | **0** | **11** | **66.7%** | **Cross-Tenant Access Strictly Denied (Fail-Closed)** |
+| **Total** | **All Modules** | **36** | **25** | **1** | **0** | **10** | **69.4%** | **Cross-Tenant Access Strictly Denied (Fail-Closed)** |
 
 > [!IMPORTANT]
-> **Audit Finding on Completion Arithmetic:** The detailed capability rows yield strictly: **24 capabilities verified complete (66.7%)**, **1 capability partial (2.8%)**, **0 in active progress (0.0%)**, and **11 scheduled in roadmap (30.5%)**. Every capability requires both operational workflow parity and strict multi-tenant / multi-branch isolation before receiving a Complete verdict.
+> **Audit Finding on Completion Arithmetic:** The detailed capability rows yield strictly: **25 capabilities verified complete (69.4%)**, **1 capability partial (2.8%)**, **0 in active progress (0.0%)**, and **10 scheduled in roadmap (27.8%)**. Every capability requires both operational workflow parity and strict multi-tenant / multi-branch isolation before receiving a Complete verdict.
 
 ---
 
@@ -247,10 +247,12 @@ Following a source-grounded audit against the 119-page working manual and the li
 
 ### Feature E5: Visit Completion Coupled with Follow-Up & Accounting
 - **Evidence:** `[MANUAL-DEMONSTRATED pp. 89–95]` (Complete Visit modal, session summary, explicit follow-up scheduling decision, and official receipt only when payment made).
-- **DENTRA V2 Source:** Scheduled for Milestone S1-09.4.
+- **DENTRA V2 Source:** `app/Domains/Clinical/Actions/CompleteClinicalEncounterAction.php`, `resources/js/Components/Clinical/CompleteVisitModal.tsx`, `resources/js/Components/Clinical/VisitReceiptModal.tsx`
 - **User Roles:** `doctor`.
-- **Domain Invariant (Gate C):** A completed visit does NOT automatically equal a paid receipt. Patients with an outstanding balance do NOT receive a paid receipt. Ledger accounting precedes receipt generation.
-- **Status:** **Missing / Planned (Roadmap)**
+- **Domain Invariant (Gate C):** A completed visit does NOT automatically equal a paid receipt. Patients with an outstanding balance do NOT receive a paid receipt. Ledger accounting precedes receipt generation. Official sequential receipt `REC-YYYYMMDD-XXXX` generated only when payment collected.
+- **Status:** **Verified Complete**
+  - *Delivered:* Complete Visit modal reviewing encounter procedures, fees, and payments; explicit 3-way follow-up decision (`scheduled`, `recall`, `none`) with direct linked appointment creation; dentist chair session release to `available`; queue ticket marked `done`; calendar & queue real-time change events; official printable receipt modal with payment status badges.
+- **Test Coverage:** `tests/Feature/Clinical/VisitCompletionTest.php` (6 tests), `tests/e2e/clinical_encounter_parity.spec.ts`, `resources/js/__tests__/ClinicalWorkspaceParity.test.tsx`
 
 ---
 

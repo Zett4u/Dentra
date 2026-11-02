@@ -1,10 +1,12 @@
-import { useState } from 'react';
+import { useState, useCallback } from 'react';
 import { Head } from '@inertiajs/react';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { WorkspaceHeader, EncounterPatient, EncounterVisit } from '@/Components/Clinical/WorkspaceHeader';
 import { SoapNotesEditor, ClinicalNoteData } from '@/Components/Clinical/SoapNotesEditor';
 import { VisitAttachments, EncounterAttachment } from '@/Components/Clinical/VisitAttachments';
 import { TreatmentLedger, TreatmentLedgerRow, LedgerTotals, PatientBalanceSummary } from '@/Components/Clinical/TreatmentLedger';
+import { CompleteVisitModal } from '@/Components/Clinical/CompleteVisitModal';
+import { VisitReceiptModal } from '@/Components/Clinical/VisitReceiptModal';
 
 interface EncounterPayload {
     visit: EncounterVisit;
@@ -44,6 +46,35 @@ export default function Workspace({ encounter }: WorkspaceProps) {
     const [activeTab, setActiveTab] = useState<'clinical' | 'overview' | 'timeline' | 'billing'>('clinical');
     const [currentBalance, setCurrentBalance] = useState<PatientBalanceSummary | undefined>(ledger?.patient_balance_summary);
 
+    // Visit Completion & Receipt State (S1-09.4, Manual pp. 89–95)
+    const [currentVisit, setCurrentVisit] = useState<EncounterVisit>(visit);
+    const [isCompleteModalOpen, setIsCompleteModalOpen] = useState(false);
+    const [isReceiptModalOpen, setIsReceiptModalOpen] = useState(false);
+    const [latestLedgerRows, setLatestLedgerRows] = useState<TreatmentLedgerRow[]>(ledger?.rows || []);
+    const [latestVisitTotals, setLatestVisitTotals] = useState<LedgerTotals>(ledger?.visit_totals || { fee: 0, discount: 0, net: 0, paid: 0, balance: 0 });
+    const [completedReceipt, setCompletedReceipt] = useState<any>(null);
+    const [followUpInfo, setFollowUpInfo] = useState<any>(null);
+
+    const handleCompleteSuccess = useCallback((result: any) => {
+        setCurrentVisit(prev => ({
+            ...prev,
+            status: 'completed',
+            completed_at: new Date().toISOString(),
+        }));
+        if (result.receipt) {
+            setCompletedReceipt(result.receipt);
+        }
+        if (result.follow_up_appointment) {
+            setFollowUpInfo(result.follow_up_appointment);
+        }
+        setIsCompleteModalOpen(false);
+        if (result.show_receipt) {
+            setIsReceiptModalOpen(true);
+        }
+    }, []);
+
+    const isEncounterLocked = clinical_note.is_locked || currentVisit.status === 'completed';
+
     return (
         <AppShellLayout activeSection="dcc">
             <Head title={`Clinical Workspace - ${patient.name}`} />
@@ -52,10 +83,12 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                 {/* 1. Master Workspace Patient Header */}
                 <WorkspaceHeader
                     patient={patient}
-                    visit={visit}
+                    visit={currentVisit}
                     treatingDoctor={treating_doctor}
                     scheduledDoctor={scheduled_doctor}
                     queueTicket={queue_ticket}
+                    onOpenCompleteModal={() => setIsCompleteModalOpen(true)}
+                    onViewReceipt={completedReceipt ? () => setIsReceiptModalOpen(true) : undefined}
                 />
 
                 {/* 2. Workspace Navigation Tabs (Mirrors Legacy V1 Tabs) */}
@@ -137,10 +170,10 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                         Session Status
                                     </div>
                                     <div className="mt-1 text-base font-bold text-slate-900 capitalize">
-                                        {visit.status === 'open' ? 'Active In Chair' : visit.status}
+                                        {currentVisit.status === 'open' ? 'Active In Chair' : currentVisit.status}
                                     </div>
                                     <div className="mt-0.5 text-[11px] text-slate-400">
-                                        Type: {visit.visit_type}
+                                        Type: {currentVisit.visit_type}
                                     </div>
                                 </div>
 
@@ -173,7 +206,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                         Clinical Note
                                     </div>
                                     <div className="mt-1 text-base font-bold text-emerald-700">
-                                        {clinical_note.is_locked ? 'Finalized' : 'Draft / Editing'}
+                                        {isEncounterLocked ? 'Finalized / Locked' : 'Draft / Editing'}
                                     </div>
                                     <div className="mt-0.5 text-[11px] text-slate-400">
                                         v{clinical_note.version} · {clinical_note.amendments.length} amendments
@@ -183,28 +216,33 @@ export default function Workspace({ encounter }: WorkspaceProps) {
 
                             {/* SOAP Notes Component (S1-09.1 & S1-09.2 Quick Tags) */}
                             <SoapNotesEditor
-                                visitId={visit.id}
+                                visitId={currentVisit.id}
                                 initialNote={clinical_note}
+                                isLocked={isEncounterLocked}
                             />
 
                             {/* Clinical File Attachments & Photos (S1-09.2, Manual pp. 80–88) */}
                             <VisitAttachments
-                                visitId={visit.id}
-                                isLocked={clinical_note.is_locked}
+                                visitId={currentVisit.id}
+                                isLocked={isEncounterLocked}
                                 initialAttachments={attachments || []}
                             />
 
                             {/* Treatment Ledger & Digital Index Card (S1-09.3, Manual pp. 70–77) */}
                             <TreatmentLedger
-                                visitId={visit.id}
+                                visitId={currentVisit.id}
                                 patientName={patient.name}
-                                isLocked={clinical_note.is_locked}
+                                isLocked={isEncounterLocked}
                                 initialRows={ledger?.rows || []}
                                 initialVisitTotals={ledger?.visit_totals || { fee: 0, discount: 0, net: 0, paid: 0, balance: 0 }}
                                 initialPatientHistory={ledger?.patient_history || []}
                                 initialBalanceSummary={ledger?.patient_balance_summary}
                                 currentDoctor={{ id: treating_doctor.id, name: treating_doctor.name }}
                                 onBalanceUpdated={(summary) => setCurrentBalance(summary)}
+                                onLedgerUpdated={(rows, totals) => {
+                                    setLatestLedgerRows(rows);
+                                    setLatestVisitTotals(totals);
+                                }}
                             />
                         </div>
                     )}
@@ -296,19 +334,42 @@ export default function Workspace({ encounter }: WorkspaceProps) {
 
                             {/* Treatment Ledger Mirror in Billing Tab */}
                             <TreatmentLedger
-                                visitId={visit.id}
+                                visitId={currentVisit.id}
                                 patientName={patient.name}
-                                isLocked={clinical_note.is_locked}
+                                isLocked={isEncounterLocked}
                                 initialRows={ledger?.rows || []}
                                 initialVisitTotals={ledger?.visit_totals || { fee: 0, discount: 0, net: 0, paid: 0, balance: 0 }}
                                 initialPatientHistory={ledger?.patient_history || []}
                                 initialBalanceSummary={currentBalance}
                                 currentDoctor={{ id: treating_doctor.id, name: treating_doctor.name }}
                                 onBalanceUpdated={(summary) => setCurrentBalance(summary)}
+                                onLedgerUpdated={(rows, totals) => {
+                                    setLatestLedgerRows(rows);
+                                    setLatestVisitTotals(totals);
+                                }}
                             />
                         </div>
                     )}
                 </main>
+
+                {/* 4. Complete Visit & Receipt Modals (S1-09.4, Manual pp. 89–95) */}
+                <CompleteVisitModal
+                    isOpen={isCompleteModalOpen}
+                    onClose={() => setIsCompleteModalOpen(false)}
+                    visitId={currentVisit.id}
+                    patient={patient}
+                    currentDoctor={{ id: treating_doctor.id, name: treating_doctor.name }}
+                    ledgerRows={latestLedgerRows}
+                    visitTotals={latestVisitTotals}
+                    onCompleteSuccess={handleCompleteSuccess}
+                />
+
+                <VisitReceiptModal
+                    isOpen={isReceiptModalOpen}
+                    onClose={() => setIsReceiptModalOpen(false)}
+                    receipt={completedReceipt}
+                    followUpInfo={followUpInfo}
+                />
             </div>
         </AppShellLayout>
     );

@@ -1,8 +1,10 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { SoapNotesEditor, ClinicalNoteData } from '@/Components/Clinical/SoapNotesEditor';
 import { VisitAttachments, EncounterAttachment } from '@/Components/Clinical/VisitAttachments';
 import { TreatmentLedger } from '@/Components/Clinical/TreatmentLedger';
+import { CompleteVisitModal } from '@/Components/Clinical/CompleteVisitModal';
+import { VisitReceiptModal } from '@/Components/Clinical/VisitReceiptModal';
 
 describe('Clinical Workspace S1-09.2 & S1-09.3 Parity Tests', () => {
     const mockInitialNote: ClinicalNoteData = {
@@ -119,5 +121,96 @@ describe('Clinical Workspace S1-09.2 & S1-09.3 Parity Tests', () => {
         // Check footer totals
         expect(screen.getByText('Current Visit Totals')).toBeDefined();
         expect(screen.getAllByText('₱1,000.00').length).toBeGreaterThan(0);
+    });
+
+    it('renders CompleteVisitModal with procedure summary and enables scheduling follow-up', () => {
+        const mockPatient = { id: 1, name: 'Maria Clara', chart_number: 'CH-1001' };
+        const mockDoctor = { id: 5, name: 'Dr. Robert Santos' };
+        const mockRows = [
+            {
+                id: 1,
+                tooth_number: '16',
+                finding: 'Composite Restoration',
+                fee: 1500,
+                discount_amount: 0,
+                net_fee: 1500,
+                paid_amount: 500,
+                balance: 1000,
+                ledger_date: '2026-11-02',
+            },
+        ];
+        const mockTotals = { fee: 1500, discount: 0, net: 1500, paid: 500, balance: 1000 };
+
+        render(
+            <CompleteVisitModal
+                isOpen={true}
+                onClose={vi.fn()}
+                visitId={101}
+                patient={mockPatient}
+                currentDoctor={mockDoctor}
+                ledgerRows={mockRows}
+                visitTotals={mockTotals}
+                onCompleteSuccess={vi.fn()}
+            />
+        );
+
+        // Header & Patient
+        expect(screen.getByText('Complete Visit & Discharge Patient')).toBeDefined();
+        expect(screen.getByText('Maria Clara')).toBeDefined();
+
+        // Treatment Review
+        expect(screen.getByText('Composite Restoration')).toBeDefined();
+        expect(screen.getByText('T#16')).toBeDefined();
+        expect(screen.getByText('Outstanding Balance Notice:')).toBeDefined();
+
+        // Follow-Up Decision Options
+        const scheduleRadio = screen.getByText('Schedule Follow-Up');
+        expect(scheduleRadio).toBeDefined();
+
+        // Click Schedule Follow-Up
+        fireEvent.click(scheduleRadio);
+
+        // Should display Follow-Up Date and Scheduling Type
+        expect(screen.getByText(/Follow-Up Date/i)).toBeDefined();
+        expect(screen.getByText('Fixed Hour')).toBeDefined();
+        expect(screen.getByText('Flexible (Anytime)')).toBeDefined();
+    });
+
+    it('renders VisitReceiptModal with official receipt breakdown and payment status', () => {
+        const mockReceipt = {
+            receipt_number: 'REC-20261102-0101',
+            receipt_date: 'Nov 2, 2026, 10:30 AM',
+            patient_name: 'Maria Clara',
+            doctor_name: 'Dr. Robert Santos',
+            total_billed: 1500,
+            total_paid: 1500,
+            balance_due: 0,
+            payment_status: 'PAID IN FULL',
+            items: [
+                {
+                    tooth_number: '16',
+                    procedure_name: 'Composite Restoration',
+                    base_fee: 1500,
+                    discount_amount: 0,
+                    net_fee: 1500,
+                    paid_amount: 1500,
+                    balance: 0,
+                },
+            ],
+        };
+
+        render(
+            <VisitReceiptModal
+                isOpen={true}
+                onClose={vi.fn()}
+                receipt={mockReceipt}
+            />
+        );
+
+        expect(screen.getByText('Official Clinical Visit Receipt')).toBeDefined();
+        expect(screen.getByText('REC-20261102-0101')).toBeDefined();
+        expect(screen.getByText('PAID IN FULL')).toBeDefined();
+        expect(screen.getByText('Print Receipt')).toBeDefined();
+        expect(screen.getByText('Return to DCC →')).toBeDefined();
     });
 });
