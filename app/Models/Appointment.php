@@ -87,6 +87,20 @@ class Appointment extends Model
         return $this->hasMany(QueueTicket::class);
     }
 
+    public function tokens(): HasMany
+    {
+        return $this->hasMany(AppointmentToken::class);
+    }
+
+    public function activeConfirmationToken()
+    {
+        return $this->hasOne(AppointmentToken::class)
+            ->where('token_type', 'confirm')
+            ->whereNull('used_at')
+            ->whereNull('revoked_at')
+            ->where('expires_at', '>', now());
+    }
+
     public function activeQueueTicket()
     {
         return $this->hasOne(QueueTicket::class)->whereIn('status', ['pending', 'waiting', 'current']);

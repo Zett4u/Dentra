@@ -8,6 +8,7 @@ use App\Http\Controllers\Web\ClinicalWorkspaceController;
 use App\Http\Controllers\Web\DentistStatusController;
 use App\Http\Controllers\Web\DoctorCommandCenterController;
 use App\Http\Controllers\Web\FrontendFoundationController;
+use App\Http\Controllers\Web\PatientAppointmentConfirmationController;
 use App\Http\Controllers\Web\PatientDirectoryController;
 use App\Http\Controllers\Web\PatientRegistrationController;
 use App\Http\Controllers\Web\QueueTicketController;
@@ -24,6 +25,10 @@ Route::post('/auth/xoftware-callback', [XoftwareOAuthController::class, 'exchang
 
 // Public Authentication Gateway Notice (Inertia v2)
 Route::get('/login', [FrontendFoundationController::class, 'loginNotice'])->name('login');
+
+// S1-07.4 Public Patient Appointment Confirmation Loop
+Route::get('/confirm-appointment', [PatientAppointmentConfirmationController::class, 'show'])->name('web.appointment.confirm.view');
+Route::post('/confirm-appointment', [PatientAppointmentConfirmationController::class, 'confirm'])->middleware('throttle:20,1')->name('web.appointment.confirm.submit');
 
 // Non-Production Development Session Helper (Hard-blocked with 404 outside local/testing)
 Route::post('/dev/session-login', [FrontendFoundationController::class, 'establishDevSession'])->name('dev.session.login');
@@ -50,6 +55,7 @@ Route::middleware(['auth', 'tenant.context', 'branch.context'])->prefix('app')->
     Route::post('/appointments/{appointment}/confirm', [AppointmentLifecycleController::class, 'confirm'])->name('app.appointments.confirm');
     Route::post('/appointments/{appointment}/cancel', [AppointmentLifecycleController::class, 'cancel'])->name('app.appointments.cancel');
     Route::post('/appointments/{appointment}/no-show', [AppointmentLifecycleController::class, 'markNoShow'])->name('app.appointments.no-show');
+    Route::post('/appointments/{id}/resend-confirmation', [AppointmentLifecycleController::class, 'resendConfirmation'])->name('app.appointments.resend_confirmation');
 
     // S1-07.2 Walk-In Intake
     Route::post('/walk-ins', [WalkInIntakeController::class, 'store'])->name('app.walk-ins.store');

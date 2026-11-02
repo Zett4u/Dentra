@@ -4,9 +4,11 @@ namespace App\Domains\Appointment\Actions;
 
 use App\Context\BranchContext;
 use App\Context\TenantContext;
+use App\Domains\Appointment\Services\AppointmentTokenService;
 use App\Domains\Appointment\Services\CalendarChangePublisher;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Domains\Subscription\Contracts\EntitlementResolver;
+use App\Jobs\SendAppointmentConfirmationEmailJob;
 use App\Models\Appointment;
 use App\Models\Branch;
 use App\Models\BranchMembership;
@@ -25,7 +27,8 @@ class CreateOpenTimeAppointmentAction
         private readonly CapabilityResolver $capabilityResolver,
         private readonly EntitlementResolver $entitlementResolver,
         private readonly SecurityAuditService $auditService,
-        private readonly CalendarChangePublisher $changePublisher
+        private readonly CalendarChangePublisher $changePublisher,
+        private readonly AppointmentTokenService $tokenService
     ) {}
 
     /**
@@ -218,6 +221,11 @@ class CreateOpenTimeAppointmentAction
                 $notes = null;
             }
 
+            $initialStatus = $data['status'] ?? (($data['requires_confirmation'] ?? false) ? 'pending_confirmation' : 'confirmed');
+            if (! in_array($initialStatus, ['pending_confirmation', 'confirmed'], true)) {
+                $initialStatus = 'confirmed';
+            }
+
             $appointment = Appointment::create([
                 'tenant_id' => $tenantId,
                 'branch_id' => $branchId,
@@ -227,11 +235,22 @@ class CreateOpenTimeAppointmentAction
                 'appointment_day' => $appointmentDay,
                 'scheduled_start_at' => null,
                 'scheduled_end_at' => null,
-                'status' => 'confirmed',
+                'status' => $initialStatus,
                 'revision' => 1,
                 'notes' => $notes,
                 'booked_by_user_id' => $actor->id,
             ]);
+
+            // S1-07.4: Transactional confirmation token & queued email delivery
+            if ($initialStatus === 'pending_confirmation') {
+                $tokenData = $this->tokenService->createConfirmationToken($appointment, $actor->id);
+                SendAppointmentConfirmationEmailJob::dispatch(
+                    (int) $appointment->id,
+                    (int) $tokenData['token_id'],
+                    (string) $tokenData['raw_token'],
+                    $tenantId
+                );
+            }
 
             // 9. Structured Security Audit Event (ISO 27001 / ASVS 5.0.x - ZERO PHI plaintext)
             $this->auditService->logSecurityEvent(

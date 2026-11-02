@@ -5,12 +5,17 @@ namespace App\Http\Controllers\Web;
 use App\Context\BranchContext;
 use App\Context\TenantContext;
 use App\Domains\Appointment\Services\AppointmentLifecycleService;
+use App\Domains\Appointment\Services\AppointmentTokenService;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\CancelAppointmentRequest;
 use App\Http\Requests\ConfirmAppointmentRequest;
 use App\Http\Requests\MarkNoShowRequest;
+use App\Jobs\SendAppointmentConfirmationEmailJob;
 use App\Models\Appointment;
+use App\Models\AppointmentToken;
+use App\Models\BranchMembership;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 
 class AppointmentLifecycleController extends Controller
 {
@@ -106,6 +111,97 @@ class AppointmentLifecycleController extends Controller
         );
 
         return $this->formatResponse($appointment, 'Appointment marked as no-show successfully.');
+    }
+
+    /**
+     * Resend an appointment confirmation email to the patient with a fresh secure token.
+     */
+    public function resendConfirmation(
+        Request $request,
+        string $id,
+        AppointmentTokenService $tokenService
+    ): JsonResponse {
+        $tenantContext = TenantContext::current();
+        $branchContext = BranchContext::current();
+
+        if (! $tenantContext || ! $branchContext) {
+            abort(403, 'CONTEXT_REQUIRED');
+        }
+
+        $tenantId = (int) $tenantContext->getTenantId();
+        $branchId = (int) $branchContext->getBranchId();
+        $user = $request->user();
+
+        if (! in_array($user->role, ['staff', 'admin', 'doctor', 'org_owner'], true)) {
+            abort(403, 'UNAUTHORIZED_ROLE');
+        }
+
+        if (! $branchContext->isOrgAdminBypass()) {
+            $membership = BranchMembership::where('tenant_id', $tenantId)
+                ->where('branch_id', $branchId)
+                ->where('user_id', $user->id)
+                ->where('status', 'active')
+                ->first();
+
+            if (! $membership) {
+                abort(403, 'ACTOR_BRANCH_MISMATCH');
+            }
+        }
+
+        $appointment = Appointment::where('tenant_id', $tenantId)
+            ->where('branch_id', $branchId)
+            ->find((int) $id);
+
+        if (! $appointment) {
+            abort(404, 'APPOINTMENT_NOT_FOUND');
+        }
+
+        if ($appointment->status === 'confirmed') {
+            return response()->json([
+                'success' => false,
+                'error' => 'APPOINTMENT_ALREADY_CONFIRMED',
+                'message' => 'This appointment is already confirmed.',
+            ], 422);
+        }
+
+        if ($appointment->status === 'cancelled') {
+            return response()->json([
+                'success' => false,
+                'error' => 'APPOINTMENT_CANCELLED',
+                'message' => 'Cannot resend confirmation for a cancelled appointment.',
+            ], 422);
+        }
+
+        // Cooldown check (60 seconds)
+        $latestToken = AppointmentToken::where('appointment_id', $appointment->id)
+            ->where('token_type', AppointmentTokenService::TOKEN_TYPE_CONFIRM)
+            ->latest('created_at')
+            ->first();
+
+        if ($latestToken && $latestToken->created_at->diffInSeconds(now()) < 60) {
+            $remaining = 60 - $latestToken->created_at->diffInSeconds(now());
+
+            return response()->json([
+                'success' => false,
+                'error' => 'RESEND_COOLDOWN_ACTIVE',
+                'message' => "Please wait {$remaining} seconds before resending another confirmation email.",
+                'retry_after' => $remaining,
+            ], 429);
+        }
+
+        $tokenData = $tokenService->createConfirmationToken($appointment, $user->id);
+        SendAppointmentConfirmationEmailJob::dispatch(
+            (int) $appointment->id,
+            (int) $tokenData['token_id'],
+            (string) $tokenData['raw_token'],
+            $tenantId
+        );
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Confirmation email queued successfully.',
+            'cooldown_seconds' => 60,
+        ]);
     }
 
     private function formatResponse(Appointment $appointment, string $message): JsonResponse

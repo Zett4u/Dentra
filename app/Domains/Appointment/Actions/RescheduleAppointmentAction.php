@@ -4,9 +4,11 @@ namespace App\Domains\Appointment\Actions;
 
 use App\Context\BranchContext;
 use App\Context\TenantContext;
+use App\Domains\Appointment\Services\AppointmentTokenService;
 use App\Domains\Appointment\Services\CalendarChangePublisher;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Domains\Subscription\Contracts\EntitlementResolver;
+use App\Jobs\SendAppointmentConfirmationEmailJob;
 use App\Models\Appointment;
 use App\Models\Branch;
 use App\Models\BranchMembership;
@@ -28,7 +30,8 @@ class RescheduleAppointmentAction
         private readonly CapabilityResolver $capabilityResolver,
         private readonly EntitlementResolver $entitlementResolver,
         private readonly SecurityAuditService $auditService,
-        private readonly CalendarChangePublisher $changePublisher
+        private readonly CalendarChangePublisher $changePublisher,
+        private readonly AppointmentTokenService $tokenService
     ) {}
 
     /**
@@ -272,7 +275,27 @@ class RescheduleAppointmentAction
             if (array_key_exists('notes', $data)) {
                 $updates['notes'] = trim((string) $data['notes']) ?: null;
             }
+
+            // S1-07.4: Invalidate older confirmation/reschedule links so stale links cannot confirm obsolete schedules
+            $this->tokenService->revokeActiveTokens((int) $locked->id);
+
+            // If confirmation is required on reschedule (or was already pending confirmation):
+            $requiresConfirmation = ($data['requires_confirmation'] ?? false) || ($locked->status === 'pending_confirmation');
+            if ($requiresConfirmation) {
+                $updates['status'] = 'pending_confirmation';
+            }
+
             $locked->update($updates);
+
+            if ($requiresConfirmation) {
+                $tokenData = $this->tokenService->createConfirmationToken($locked, $actor->id);
+                SendAppointmentConfirmationEmailJob::dispatch(
+                    (int) $locked->id,
+                    (int) $tokenData['token_id'],
+                    (string) $tokenData['raw_token'],
+                    $tenantId
+                );
+            }
 
             if ($idempotencyKey !== null) {
                 DB::table('appointment_idempotency_keys')->insert([

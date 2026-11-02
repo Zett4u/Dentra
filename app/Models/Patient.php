@@ -199,4 +199,13 @@ class Patient extends Model
 
         return app(PatientCryptoService::class)->decryptPhone($this->phone_ciphertext);
     }
+
+    public function getEmailAttribute(): ?string
+    {
+        if (empty($this->email_ciphertext)) {
+            return null;
+        }
+
+        return app(PatientCryptoService::class)->decryptEmail($this->email_ciphertext);
+    }
 }
