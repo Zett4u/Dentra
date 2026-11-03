@@ -28,6 +28,40 @@ class FrontendFoundationController extends Controller
     ) {}
 
     /**
+     * Redirect root traffic to the appropriate clinic dashboard or authentication gateway.
+     */
+    public function root(Request $request): RedirectResponse
+    {
+        if (! Auth::check()) {
+            return redirect()->route('login');
+        }
+
+        $user = $request->user();
+        if (! $user) {
+            return redirect()->route('login');
+        }
+
+        $role = $user->role ?? null;
+
+        $tenantId = $request->session()->get('active_tenant_id');
+        if ($tenantId) {
+            $membership = $user->getActiveTenantMembership((int) $tenantId);
+            if ($membership && ! empty($membership->role)) {
+                $role = $membership->role;
+            }
+        } elseif ($firstMembership = $user->tenantMemberships()->where('status', 'active')->first()) {
+            $role = $firstMembership->role;
+        }
+
+        return match ($role) {
+            'doctor' => redirect()->route('app.dcc.index'),
+            'staff' => redirect()->route('app.staff.dashboard'),
+            'admin', 'org_owner', 'branch_admin' => redirect()->route('app.foundation'),
+            default => redirect()->route('app.staff.dashboard'),
+        };
+    }
+
+    /**
      * Render the public authentication gateway page.
      * Never exposes authenticated tenant/branch/capability props.
      */

@@ -24,9 +24,8 @@ use App\Http\Controllers\Web\StaffDashboardController;
 use App\Http\Controllers\Web\WalkInIntakeController;
 use Illuminate\Support\Facades\Route;
 
-Route::get('/', function () {
-    return view('welcome');
-});
+// Root Gateway: Redirects unauthenticated traffic to branded login, authenticated users to role dashboard
+Route::get('/', [FrontendFoundationController::class, 'root'])->name('home');
 
 // External Identity Provider: Server-Side Code Exchange (Section 9B)
 Route::post('/auth/xoftware-callback', [XoftwareOAuthController::class, 'exchangeCode'])->name('web.auth.xoftware.callback');

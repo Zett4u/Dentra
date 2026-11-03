@@ -48,11 +48,12 @@ class FrontendFoundationTest extends TestCase
         ]);
 
         if ($role !== 'patient') {
+            $branchRole = in_array($role, ['org_owner', 'admin', 'branch_admin'], true) ? 'branch_admin' : $role;
             BranchMembership::create([
                 'tenant_id' => $tenant->id,
                 'branch_id' => $branch->id,
                 'user_id' => $user->id,
-                'role' => $role,
+                'role' => $branchRole,
                 'status' => 'active',
             ]);
         }
@@ -62,8 +63,39 @@ class FrontendFoundationTest extends TestCase
 
     public function test_unauthenticated_requests_to_frontend_routes_redirect_to_login(): void
     {
+        $this->get('/')->assertRedirect('/login');
         $this->get('/app/foundation')->assertRedirect('/login');
         $this->get('/app/patients-shell')->assertRedirect('/login');
+    }
+
+    public function test_root_route_redirects_authenticated_staff_to_staff_dashboard(): void
+    {
+        [$user, $tenant] = $this->createClinicMember('staff');
+
+        $this->actingAs($user)
+            ->withSession(['active_tenant_id' => $tenant->id])
+            ->get('/')
+            ->assertRedirect('/app/staff/dashboard');
+    }
+
+    public function test_root_route_redirects_authenticated_doctor_to_doctor_command_center(): void
+    {
+        [$user, $tenant] = $this->createClinicMember('doctor');
+
+        $this->actingAs($user)
+            ->withSession(['active_tenant_id' => $tenant->id])
+            ->get('/')
+            ->assertRedirect('/app/dcc');
+    }
+
+    public function test_root_route_redirects_authenticated_admin_to_foundation_dashboard(): void
+    {
+        [$user, $tenant] = $this->createClinicMember('org_owner');
+
+        $this->actingAs($user)
+            ->withSession(['active_tenant_id' => $tenant->id])
+            ->get('/')
+            ->assertRedirect('/app/foundation');
     }
 
     public function test_public_login_inertia_page_never_exposes_authenticated_or_tenant_props(): void
