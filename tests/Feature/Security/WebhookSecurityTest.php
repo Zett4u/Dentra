@@ -2,6 +2,8 @@
 
 namespace Tests\Feature\Security;
 
+use App\Domains\Subscription\Contracts\EntitlementResolver;
+use App\Domains\Subscription\Enums\SubscriptionState;
 use App\Models\ProcessedWebhookEvent;
 use App\Models\Tenant;
 use App\Models\TenantSubscription;
@@ -311,5 +313,99 @@ class WebhookSecurityTest extends TestCase
             'tenant_id' => $this->tenant->id,
             'status' => 'grace_period',
         ]);
+    }
+
+    public function test_suspended_status_is_preserved_distinctly_from_expired_and_cancelled(): void
+    {
+        $webhookId = 'whk_susp_'.Str::uuid();
+        $timestamp = time();
+        $payload = json_encode([
+            'type' => 'subscription.updated',
+            'tenant_id' => $this->tenant->id,
+            'status' => 'suspended',
+            'plan_code' => 'pro_tier',
+        ]);
+
+        $rawSig = hash_hmac('sha256', "{$timestamp}.{$payload}", $this->secret);
+        $xoftwareSigHeader = "t={$timestamp},v1={$rawSig}";
+
+        $response = $this->postJson('/api/v1/webhooks/xoftware', json_decode($payload, true), [
+            'X-Xoftware-Delivery' => $webhookId,
+            'X-Xoftware-Signature' => $xoftwareSigHeader,
+            'X-Webhook-Issuer' => 'xoftware_x',
+        ]);
+
+        $response->assertStatus(200);
+        $response->assertJson(['status' => 'processed']);
+
+        // Must be saved explicitly as 'suspended' in database, NOT conflated with 'expired'
+        $this->assertDatabaseHas('tenant_subscriptions', [
+            'tenant_id' => $this->tenant->id,
+            'status' => 'suspended',
+        ]);
+
+        $provider = app(EntitlementResolver::class);
+        $access = $provider->resolveForTenant((int) $this->tenant->id);
+        $this->assertEquals(SubscriptionState::SUSPENDED, $access->getSubscriptionState());
+        $this->assertTrue($access->getSubscriptionState()->isSuspended());
+        $this->assertFalse($access->getSubscriptionState()->allowsOperationalWrites());
+        $this->assertTrue($access->getSubscriptionState()->allowsDataExport());
+        $this->assertTrue($access->getSubscriptionState()->isReadOnlyMode());
+    }
+
+    public function test_out_of_order_event_cannot_reactivate_suspended_or_expired_tenant(): void
+    {
+        // Tenant is currently suspended and synced at now()
+        TenantSubscription::create([
+            'tenant_id' => $this->tenant->id,
+            'plan_code' => 'pro_tier',
+            'status' => 'suspended',
+            'effective_from' => now()->subMonths(2),
+            'last_synced_at' => now(),
+        ]);
+
+        $webhookId = 'whk_stale_reactivate_'.Str::uuid();
+        $timestamp = time();
+        // Stale event dated 2 hours ago claiming the tenant is active
+        $payload = json_encode([
+            'event_type' => 'subscription.updated',
+            'tenant_id' => $this->tenant->id,
+            'status' => 'active',
+            'plan_code' => 'pro_tier',
+            'time' => now()->subHours(2)->toIso8601String(),
+        ]);
+
+        $signature = $this->generateSignature($webhookId, $payload, $timestamp);
+
+        $response = $this->postJson('/api/v1/webhooks/xoftware', json_decode($payload, true), [
+            'X-Webhook-ID' => $webhookId,
+            'X-Webhook-Timestamp' => $timestamp,
+            'X-Webhook-Signature' => $signature,
+            'X-Webhook-Issuer' => 'xoftware_x',
+        ]);
+
+        $response->assertStatus(200);
+        $response->assertJson(['status' => 'processed']);
+
+        // Database status must REMAIN suspended (reactivation attempt blocked by anti-reactivation guard)
+        $this->assertDatabaseHas('tenant_subscriptions', [
+            'tenant_id' => $this->tenant->id,
+            'status' => 'suspended',
+        ]);
+    }
+
+    public function test_malformed_xoftware_signature_header_is_rejected(): void
+    {
+        $webhookId = 'whk_malformed_'.Str::uuid();
+        $payload = ['event_type' => 'test'];
+
+        $response = $this->postJson('/api/v1/webhooks/xoftware', $payload, [
+            'X-Xoftware-Delivery' => $webhookId,
+            'X-Xoftware-Signature' => 'malformed_signature_without_timestamp_or_version',
+            'X-Webhook-Issuer' => 'xoftware_x',
+        ]);
+
+        // Malformed signature header must be rejected immediately
+        $response->assertStatus(400);
     }
 }

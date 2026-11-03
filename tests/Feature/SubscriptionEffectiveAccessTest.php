@@ -13,6 +13,7 @@ use App\Models\TenantMembership;
 use App\Models\TenantSubscription;
 use App\Models\User;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class SubscriptionEffectiveAccessTest extends TestCase
@@ -264,6 +265,67 @@ class SubscriptionEffectiveAccessTest extends TestCase
         $effectiveAccess = $provider->resolveForTenant((int) $tenant->id);
 
         // Must fail-closed to EXPIRED mode to prevent indefinite privilege extension
+        $this->assertEquals(SubscriptionState::EXPIRED, $effectiveAccess->getSubscriptionState());
+        $this->assertFalse($effectiveAccess->getSubscriptionState()->allowsOperationalWrites());
+    }
+
+    public function test_suspended_subscription_blocks_operational_writes_but_guarantees_read_only_and_export(): void
+    {
+        $tenant = Tenant::create(['name' => 'Clinic Suspended', 'slug' => 'suspended', 'status' => 'active']);
+        $user = User::create(['first_name' => 'Dr', 'last_name' => 'Staff', 'role' => 'admin', 'status' => 'active']);
+        $membership = TenantMembership::create([
+            'tenant_id' => $tenant->id,
+            'user_id' => $user->id,
+            'role' => 'admin',
+            'status' => 'active',
+            'joined_at' => now(),
+        ]);
+
+        TenantContext::set(TenantContext::fromMembership($tenant, $user, $membership));
+
+        MockSubscriptionProvider::setMockOverride((int) $tenant->id, new TenantEffectiveAccess(
+            state: SubscriptionState::SUSPENDED,
+            planCode: 'pro',
+            entitlements: ['data_export' => true]
+        ));
+
+        $middleware = app(EnforceOperationalAccess::class);
+
+        // State-changing POST request must be BLOCKED
+        $request = Request::create('/api/patients', 'POST', ['name' => 'John']);
+        $request->setUserResolver(fn () => $user);
+
+        $response = $middleware->handle($request, fn () => response()->json(['created' => true]));
+
+        $this->assertEquals(403, $response->getStatusCode());
+        $data = json_decode($response->getContent(), true);
+        $this->assertEquals('SUBSCRIPTION_EXPIRED_READ_ONLY', $data['error']);
+        $this->assertEquals('suspended', $data['subscription_state']);
+        $this->assertTrue($data['can_export']);
+
+        // Safe GET request must be ALLOWED
+        $getRequest = Request::create('/api/patients', 'GET');
+        $getRequest->setUserResolver(fn () => $user);
+        $getResponse = $middleware->handle($getRequest, fn () => response()->json(['records' => []]));
+        $this->assertEquals(200, $getResponse->getStatusCode());
+    }
+
+    public function test_unprovisioned_tenant_without_subscription_row_expires_strictly_after_14_days(): void
+    {
+        MockSubscriptionProvider::clearOverrides();
+
+        // Tenant created 20 days ago without any subscription row
+        $tenant = Tenant::create([
+            'name' => 'Old Unprovisioned Clinic',
+            'slug' => 'old-unprov-'.uniqid(),
+            'status' => 'active',
+        ]);
+        DB::table('tenants')->where('id', $tenant->id)->update(['created_at' => now()->subDays(20)]);
+
+        $provider = app(EntitlementResolver::class);
+        $effectiveAccess = $provider->resolveForTenant((int) $tenant->id);
+
+        // Must fail closed to EXPIRED mode, never granting a rolling free trial
         $this->assertEquals(SubscriptionState::EXPIRED, $effectiveAccess->getSubscriptionState());
         $this->assertFalse($effectiveAccess->getSubscriptionState()->allowsOperationalWrites());
     }

@@ -279,8 +279,8 @@ class CapabilityResolverService implements CapabilityResolver
         $effectiveAccess = $this->entitlementResolver->resolveForTenant($tenantCtx->getTenantId());
         $subState = $effectiveAccess->getSubscriptionState();
 
-        // Section 14, Item 16: patients.list in EXPIRED subscription state is BLOCKED
-        if ($capability === 'patients.list' && ($subState === SubscriptionState::EXPIRED || $subState === SubscriptionState::CANCELLED)) {
+        // Section 14, Item 16: patients.list in EXPIRED, SUSPENDED, or CANCELLED subscription state is BLOCKED
+        if ($capability === 'patients.list' && ($subState === SubscriptionState::EXPIRED || $subState === SubscriptionState::CANCELLED || $subState === SubscriptionState::SUSPENDED)) {
             return false;
         }
 

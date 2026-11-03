@@ -9,6 +9,7 @@ enum SubscriptionState: string
     case EXPIRING = 'expiring';
     case GRACE_PERIOD = 'grace_period';
     case EXPIRED = 'expired';
+    case SUSPENDED = 'suspended';
     case CANCELLED = 'cancelled';
 
     /**
@@ -18,26 +19,38 @@ enum SubscriptionState: string
     {
         return match ($this) {
             self::TRIAL, self::ACTIVE, self::EXPIRING, self::GRACE_PERIOD => true,
-            self::EXPIRED, self::CANCELLED => false,
+            self::EXPIRED, self::SUSPENDED, self::CANCELLED => false,
         };
     }
 
     /**
-     * Expired state is strictly read-only mode.
+     * Expired and Suspended states provide read-only clinical access.
      */
     public function isReadOnlyMode(): bool
     {
-        return $this === self::EXPIRED;
+        return match ($this) {
+            self::EXPIRED, self::SUSPENDED => true,
+            default => false,
+        };
     }
 
     /**
-     * Data export is guaranteed even in expired state to prevent data hostage scenarios.
+     * Data export is guaranteed in Expired and Suspended states to prevent data hostage scenarios.
+     * Cancelled state terminates service and blocks self-service export.
      */
     public function allowsDataExport(): bool
     {
         return match ($this) {
-            self::TRIAL, self::ACTIVE, self::EXPIRING, self::GRACE_PERIOD, self::EXPIRED => true,
+            self::TRIAL, self::ACTIVE, self::EXPIRING, self::GRACE_PERIOD, self::EXPIRED, self::SUSPENDED => true,
             self::CANCELLED => false,
         };
+    }
+
+    /**
+     * Check if subscription is administratively suspended.
+     */
+    public function isSuspended(): bool
+    {
+        return $this === self::SUSPENDED;
     }
 }

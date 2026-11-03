@@ -43,6 +43,18 @@ class NavigationCapabilityModel
                 'action_label' => 'Renew Subscription',
                 'action_route' => 'subscription.renew',
             ],
+            SubscriptionState::SUSPENDED => [
+                'type' => 'danger',
+                'message' => 'Subscription suspended. Operational writes are disabled. Clinical record viewing and data export remain available.',
+                'action_label' => 'Resolve Suspension',
+                'action_route' => 'subscription.renew',
+            ],
+            SubscriptionState::CANCELLED => [
+                'type' => 'danger',
+                'message' => 'Subscription cancelled. Service terminated.',
+                'action_label' => 'Reactivate Plan',
+                'action_route' => 'subscription.renew',
+            ],
             SubscriptionState::GRACE_PERIOD => [
                 'type' => 'warning',
                 'message' => 'Your subscription has ended and is currently in Grace Period. Operational write access remains active.',

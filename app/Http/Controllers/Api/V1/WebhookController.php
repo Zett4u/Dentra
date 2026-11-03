@@ -123,11 +123,8 @@ class WebhookController extends Controller
      */
     private function processBusinessEvent(string $eventType, array $payload, array $eventData, ?int $tenantId, Request $request): void
     {
-        switch ($eventType) {
-            case 'subscription.updated':
-            case 'subscription.created':
-            case 'subscription.renewed':
-            case 'subscription.cancelled':
+        switch (true) {
+            case str_starts_with($eventType, 'subscription.'):
                 $rawStatus = $eventData['status'] ?? $payload['status'] ?? null;
                 if (! $tenantId || ! $rawStatus) {
                     Log::warning("Ignored webhook {$eventType}: missing tenant ID or status.", ['tenant_id' => $tenantId, 'status' => $rawStatus]);
@@ -151,7 +148,7 @@ class WebhookController extends Controller
                         'trial' => SubscriptionState::TRIAL,
                         'active', 'renewed', 'resumed' => SubscriptionState::ACTIVE,
                         'past_due', 'grace_period' => SubscriptionState::GRACE_PERIOD,
-                        'suspended', 'delinquent' => SubscriptionState::EXPIRED, // Operational writes blocked, read-only
+                        'suspended', 'delinquent' => SubscriptionState::SUSPENDED,
                         'expired' => SubscriptionState::EXPIRED,
                         'canceled', 'cancelled', 'terminated' => SubscriptionState::CANCELLED,
                         default => null,
@@ -166,21 +163,35 @@ class WebhookController extends Controller
 
                 $existingSub = TenantSubscription::where('tenant_id', $tenantId)->first();
 
-                // Event Ordering Protection: prevent out-of-order stale events from overwriting fresh state
-                $eventTimestamp = $payload['time'] ?? $payload['created_at'] ?? $request->header('X-Webhook-Timestamp');
-                if ($eventTimestamp && $existingSub && $existingSub->last_synced_at) {
-                    try {
-                        $eventTime = is_numeric($eventTimestamp)
-                            ? Carbon::createFromTimestamp((int) $eventTimestamp)
-                            : Carbon::parse($eventTimestamp);
+                // Anti-Reactivation Guard & Event Ordering: prevent stale/out-of-order events from reactivating restricted tenants
+                $eventTimestamp = $eventData['time'] ?? $payload['time'] ?? $payload['created_at'] ?? $request->header('X-Webhook-Timestamp');
+                if ($existingSub) {
+                    $isRestricted = in_array($existingSub->status, [SubscriptionState::EXPIRED, SubscriptionState::SUSPENDED, SubscriptionState::CANCELLED], true);
+                    $attemptingReactivation = in_array($state, [SubscriptionState::ACTIVE, SubscriptionState::TRIAL, SubscriptionState::GRACE_PERIOD], true);
 
-                        if ($eventTime->lt($existingSub->last_synced_at)) {
-                            Log::warning("Ignored out-of-order webhook event for tenant {$tenantId}. Event time: {$eventTime->toISOString()}, Last synced: {$existingSub->last_synced_at->toISOString()}");
+                    if ($eventTimestamp && $existingSub->last_synced_at) {
+                        try {
+                            $eventTime = is_numeric($eventTimestamp)
+                                ? Carbon::createFromTimestamp((int) $eventTimestamp)
+                                : Carbon::parse($eventTimestamp);
 
-                            return;
+                            if ($eventTime->lte($existingSub->last_synced_at)) {
+                                Log::warning("Ignored out-of-order webhook event for tenant {$tenantId}. Event time: {$eventTime->toISOString()}, Last synced: {$existingSub->last_synced_at->toISOString()}");
+
+                                return;
+                            }
+                        } catch (Throwable $e) {
+                            Log::warning("Could not parse webhook event timestamp: {$e->getMessage()}");
+                            if ($isRestricted && $attemptingReactivation) {
+                                Log::warning("Blocked reactivation attempt with unparseable event timestamp for tenant {$tenantId}");
+
+                                return;
+                            }
                         }
-                    } catch (Throwable $e) {
-                        Log::warning("Could not parse webhook event timestamp: {$e->getMessage()}");
+                    } elseif ($isRestricted && $attemptingReactivation) {
+                        Log::warning("Blocked reactivation attempt lacking event timestamp for tenant {$tenantId}");
+
+                        return;
                     }
                 }
 
@@ -212,7 +223,7 @@ class WebhookController extends Controller
                 }
                 break;
 
-            case 'tenant.status_changed':
+            case $eventType === 'tenant.status_changed':
                 if ($tenantId && isset($eventData['status'])) {
                     $validStatuses = ['active', 'suspended', 'closed'];
                     if (in_array($eventData['status'], $validStatuses, true)) {
@@ -223,7 +234,7 @@ class WebhookController extends Controller
                 }
                 break;
 
-            case 'tenant.provisioned':
+            case $eventType === 'tenant.provisioned':
                 Log::info("Tenant provisioned webhook received for tenant_id: [{$tenantId}], slug: [".($eventData['slug'] ?? 'none').']. Automatic tenant creation via webhook is rejected by OD-ID-2.');
                 break;
 
