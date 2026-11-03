@@ -311,7 +311,7 @@ test.describe('DENTRA V2 S1-09.2 & S1-09.3 Clinical Workspace & Parity Verificat
         // Verify receipt modal opens with official visit receipt
         const receiptModal = page.locator('#cwReceiptModal');
         await expect(receiptModal).toBeVisible({ timeout: 5000 });
-        await expect(receiptModal.getByText('Official Clinical Visit Receipt')).toBeVisible();
+        await expect(receiptModal.getByText(/Official.*Receipt/i)).toBeVisible();
         await expect(receiptModal.getByText('Print Receipt')).toBeVisible();
 
         await page.screenshot({

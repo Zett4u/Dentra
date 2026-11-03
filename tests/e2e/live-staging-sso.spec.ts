@@ -64,9 +64,17 @@ test.describe('Live Staging SSO Integration (DENTRA <-> Xoftware X)', () => {
         }
 
         // 4. Fill in credentials on Xoftware X login form
-        console.log('Step 4: Submitting central credentials for tenant.admin...');
-        await page.fill('input[type="email"], input[name="email"], input[id="email"]', 'tenant.admin@staging.xoftware.internal');
-        await page.fill('input[type="password"], input[name="password"], input[id="password"]', 'StagingTenantAdmin2026!');
+        const testEmail = process.env.XOFTWARE_STAGING_TEST_EMAIL || 'tenant.admin@staging.xoftware.internal';
+        const testPassword = process.env.XOFTWARE_STAGING_TEST_PASSWORD;
+        const testMfaSecret = process.env.XOFTWARE_STAGING_TEST_MFA_SECRET;
+
+        if (!testPassword) {
+            throw new Error('Missing required XOFTWARE_STAGING_TEST_PASSWORD runtime environment variable.');
+        }
+
+        console.log(`Step 4: Submitting central credentials for ${testEmail}...`);
+        await page.fill('input[type="email"], input[name="email"], input[id="email"]', testEmail);
+        await page.fill('input[type="password"], input[name="password"], input[id="password"]', testPassword);
 
         const submitButton = page.locator('button[type="submit"], input[type="submit"]');
         await submitButton.click();
@@ -78,8 +86,11 @@ test.describe('Live Staging SSO Integration (DENTRA <-> Xoftware X)', () => {
         const twoFaHeading = page.locator('h1:has-text("Two-Factor Authentication")');
         if (await twoFaHeading.isVisible({ timeout: 5000 }).catch(() => false)) {
             console.log('Two-Factor Authentication checkpoint detected!');
-            const totpCode = generateTotp('JBSWY3DPEHPK3PXP');
-            console.log('Generated TOTP code:', totpCode);
+            if (!testMfaSecret) {
+                throw new Error('MFA challenge displayed but XOFTWARE_STAGING_TEST_MFA_SECRET is not configured in environment.');
+            }
+            const totpCode = generateTotp(testMfaSecret);
+            console.log('Generated TOTP code from runtime secret');
 
             // Fill split digit inputs
             for (let i = 0; i < 6; i++) {

@@ -145,4 +145,99 @@ class SubscriptionEffectiveAccessTest extends TestCase
         $this->assertEquals(200, $response->getStatusCode());
         $this->assertTrue(json_decode($response->getContent(), true)['export_started']);
     }
+
+    public function test_active_subscription_allows_all_operations(): void
+    {
+        $tenant = Tenant::create(['name' => 'Clinic Active Tier', 'slug' => 'active-tier-'.uniqid(), 'status' => 'active']);
+        $user = User::create(['first_name' => 'Dr', 'last_name' => 'Active', 'role' => 'admin', 'status' => 'active']);
+        $membership = TenantMembership::create([
+            'tenant_id' => $tenant->id,
+            'user_id' => $user->id,
+            'role' => 'admin',
+            'status' => 'active',
+            'joined_at' => now(),
+        ]);
+
+        TenantContext::set(TenantContext::fromMembership($tenant, $user, $membership));
+
+        MockSubscriptionProvider::setMockOverride((int) $tenant->id, new TenantEffectiveAccess(
+            state: SubscriptionState::ACTIVE,
+            planCode: 'enterprise',
+            entitlements: ['data_export' => true, 'appointments' => true]
+        ));
+
+        $middleware = app(EnforceOperationalAccess::class);
+
+        // POST request must succeed
+        $request = Request::create('/api/patients', 'POST', ['name' => 'Jane']);
+        $request->setUserResolver(fn () => $user);
+
+        $response = $middleware->handle($request, fn () => response()->json(['success' => true]));
+
+        $this->assertEquals(200, $response->getStatusCode());
+        $this->assertTrue(json_decode($response->getContent(), true)['success']);
+    }
+
+    public function test_cancelled_or_suspended_subscription_blocks_operational_writes_and_disallows_export(): void
+    {
+        $tenant = Tenant::create(['name' => 'Clinic Cancelled', 'slug' => 'cancelled-'.uniqid(), 'status' => 'active']);
+        $user = User::create(['first_name' => 'Dr', 'last_name' => 'Terminated', 'role' => 'admin', 'status' => 'active']);
+        $membership = TenantMembership::create([
+            'tenant_id' => $tenant->id,
+            'user_id' => $user->id,
+            'role' => 'admin',
+            'status' => 'active',
+            'joined_at' => now(),
+        ]);
+
+        TenantContext::set(TenantContext::fromMembership($tenant, $user, $membership));
+
+        // CANCELLED state strictly blocks writes and does not permit normal operational export
+        MockSubscriptionProvider::setMockOverride((int) $tenant->id, new TenantEffectiveAccess(
+            state: SubscriptionState::CANCELLED,
+            planCode: 'pro',
+            entitlements: []
+        ));
+
+        $middleware = app(EnforceOperationalAccess::class);
+
+        // Mutation POST request must be rejected with 403
+        $request = Request::create('/api/patients', 'POST', ['name' => 'Disallowed']);
+        $request->setUserResolver(fn () => $user);
+
+        $response = $middleware->handle($request, fn () => response()->json(['created' => true]));
+
+        $this->assertEquals(403, $response->getStatusCode());
+        $data = json_decode($response->getContent(), true);
+        $this->assertEquals('SUBSCRIPTION_EXPIRED_READ_ONLY', $data['error']);
+        $this->assertFalse($data['can_export']);
+    }
+
+    public function test_provider_resolution_falls_back_to_persisted_subscription_when_central_unavailable(): void
+    {
+        MockSubscriptionProvider::clearOverrides();
+
+        $tenant = Tenant::create(['name' => 'Offline Resilient Clinic', 'slug' => 'offline-'.uniqid(), 'status' => 'active']);
+
+        // Persist local subscription snapshot
+        \App\Models\TenantSubscription::create([
+            'tenant_id' => $tenant->id,
+            'plan_code' => 'pro',
+            'status' => SubscriptionState::ACTIVE,
+            'effective_from' => now()->subMonths(1),
+            'expires_at' => now()->addMonths(5),
+            'grace_period_ends_at' => now()->addMonths(6),
+            'entitlements' => ['appointments' => true, 'billing' => true, 'data_export' => true],
+            'last_synced_at' => now()->subDays(2),
+        ]);
+
+        // When central provider is offline/unavailable, provider resolves from local persisted database
+        $provider = app(\App\Domains\Subscription\Contracts\EntitlementResolver::class);
+        $effectiveAccess = $provider->resolveForTenant((int) $tenant->id);
+
+        $this->assertEquals(SubscriptionState::ACTIVE, $effectiveAccess->getSubscriptionState());
+        $this->assertTrue($effectiveAccess->getSubscriptionState()->allowsOperationalWrites());
+        $this->assertEquals('pro', $effectiveAccess->getPlanCode());
+        $this->assertTrue($effectiveAccess->hasEntitlement('appointments'));
+    }
 }

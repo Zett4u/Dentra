@@ -484,4 +484,60 @@ class XoftwareSSOFlowTest extends TestCase
         $this->assertNotNull($bMembership);
         $this->assertSame('branch_admin', $bMembership->role);
     }
+
+    public function test_callback_fails_closed_when_user_has_unknown_role(): void
+    {
+        $tenant = Tenant::create([
+            'name' => 'Auditing Clinic',
+            'slug' => 'auditing-clinic-'.uniqid(),
+            'status' => 'active',
+            'timezone' => 'Asia/Manila',
+            'currency' => 'PHP',
+            'xoftware_org_id' => 'org-unknown-role-'.uniqid(),
+        ]);
+
+        Branch::create([
+            'tenant_id' => $tenant->id,
+            'name' => 'Audit Branch',
+            'slug' => 'audit-01-'.uniqid(),
+            'status' => 'active',
+            'timezone' => 'Asia/Manila',
+        ]);
+
+        $state = 'test-state-unknown-role';
+        $nonce = 'test-nonce-unknown-role';
+        $codeVerifier = 'verifier_unknown_role_12345';
+
+        $idToken = $this->generateSignedIdToken([
+            'nonce' => $nonce,
+            'organizations' => [
+                [
+                    'uuid' => $tenant->xoftware_org_id,
+                    'name' => $tenant->name,
+                    'role' => 'external_financial_auditor', // Unsupported/unknown role
+                    'status' => 'active',
+                ],
+            ],
+        ]);
+
+        Http::fake([
+            'https://identity.xoftware.app/oauth/token' => Http::response([
+                'id_token' => $idToken,
+                'access_token' => 'xoft_at_unknown_role',
+                'token_type' => 'Bearer',
+                'expires_in' => 3600,
+            ], 200),
+        ]);
+
+        $response = $this->withSession(['xoftware_oauth' => [
+            'state' => $state,
+            'nonce' => $nonce,
+            'code_verifier' => $codeVerifier,
+        ]])->get("/auth/xoftware-callback?code=auth-code-valid&state={$state}");
+
+        // Strict Fail-Closed: Access Denied, user is NOT logged in, redirected to /login with error
+        $response->assertRedirect('/login');
+        $response->assertSessionHas('error', 'UNAUTHORIZED_TENANT');
+        $this->assertFalse(Auth::check());
+    }
 }
