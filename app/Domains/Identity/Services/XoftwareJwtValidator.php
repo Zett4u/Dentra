@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\Log;
 
 class XoftwareJwtValidator
 {
-    public const ALLOWED_ALGORITHMS = ['RS256', 'ES256'];
+    public const ALLOWED_ALGORITHMS = ['RS256', 'ES256', 'EdDSA'];
     public const DEFAULT_ISSUER = 'https://identity.xoftware.app';
     public const CLOCK_SKEW_SECONDS = 30;
 
@@ -116,15 +116,25 @@ class XoftwareJwtValidator
         $dataToSign = "{$headerB64}.{$payloadB64}";
         $rawSignature = $this->base64UrlDecode($signatureB64);
 
-        $algo = match ($alg) {
-            'RS256' => OPENSSL_ALGO_SHA256,
-            'ES256' => OPENSSL_ALGO_SHA256,
-            default => throw new InvalidJwtException("Unsupported algorithm: {$alg}"),
-        };
+        if ($alg === 'EdDSA') {
+            if (! function_exists('sodium_crypto_sign_verify_detached')) {
+                throw new InvalidJwtException('Sodium extension required for EdDSA verification.');
+            }
+            $verified = sodium_crypto_sign_verify_detached($rawSignature, $dataToSign, $publicKey);
+            if (! $verified) {
+                throw new InvalidJwtException('Invalid JWT signature.');
+            }
+        } else {
+            $algo = match ($alg) {
+                'RS256' => OPENSSL_ALGO_SHA256,
+                'ES256' => OPENSSL_ALGO_SHA256,
+                default => throw new InvalidJwtException("Unsupported algorithm: {$alg}"),
+            };
 
-        $verified = openssl_verify($dataToSign, $rawSignature, $publicKey, $algo);
-        if ($verified !== 1) {
-            throw new InvalidJwtException('Invalid JWT signature.');
+            $verified = openssl_verify($dataToSign, $rawSignature, $publicKey, $algo);
+            if ($verified !== 1) {
+                throw new InvalidJwtException('Invalid JWT signature.');
+            }
         }
 
         // Record jti to prevent replay
@@ -140,11 +150,50 @@ class XoftwareJwtValidator
             return self::$jwksKeys[$kid];
         }
 
-        // Attempt one refresh
+        // Check configured static keys
         $configuredKeys = config('services.xoftware_x.jwks_keys', []);
         if (isset($configuredKeys[$kid])) {
             self::$jwksKeys[$kid] = $configuredKeys[$kid];
             return self::$jwksKeys[$kid];
+        }
+
+        // Check cache for dynamically fetched JWKS keys
+        $cachedKey = Cache::get("jwks_key:{$kid}");
+        if ($cachedKey) {
+            self::$jwksKeys[$kid] = $cachedKey;
+            return $cachedKey;
+        }
+
+        // Remote JWKS discovery & caching if configured
+        $jwksUrl = config('services.xoftware_x.jwks_url');
+        if (! empty($jwksUrl)) {
+            try {
+                $response = \Illuminate\Support\Facades\Http::timeout(5)->get($jwksUrl);
+                if ($response->successful()) {
+                    $jwks = $response->json();
+                    foreach ($jwks['keys'] ?? [] as $key) {
+                        $currentKid = (string) ($key['kid'] ?? '');
+                        if (($key['kty'] ?? '') === 'OKP' && ($key['crv'] ?? '') === 'Ed25519' && ! empty($key['x'])) {
+                            $resolvedKey = $this->base64UrlDecode((string) $key['x']);
+                        } elseif (! empty($key['x5c'][0])) {
+                            $resolvedKey = "-----BEGIN CERTIFICATE-----\n".chunk_split($key['x5c'][0], 64, "\n")."-----END CERTIFICATE-----\n";
+                        } else {
+                            $resolvedKey = null;
+                        }
+
+                        if ($resolvedKey && $currentKid !== '') {
+                            Cache::put("jwks_key:{$currentKid}", $resolvedKey, 86400);
+                            self::$jwksKeys[$currentKid] = $resolvedKey;
+                        }
+                    }
+
+                    if (isset(self::$jwksKeys[$kid])) {
+                        return self::$jwksKeys[$kid];
+                    }
+                }
+            } catch (\Throwable $e) {
+                Log::warning("JWKS remote refresh failed: {$e->getMessage()}");
+            }
         }
 
         return null;

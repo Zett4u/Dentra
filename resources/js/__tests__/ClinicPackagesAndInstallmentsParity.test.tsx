@@ -1,4 +1,3 @@
-import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import Packages, { ClinicPackageItem } from '../Pages/Billing/Packages';
@@ -92,7 +91,8 @@ describe('Milestone S1-11.2: Clinic Packages & Installments Parity (Feature G3)'
 
         // Click edit on the first package (which has 3 enrolled patients)
         const editButtons = screen.getAllByTitle('Edit Package');
-        fireEvent.click(editButtons[0]);
+        expect(editButtons[0]).toBeDefined();
+        fireEvent.click(editButtons[0]!);
 
         // Expect Page 119 Alert
         expect(screen.getByText(/Manual Page 119 Contractual Edit-Lock Active/i)).toBeInTheDocument();

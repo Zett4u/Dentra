@@ -1095,6 +1095,44 @@ class Gate5CommunicationAndIntegrationTest extends TestCase
         $this->assertNull($quotaB, "Tenant B quota must not be created or altered by Tenant A operations");
     }
 
+    // =========================================================================
+    // G5-30: EdDSA (Ed25519) JWS Token verification from Xoftware X JWKS
+    // =========================================================================
+    public function test_g5_30_eddsa_jwt_is_validated_successfully(): void
+    {
+        $keypair = sodium_crypto_sign_keypair();
+        $privateKey = sodium_crypto_sign_secretkey($keypair);
+        $publicKey = sodium_crypto_sign_publickey($keypair);
+
+        $validator = new XoftwareJwtValidator();
+        XoftwareJwtValidator::setJwksKeys([
+            'eddsa-staging-key-01' => $publicKey,
+        ]);
+
+        $header = $validator->base64UrlEncode(json_encode([
+            'alg' => 'EdDSA',
+            'typ' => 'JWT',
+            'kid' => 'eddsa-staging-key-01',
+        ]));
+
+        $payload = $validator->base64UrlEncode(json_encode([
+            'iss' => 'https://identity.xoftware.app',
+            'aud' => config('app.url'),
+            'sub' => 'xoftware_eddsa_user_001',
+            'exp' => now()->addHour()->timestamp,
+            'iat' => now()->timestamp,
+            'jti' => 'jti-eddsa-test-001',
+        ]));
+
+        $data = "{$header}.{$payload}";
+        $rawSignature = sodium_crypto_sign_detached($data, $privateKey);
+        $signature = $validator->base64UrlEncode($rawSignature);
+        $jwt = "{$data}.{$signature}";
+
+        $claims = $validator->validate($jwt);
+        $this->assertEquals('xoftware_eddsa_user_001', $claims['sub']);
+    }
+
     // Helper: Create a cryptographically signed JWS JWT for test assertions
     private function createSignedJwt(array $payload, ?string $privateKeyPem = null): string
     {

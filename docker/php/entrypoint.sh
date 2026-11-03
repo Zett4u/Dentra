@@ -1,0 +1,69 @@
+#!/bin/sh
+set -e
+
+# ==============================================================================
+# DENTRA V2 — DOCKER CONTAINER ENTRYPOINT
+# Safe initialization for App, Worker, and Scheduler in Staging & Production
+# ==============================================================================
+
+# Ensure storage directories exist
+mkdir -p /var/www/html/storage/framework/cache/data \
+         /var/www/html/storage/framework/sessions \
+         /var/www/html/storage/framework/views \
+         /var/www/html/storage/logs \
+         /var/www/html/storage/app/public \
+         /var/www/html/storage/app/clinical_attachments 2>/dev/null || true
+
+mkdir -p /var/www/html/bootstrap/cache 2>/dev/null || true
+
+# If composer install is currently in progress in another container, wait for completion
+while [ -f "/var/www/html/storage/.composer_installing" ]; do
+    echo "==> [Init] Waiting for Composer installation to complete..."
+    sleep 2
+done
+
+# Install Composer production dependencies if vendor is missing (only if writable)
+if [ ! -f "/var/www/html/vendor/autoload.php" ] && [ -w "/var/www/html" ]; then
+    touch /var/www/html/storage/.composer_installing 2>/dev/null || true
+    echo "==> [Init] Vendor autoload missing. Installing Composer dependencies (no-dev)..."
+    composer install --no-dev --optimize-autoloader --no-interaction --prefer-dist
+    rm -f /var/www/html/storage/.composer_installing 2>/dev/null || true
+fi
+
+# Build frontend assets if missing and writable
+if [ ! -f "/var/www/html/public/build/manifest.json" ] && [ -w "/var/www/html/public" ] && command -v npm >/dev/null 2>&1; then
+    echo "==> [Init] Vite build manifest missing. Installing npm dependencies and building assets..."
+    npm ci --prefer-offline || npm install
+    npm run build
+fi
+
+# Ensure storage symlink exists
+if [ ! -L "/var/www/html/public/storage" ] && [ -w "/var/www/html/public" ]; then
+    php artisan storage:link 2>/dev/null || true
+fi
+
+# Ensure proper permissions on writable paths if running as root
+if [ "$(id -u)" = "0" ]; then
+    chown -R www-data:www-data /var/www/html/storage 2>/dev/null || true
+    chmod -R 775 /var/www/html/storage 2>/dev/null || true
+    chown -R www-data:www-data /var/www/html/bootstrap/cache 2>/dev/null || true
+    chmod -R 775 /var/www/html/bootstrap/cache 2>/dev/null || true
+fi
+
+# Database migration execution (App container only, when RUN_MIGRATIONS is true or default)
+if [ "$1" = "php-fpm" ] && [ "${RUN_MIGRATIONS:-true}" = "true" ] && [ -n "${DB_HOST}" ]; then
+    echo "==> [Init] Verifying database connectivity before running additive migrations..."
+    MAX_TRIES=30
+    COUNT=0
+    until php artisan db:monitor --max=100 >/dev/null 2>&1 || [ $COUNT -eq $MAX_TRIES ]; do
+        echo "==> [Init] Waiting for database at ${DB_HOST}:${DB_PORT:-3306} ($COUNT/$MAX_TRIES)..."
+        sleep 2
+        COUNT=$((COUNT + 1))
+    done
+
+    echo "==> [Init] Running non-destructive database migrations (force)..."
+    php artisan migrate --force --no-interaction
+fi
+
+# Execute the container command
+exec "$@"
