@@ -6,6 +6,7 @@ use App\Domains\Identity\Services\XoftwareJwtValidator;
 use App\Models\Branch;
 use App\Models\DentistProfile;
 use App\Models\Tenant;
+use App\Models\TenantMembership;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
@@ -141,6 +142,21 @@ class XoftwareSSOFlowTest extends TestCase
             'slug' => 'makati-01',
             'status' => 'active',
             'timezone' => 'Asia/Manila',
+        ]);
+
+        // Pre-existing clinic admin to act as authorized credential verifier
+        $clinicAdmin = User::create([
+            'first_name' => 'Clinic',
+            'last_name' => 'Admin',
+            'role' => 'admin',
+            'status' => 'active',
+        ]);
+        TenantMembership::create([
+            'tenant_id' => $tenant->id,
+            'user_id' => $clinicAdmin->id,
+            'role' => 'admin',
+            'status' => 'active',
+            'joined_at' => now(),
         ]);
 
         $state = 'test-state-doctor';
@@ -296,6 +312,109 @@ class XoftwareSSOFlowTest extends TestCase
 
         $response->assertRedirect('/login');
         $response->assertSessionHas('notice', 'logged_out');
+        $this->assertFalse(Auth::check());
+    }
+
+    public function test_doctor_login_without_admin_provisions_unverified_profile_without_fabricating_admin(): void
+    {
+        $tenant = Tenant::create([
+            'name' => 'Solo Doctor Clinic',
+            'slug' => 'solo-doc-clinic-'.uniqid(),
+            'status' => 'active',
+            'timezone' => 'Asia/Manila',
+            'currency' => 'PHP',
+            'xoftware_org_id' => 'org-solo-doc-'.uniqid(),
+        ]);
+
+        Branch::create([
+            'tenant_id' => $tenant->id,
+            'name' => 'Solo Branch',
+            'slug' => 'solo-01-'.uniqid(),
+            'status' => 'active',
+            'timezone' => 'Asia/Manila',
+        ]);
+
+        $state = 'test-state-solo-doc';
+        $nonce = 'test-nonce-solo-doc';
+        $codeVerifier = 'verifier_solo_doc_12345';
+
+        $idToken = $this->generateSignedIdToken([
+            'nonce' => $nonce,
+            'organizations' => [
+                [
+                    'uuid' => $tenant->xoftware_org_id,
+                    'name' => $tenant->name,
+                    'role' => 'clinic_dentist',
+                    'status' => 'active',
+                ],
+            ],
+        ]);
+
+        Http::fake([
+            'https://identity.xoftware.app/oauth/token' => Http::response([
+                'id_token' => $idToken,
+                'access_token' => 'xoft_at_solo',
+                'token_type' => 'Bearer',
+            ], 200),
+        ]);
+
+        $response = $this->withSession(['xoftware_oauth' => [
+            'state' => $state,
+            'nonce' => $nonce,
+            'code_verifier' => $codeVerifier,
+        ]])->get("/auth/xoftware-callback?code=auth-code-valid&state={$state}");
+
+        $response->assertRedirect('/app/dcc');
+        $this->assertTrue(Auth::check());
+
+        // Profile created in unverified standing; no admin was fabricated
+        $profile = DentistProfile::where('tenant_id', $tenant->id)->where('user_id', Auth::id())->first();
+        $this->assertNotNull($profile);
+        $this->assertFalse($profile->isVerified());
+        $this->assertSame('unverified', $profile->verification_status);
+
+        // Assert strictly 1 user exists in tenant (the doctor only, no synthetic admin created)
+        $tenantUsersCount = TenantMembership::where('tenant_id', $tenant->id)->count();
+        $this->assertSame(1, $tenantUsersCount);
+    }
+
+    public function test_id_token_with_multiple_audiences_requires_valid_azp(): void
+    {
+        $state = 'test-state-azp';
+        $nonce = 'test-nonce-azp';
+        $codeVerifier = 'verifier_azp_12345';
+
+        // Token with multiple audiences but mismatching azp
+        $idToken = $this->generateSignedIdToken([
+            'nonce' => $nonce,
+            'aud' => ['clinic_testing_client', 'https://other-client.app'],
+            'azp' => 'malicious_client_spoof',
+            'organizations' => [
+                [
+                    'uuid' => 'org-dummy',
+                    'name' => 'Dummy Clinic',
+                    'role' => 'staff',
+                    'status' => 'active',
+                ],
+            ],
+        ]);
+
+        Http::fake([
+            'https://identity.xoftware.app/oauth/token' => Http::response([
+                'id_token' => $idToken,
+                'access_token' => 'xoft_at_azp',
+                'token_type' => 'Bearer',
+            ], 200),
+        ]);
+
+        $response = $this->withSession(['xoftware_oauth' => [
+            'state' => $state,
+            'nonce' => $nonce,
+            'code_verifier' => $codeVerifier,
+        ]])->get("/auth/xoftware-callback?code=auth-code-valid&state={$state}");
+
+        $response->assertRedirect('/login');
+        $response->assertSessionHas('error', 'INVALID_TOKEN');
         $this->assertFalse(Auth::check());
     }
 }

@@ -103,6 +103,16 @@ class XoftwareJwtValidator
             throw new InvalidJwtException("Invalid token audience '{$audDisplay}'. Expected '{$expectedDisplay}'.");
         }
 
+        // 5b. Validate Authorized Party (azp) per OIDC Core 1.0 section 3.1.3.7
+        $expectedClient = $expectedAudience ?? config('services.xoftware_x.client_id');
+        $azp = $payload['azp'] ?? null;
+        if (count($audList) > 1 && empty($azp)) {
+            throw new InvalidJwtException("ID token with multiple audiences must contain an 'azp' claim.");
+        }
+        if (! empty($azp) && ! empty($expectedClient) && $azp !== $expectedClient) {
+            throw new InvalidJwtException("Invalid authorized party (azp) '{$azp}'. Expected '{$expectedClient}'.");
+        }
+
         // 6. Validate Expiration (exp) with ±30s clock skew
         $exp = (int) ($payload['exp'] ?? 0);
         if ($exp === 0 || ($now - self::CLOCK_SKEW_SECONDS) > $exp) {

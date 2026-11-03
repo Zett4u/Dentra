@@ -16,10 +16,8 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Str;
 
 class XoftwareOAuthController extends Controller
 {
@@ -209,12 +207,13 @@ class XoftwareOAuthController extends Controller
             $request->session()->put('active_branch_id', $branch->id);
         }
 
-        // Redirect to role-appropriate workspace
+        // Redirect to role-appropriate workspace (Strict Fail-Closed)
         return match ($role) {
             'doctor' => redirect()->route('app.dcc.index'),
             'staff' => redirect()->route('app.staff.dashboard'),
             'admin', 'org_owner', 'branch_admin' => redirect()->route('app.foundation'),
-            default => redirect()->route('app.staff.dashboard'),
+            default => redirect()->route('login')->with('error', 'UNAUTHORIZED_ROLE')
+                ->with('error_description', 'Your assigned role is not authorized to access DENTRA applications.'),
         };
     }
 
@@ -343,27 +342,9 @@ class XoftwareOAuthController extends Controller
                             ->whereHas('tenantMemberships', fn ($q) => $q->where('tenant_id', $tenant->id)->whereIn('role', ['admin', 'org_owner'])->where('status', 'active'))
                             ->first();
 
-                        if (! $adminVerifier) {
-                            $adminVerifier = new User([
-                                'first_name' => 'Clinic',
-                                'last_name' => 'Admin',
-                                'role' => 'admin',
-                                'status' => 'active',
-                                'password' => Hash::make(Str::random(32)),
-                            ]);
-                            $adminVerifier->setEmailAddress("admin.sso.verifier.t{$tenant->id}@dentra.internal");
-                            $adminVerifier->save();
-
-                            TenantMembership::create([
-                                'tenant_id' => $tenant->id,
-                                'user_id' => $adminVerifier->id,
-                                'role' => 'admin',
-                                'status' => 'active',
-                                'joined_at' => now(),
-                            ]);
+                        if ($adminVerifier) {
+                            $profile->verify($adminVerifier);
                         }
-
-                        $profile->verify($adminVerifier);
                     }
                 }
 

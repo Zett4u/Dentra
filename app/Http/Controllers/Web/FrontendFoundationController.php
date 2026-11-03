@@ -57,7 +57,7 @@ class FrontendFoundationController extends Controller
             'doctor' => redirect()->route('app.dcc.index'),
             'staff' => redirect()->route('app.staff.dashboard'),
             'admin', 'org_owner', 'branch_admin' => redirect()->route('app.foundation'),
-            default => redirect()->route('app.staff.dashboard'),
+            default => redirect()->route('login', ['error' => 'UNAUTHORIZED_ROLE']),
         };
     }
 
