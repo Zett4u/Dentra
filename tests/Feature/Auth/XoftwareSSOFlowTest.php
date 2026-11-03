@@ -4,6 +4,7 @@ namespace Tests\Feature\Auth;
 
 use App\Domains\Identity\Services\XoftwareJwtValidator;
 use App\Models\Branch;
+use App\Models\BranchMembership;
 use App\Models\DentistProfile;
 use App\Models\Tenant;
 use App\Models\TenantMembership;
@@ -416,5 +417,71 @@ class XoftwareSSOFlowTest extends TestCase
         $response->assertRedirect('/login');
         $response->assertSessionHas('error', 'INVALID_TOKEN');
         $this->assertFalse(Auth::check());
+    }
+
+    public function test_callback_authorizes_central_admin_and_redirects_to_foundation_dashboard(): void
+    {
+        $tenant = Tenant::create([
+            'name' => 'Dentra Manila Center',
+            'slug' => 'dentra-manila-admin-test',
+            'status' => 'active',
+            'timezone' => 'Asia/Manila',
+            'currency' => 'PHP',
+            'xoftware_org_id' => 'org-admin-uuid-123',
+        ]);
+
+        $branch = Branch::create([
+            'tenant_id' => $tenant->id,
+            'name' => 'Flagship Branch',
+            'slug' => 'flagship-01',
+            'status' => 'active',
+            'timezone' => 'Asia/Manila',
+        ]);
+
+        $state = 'test-state-admin';
+        $nonce = 'test-nonce-admin';
+        $codeVerifier = 'verifier_admin_12345';
+
+        // Token with organization role = 'admin'
+        $idToken = $this->generateSignedIdToken([
+            'nonce' => $nonce,
+            'organizations' => [
+                [
+                    'uuid' => 'org-admin-uuid-123',
+                    'name' => 'Dentra Manila Center',
+                    'role' => 'admin',
+                    'status' => 'active',
+                ],
+            ],
+        ]);
+
+        Http::fake([
+            'https://identity.xoftware.app/oauth/token' => Http::response([
+                'id_token' => $idToken,
+                'access_token' => 'xoft_at_admin',
+                'token_type' => 'Bearer',
+                'expires_in' => 3600,
+            ], 200),
+        ]);
+
+        $response = $this->withSession(['xoftware_oauth' => [
+            'state' => $state,
+            'nonce' => $nonce,
+            'code_verifier' => $codeVerifier,
+        ]])->get("/auth/xoftware-callback?code=auth-code-valid&state={$state}");
+
+        // Administrator must be redirected to /app/foundation
+        $response->assertRedirect('/app/foundation');
+        $this->assertTrue(Auth::check());
+        $this->assertSame('admin', Auth::user()->role);
+
+        // Verify TenantMembership and BranchMembership
+        $tMembership = TenantMembership::where('tenant_id', $tenant->id)->where('user_id', Auth::id())->first();
+        $this->assertNotNull($tMembership);
+        $this->assertSame('admin', $tMembership->role);
+
+        $bMembership = BranchMembership::where('tenant_id', $tenant->id)->where('user_id', Auth::id())->first();
+        $this->assertNotNull($bMembership);
+        $this->assertSame('branch_admin', $bMembership->role);
     }
 }

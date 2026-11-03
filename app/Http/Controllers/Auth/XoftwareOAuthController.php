@@ -106,10 +106,9 @@ class XoftwareOAuthController extends Controller
         $expectedNonce = $storedAuth['nonce'] ?? '';
         $request->session()->forget('xoftware_oauth');
 
-        // Backchannel Token Exchange (POST /oauth/token)
+        // Backchannel Token Exchange (POST /oauth/token per RFC 7636 Public PKCE)
         $tokenEndpoint = config('services.xoftware_x.token_url');
         $clientId = config('services.xoftware_x.client_id');
-        $clientSecret = config('services.xoftware_x.client_secret');
         $redirectUri = config('services.xoftware_x.redirect_uri');
 
         if (empty($tokenEndpoint) || empty($clientId)) {
@@ -124,9 +123,6 @@ class XoftwareOAuthController extends Controller
             'redirect_uri' => $redirectUri,
             'code_verifier' => $codeVerifier,
         ];
-        if (! empty($clientSecret)) {
-            $formParams['client_secret'] = $clientSecret;
-        }
 
         try {
             $response = Http::asForm()->post($tokenEndpoint, $formParams);
@@ -298,7 +294,7 @@ class XoftwareOAuthController extends Controller
                 // Map central role to local role
                 $tenantRole = match ($orgRole) {
                     'owner', 'org_owner' => 'org_owner',
-                    'admin' => 'admin',
+                    'admin', 'tenant_admin' => 'admin',
                     'clinic_dentist', 'dentist', 'doctor' => 'doctor',
                     'staff', 'receptionist', 'member' => 'staff',
                     default => null,
