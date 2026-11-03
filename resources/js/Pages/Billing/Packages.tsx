@@ -1,0 +1,705 @@
+import React, { useState } from 'react';
+import { Head, router } from '@inertiajs/react';
+
+export interface ClinicPackageItem {
+    id: number;
+    tenant_id: number;
+    package_name: string;
+    payment_type: 'Installment' | 'Full Payment';
+    discount_percent: string | number;
+    contract_amount: string | number;
+    status: 'ACTIVE' | 'ARCHIVED';
+    patient_packages_count?: number;
+    created_at: string;
+}
+
+interface PackagesProps {
+    packages: {
+        data: ClinicPackageItem[];
+        current_page: number;
+        last_page: number;
+        total: number;
+        per_page: number;
+    };
+    filters?: {
+        search?: string;
+        status?: string;
+        payment_type?: string;
+    };
+}
+
+export default function Packages({ packages, filters }: PackagesProps) {
+    const [search, setSearch] = useState(filters?.search || '');
+    const [statusFilter, setStatusFilter] = useState(filters?.status || 'ALL');
+    const [paymentTypeFilter, setPaymentTypeFilter] = useState(filters?.payment_type || 'ALL');
+
+    // Modals
+    const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+    const [editingPackage, setEditingPackage] = useState<ClinicPackageItem | null>(null);
+    const [archivingPackage, setArchivingPackage] = useState<ClinicPackageItem | null>(null);
+
+    // Form states
+    const [formName, setFormName] = useState('');
+    const [formPaymentType, setFormPaymentType] = useState<'Installment' | 'Full Payment'>('Installment');
+    const [formDiscount, setFormDiscount] = useState<number | string>(0);
+    const [formAmount, setFormAmount] = useState<number | string>('');
+    const [formError, setFormError] = useState<string | null>(null);
+    const [isSubmitting, setIsSubmitting] = useState(false);
+
+    const handleFilterChange = (newStatus: string, newType: string) => {
+        setStatusFilter(newStatus);
+        setPaymentTypeFilter(newType);
+        router.get(
+            '/app/billing/packages',
+            {
+                search: search || undefined,
+                status: newStatus !== 'ALL' ? newStatus : undefined,
+                payment_type: newType !== 'ALL' ? newType : undefined,
+            },
+            { preserveState: true, replace: true }
+        );
+    };
+
+    const handleSearchSubmit = (e: React.FormEvent) => {
+        e.preventDefault();
+        router.get(
+            '/app/billing/packages',
+            {
+                search: search || undefined,
+                status: statusFilter !== 'ALL' ? statusFilter : undefined,
+                payment_type: paymentTypeFilter !== 'ALL' ? paymentTypeFilter : undefined,
+            },
+            { preserveState: true, replace: true }
+        );
+    };
+
+    const openCreateModal = () => {
+        setFormName('');
+        setFormPaymentType('Installment');
+        setFormDiscount(0);
+        setFormAmount('');
+        setFormError(null);
+        setIsCreateModalOpen(true);
+    };
+
+    const openEditModal = (pkg: ClinicPackageItem) => {
+        setEditingPackage(pkg);
+        setFormName(pkg.package_name);
+        setFormPaymentType(pkg.payment_type);
+        setFormDiscount(pkg.discount_percent);
+        setFormAmount(pkg.contract_amount);
+        setFormError(null);
+    };
+
+    const handleCreateSubmit = async (e: React.FormEvent) => {
+        e.preventDefault();
+        setFormError(null);
+        setIsSubmitting(true);
+
+        try {
+            const res = await fetch('/app/billing/packages', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Accept: 'application/json',
+                    'X-CSRF-TOKEN': (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement)?.content || '',
+                },
+                body: JSON.stringify({
+                    package_name: formName,
+                    payment_type: formPaymentType,
+                    discount_percent: Number(formDiscount) || 0,
+                    contract_amount: Number(formAmount) || 0,
+                }),
+            });
+
+            const data = await res.json();
+            if (!res.ok) {
+                setFormError(data.message || data.errors?.package_name?.[0] || 'Failed to create package.');
+                setIsSubmitting(false);
+                return;
+            }
+
+            setIsCreateModalOpen(false);
+            router.reload({ only: ['packages'] });
+        } catch (err: any) {
+            setFormError(err.message || 'Network error.');
+        } finally {
+            setIsSubmitting(false);
+        }
+    };
+
+    const handleEditSubmit = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!editingPackage) return;
+        setFormError(null);
+        setIsSubmitting(true);
+
+        try {
+            const res = await fetch(`/app/billing/packages/${editingPackage.id}`, {
+                method: 'PUT',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Accept: 'application/json',
+                    'X-CSRF-TOKEN': (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement)?.content || '',
+                },
+                body: JSON.stringify({
+                    package_name: formName,
+                    payment_type: formPaymentType,
+                    discount_percent: Number(formDiscount) || 0,
+                    contract_amount: Number(formAmount) || 0,
+                }),
+            });
+
+            const data = await res.json();
+            if (!res.ok) {
+                setFormError(data.message || data.errors?.package_id?.[0] || data.errors?.package_name?.[0] || 'Failed to update package.');
+                setIsSubmitting(false);
+                return;
+            }
+
+            setEditingPackage(null);
+            router.reload({ only: ['packages'] });
+        } catch (err: any) {
+            setFormError(err.message || 'Network error.');
+        } finally {
+            setIsSubmitting(false);
+        }
+    };
+
+    const handleArchiveSubmit = async () => {
+        if (!archivingPackage) return;
+        setIsSubmitting(true);
+
+        try {
+            const res = await fetch(`/app/billing/packages/${archivingPackage.id}/archive`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Accept: 'application/json',
+                    'X-CSRF-TOKEN': (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement)?.content || '',
+                },
+            });
+
+            if (res.ok) {
+                setArchivingPackage(null);
+                router.reload({ only: ['packages'] });
+            }
+        } finally {
+            setIsSubmitting(false);
+        }
+    };
+
+    return (
+        <div className="min-h-screen bg-slate-50 flex flex-col font-sans">
+            <Head title="Clinic Packages & Amortization Plans — DENTRA" />
+
+            {/* Header */}
+            <header className="bg-slate-900 border-b border-slate-800 text-white">
+                <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+                    <div>
+                        <div className="flex items-center gap-2">
+                            <span className="text-amber-400 font-bold tracking-widest text-xs uppercase">Billing & Financial Operations</span>
+                            <span className="text-slate-500">•</span>
+                            <span className="text-slate-400 text-xs">Milestone S1-11.2 (Feature G3)</span>
+                        </div>
+                        <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white mt-1">
+                            Clinic Packages & Installment Plans
+                        </h1>
+                        <p className="text-slate-400 text-xs mt-0.5">
+                            Reusable aesthetic & orthodontic contract packages with amortization installments and Page 119 contractual edit-locks.
+                        </p>
+                    </div>
+
+                    <div className="flex items-center gap-3">
+                        <button
+                            type="button"
+                            onClick={openCreateModal}
+                            className="inline-flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 font-bold text-xs rounded-xl shadow-md transition-all active:scale-95"
+                        >
+                            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+                            </svg>
+                            <span>+ Create Clinic Package</span>
+                        </button>
+                    </div>
+                </div>
+            </header>
+
+            {/* Controls & Filter Bar */}
+            <div className="bg-white border-b border-slate-200">
+                <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                    {/* Search Input */}
+                    <form onSubmit={handleSearchSubmit} className="relative max-w-md w-full">
+                        <input
+                            type="text"
+                            value={search}
+                            onChange={(e) => setSearch(e.target.value)}
+                            placeholder="Search package name..."
+                            className="w-full bg-slate-50 border border-slate-300 rounded-xl py-2 pl-9 pr-4 text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white"
+                        />
+                        <svg className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+                        </svg>
+                    </form>
+
+                    {/* Filter Segmented Controls */}
+                    <div className="flex flex-wrap items-center gap-3 text-xs">
+                        {/* Status Filter */}
+                        <div className="inline-flex p-1 bg-slate-100 rounded-xl border border-slate-200">
+                            {(['ALL', 'ACTIVE', 'ARCHIVED'] as const).map((s) => (
+                                <button
+                                    key={s}
+                                    type="button"
+                                    onClick={() => handleFilterChange(s, paymentTypeFilter)}
+                                    className={`px-3 py-1.5 rounded-lg font-medium transition-colors ${
+                                        statusFilter === s
+                                            ? 'bg-white text-slate-900 shadow-xs font-bold'
+                                            : 'text-slate-600 hover:text-slate-900'
+                                    }`}
+                                >
+                                    {s === 'ALL' ? 'All Status' : s}
+                                </button>
+                            ))}
+                        </div>
+
+                        {/* Payment Type Filter */}
+                        <div className="inline-flex p-1 bg-slate-100 rounded-xl border border-slate-200">
+                            {(['ALL', 'Installment', 'Full Payment'] as const).map((t) => (
+                                <button
+                                    key={t}
+                                    type="button"
+                                    onClick={() => handleFilterChange(statusFilter, t)}
+                                    className={`px-3 py-1.5 rounded-lg font-medium transition-colors ${
+                                        paymentTypeFilter === t
+                                            ? 'bg-white text-slate-900 shadow-xs font-bold'
+                                            : 'text-slate-600 hover:text-slate-900'
+                                    }`}
+                                >
+                                    {t === 'ALL' ? 'All Types' : t}
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            {/* Main Content */}
+            <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 w-full flex-1">
+                <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+                    <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs text-slate-700">
+                            <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold uppercase tracking-wider text-[11px]">
+                                <tr>
+                                    <th className="py-3.5 px-4">Package Name</th>
+                                    <th className="py-3.5 px-4">Payment Structure</th>
+                                    <th className="py-3.5 px-4 text-right">Contract Amount</th>
+                                    <th className="py-3.5 px-4 text-center">Discount</th>
+                                    <th className="py-3.5 px-4 text-center">Active Enrollees</th>
+                                    <th className="py-3.5 px-4 text-center">Status</th>
+                                    <th className="py-3.5 px-4 text-right">Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                                {packages.data.length === 0 ? (
+                                    <tr>
+                                        <td colSpan={7} className="py-12 text-center text-slate-400">
+                                            <svg className="w-10 h-10 mx-auto text-slate-300 mb-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
+                                            </svg>
+                                            <p className="font-medium">No clinic packages found matching the selected filters.</p>
+                                            <button
+                                                type="button"
+                                                onClick={openCreateModal}
+                                                className="mt-3 text-blue-600 hover:text-blue-700 font-bold underline"
+                                            >
+                                                Create your first clinic package
+                                            </button>
+                                        </td>
+                                    </tr>
+                                ) : (
+                                    packages.data.map((pkg) => {
+                                        const isApplied = (pkg.patient_packages_count ?? 0) > 0;
+                                        const isArchived = pkg.status === 'ARCHIVED';
+
+                                        return (
+                                            <tr key={pkg.id} className="hover:bg-slate-50/70 transition-colors">
+                                                <td className="py-3.5 px-4">
+                                                    <div className="font-bold text-slate-900 text-sm">{pkg.package_name}</div>
+                                                    <div className="text-[11px] text-slate-400 font-mono">ID: #{pkg.id}</div>
+                                                </td>
+                                                <td className="py-3.5 px-4">
+                                                    <span
+                                                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-bold text-[11px] ${
+                                                            pkg.payment_type === 'Installment'
+                                                                ? 'bg-amber-100 text-amber-900 border border-amber-200'
+                                                                : 'bg-blue-100 text-blue-900 border border-blue-200'
+                                                        }`}
+                                                    >
+                                                        <span className={`w-1.5 h-1.5 rounded-full ${pkg.payment_type === 'Installment' ? 'bg-amber-600' : 'bg-blue-600'}`} />
+                                                        {pkg.payment_type}
+                                                    </span>
+                                                </td>
+                                                <td className="py-3.5 px-4 text-right font-mono font-bold text-slate-900 text-sm">
+                                                    ₱{Number(pkg.contract_amount).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                                </td>
+                                                <td className="py-3.5 px-4 text-center">
+                                                    {Number(pkg.discount_percent) > 0 ? (
+                                                        <span className="font-mono font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                                                            {Number(pkg.discount_percent)}% OFF
+                                                        </span>
+                                                    ) : (
+                                                        <span className="text-slate-400">—</span>
+                                                    )}
+                                                </td>
+                                                <td className="py-3.5 px-4 text-center">
+                                                    <span
+                                                        className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                                                            isApplied
+                                                                ? 'bg-purple-50 text-purple-700 border border-purple-200'
+                                                                : 'bg-slate-100 text-slate-500'
+                                                        }`}
+                                                        title={isApplied ? 'Page 119 Edit-Lock: Package has active patient contracts' : undefined}
+                                                    >
+                                                        {isApplied && (
+                                                            <svg className="w-3 h-3 text-purple-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                                                            </svg>
+                                                        )}
+                                                        {pkg.patient_packages_count ?? 0} {isApplied ? 'Enrolled' : 'None'}
+                                                    </span>
+                                                </td>
+                                                <td className="py-3.5 px-4 text-center">
+                                                    <span
+                                                        className={`inline-flex px-2 py-0.5 rounded-full font-bold text-[10px] uppercase tracking-wide ${
+                                                            isArchived
+                                                                ? 'bg-slate-200 text-slate-600'
+                                                                : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                                                        }`}
+                                                    >
+                                                        {pkg.status}
+                                                    </span>
+                                                </td>
+                                                <td className="py-3.5 px-4 text-right">
+                                                    <div className="inline-flex items-center gap-1.5">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => openEditModal(pkg)}
+                                                            className="p-1.5 text-slate-600 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                                                            title="Edit Package"
+                                                        >
+                                                            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                                                            </svg>
+                                                        </button>
+
+                                                        {!isArchived && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => setArchivingPackage(pkg)}
+                                                                className="p-1.5 text-slate-600 hover:text-amber-700 hover:bg-amber-50 rounded-lg transition-colors"
+                                                                title="Archive Package"
+                                                            >
+                                                                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4" />
+                                                                </svg>
+                                                            </button>
+                                                        )}
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        );
+                                    })
+                                )}
+                            </tbody>
+                        </table>
+                    </div>
+
+                    {/* Pagination Footer */}
+                    {packages.last_page > 1 && (
+                        <div className="px-4 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-xs text-slate-600">
+                            <div>
+                                Showing page <span className="font-bold">{packages.current_page}</span> of{' '}
+                                <span className="font-bold">{packages.last_page}</span> ({packages.total} total)
+                            </div>
+                            <div className="flex items-center gap-2">
+                                {packages.current_page > 1 && (
+                                    <button
+                                        type="button"
+                                        onClick={() => router.get('/app/billing/packages', { page: packages.current_page - 1 })}
+                                        className="px-3 py-1 bg-white border border-slate-200 rounded-lg hover:bg-slate-100"
+                                    >
+                                        Previous
+                                    </button>
+                                )}
+                                {packages.current_page < packages.last_page && (
+                                    <button
+                                        type="button"
+                                        onClick={() => router.get('/app/billing/packages', { page: packages.current_page + 1 })}
+                                        className="px-3 py-1 bg-white border border-slate-200 rounded-lg hover:bg-slate-100"
+                                    >
+                                        Next
+                                    </button>
+                                )}
+                            </div>
+                        </div>
+                    )}
+                </div>
+            </main>
+
+            {/* Create Package Modal */}
+            {isCreateModalOpen && (
+                <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+                    <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-150">
+                        <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-4">
+                            <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                                <span className="text-amber-500">❖</span> Create New Clinic Package
+                            </h2>
+                            <button
+                                type="button"
+                                onClick={() => setIsCreateModalOpen(false)}
+                                className="text-slate-400 hover:text-slate-600 text-lg"
+                            >
+                                ✕
+                            </button>
+                        </div>
+
+                        {formError && (
+                            <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-xs font-medium">
+                                {formError}
+                            </div>
+                        )}
+
+                        <form onSubmit={handleCreateSubmit} className="space-y-4 text-xs">
+                            <div>
+                                <label className="block font-bold text-slate-700 mb-1">
+                                    Package Name <span className="text-red-500">*</span>
+                                </label>
+                                <input
+                                    type="text"
+                                    required
+                                    value={formName}
+                                    onChange={(e) => setFormName(e.target.value)}
+                                    placeholder="e.g. Orthodontic Metal Braces Comprehensive"
+                                    className="w-full border border-slate-300 rounded-xl p-2.5 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                />
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-4">
+                                <div>
+                                    <label className="block font-bold text-slate-700 mb-1">
+                                        Payment Structure <span className="text-red-500">*</span>
+                                    </label>
+                                    <select
+                                        value={formPaymentType}
+                                        onChange={(e) => setFormPaymentType(e.target.value as any)}
+                                        className="w-full border border-slate-300 rounded-xl p-2.5 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                    >
+                                        <option value="Installment">Installment (Monthly)</option>
+                                        <option value="Full Payment">Full Payment</option>
+                                    </select>
+                                </div>
+
+                                <div>
+                                    <label className="block font-bold text-slate-700 mb-1">Discount %</label>
+                                    <input
+                                        type="number"
+                                        min="0"
+                                        max="100"
+                                        step="0.01"
+                                        value={formDiscount}
+                                        onChange={(e) => setFormDiscount(e.target.value)}
+                                        className="w-full border border-slate-300 rounded-xl p-2.5 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                    />
+                                </div>
+                            </div>
+
+                            <div>
+                                <label className="block font-bold text-slate-700 mb-1">
+                                    Contract Amount (₱) <span className="text-red-500">*</span>
+                                </label>
+                                <input
+                                    type="number"
+                                    required
+                                    min="0.01"
+                                    step="0.01"
+                                    value={formAmount}
+                                    onChange={(e) => setFormAmount(e.target.value)}
+                                    placeholder="e.g. 50000.00"
+                                    className="w-full border border-slate-300 rounded-xl p-2.5 text-slate-900 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                />
+                            </div>
+
+                            <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
+                                <button
+                                    type="button"
+                                    onClick={() => setIsCreateModalOpen(false)}
+                                    className="px-4 py-2 border border-slate-300 rounded-xl text-slate-700 hover:bg-slate-50 font-medium"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="submit"
+                                    disabled={isSubmitting}
+                                    className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow-xs disabled:opacity-50"
+                                >
+                                    {isSubmitting ? 'Creating...' : 'Create Package'}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
+
+            {/* Edit Package Modal (With Page 119 Contractual Edit-Lock Enforcement) */}
+            {editingPackage && (
+                <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+                    <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-150">
+                        <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-4">
+                            <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                                <span>Edit Package: {editingPackage.package_name}</span>
+                            </h2>
+                            <button
+                                type="button"
+                                onClick={() => setEditingPackage(null)}
+                                className="text-slate-400 hover:text-slate-600 text-lg"
+                            >
+                                ✕
+                            </button>
+                        </div>
+
+                        {/* Page 119 Warning Notice */}
+                        {(editingPackage.patient_packages_count ?? 0) > 0 ? (
+                            <div className="mb-4 p-3.5 bg-amber-50 border border-amber-300 rounded-xl text-amber-900 text-xs flex items-start gap-2.5">
+                                <svg className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                                </svg>
+                                <div>
+                                    <div className="font-bold">Manual Page 119 Contractual Edit-Lock Active</div>
+                                    <div className="text-amber-800 mt-0.5">
+                                        This package is applied to {editingPackage.patient_packages_count} patient(s). Its pricing, discount, and payment structure are locked to protect existing installment schedules.
+                                    </div>
+                                </div>
+                            </div>
+                        ) : null}
+
+                        {formError && (
+                            <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-xs font-medium">
+                                {formError}
+                            </div>
+                        )}
+
+                        <form onSubmit={handleEditSubmit} className="space-y-4 text-xs">
+                            <div>
+                                <label className="block font-bold text-slate-700 mb-1">
+                                    Package Name <span className="text-red-500">*</span>
+                                </label>
+                                <input
+                                    type="text"
+                                    required
+                                    value={formName}
+                                    onChange={(e) => setFormName(e.target.value)}
+                                    className="w-full border border-slate-300 rounded-xl p-2.5 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                />
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-4">
+                                <div>
+                                    <label className="block font-bold text-slate-700 mb-1">
+                                        Payment Structure
+                                    </label>
+                                    <select
+                                        disabled={(editingPackage.patient_packages_count ?? 0) > 0}
+                                        value={formPaymentType}
+                                        onChange={(e) => setFormPaymentType(e.target.value as any)}
+                                        className="w-full border border-slate-300 rounded-xl p-2.5 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-slate-100 disabled:text-slate-400"
+                                    >
+                                        <option value="Installment">Installment (Monthly)</option>
+                                        <option value="Full Payment">Full Payment</option>
+                                    </select>
+                                </div>
+
+                                <div>
+                                    <label className="block font-bold text-slate-700 mb-1">Discount %</label>
+                                    <input
+                                        type="number"
+                                        min="0"
+                                        max="100"
+                                        step="0.01"
+                                        disabled={(editingPackage.patient_packages_count ?? 0) > 0}
+                                        value={formDiscount}
+                                        onChange={(e) => setFormDiscount(e.target.value)}
+                                        className="w-full border border-slate-300 rounded-xl p-2.5 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-slate-100 disabled:text-slate-400"
+                                    />
+                                </div>
+                            </div>
+
+                            <div>
+                                <label className="block font-bold text-slate-700 mb-1">
+                                    Contract Amount (₱)
+                                </label>
+                                <input
+                                    type="number"
+                                    min="0.01"
+                                    step="0.01"
+                                    disabled={(editingPackage.patient_packages_count ?? 0) > 0}
+                                    value={formAmount}
+                                    onChange={(e) => setFormAmount(e.target.value)}
+                                    className="w-full border border-slate-300 rounded-xl p-2.5 text-slate-900 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-slate-100 disabled:text-slate-400"
+                                />
+                            </div>
+
+                            <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
+                                <button
+                                    type="button"
+                                    onClick={() => setEditingPackage(null)}
+                                    className="px-4 py-2 border border-slate-300 rounded-xl text-slate-700 hover:bg-slate-50 font-medium"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="submit"
+                                    disabled={isSubmitting}
+                                    className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow-xs disabled:opacity-50"
+                                >
+                                    {isSubmitting ? 'Saving...' : 'Save Changes'}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
+
+            {/* Archive Confirmation Dialog */}
+            {archivingPackage && (
+                <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+                    <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
+                        <h3 className="text-base font-bold text-slate-900 mb-2">
+                            Archive Clinic Package?
+                        </h3>
+                        <p className="text-xs text-slate-600 mb-5 leading-relaxed">
+                            Are you sure you want to archive <strong>"{archivingPackage.package_name}"</strong>? Active patient enrollments will remain valid, but this package will no longer be available for new enrollments.
+                        </p>
+                        <div className="flex items-center justify-end gap-3">
+                            <button
+                                type="button"
+                                onClick={() => setArchivingPackage(null)}
+                                className="px-4 py-2 border border-slate-300 rounded-xl text-slate-700 hover:bg-slate-50 text-xs font-medium"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
+                                onClick={handleArchiveSubmit}
+                                disabled={isSubmitting}
+                                className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white font-bold text-xs rounded-xl shadow-xs disabled:opacity-50"
+                            >
+                                {isSubmitting ? 'Archiving...' : 'Yes, Archive Package'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+}
+

@@ -47,6 +47,16 @@ export interface TreatmentLedgerProps {
     onLedgerUpdated?: (rows: TreatmentLedgerRow[], totals: LedgerTotals) => void;
 }
 
+export interface ProcedureTemplateItem {
+    id: number;
+    keyword: string;
+    finding_text: string;
+    default_fee: number | null;
+    clinical_summary?: string | null;
+    tooth_number_hint?: string | null;
+    is_personal?: boolean;
+}
+
 export interface TreatmentLedgerHandle {
     addRowWithTooth: (toothStr: string, procedureName?: string, baseFee?: number) => void;
 }
@@ -73,6 +83,14 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
     // Audit modal for completed visit adjustments
     const [isAuditModalOpen, setIsAuditModalOpen] = useState<boolean>(false);
     const [auditReason, setAuditReason] = useState<string>('');
+
+    // S1-10.3 Procedure Template Autocomplete & Catalog State (Feature F3)
+    const [autocompleteRowIndex, setAutocompleteRowIndex] = useState<number | null>(null);
+    const [templateSuggestions, setTemplateSuggestions] = useState<ProcedureTemplateItem[]>([]);
+    const [isCatalogModalOpen, setIsCatalogModalOpen] = useState(false);
+    const [catalogSearch, setCatalogSearch] = useState('');
+    const [catalogTemplates, setCatalogTemplates] = useState<ProcedureTemplateItem[]>([]);
+    const [isCatalogLoading, setIsCatalogLoading] = useState(false);
 
     // Common Legacy V1 procedure templates (Manual pp. 70–77)
     const quickProcedures = [
@@ -138,6 +156,71 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
             handleAddRow(procedureName, baseFee, toothStr);
         },
     }));
+
+    // Debounced query for procedure template autocomplete
+    const handleFindingInputChange = async (rowIndex: number, text: string) => {
+        const query = text.trim();
+        if (query.length < 2) {
+            setTemplateSuggestions([]);
+            setAutocompleteRowIndex(null);
+            return;
+        }
+
+        try {
+            const res = await axios.get('/app/clinical/procedure-templates', {
+                params: { q: query },
+            });
+            if (res.data?.success && Array.isArray(res.data.templates) && res.data.templates.length > 0) {
+                setTemplateSuggestions(res.data.templates);
+                setAutocompleteRowIndex(rowIndex);
+            } else {
+                setTemplateSuggestions([]);
+                setAutocompleteRowIndex(null);
+            }
+        } catch {
+            setTemplateSuggestions([]);
+            setAutocompleteRowIndex(null);
+        }
+    };
+
+    const handleSelectTemplate = (rowIndex: number, tpl: ProcedureTemplateItem) => {
+        setRows(prev => {
+            const current = prev[rowIndex];
+            if (!current) return prev;
+            const updated = [...prev];
+            const target: any = { ...current };
+
+            target.finding = tpl.finding_text || tpl.keyword;
+            if (tpl.default_fee !== null && tpl.default_fee !== undefined) {
+                target.fee = Number(tpl.default_fee);
+            }
+            if (tpl.tooth_number_hint && !current.tooth_number) {
+                target.tooth_number = tpl.tooth_number_hint;
+            }
+
+            updated[rowIndex] = target as TreatmentLedgerRow;
+            return updated;
+        });
+
+        setAutocompleteRowIndex(null);
+        setTemplateSuggestions([]);
+        setSaveStatus('dirty');
+    };
+
+    const openCatalogModal = async () => {
+        setIsCatalogModalOpen(true);
+        setIsCatalogLoading(true);
+        try {
+            const res = await axios.get('/app/clinical/procedure-templates');
+            if (res.data?.success && Array.isArray(res.data.templates)) {
+                setCatalogTemplates(res.data.templates);
+            }
+        } catch {
+            // Fallback to quick procedures
+        } finally {
+            setIsCatalogLoading(false);
+        }
+    };
 
     const handleUpdateRow = (index: number, field: keyof TreatmentLedgerRow, value: any) => {
         setRows(prev => {
@@ -312,15 +395,26 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                     ))}
                 </div>
 
-                <button
-                    type="button"
-                    id="cwAddLedgerRowBtn"
-                    onClick={() => handleAddRow()}
-                    className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors"
-                >
-                    <span className="font-bold">+</span>
-                    <span>Add Custom Row</span>
-                </button>
+                <div className="flex items-center gap-2">
+                    <button
+                        type="button"
+                        id="cwOpenCatalogBtn"
+                        onClick={openCatalogModal}
+                        className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg transition-colors shadow-2xs"
+                    >
+                        <span>📖</span>
+                        <span>Procedure Catalog</span>
+                    </button>
+                    <button
+                        type="button"
+                        id="cwAddLedgerRowBtn"
+                        onClick={() => handleAddRow()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors"
+                    >
+                        <span className="font-bold">+</span>
+                        <span>Add Custom Row</span>
+                    </button>
+                </div>
             </div>
 
             {/* Treatment Ledger Table (Google Sheets / Digital Index Card Style) */}
@@ -378,15 +472,62 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                                             />
                                         </td>
 
-                                        {/* Finding / Procedure */}
-                                        <td className="py-2 px-3">
+                                        {/* Finding / Procedure (with S1-10.3 Template Autocomplete) */}
+                                        <td className="py-2 px-3 relative">
                                             <input
                                                 type="text"
                                                 value={row.finding || ''}
-                                                onChange={(e) => handleUpdateRow(index, 'finding', e.target.value)}
-                                                placeholder="Procedure description / clinical finding..."
+                                                onChange={(e) => {
+                                                    handleUpdateRow(index, 'finding', e.target.value);
+                                                    handleFindingInputChange(index, e.target.value);
+                                                }}
+                                                onFocus={() => {
+                                                    if (row.finding && row.finding.length >= 2) {
+                                                        handleFindingInputChange(index, row.finding);
+                                                    }
+                                                }}
+                                                placeholder="Procedure description (type :keyword for catalog)..."
                                                 className="w-full text-xs rounded border border-slate-200 p-1 bg-white focus:border-blue-500 font-medium text-slate-900"
                                             />
+                                            {autocompleteRowIndex === index && templateSuggestions.length > 0 && (
+                                                <div className="absolute left-3 top-full mt-1 z-30 w-80 bg-white rounded-xl shadow-xl border border-slate-200 p-1.5 space-y-1 animate-in fade-in zoom-in-95 duration-100">
+                                                    <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider px-2 py-0.5 border-b border-slate-100 flex items-center justify-between">
+                                                        <span>Matching Templates</span>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                setAutocompleteRowIndex(null);
+                                                                setTemplateSuggestions([]);
+                                                            }}
+                                                            className="text-slate-400 hover:text-slate-600 text-xs px-1"
+                                                        >
+                                                            &times;
+                                                        </button>
+                                                    </div>
+                                                    <div className="max-h-48 overflow-y-auto space-y-0.5">
+                                                        {templateSuggestions.map((tpl) => (
+                                                            <button
+                                                                key={tpl.id}
+                                                                type="button"
+                                                                onClick={() => handleSelectTemplate(index, tpl)}
+                                                                className="w-full text-left p-2 rounded-lg hover:bg-blue-50 text-xs transition-colors flex items-center justify-between gap-2 group cursor-pointer"
+                                                            >
+                                                                <div className="min-w-0">
+                                                                    <span className="font-mono font-bold text-blue-700">:{tpl.keyword}</span>
+                                                                    <span className="text-slate-700 font-medium ml-1.5 block truncate text-[11px]">
+                                                                        {tpl.finding_text}
+                                                                    </span>
+                                                                </div>
+                                                                {tpl.default_fee !== null && (
+                                                                    <span className="font-mono font-bold text-emerald-700 text-xs shrink-0">
+                                                                        ₱{tpl.default_fee.toLocaleString()}
+                                                                    </span>
+                                                                )}
+                                                            </button>
+                                                        ))}
+                                                    </div>
+                                                </div>
+                                            )}
                                         </td>
 
                                         {/* Attending Doctor */}
@@ -624,6 +765,132 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                                     {saveStatus === 'saving' ? 'Recording...' : 'Record Adjustment'}
                                 </button>
                             </div>
+                        </div>
+                    </div>
+                </div>
+            )}
+            {/* Procedure Catalog Browser Modal (S1-10.3 Feature F3) */}
+            {isCatalogModalOpen && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+                    <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-2xl w-full p-6 animate-in fade-in zoom-in-95 duration-150 flex flex-col max-h-[85vh]">
+                        <div className="flex items-center justify-between pb-3.5 border-b border-slate-100 flex-shrink-0">
+                            <div>
+                                <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                                    <span>📖</span> Procedure Catalog & Templates
+                                </h3>
+                                <p className="text-xs text-slate-500 mt-0.5">
+                                    Standard clinic fee catalog & procedure templates for quick ledger entry
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setIsCatalogModalOpen(false)}
+                                className="text-slate-400 hover:text-slate-600 text-2xl leading-none px-2 py-1 rounded-lg hover:bg-slate-100 transition-colors"
+                            >
+                                &times;
+                            </button>
+                        </div>
+
+                        {/* Search Bar */}
+                        <div className="py-3 flex-shrink-0">
+                            <input
+                                type="text"
+                                value={catalogSearch}
+                                onChange={(e) => setCatalogSearch(e.target.value)}
+                                placeholder="Search catalog by keyword (:ext, :clean), procedure name..."
+                                className="w-full text-xs rounded-xl border border-slate-200 p-2.5 bg-slate-50 focus:bg-white focus:border-blue-500 focus:ring-blue-500"
+                            />
+                        </div>
+
+                        {/* Catalog List */}
+                        <div className="overflow-y-auto space-y-2 flex-1 pr-1 py-1">
+                            {isCatalogLoading ? (
+                                <div className="text-center py-8 text-xs text-slate-500">Loading procedure templates...</div>
+                            ) : (() => {
+                                const q = catalogSearch.toLowerCase().trim();
+                                const filtered = catalogTemplates.filter(tpl =>
+                                    !q ||
+                                    tpl.keyword.toLowerCase().includes(q) ||
+                                    tpl.finding_text.toLowerCase().includes(q) ||
+                                    (tpl.clinical_summary && tpl.clinical_summary.toLowerCase().includes(q))
+                                );
+
+                                if (filtered.length === 0) {
+                                    return (
+                                        <div className="text-center py-8 bg-slate-50 rounded-2xl border border-dashed border-slate-200 text-xs text-slate-500">
+                                            No procedure templates found matching "{catalogSearch}".
+                                        </div>
+                                    );
+                                }
+
+                                return filtered.map(tpl => (
+                                    <div
+                                        key={tpl.id}
+                                        className="p-3.5 rounded-2xl border border-slate-200/80 bg-white hover:border-blue-300 shadow-2xs hover:shadow-xs transition-all flex items-center justify-between gap-3"
+                                    >
+                                        <div className="min-w-0 flex-1">
+                                            <div className="flex items-center gap-2 mb-1">
+                                                <span className="font-mono text-xs font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-lg border border-blue-100">
+                                                    :{tpl.keyword}
+                                                </span>
+                                                {tpl.is_personal && (
+                                                    <span className="text-[10px] font-semibold text-purple-700 bg-purple-50 px-1.5 py-0.2 rounded-md">
+                                                        Doctor Macro
+                                                    </span>
+                                                )}
+                                                {tpl.tooth_number_hint && (
+                                                    <span className="text-[10px] font-mono text-slate-500 bg-slate-100 px-1.5 py-0.2 rounded-md">
+                                                        Tooth #{tpl.tooth_number_hint}
+                                                    </span>
+                                                )}
+                                            </div>
+                                            <p className="text-xs font-semibold text-slate-900 leading-snug">
+                                                {tpl.finding_text}
+                                            </p>
+                                            {tpl.clinical_summary && (
+                                                <p className="text-[11px] text-slate-400 mt-0.5 line-clamp-1">
+                                                    {tpl.clinical_summary}
+                                                </p>
+                                            )}
+                                        </div>
+
+                                        <div className="text-right flex flex-col items-end gap-1.5 shrink-0">
+                                            {tpl.default_fee !== null ? (
+                                                <span className="font-mono text-sm font-bold text-slate-900">
+                                                    ₱{Number(tpl.default_fee).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                                                </span>
+                                            ) : (
+                                                <span className="text-[11px] text-slate-400">Custom Fee</span>
+                                            )}
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    handleAddRow(tpl.finding_text, Number(tpl.default_fee) || 0, tpl.tooth_number_hint || '');
+                                                    setIsCatalogModalOpen(false);
+                                                }}
+                                                className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs transition-colors shadow-2xs flex items-center gap-1"
+                                            >
+                                                <span>+</span>
+                                                <span>Add to Ledger</span>
+                                            </button>
+                                        </div>
+                                    </div>
+                                ));
+                            })()}
+                        </div>
+
+                        {/* Footer */}
+                        <div className="pt-3 border-t border-slate-100 flex items-center justify-between flex-shrink-0">
+                            <span className="text-xs text-slate-500 font-medium">
+                                Total Templates: {catalogTemplates.length}
+                            </span>
+                            <button
+                                type="button"
+                                onClick={() => setIsCatalogModalOpen(false)}
+                                className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors"
+                            >
+                                Close
+                            </button>
                         </div>
                     </div>
                 </div>

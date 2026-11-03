@@ -1,0 +1,626 @@
+import React, { useState, useEffect } from 'react';
+
+export interface ActivePackageData {
+    id: number;
+    patient_id: number;
+    package_id: number;
+    contract_amount: string | number;
+    discount_percent: string | number;
+    discount_amount: string | number;
+    total_payable: string | number;
+    amount_paid: string | number;
+    remaining_balance: string | number;
+    status: 'ACTIVE' | 'COMPLETED' | 'CANCELLED';
+    enrolled_at: string;
+    completed_at?: string;
+    notes?: string;
+    package?: {
+        id: number;
+        package_name: string;
+        payment_type: 'Installment' | 'Full Payment';
+    };
+    enrolled_by?: {
+        id: number;
+        first_name: string;
+        last_name: string;
+    };
+    payments?: PackagePaymentData[];
+}
+
+export interface PackagePaymentData {
+    id: number;
+    patient_package_id: number;
+    amount_paid: string | number;
+    payment_date: string;
+    remarks: string;
+    previous_balance: string | number;
+    new_balance: string | number;
+    payment_method: string;
+    status: 'completed' | 'draft' | 'voided';
+    invoice?: {
+        id: number;
+        invoice_number: string;
+    };
+    payment_transaction?: {
+        id: number;
+        payment_number: string;
+    };
+    recorded_by?: {
+        id: number;
+        first_name: string;
+        last_name: string;
+    };
+}
+
+export interface AvailablePackageItem {
+    id: number;
+    package_name: string;
+    payment_type: 'Installment' | 'Full Payment';
+    discount_percent: string | number;
+    contract_amount: string | number;
+}
+
+interface PatientPackageTabProps {
+    patientId: number;
+    patientName: string;
+    visitId?: number;
+    onPaymentRecorded?: () => void;
+}
+
+const MONTH_OPTIONS = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December',
+    'Downpayment', 'Retention Fee', 'Mid-Treatment Installment'
+];
+
+export default function PatientPackageTab({
+    patientId,
+    patientName,
+    visitId,
+    onPaymentRecorded,
+}: PatientPackageTabProps) {
+    const [isLoading, setIsLoading] = useState(true);
+    const [activePackage, setActivePackage] = useState<ActivePackageData | null>(null);
+    const [packageHistory, setPackageHistory] = useState<ActivePackageData[]>([]);
+    const [availablePackages, setAvailablePackages] = useState<AvailablePackageItem[]>([]);
+
+    // Modals
+    const [isEnrollModalOpen, setIsEnrollModalOpen] = useState(false);
+    const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
+
+    // Enroll Form
+    const [selectedPackageId, setSelectedPackageId] = useState<number | ''>('');
+    const [enrollNotes, setEnrollNotes] = useState('');
+    const [isEnrolling, setIsEnrolling] = useState(false);
+    const [enrollError, setEnrollError] = useState<string | null>(null);
+
+    // Payment Form
+    const [payAmount, setPayAmount] = useState<number | string>('');
+    const [payRemarks, setPayRemarks] = useState('January');
+    const [payMethod, setPayMethod] = useState('cash');
+    const [isPaying, setIsPaying] = useState(false);
+    const [payError, setPayError] = useState<string | null>(null);
+
+    const fetchPackageDetails = async () => {
+        setIsLoading(true);
+        try {
+            const res = await fetch(`/app/patients/${patientId}/packages`, {
+                headers: {
+                    Accept: 'application/json',
+                },
+            });
+            if (res.ok) {
+                const data = await res.json();
+                setActivePackage(data.active_package || null);
+                setPackageHistory(data.package_history || []);
+                setAvailablePackages(data.available_packages || []);
+            }
+        } catch (err) {
+            console.error('Failed to load patient packages:', err);
+        } finally {
+            setIsLoading(false);
+        }
+    };
+
+    useEffect(() => {
+        if (patientId) {
+            fetchPackageDetails();
+        }
+    }, [patientId]);
+
+    const handleEnrollSubmit = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!selectedPackageId) return;
+        setEnrollError(null);
+        setIsEnrolling(true);
+
+        try {
+            const res = await fetch(`/app/patients/${patientId}/packages/enroll`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Accept: 'application/json',
+                    'X-CSRF-TOKEN': (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement)?.content || '',
+                },
+                body: JSON.stringify({
+                    package_id: selectedPackageId,
+                    notes: enrollNotes,
+                }),
+            });
+
+            const data = await res.json();
+            if (!res.ok) {
+                setEnrollError(data.message || data.errors?.package_id?.[0] || 'Enrollment failed.');
+                setIsEnrolling(false);
+                return;
+            }
+
+            setIsEnrollModalOpen(false);
+            setSelectedPackageId('');
+            setEnrollNotes('');
+            await fetchPackageDetails();
+            onPaymentRecorded?.();
+        } catch (err: any) {
+            setEnrollError(err.message || 'Network error.');
+        } finally {
+            setIsEnrolling(false);
+        }
+    };
+
+    const handlePaymentSubmit = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!activePackage) return;
+        setPayError(null);
+        setIsPaying(true);
+
+        try {
+            const res = await fetch(`/app/patients/packages/${activePackage.id}/payments`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Accept: 'application/json',
+                    'X-CSRF-TOKEN': (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement)?.content || '',
+                },
+                body: JSON.stringify({
+                    amount: Number(payAmount) || 0,
+                    remarks: payRemarks,
+                    payment_method: payMethod,
+                    visit_id: visitId,
+                }),
+            });
+
+            const data = await res.json();
+            if (!res.ok) {
+                setPayError(data.message || data.errors?.amount?.[0] || 'Payment recording failed.');
+                setIsPaying(false);
+                return;
+            }
+
+            setIsPaymentModalOpen(false);
+            setPayAmount('');
+            setPayRemarks('January');
+            await fetchPackageDetails();
+            onPaymentRecorded?.();
+        } catch (err: any) {
+            setPayError(err.message || 'Network error.');
+        } finally {
+            setIsPaying(false);
+        }
+    };
+
+    if (isLoading) {
+        return (
+            <div className="py-12 text-center text-slate-400 text-xs">
+                <div className="inline-block animate-spin w-6 h-6 border-2 border-blue-600 border-t-transparent rounded-full mb-2" />
+                <p>Loading package details...</p>
+            </div>
+        );
+    }
+
+    return (
+        <div className="space-y-6">
+            {/* Header / Actions */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
+                <div>
+                    <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                        <span className="text-amber-500">❖</span> Treatment Packages & Amortization
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                        Manage active orthodontic & aesthetic installment contracts for {patientName}.
+                    </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setEnrollError(null);
+                            setIsEnrollModalOpen(true);
+                        }}
+                        className="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-xl shadow-xs transition-colors inline-flex items-center gap-1.5"
+                    >
+                        <span>+ Enroll in Package</span>
+                    </button>
+
+                    {activePackage && activePackage.status === 'ACTIVE' && (
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setPayError(null);
+                                setPayAmount('');
+                                setIsPaymentModalOpen(true);
+                            }}
+                            className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-xs transition-colors inline-flex items-center gap-1.5"
+                        >
+                            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" />
+                            </svg>
+                            <span>Enter Package Payment</span>
+                        </button>
+                    )}
+                </div>
+            </div>
+
+            {/* Active Package Display */}
+            {activePackage ? (
+                <div className="bg-gradient-to-br from-white to-amber-50/30 rounded-2xl border-2 border-amber-200/80 p-6 shadow-sm">
+                    <div className="flex flex-col md:flex-row md:items-center justify-between pb-4 border-b border-amber-200/60 gap-4">
+                        <div>
+                            <div className="flex items-center gap-2">
+                                <span className="bg-amber-100 text-amber-900 font-bold px-2.5 py-0.5 rounded-full text-[11px] border border-amber-200">
+                                    {activePackage.package?.payment_type || 'Installment'}
+                                </span>
+                                <span className="text-emerald-700 bg-emerald-100 font-bold px-2 py-0.5 rounded text-[10px] uppercase">
+                                    {activePackage.status}
+                                </span>
+                            </div>
+                            <h4 className="text-lg font-bold text-slate-900 mt-1">
+                                {activePackage.package?.package_name || 'Enrolled Clinic Package'}
+                            </h4>
+                            <div className="text-xs text-slate-500 mt-0.5">
+                                Enrolled on {new Date(activePackage.enrolled_at).toLocaleDateString()} by{' '}
+                                {activePackage.enrolled_by
+                                    ? `${activePackage.enrolled_by.first_name} ${activePackage.enrolled_by.last_name}`
+                                    : 'Staff'}
+                            </div>
+                        </div>
+
+                        <div className="text-right">
+                            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Remaining Balance</div>
+                            <div className="text-2xl font-black font-mono text-red-600 mt-0.5">
+                                ₱{Number(activePackage.remaining_balance).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Metrics Row */}
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-4 text-xs">
+                        <div className="bg-white p-3 rounded-xl border border-slate-200">
+                            <span className="text-slate-400 text-[10px] font-bold uppercase">Contract Amount</span>
+                            <div className="font-mono font-bold text-slate-800 text-sm mt-0.5">
+                                ₱{Number(activePackage.contract_amount).toLocaleString('en-PH', { minimumFractionDigits: 2 })}
+                            </div>
+                        </div>
+
+                        <div className="bg-white p-3 rounded-xl border border-slate-200">
+                            <span className="text-slate-400 text-[10px] font-bold uppercase">Package Discount</span>
+                            <div className="font-mono font-bold text-emerald-700 text-sm mt-0.5">
+                                {Number(activePackage.discount_percent) > 0 ? `${Number(activePackage.discount_percent)}% (₱${Number(activePackage.discount_amount).toLocaleString('en-PH')})` : 'None'}
+                            </div>
+                        </div>
+
+                        <div className="bg-white p-3 rounded-xl border border-slate-200">
+                            <span className="text-slate-400 text-[10px] font-bold uppercase">Total Payable</span>
+                            <div className="font-mono font-bold text-slate-900 text-sm mt-0.5">
+                                ₱{Number(activePackage.total_payable).toLocaleString('en-PH', { minimumFractionDigits: 2 })}
+                            </div>
+                        </div>
+
+                        <div className="bg-white p-3 rounded-xl border border-slate-200">
+                            <span className="text-slate-400 text-[10px] font-bold uppercase">Total Paid to Date</span>
+                            <div className="font-mono font-bold text-emerald-700 text-sm mt-0.5">
+                                ₱{Number(activePackage.amount_paid).toLocaleString('en-PH', { minimumFractionDigits: 2 })}
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Payment History Sub-Section */}
+                    <div className="mt-6">
+                        <h5 className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-3 flex items-center justify-between">
+                            <span>Installment Payment Ledger</span>
+                            <span className="text-slate-400 font-normal">
+                                {activePackage.payments?.length || 0} transaction(s) recorded
+                            </span>
+                        </h5>
+
+                        <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+                            <table className="w-full text-left text-xs text-slate-700">
+                                <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold uppercase tracking-wider text-[10px]">
+                                    <tr>
+                                        <th className="py-2.5 px-3">Month Covered / Remarks</th>
+                                        <th className="py-2.5 px-3">Payment Date</th>
+                                        <th className="py-2.5 px-3">Method</th>
+                                        <th className="py-2.5 px-3 text-right">Amount Paid</th>
+                                        <th className="py-2.5 px-3 text-right">Remaining Balance</th>
+                                        <th className="py-2.5 px-3 text-center">Formal Invoice</th>
+                                        <th className="py-2.5 px-3 text-center">Status</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-100">
+                                    {!activePackage.payments || activePackage.payments.length === 0 ? (
+                                        <tr>
+                                            <td colSpan={7} className="py-6 text-center text-slate-400">
+                                                No installment payments recorded yet. Click "Enter Package Payment" to post downpayment.
+                                            </td>
+                                        </tr>
+                                    ) : (
+                                        activePackage.payments.map((pay) => (
+                                            <tr key={pay.id} className="hover:bg-slate-50 transition-colors">
+                                                <td className="py-2.5 px-3 font-semibold text-slate-900">
+                                                    {pay.remarks}
+                                                </td>
+                                                <td className="py-2.5 px-3 font-mono text-[11px] text-slate-500">
+                                                    {pay.payment_date}
+                                                </td>
+                                                <td className="py-2.5 px-3 capitalize">
+                                                    <span className="bg-slate-100 px-2 py-0.5 rounded text-[11px] font-medium text-slate-700">
+                                                        {pay.payment_method}
+                                                    </span>
+                                                </td>
+                                                <td className="py-2.5 px-3 text-right font-mono font-bold text-emerald-700">
+                                                    ₱{Number(pay.amount_paid).toLocaleString('en-PH', { minimumFractionDigits: 2 })}
+                                                </td>
+                                                <td className="py-2.5 px-3 text-right font-mono text-slate-600">
+                                                    ₱{Number(pay.new_balance).toLocaleString('en-PH', { minimumFractionDigits: 2 })}
+                                                </td>
+                                                <td className="py-2.5 px-3 text-center font-mono text-[11px] text-blue-600 font-bold">
+                                                    {pay.invoice?.invoice_number || '—'}
+                                                </td>
+                                                <td className="py-2.5 px-3 text-center">
+                                                    <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 text-[10px] font-bold rounded-full uppercase">
+                                                        {pay.status}
+                                                    </span>
+                                                </td>
+                                            </tr>
+                                        ))
+                                    )}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            ) : (
+                <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center shadow-xs">
+                    <svg className="w-12 h-12 text-slate-300 mx-auto mb-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
+                    </svg>
+                    <h4 className="text-base font-bold text-slate-800">No Active Treatment Package</h4>
+                    <p className="text-xs text-slate-500 max-w-md mx-auto mt-1 mb-5">
+                        This patient is not currently enrolled in any clinic treatment package or amortization schedule.
+                    </p>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setEnrollError(null);
+                            setIsEnrollModalOpen(true);
+                        }}
+                        className="px-4 py-2 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 font-bold text-xs rounded-xl shadow-xs transition-all"
+                    >
+                        + Enroll Patient in Clinic Package
+                    </button>
+                </div>
+            )}
+
+            {/* Past / Completed Packages History */}
+            {packageHistory.length > 0 && (
+                <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
+                    <h5 className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-3">
+                        Historical / Completed Packages ({packageHistory.length})
+                    </h5>
+                    <div className="space-y-2">
+                        {packageHistory.map((pkg) => (
+                            <div key={pkg.id} className="p-3 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between text-xs">
+                                <div>
+                                    <span className="font-bold text-slate-800">{pkg.package?.package_name || 'Treatment Package'}</span>
+                                    <span className="text-slate-400 text-[11px] ml-2">Enrolled: {new Date(pkg.enrolled_at).toLocaleDateString()}</span>
+                                </div>
+                                <div className="flex items-center gap-3">
+                                    <span className="font-mono text-slate-600">Total: ₱{Number(pkg.total_payable).toLocaleString('en-PH')}</span>
+                                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                        pkg.status === 'COMPLETED' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'
+                                    }`}>
+                                        {pkg.status}
+                                    </span>
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            )}
+
+            {/* Enroll Package Modal */}
+            {isEnrollModalOpen && (
+                <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+                    <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
+                        <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-4">
+                            <h3 className="text-base font-bold text-slate-900">
+                                Enroll in Clinic Package
+                            </h3>
+                            <button
+                                type="button"
+                                onClick={() => setIsEnrollModalOpen(false)}
+                                className="text-slate-400 hover:text-slate-600 text-lg"
+                            >
+                                ✕
+                            </button>
+                        </div>
+
+                        {activePackage && activePackage.status === 'ACTIVE' && (
+                            <div className="mb-4 p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-900 text-xs font-medium">
+                                <strong>Notice:</strong> This patient currently has an active package ({activePackage.package?.package_name}). Under Legacy V1 policy, enrolling into a new package will automatically cancel the current one.
+                            </div>
+                        )}
+
+                        {enrollError && (
+                            <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-xs font-medium">
+                                {enrollError}
+                            </div>
+                        )}
+
+                        <form onSubmit={handleEnrollSubmit} className="space-y-4 text-xs">
+                            <div>
+                                <label className="block font-bold text-slate-700 mb-1">
+                                    Select Package <span className="text-red-500">*</span>
+                                </label>
+                                <select
+                                    required
+                                    value={selectedPackageId}
+                                    onChange={(e) => setSelectedPackageId(e.target.value ? Number(e.target.value) : '')}
+                                    className="w-full border border-slate-300 rounded-xl p-2.5 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                >
+                                    <option value="">-- Choose Clinic Package --</option>
+                                    {availablePackages.map((pkg) => (
+                                        <option key={pkg.id} value={pkg.id}>
+                                            {pkg.package_name} (₱{Number(pkg.contract_amount).toLocaleString('en-PH')} - {pkg.payment_type})
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
+
+                            <div>
+                                <label className="block font-bold text-slate-700 mb-1">
+                                    Contract Notes / Schedule
+                                </label>
+                                <textarea
+                                    rows={3}
+                                    value={enrollNotes}
+                                    onChange={(e) => setEnrollNotes(e.target.value)}
+                                    placeholder="e.g. 12-month installment contract, 1st installment due upon bracket bonding."
+                                    className="w-full border border-slate-300 rounded-xl p-2.5 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                />
+                            </div>
+
+                            <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
+                                <button
+                                    type="button"
+                                    onClick={() => setIsEnrollModalOpen(false)}
+                                    className="px-4 py-2 border border-slate-300 rounded-xl text-slate-700 hover:bg-slate-50 font-medium"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="submit"
+                                    disabled={isEnrolling || !selectedPackageId}
+                                    className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow-xs disabled:opacity-50"
+                                >
+                                    {isEnrolling ? 'Enrolling...' : 'Confirm Enrollment'}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
+
+            {/* Enter Payment Modal */}
+            {isPaymentModalOpen && activePackage && (
+                <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+                    <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
+                        <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-4">
+                            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                                <span className="text-emerald-600">₱</span> Record Package Installment
+                            </h3>
+                            <button
+                                type="button"
+                                onClick={() => setIsPaymentModalOpen(false)}
+                                className="text-slate-400 hover:text-slate-600 text-lg"
+                            >
+                                ✕
+                            </button>
+                        </div>
+
+                        {payError && (
+                            <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-xs font-medium">
+                                {payError}
+                            </div>
+                        )}
+
+                        <form onSubmit={handlePaymentSubmit} className="space-y-4 text-xs">
+                            <div>
+                                <label className="block font-bold text-slate-700 mb-1">
+                                    Amount to Pay (₱) <span className="text-red-500">*</span>
+                                </label>
+                                <input
+                                    type="number"
+                                    required
+                                    min="0.01"
+                                    max={Number(activePackage.remaining_balance)}
+                                    step="0.01"
+                                    value={payAmount}
+                                    onChange={(e) => setPayAmount(e.target.value)}
+                                    placeholder="0.00"
+                                    className="w-full border border-slate-300 rounded-xl p-2.5 text-slate-900 font-mono text-base font-bold focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                                />
+                                <div className="text-[11px] text-slate-500 mt-1">
+                                    Remaining Balance: <span className="font-mono font-bold text-slate-800">₱{Number(activePackage.remaining_balance).toLocaleString('en-PH', { minimumFractionDigits: 2 })}</span>
+                                </div>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-3">
+                                <div>
+                                    <label className="block font-bold text-slate-700 mb-1">
+                                        Month Covered <span className="text-red-500">*</span>
+                                    </label>
+                                    <select
+                                        required
+                                        value={payRemarks}
+                                        onChange={(e) => setPayRemarks(e.target.value)}
+                                        className="w-full border border-slate-300 rounded-xl p-2.5 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                    >
+                                        {MONTH_OPTIONS.map((m) => (
+                                            <option key={m} value={m}>{m}</option>
+                                        ))}
+                                    </select>
+                                </div>
+
+                                <div>
+                                    <label className="block font-bold text-slate-700 mb-1">
+                                        Payment Method <span className="text-red-500">*</span>
+                                    </label>
+                                    <select
+                                        value={payMethod}
+                                        onChange={(e) => setPayMethod(e.target.value)}
+                                        className="w-full border border-slate-300 rounded-xl p-2.5 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                    >
+                                        <option value="cash">Cash</option>
+                                        <option value="gcash">GCash</option>
+                                        <option value="credit_card">Credit Card</option>
+                                        <option value="debit_card">Debit Card</option>
+                                        <option value="bank_transfer">Bank Transfer</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
+                                <button
+                                    type="button"
+                                    onClick={() => setIsPaymentModalOpen(false)}
+                                    className="px-4 py-2 border border-slate-300 rounded-xl text-slate-700 hover:bg-slate-50 font-medium"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="submit"
+                                    disabled={isPaying || !payAmount || Number(payAmount) <= 0}
+                                    className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl shadow-xs disabled:opacity-50"
+                                >
+                                    {isPaying ? 'Recording...' : 'Post Payment'}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+}
+

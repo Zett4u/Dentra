@@ -126,19 +126,25 @@ flowchart TD
 
 ## 6. Phase 4 & 5: Odontogram, Billing & Packages (Modules F & G)
 
-### Milestone S1-10.1: FDI 32-Tooth Interactive Odontogram
+### Milestone S1-10.1: FDI 32-Tooth Interactive Odontogram [COMPLETED]
 - Interactive SVG tooth chart (teeth 11–48) supporting surface selection (Mesial, Distal, Occlusal, Incisal, Buccal, Lingual).
 - Conditions: Sound, Caries, Restored, Missing, Crown, Extraction Indicated.
 - Condition history versioned per patient encounter.
 
-### Milestone S1-11.1: Invoicing & Point-of-Sale Settlement
-- Formal invoice generation compiling treatment ledger rows with sequential invoice numbering per tenant.
-- Payment method support: Cash, Credit Card, GCash/e-Wallet.
-- Printable BIR-compliant official receipt with receipt sequence counters.
+### Milestone S1-10.3: Procedure Template Catalog Integration [COMPLETED]
+- Keyword autocomplete (`:keyword` trigger) inside treatment ledger row cells.
+- Searchable procedure catalog & macros browser modal.
+- Standard fee and tooth number hint defaults with tenant isolation.
 
-### Milestone S1-11.2: Packages, Contract Amortization & Edit-Lock (Manual pp. 105–119)
-- Patient enrollment in aesthetic/orthodontic packages with amortization installments.
+### Milestone S1-11.1: Invoicing & Point-of-Sale Settlement [COMPLETED]
+- Formal invoice generation compiling treatment ledger rows with sequential invoice numbering per tenant (`INV-YYYYMMDD-XXXX`).
+- Multi-tender payment recording: Cash, Credit Card, Debit Card, GCash, Bank Transfer (`PAY-YYYYMMDD-XXXX`).
+- Official visit payment receipt modal with print & email receipt capabilities.
+
+### Milestone S1-11.2: Packages, Contract Amortization & Edit-Lock (Manual pp. 105–119) [COMPLETED]
+- Patient enrollment in aesthetic/orthodontic packages with amortization installments and single-active-package invariant.
 - **Contractual Edit-Lock (Page 119): Once a package has active patient enrollments, its terms, included procedures, and pricing are strictly locked from editing.**
+- Dedicated Clinic Packages management page (`/app/billing/packages`) and Patient Package tab in Clinical Workspace.
 
 ---
 

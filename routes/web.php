@@ -3,17 +3,21 @@
 use App\Http\Controllers\Auth\XoftwareOAuthController;
 use App\Http\Controllers\Web\AppointmentCalendarController;
 use App\Http\Controllers\Web\AppointmentLifecycleController;
+use App\Http\Controllers\Web\BillingInvoiceController;
 use App\Http\Controllers\Web\CalendarStreamController;
 use App\Http\Controllers\Web\ClinicalAttachmentController;
 use App\Http\Controllers\Web\ClinicalLedgerController;
 use App\Http\Controllers\Web\ClinicalOdontogramController;
 use App\Http\Controllers\Web\ClinicalWorkspaceController;
+use App\Http\Controllers\Web\ClinicPackageController;
 use App\Http\Controllers\Web\DentistStatusController;
 use App\Http\Controllers\Web\DoctorCommandCenterController;
 use App\Http\Controllers\Web\FrontendFoundationController;
 use App\Http\Controllers\Web\PatientAppointmentConfirmationController;
 use App\Http\Controllers\Web\PatientDirectoryController;
+use App\Http\Controllers\Web\PatientPackageController;
 use App\Http\Controllers\Web\PatientRegistrationController;
+use App\Http\Controllers\Web\ProcedureTemplateController;
 use App\Http\Controllers\Web\PublicQueueDisplayController;
 use App\Http\Controllers\Web\QueueTicketController;
 use App\Http\Controllers\Web\StaffDashboardController;
@@ -100,8 +104,25 @@ Route::middleware(['auth', 'tenant.context', 'branch.context'])->prefix('app')->
     Route::post('/clinical/encounters/{visit}/ledger', [ClinicalLedgerController::class, 'save'])->name('app.clinical.ledger.save');
     Route::post('/clinical/encounters/{visit}/complete', [ClinicalWorkspaceController::class, 'complete'])->name('app.clinical.encounters.complete');
 
-    // S1-10 Odontogram & Dental Charting
+    // S1-10 Odontogram & Dental Charting / Procedure Templates
+    Route::get('/clinical/procedure-templates', [ProcedureTemplateController::class, 'index'])->name('app.clinical.procedure-templates.index');
     Route::get('/clinical/encounters/{visit}/odontogram', [ClinicalOdontogramController::class, 'show'])->name('app.clinical.odontogram.show');
     Route::post('/clinical/encounters/{visit}/odontogram/conditions', [ClinicalOdontogramController::class, 'store'])->name('app.clinical.odontogram.store');
     Route::post('/clinical/encounters/{visit}/odontogram/clear', [ClinicalOdontogramController::class, 'clear'])->name('app.clinical.odontogram.clear');
+
+    // S1-11 Formal Invoicing & POS Multi-Tender Payment Recording
+    Route::get('/billing/invoices/{invoice}', [BillingInvoiceController::class, 'show'])->name('app.billing.invoices.show');
+    Route::post('/billing/invoices/generate-from-visit/{visit}', [BillingInvoiceController::class, 'generateFromVisit'])->name('app.billing.invoices.generate');
+    Route::post('/billing/invoices/{invoice}/payments', [BillingInvoiceController::class, 'recordPayment'])->name('app.billing.invoices.record-payment');
+    Route::get('/clinical/encounters/{visit}/billing-summary', [BillingInvoiceController::class, 'getVisitBillingSummary'])->name('app.clinical.encounters.billing-summary');
+
+    // S1-11.2 Clinic Packages, Patient Enrollment & Installment Payments
+    Route::get('/billing/packages', [ClinicPackageController::class, 'index'])->name('app.billing.packages.index');
+    Route::post('/billing/packages', [ClinicPackageController::class, 'store'])->name('app.billing.packages.store');
+    Route::put('/billing/packages/{package}', [ClinicPackageController::class, 'update'])->name('app.billing.packages.update');
+    Route::post('/billing/packages/{package}/archive', [ClinicPackageController::class, 'archive'])->name('app.billing.packages.archive');
+
+    Route::get('/patients/{patient}/packages', [PatientPackageController::class, 'index'])->name('app.patients.packages.index');
+    Route::post('/patients/{patient}/packages/enroll', [PatientPackageController::class, 'enroll'])->name('app.patients.packages.enroll');
+    Route::post('/patients/packages/{patientPackage}/payments', [PatientPackageController::class, 'recordPayment'])->name('app.patients.packages.record-payment');
 });

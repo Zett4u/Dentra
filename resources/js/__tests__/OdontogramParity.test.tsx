@@ -135,3 +135,4 @@ describe('S1-10.1 FDI 32-Tooth Odontogram Component Tests', () => {
         expect(tooth48.innerHTML).toContain('line-through');
     });
 });
+

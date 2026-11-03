@@ -207,7 +207,7 @@ describe('Clinical Workspace S1-09.2 & S1-09.3 Parity Tests', () => {
             />
         );
 
-        expect(screen.getByText('Official Clinical Visit Receipt')).toBeDefined();
+        expect(screen.getByText(/Official Payment Receipt/i)).toBeDefined();
         expect(screen.getByText('REC-20261102-0101')).toBeDefined();
         expect(screen.getByText('PAID IN FULL')).toBeDefined();
         expect(screen.getByText('Print Receipt')).toBeDefined();

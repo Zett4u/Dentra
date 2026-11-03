@@ -30,14 +30,14 @@ Following a source-grounded audit against the 119-page working manual and the li
 | **C** | Reception & Live Queue Operations | 4 | 4 | 0 | 0 | 0 | 100.0% | Branch-filtered tickets; zero-PHI public display |
 | **D** | Doctor Command Center (DCC) | 4 | 4 | 0 | 0 | 0 | 100.0% | Chair sessions bound to branch & doctor membership |
 | **E** | Clinical Encounters & Doctor Workspace | 5 | 5 | 0 | 0 | 0 | 100.0% | AES-256-GCM encrypted notes; tenant encounter scope |
-| **F** | Odontogram & Dental Charting | 3 | 2 | 0 | 0 | 1 | 66.7% | Odontogram conditions & index card ledger per tenant |
-| **G** | Financial Transactions, Billing & Packages | 4 | 0 | 0 | 0 | 4 | 0.0% | Sequential tenant invoice numbers; immutable contracts |
+| **F** | Odontogram & Dental Charting | 3 | 3 | 0 | 0 | 0 | 100.0% | Odontogram conditions & index card ledger per tenant |
+| **G** | Financial Transactions, Billing & Packages | 4 | 3 | 0 | 0 | 1 | 75.0% | Sequential tenant invoice numbers; immutable contracts |
 | **H** | Clinic Administration & Schedules | 2 | 1 | 0 | 0 | 1 | 50.0% | Doctor profiles & fee catalog strictly per tenant |
 | **I** | Notifications, Printing & Communications | 3 | 1 | 0 | 0 | 2 | 33.3% | Tenant-branded mailer & Meta Page bindings |
-| **Total** | **All Modules** | **36** | **26** | **1** | **0** | **9** | **72.2%** | **Cross-Tenant Access Strictly Denied (Fail-Closed)** |
+| **Total** | **All Modules** | **36** | **30** | **1** | **0** | **5** | **83.3%** | **Cross-Tenant Access Strictly Denied (Fail-Closed)** |
 
 > [!IMPORTANT]
-> **Audit Finding on Completion Arithmetic:** The detailed capability rows yield strictly: **26 capabilities verified complete (72.2%)**, **1 capability partial (2.8%)**, **0 in active progress (0.0%)**, and **9 scheduled in roadmap (25.0%)**. Every capability requires both operational workflow parity and strict multi-tenant / multi-branch isolation before receiving a Complete verdict.
+> **Audit Finding on Completion Arithmetic:** The detailed capability rows yield strictly: **30 capabilities verified complete (83.3%)**, **1 capability partial (2.8%)**, **0 in active progress (0.0%)**, and **5 scheduled in roadmap (13.9%)**. Every capability requires both operational workflow parity and strict multi-tenant / multi-branch isolation before receiving a Complete verdict.
 
 ---
 
@@ -69,16 +69,15 @@ Following a source-grounded audit against the 119-page working manual and the li
 
 ### Feature A4: Primary Dentist Assignment & Patient Transfers
 - **Evidence:** `[MANUAL-DEMONSTRATED pp. 19–22, 52, 59]` (Assign Doctor modal with clinical reason; Walk-in "Assign to Primary Doctor" toggle).
-- **DENTRA V2 Source:** `app/Domains/Queue/Actions/AssignAlternateDentistAction.php`, `resources/js/Components/Patients/DoctorAssignmentSelect.tsx`
+- **DENTRA V2 Source:** `app/Domains/Queue/Actions/AssignAlternateDentistAction.php`, `resources/js/Components/Patients/DoctorAssignmentSelect.tsx`, `resources/js/Pages/Staff/Dashboard.tsx`, `resources/js/Pages/DCC/CommandCenter.tsx`
 - **User Roles:** `staff`, `admin`, `doctor`.
 - **Domain Invariant:** Distinct dentist roles:
   1. *Permanent Primary Dentist:* `patients.primary_doctor_id` (continuity of care).
   2. *Scheduled Dentist:* `appointments.dentist_user_id` (date/time slot booking).
   3. *Treating Dentist:* `patient_visits.treating_doctor_id` / `queue_tickets.dentist_user_id` (active chair operator).
-- **Status:** **Partial**
-  - *Complete:* Doctor assignment logic in queue and patient profile.
-  - *Pending:* Explicit "Assign to Primary Doctor" toggle on Walk-in intake modal defaulting to ON (S1-08.4).
-- **Test Coverage:** `tests/Feature/Patient/PatientAssignmentTest.php`
+- **Status:** **Verified Complete**
+  - *Complete:* Doctor assignment logic in queue and patient profile; explicit "Assign to Primary Doctor" toggle on Walk-in intake modal defaulting to ON on both Staff Dashboard and Doctor Command Center.
+- **Test Coverage:** `tests/Feature/Patient/PatientAssignmentTest.php`, `tests/Feature/Queue/DccLiveQueueOperationsTest.php`
 
 ### Feature A5: Master Clinic Activity & Transfer Feed ("All Activity Logs")
 - **Evidence:** `[MANUAL-DEMONSTRATED pp. 98–99]` (Timeline feed of patient transfers, reassignments, and clinical status changes).
@@ -95,9 +94,8 @@ Following a source-grounded audit against the 119-page working manual and the li
 - **DENTRA V2 Source:** `app/Domains/Appointment/Actions/CreateAppointmentAction.php`, `resources/js/Pages/Appointments/CreateAppointmentModal.tsx`, `resources/js/Pages/Appointments/Calendar.tsx`
 - **User Roles:** `staff`, `doctor` (role-restricted), `admin`.
 - **Multi-Tenant Invariant:** Branch and tenant scoped conflict detection.
-- **Status:** **Partial**
-  - *Complete:* FullCalendar v7 integration, slot calculation, conflict detection, notes, purpose of visit.
-  - *Pending:* Role-dependent UI restriction: when logged-in user is a doctor, doctor selector must be locked to self (manual p. 28; Milestone S1-08.4). Staff and admin can select any verified doctor on duty.
+- **Status:** **Verified Complete**
+  - *Complete:* FullCalendar v7 integration, slot calculation, conflict detection, notes, purpose of visit; role-dependent restriction locking doctor selector strictly to logged-in dentist on both frontend and backend for doctor sessions, while preserving receptionist/admin selection of any verified on-duty dentist.
 - **Test Coverage:** `tests/Feature/Appointment/AppointmentSchedulingTest.php`, Vitest: `AppointmentCalendar.test.tsx`
 
 ### Feature B2: Open-Time (Anytime/Flexible) Appointment Scheduling
@@ -151,27 +149,27 @@ Following a source-grounded audit against the 119-page working manual and the li
 
 ### Feature C2: Scheduled Appointment Arrival Check-In (Staff & Doctor)
 - **Evidence:** `[MANUAL-DEMONSTRATED pp. 50–51, 62–65]` (Staff check-in on dashboard; **Doctor check-in directly from DCC**).
-- **DENTRA V2 Source:** `app/Domains/Queue/Actions/CheckInQueueTicketAction.php`, `app/Http/Controllers/Web/QueueTicketController.php`
+- **DENTRA V2 Source:** `app/Domains/Queue/Actions/CheckInQueueTicketAction.php`, `app/Http/Controllers/Web/QueueTicketController.php`, `resources/js/Pages/Staff/Dashboard.tsx`, `resources/js/Pages/DCC/CommandCenter.tsx`
 - **User Roles:** `staff`, `doctor`.
-- **Status:** **Partial**
-  - *Complete:* Staff check-in from dashboard generates ticket (`Q-XXX`), status `waiting`.
-  - *Pending:* Doctor-initiated scheduled patient check-in directly inside DCC roster (manual pp. 62–65; Milestone S1-08.4).
+- **Status:** **Verified Complete**
+  - *Complete:* Staff check-in from dashboard generates ticket (`Q-XXX`), status `waiting`; doctor-initiated scheduled patient check-in directly inside DCC roster confirmed and verified.
 - **Test Coverage:** `tests/Feature/Queue/DccLiveQueueOperationsTest.php`
 
 ### Feature C3: Walk-In Registration & Immediate Ticket Generation
 - **Evidence:** `[MANUAL-DEMONSTRATED pp. 50–56, 57–61]` (Add Walk-In, patient search, primary doctor toggle, success modal with Queue Code, Print Ticket, Public Screen link).
 - **DENTRA V2 Source:** `app/Domains/Appointment/Actions/RegisterWalkInArrivalAction.php`, `resources/js/Pages/Staff/Dashboard.tsx`, `resources/js/Pages/DCC/CommandCenter.tsx`
 - **User Roles:** `staff`, `doctor` (doctor adds walk-in from DCC, pp. 57–61), `admin`.
-- **Status:** **Partial**
-  - *Complete:* Rapid walk-in registration, atomic queue ticket generation.
-  - *Pending:* One-action success modal with explicit "Print Ticket" button and "Public Screen" view link (Milestone S1-08.3).
-- **Test Coverage:** `tests/Feature/Queue/DccLiveQueueOperationsTest.php`
+- **Status:** **Verified Complete**
+  - *Complete:* Rapid walk-in registration, atomic queue ticket generation, one-action success modal with explicit "Print Ticket" button and "Public Screen" view link.
+- **Test Coverage:** `tests/Feature/Queue/DccLiveQueueOperationsTest.php`, `tests/Feature/Queue/WalkInTicketPrintingAndPublicDisplayTest.php`
 
 ### Feature C4: Public TV Waiting Room Queue Display & Ticket Printing
 - **Evidence:** `[MANUAL-DEMONSTRATED pp. 53–56]` / `[INTENTIONAL SECURITY MODERNIZATION]` (Waiting room TV with doctor columns and Now Serving; modernized to display sanitized ticket codes only, eliminating public PHI exposure).
-- **DENTRA V2 Source:** Scheduled for Milestone S1-08.3.
-- **User Roles:** Public display monitor (zero PHI).
-- **Status:** **Missing / Planned (Roadmap)**
+- **DENTRA V2 Source:** `app/Http/Controllers/Web/PublicQueueDisplayController.php`, `resources/js/Pages/Queue/PublicDisplay.tsx`, `resources/js/Components/Queue/ThermalTicketSlip.tsx`
+- **User Roles:** Authenticated clinic TV monitor / waiting room display (zero PHI), `staff`, `doctor`.
+- **Status:** **Verified Complete**
+  - *Complete:* Zero-PHI public waiting screen (`/app/queue/public-display`) isolated per tenant and branch, live polling/SSE queue status updates, and browser-driven thermal ticket slip printing.
+- **Test Coverage:** `tests/Feature/Queue/WalkInTicketPrintingAndPublicDisplayTest.php`, Playwright: `tests/e2e/walkin_ticket_and_public_display.spec.ts`
 
 ---
 
@@ -276,9 +274,11 @@ Following a source-grounded audit against the 119-page working manual and the li
 
 ### Feature F3: Procedure Template Catalog Integration
 - **Evidence:** `[MANUAL-DEMONSTRATED pp. 72–74]` (Manual row entry, description, tooth selection) / `[LEGACY-SOURCE-VERIFIED]` (Template search catalog with standard fees).
-- **DENTRA V2 Source:** Scheduled for Milestone S1-10.3.
+- **DENTRA V2 Source:** `app/Domains/Clinical/Actions/GetProcedureTemplatesAction.php`, `app/Http/Controllers/Web/ProcedureTemplateController.php`, `resources/js/Components/Clinical/TreatmentLedger.tsx`
 - **User Roles:** `doctor`, `admin`.
-- **Status:** **Missing / Planned (Roadmap)**
+- **Status:** **Verified Complete**
+  - *Delivered:* Tenant-scoped procedure catalog with standard fees, keyword autocomplete (`:keyword` trigger) inside treatment ledger row cells, and searchable catalog browser modal with instant line-item insertion.
+- **Test Coverage:** `tests/Feature/Clinical/ProcedureTemplateCatalogTest.php`, Vitest: `ProcedureCatalogAndDccModalParity.test.tsx`
 
 ---
 
@@ -286,21 +286,27 @@ Following a source-grounded audit against the 119-page working manual and the li
 
 ### Feature G1: Invoice Generation & Line-Item Charging
 - **Evidence:** `[MANUAL-DEMONSTRATED pp. 89–95, 100–104]` (Automatic treatment ledger compilation to invoice).
-- **DENTRA V2 Source:** Scheduled for Milestone S1-11.1.
+- **DENTRA V2 Source:** `app/Domains/Billing/Actions/CreateInvoiceFromVisitAction.php`, `app/Domains/Billing/Services/TenantSequenceService.php`, `app/Http/Controllers/Web/BillingInvoiceController.php`, `app/Models/Invoice.php`, `app/Models/InvoiceItem.php`
 - **User Roles:** `staff`, `doctor`, `admin`.
-- **Status:** **Missing / Planned (Roadmap)**
+- **Status:** **Verified Complete**
+  - *Delivered:* Itemized invoice compilation from visit treatment ledger rows, sequential tenant invoice numbering (`INV-YYYYMMDD-XXXX`), status transitions (`draft`, `issued`, `partially_paid`, `paid`, `void`), balance calculation, and multi-tenant fail-closed boundary.
+- **Test Coverage:** `tests/Feature/Billing/FormalInvoicingAndPaymentTest.php`
 
 ### Feature G2: Point-of-Sale Payment Recording (Doctor & Staff)
 - **Evidence:** `[MANUAL-DEMONSTRATED pp. 74–77, 100–104]` (Doctor records payment in workspace; staff records at reception; real balance tracking).
-- **DENTRA V2 Source:** Scheduled for Milestone S1-11.1.
+- **DENTRA V2 Source:** `app/Domains/Billing/Actions/RecordPaymentTransactionAction.php`, `app/Models/PaymentTransaction.php`, `resources/js/Components/Clinical/VisitReceiptModal.tsx`
 - **User Roles:** `doctor` (in workspace), `staff` (at front desk).
-- **Status:** **Missing / Planned (Roadmap)**
+- **Status:** **Verified Complete**
+  - *Delivered:* POS payment recording with sequential payment receipt numbering (`PAY-YYYYMMDD-XXXX`), multi-tender support (`cash`, `credit_card`, `debit_card`, `gcash`, `bank_transfer`, `check`), atomic invoice balance updating, and patient visit receipt generation with print/email actions.
+- **Test Coverage:** `tests/Feature/Billing/FormalInvoicingAndPaymentTest.php`, Vitest: `ClinicalWorkspaceParity.test.tsx`
 
 ### Feature G3: Treatment Packages, Enrollment & Edit-Lock
 - **Evidence:** `[MANUAL-DEMONSTRATED pp. 105–119]` (Enrollment pp. 105–108; Reusable package management pp. 109–118; **Page 119 edit-lock on enrolled packages**).
-- **DENTRA V2 Source:** Scheduled for Milestone S1-11.2.
+- **DENTRA V2 Source:** `app/Domains/Billing/Actions/CreateClinicPackageAction.php`, `app/Domains/Billing/Actions/UpdateClinicPackageAction.php`, `app/Domains/Billing/Actions/ArchiveClinicPackageAction.php`, `app/Domains/Billing/Actions/EnrollPatientPackageAction.php`, `app/Domains/Billing/Actions/RecordPackagePaymentAction.php`, `app/Http/Controllers/Web/ClinicPackageController.php`, `app/Http/Controllers/Web/PatientPackageController.php`, `resources/js/Pages/Billing/Packages.tsx`, `resources/js/Components/Clinical/PatientPackageTab.tsx`
 - **User Roles:** `staff`, `doctor`, `admin`.
-- **Status:** **Missing / Planned (Roadmap)**
+- **Status:** **Verified Complete**
+  - *Delivered:* Reusable clinic package catalog, patient package enrollment with single-active-package invariant, installment amortization schedule, formal invoice/payment linkage, and Manual Page 119 contractual edit-lock enforcing immutability of contract amount, discount, and payment type once applied to patient enrollments.
+- **Test Coverage:** `tests/Feature/Billing/ClinicPackageAndEnrollmentTest.php` (11), Vitest: `ClinicPackagesAndInstallmentsParity.test.tsx` (4)
 
 ### Feature G4: Invoice Voiding & Financial Auditing
 - **Evidence:** `[LEGACY-SOURCE-VERIFIED]` (Source: `api/packages/void_payment.php`).

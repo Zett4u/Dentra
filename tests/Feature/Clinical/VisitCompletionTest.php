@@ -366,7 +366,7 @@ class VisitCompletionTest extends TestCase
 
         $this->visitA->refresh();
         $this->assertNotNull($this->visitA->receipt_number);
-        $this->assertStringStartsWith('REC-', $this->visitA->receipt_number);
+        $this->assertMatchesRegularExpression('/^(INV|REC)-\d{8}-\d{4}$/', $this->visitA->receipt_number);
         $this->assertEquals(1500.00, (float) $this->visitA->total_billed);
         $this->assertEquals(1500.00, (float) $this->visitA->total_paid);
         $this->assertEquals(0.00, (float) $this->visitA->balance_due);

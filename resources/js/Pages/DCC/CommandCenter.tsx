@@ -116,6 +116,10 @@ export default function DoctorCommandCenter({
     const [assignToMe, setAssignToMe] = useState(true);
     const [walkInSuccess, setWalkInSuccess] = useState<WalkInSuccessTicket | null>(null);
 
+    // Today's Appointments Full Modal List (Legacy V1 Manual Parity)
+    const [isTodaysAppointmentsModalOpen, setIsTodaysAppointmentsModalOpen] = useState(false);
+    const [modalStatusFilter, setModalStatusFilter] = useState<'all' | 'scheduled' | 'current' | 'completed' | 'walkin' | 'no_show'>('all');
+
     // Consultation Workspace Modal (Legacy V1 Parity)
     const [isWorkspaceOpen, setIsWorkspaceOpen] = useState(false);
 
@@ -822,14 +826,24 @@ export default function DoctorCommandCenter({
                             </div>
 
                             {/* Card Footer (Exact Legacy V1 Parity) */}
-                            <div className="p-3.5 px-5 border-t border-slate-100 text-xs text-slate-500 flex items-center justify-between bg-slate-50/50">
-                                <span className="font-medium">Master daily schedule</span>
-                                <Link
-                                    href="/app/calendar"
-                                    className="text-blue-600 font-semibold hover:underline inline-flex items-center gap-1"
-                                >
-                                    Full Schedule Calendar &rarr;
-                                </Link>
+                            <div className="p-3.5 px-5 border-t border-slate-100 text-xs text-slate-500 flex flex-wrap items-center justify-between gap-2 bg-slate-50/50">
+                                <span className="font-medium text-slate-600">Master daily schedule</span>
+                                <div className="flex items-center gap-3">
+                                    <button
+                                        type="button"
+                                        onClick={() => setIsTodaysAppointmentsModalOpen(true)}
+                                        className="text-blue-600 hover:text-blue-800 font-semibold hover:underline inline-flex items-center gap-1 cursor-pointer transition-colors"
+                                    >
+                                        Full Modal List &rarr;
+                                    </button>
+                                    <span className="text-slate-300">|</span>
+                                    <Link
+                                        href="/app/calendar"
+                                        className="text-slate-600 hover:text-blue-600 font-medium hover:underline inline-flex items-center gap-1"
+                                    >
+                                        Full Schedule Calendar &rarr;
+                                    </Link>
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -1094,6 +1108,213 @@ export default function DoctorCommandCenter({
                                     </Link>
                                 )}
                             </div>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* MODAL: Today's Appointments Full Modal List (Legacy V1 Parity) */}
+            {isTodaysAppointmentsModalOpen && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+                    <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-2xl w-full p-6 animate-in fade-in zoom-in-95 duration-150 flex flex-col max-h-[90vh]">
+                        {/* Modal Header */}
+                        <div className="flex items-center justify-between pb-4 border-b border-slate-100 flex-shrink-0">
+                            <div className="flex items-center gap-2.5">
+                                <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center text-lg font-bold">
+                                    📅
+                                </div>
+                                <div>
+                                    <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
+                                        Today's Appointments
+                                        <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-blue-100 text-blue-700">
+                                            {appointments.length}
+                                        </span>
+                                    </h3>
+                                    <p className="text-[11px] text-slate-500">
+                                        Quick overview and direct chair check-in for today's scheduled roster
+                                    </p>
+                                </div>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setIsTodaysAppointmentsModalOpen(false)}
+                                className="text-slate-400 hover:text-slate-600 text-2xl leading-none px-2 py-1 rounded-lg hover:bg-slate-100 transition-colors"
+                            >
+                                &times;
+                            </button>
+                        </div>
+
+                        {/* Status Filter Tabs */}
+                        <div className="flex items-center gap-1.5 py-3 border-b border-slate-100 flex-shrink-0 overflow-x-auto text-xs">
+                            {(['all', 'scheduled', 'current', 'completed', 'walkin', 'no_show'] as const).map((tab) => {
+                                const labels: Record<string, string> = {
+                                    all: 'All Statuses',
+                                    scheduled: 'Scheduled',
+                                    current: 'Current / Waiting',
+                                    completed: 'Completed',
+                                    walkin: 'Walk-ins',
+                                    no_show: 'No Show',
+                                };
+                                const isActive = modalStatusFilter === tab;
+                                return (
+                                    <button
+                                        key={tab}
+                                        type="button"
+                                        onClick={() => setModalStatusFilter(tab)}
+                                        className={`px-3 py-1.5 rounded-xl font-semibold transition-colors whitespace-nowrap ${
+                                            isActive
+                                                ? 'bg-blue-600 text-white shadow-xs'
+                                                : 'text-slate-600 hover:bg-slate-100'
+                                        }`}
+                                    >
+                                        {labels[tab]}
+                                    </button>
+                                );
+                            })}
+                        </div>
+
+                        {/* Appointment Cards List */}
+                        <div className="py-4 space-y-3 overflow-y-auto flex-1 pr-1">
+                            {(() => {
+                                const list = appointments.filter((appt) => {
+                                    if (modalStatusFilter === 'all') return true;
+                                    if (modalStatusFilter === 'walkin') return appt.scheduling_type === 'walk_in';
+                                    if (modalStatusFilter === 'scheduled') return appt.status === 'scheduled';
+                                    if (modalStatusFilter === 'current') return appt.status === 'checked_in' || appt.queue_status === 'current' || appt.queue_status === 'waiting';
+                                    if (modalStatusFilter === 'completed') return appt.status === 'completed' || appt.queue_status === 'done';
+                                    if (modalStatusFilter === 'no_show') return appt.status === 'no_show';
+                                    return true;
+                                });
+
+                                if (list.length === 0) {
+                                    return (
+                                        <div className="text-center py-10 bg-slate-50/70 rounded-2xl border border-dashed border-slate-200">
+                                            <p className="text-sm font-semibold text-slate-700">No appointments found</p>
+                                            <p className="text-xs text-slate-400 mt-1">There are no records matching the selected status filter.</p>
+                                        </div>
+                                    );
+                                }
+
+                                return list.map((appt) => {
+                                    const isCurrent = appt.queue_status === 'current' || (currentPatient && currentPatient.appointment_id === appt.id);
+                                    const isScheduled = appt.status === 'scheduled';
+
+                                    return (
+                                        <div
+                                            key={appt.id}
+                                            className="p-4 rounded-2xl border border-slate-200/80 bg-white hover:border-blue-300 shadow-2xs hover:shadow-xs transition-all space-y-3"
+                                        >
+                                            {/* Top Row: Code, Time, Status */}
+                                            <div className="flex items-center justify-between gap-2">
+                                                <div className="flex items-center gap-2">
+                                                    <span className="font-mono text-xs font-bold text-slate-800">
+                                                        {appt.queue_code || `APT-${appt.id}`}
+                                                    </span>
+                                                    <span className="text-slate-300">&bull;</span>
+                                                    <span className="text-xs text-slate-500 flex items-center gap-1">
+                                                        🕒 {appt.time}
+                                                    </span>
+                                                </div>
+                                                <span
+                                                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                                                        isCurrent
+                                                            ? 'bg-cyan-100 text-cyan-800'
+                                                            : appt.status === 'completed' || appt.queue_status === 'done'
+                                                            ? 'bg-emerald-100 text-emerald-800'
+                                                            : appt.status === 'no_show'
+                                                            ? 'bg-rose-100 text-rose-800'
+                                                            : 'bg-amber-100 text-amber-800'
+                                                    }`}
+                                                >
+                                                    {isCurrent ? 'Current' : appt.status.toUpperCase()}
+                                                </span>
+                                            </div>
+
+                                            {/* Middle Row: Patient Name & Type Badge */}
+                                            <div className="flex items-center justify-between gap-2">
+                                                <div>
+                                                    <h4 className="font-bold text-slate-900 text-sm">
+                                                        {appt.patient_name}
+                                                    </h4>
+                                                    {appt.chart_number && (
+                                                        <span className="text-[11px] text-slate-400 font-mono">
+                                                            #{appt.chart_number}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                <span
+                                                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+                                                        appt.scheduling_type === 'walk_in'
+                                                            ? 'bg-purple-100 text-purple-700'
+                                                            : appt.scheduling_type === 'open_time'
+                                                            ? 'bg-teal-100 text-teal-700'
+                                                            : 'bg-blue-100 text-blue-700'
+                                                    }`}
+                                                >
+                                                    {appt.scheduling_type === 'walk_in'
+                                                        ? 'Walk-in'
+                                                        : appt.scheduling_type === 'open_time'
+                                                        ? 'Open Time'
+                                                        : 'Fixed'}
+                                                </span>
+                                            </div>
+
+                                            {/* Action Buttons Row */}
+                                            <div className="pt-1 flex flex-col sm:flex-row items-center gap-2">
+                                                {isCurrent ? (
+                                                    <Link
+                                                        href={`/app/clinical/encounters/${currentPatient?.visit_id || 1}`}
+                                                        className="w-full sm:flex-1 py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-colors"
+                                                    >
+                                                        <span>📁</span> Open Workspace
+                                                    </Link>
+                                                ) : isScheduled ? (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            setIsTodaysAppointmentsModalOpen(false);
+                                                            handleDoctorCheckInScheduled(appt);
+                                                        }}
+                                                        disabled={isActionLoading}
+                                                        className="w-full sm:flex-1 py-2 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-colors disabled:opacity-50"
+                                                    >
+                                                        <span>📥</span> Check In
+                                                    </button>
+                                                ) : null}
+
+                                                <div className="flex items-center gap-2 w-full sm:w-auto justify-end text-xs">
+                                                    <Link
+                                                        href={`/app/patients?search=${encodeURIComponent(appt.patient_name)}`}
+                                                        className="text-slate-600 hover:text-blue-600 font-semibold px-2 py-1 rounded-lg hover:bg-slate-100 transition-colors"
+                                                    >
+                                                        View Record
+                                                    </Link>
+                                                    <Link
+                                                        href="/app/calendar"
+                                                        className="text-slate-600 hover:text-blue-600 font-semibold px-2 py-1 rounded-lg hover:bg-slate-100 transition-colors"
+                                                    >
+                                                        Reschedule
+                                                    </Link>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    );
+                                });
+                            })()}
+                        </div>
+
+                        {/* Modal Footer */}
+                        <div className="pt-3 border-t border-slate-100 flex items-center justify-between flex-shrink-0">
+                            <span className="text-xs font-semibold px-3 py-1 bg-slate-100 text-slate-700 rounded-lg">
+                                Total items: {appointments.length}
+                            </span>
+                            <button
+                                type="button"
+                                onClick={() => setIsTodaysAppointmentsModalOpen(false)}
+                                className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors"
+                            >
+                                Close
+                            </button>
                         </div>
                     </div>
                 </div>

@@ -181,3 +181,4 @@ class SaveToothConditionAction
         return $this->getOdontogramAction->execute($patientId, $tenantId);
     }
 }
+

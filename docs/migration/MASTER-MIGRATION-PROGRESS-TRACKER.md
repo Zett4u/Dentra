@@ -14,22 +14,22 @@
 
 ```mermaid
 pie title Audited Functional Status (36 Capabilities)
-    "Verified Complete" : 26
+    "Verified Complete" : 30
     "Partial (Edge/Scheduler Pending)" : 1
     "In Progress" : 0
-    "Missing / Planned (Roadmap)" : 9
+    "Missing / Planned (Roadmap)" : 5
 ```
 
 | Metric | Count | Percentage |
 | :--- | :---: | :---: |
 | **Total Identified Operational Capabilities** | **36** | **100.0%** |
-| **Verified Complete (Full Parity & Automated Tests)** | **26** | **72.2%** |
+| **Verified Complete (Full Parity & Automated Tests)** | **30** | **83.3%** |
 | **Partial (Core Complete, Edge/Loop Pending)** | **1** | **2.8%** |
 | **In Progress** | **0** | **0.0%** |
-| **Missing / Planned (Roadmap Phases 4 to 8)** | **9** | **25.0%** |
+| **Missing / Planned (Roadmap Phases 4 to 8)** | **5** | **13.9%** |
 
 > [!IMPORTANT]
-> **Completion Metric Integrity:** Per Gate A direction, arbitrary weighted percentages have been eliminated. The single self-reported, auditable metric is **26 of 36 capabilities (72.2%) verified complete**. Every capability requires both operational workflow parity and strict multi-tenant / multi-branch isolation before receiving a Complete verdict.
+> **Completion Metric Integrity:** Per Gate A direction, arbitrary weighted percentages have been eliminated. The single self-reported, auditable metric is **30 of 36 capabilities (83.3%) verified complete**. Every capability requires both operational workflow parity and strict multi-tenant / multi-branch isolation before receiving a Complete verdict.
 
 > [!CAUTION]
 > **Staging Deployment Status:** **STRICTLY BLOCKED**. No staging deployment is authorized until all P0 manual journeys pass automated verification and the owner grants explicit staging authorization.
@@ -66,10 +66,10 @@ pie title Audited Functional Status (36 Capabilities)
 | **E5** | Visit Completion & Follow-Up | `[MANUAL-DEMONSTRATED pp. 89–95]` | Active | **Verified Complete** | `VisitCompletionTest.php` (6), `clinical_encounter_parity.spec.ts` | None | Explicit follow-up & receipt boundary |
 | **F1** | FDI 32-Tooth Odontogram Chart | `[LEGACY-SOURCE-VERIFIED]` (Source: `odontogram.php`) | Active | **Verified Complete** | `OdontogramTest.php` (6), `OdontogramParity.test.tsx` (5), `clinical_encounter_parity.spec.ts` | None | Tooth condition & surface scoping per tenant |
 | **F2** | Digital Index Card Ledger | `[MANUAL-DEMONSTRATED pp. 70–77]` | Active | **Verified Complete** | `ClinicalEncounterParityTest.php` (9), `clinical_encounter_parity.spec.ts` | None | Immutable financial rows |
-| **F3** | Procedure Catalog & Templates | `[MANUAL-DEMONSTRATED pp. 72–74]` / `[LEGACY-SOURCE-VERIFIED]` | Active | **Missing** | Roadmap S1-10.3 | Procedure quick insert | Tenant service pricing |
-| **G1** | Invoice Generation & Charging | `[MANUAL-DEMONSTRATED pp. 100–104]` | Active | **Missing** | Roadmap S1-11.1 | Ledger to invoice compilation | Sequential tenant invoice # |
-| **G2** | POS Payment Recording (Doc/Staff) | `[MANUAL-DEMONSTRATED pp. 74, 100]` | Active | **Missing** | Roadmap S1-11.1 | Doctor workspace payments | Real payment balance posting |
-| **G3** | Packages, Amortization & Lock | `[MANUAL-DEMONSTRATED pp. 105–119]` | Active | **Missing** | Roadmap S1-11.2 | Contract terms & edit-lock (p.119) | Enrolled package immutable |
+| **F3** | Procedure Catalog & Templates | `[MANUAL-DEMONSTRATED pp. 72–74]` / `[LEGACY-SOURCE-VERIFIED]` | Active | **Verified Complete** | `ProcedureTemplateCatalogTest.php` (4), `ProcedureCatalogAndDccModalParity.test.tsx` (2) | None | Tenant-scoped template catalog & macros |
+| **G1** | Invoice Generation & Charging | `[MANUAL-DEMONSTRATED pp. 100–104]` | Active | **Verified Complete** | `FormalInvoicingAndPaymentTest.php` (6) | None | Sequential tenant invoice # (`INV-YYYYMMDD-XXXX`) |
+| **G2** | POS Payment Recording (Doc/Staff) | `[MANUAL-DEMONSTRATED pp. 74, 100]` | Active | **Verified Complete** | `FormalInvoicingAndPaymentTest.php` (6), `ClinicalWorkspaceParity.test.tsx` | None | Real payment balance posting (`PAY-YYYYMMDD-XXXX`) |
+| **G3** | Packages, Amortization & Lock | `[MANUAL-DEMONSTRATED pp. 105–119]` | Active | **Verified Complete** | `ClinicPackageAndEnrollmentTest.php` (11), `ClinicPackagesAndInstallmentsParity.test.tsx` (4) | None | Enrolled package immutable (p.119) |
 | **G4** | Invoice Voiding & Reversals | `[LEGACY-SOURCE-VERIFIED]` (Source: `void_payment.php`) | Active | **Missing** | Roadmap S1-11.4 | Supervisor audit overrides | Audit log entry per tenant |
 | **H1** | Dentist Profile & Operatories | `[LEGACY-SOURCE-VERIFIED]` (Source: `admin_doctors.php`) | Active | **Verified Complete** | `DoctorManagementTest.php` (8) | None | Doctor branch assignments |
 | **H2** | Clinic Services & Fee Catalog | `[LEGACY-SOURCE-VERIFIED]` (Source: `admin_services.php`) | Active | **Missing** | Roadmap S1-12.1 | Fee catalog CRUD | Tenant fee schedules |
@@ -81,9 +81,21 @@ pie title Audited Functional Status (36 Capabilities)
 
 ## 3. Staging Blocker Ledger
 
-The following items are **STRICT BLOCKERS** before staging acceptance testing can occur:
+The deployment readiness pipeline is partitioned into two distinct verification tiers:
 
-1. **Blocker 1 (Email Confirmation Loop):** S1-07.4 must be verified with simulated local mailer and signed patient confirmation links.
-2. **Blocker 2 (Ticket Print & Public Screen):** S1-08.3 must deliver sanitized public waiting TV and ticket print slip.
-3. **Blocker 3 (Clinical Treatment Ledger & Receipts):** Phase 3 (S1-09.1 through S1-09.4) must be fully completed in strict clinical-financial order (ledger -> visit completion -> payment posting -> receipt).
-4. **Blocker 4 (Dokploy Staging Provisioning):** Verified Docker Compose stacks with isolated private backend networks and synthetic multi-tenant test data (zero real PHI).
+### Tier 1: Early Synthetic Integration Staging Gates (Pre-Requisite for Dokploy Staging)
+*Objective: Verify cloud orchestration, inter-service networking, and core multi-tenant data boundaries on Dokploy using strictly synthetic fixtures (zero real PHI).*
+
+1. **Gate 1.1 (Email Confirmation Loop):** [CLOSED - Verified in S1-07.4] Cryptographically signed patient confirmation tokens, transactional queue worker, and replay protection tested.
+2. **Gate 1.2 (Ticket Print & Public Screen):** [CLOSED - Verified in S1-08.3] Sanitized, zero-PHI public waiting TV display and browser thermal ticket print slip delivered and isolated per tenant/branch.
+3. **Gate 1.3 (Clinical Treatment Ledger & Workspace):** [CLOSED - Verified in S1-09.1–S1-09.4] Digital index card running balances, visit completion, follow-up scheduling, and internal checkout summaries verified.
+4. **Gate 1.4 (Dokploy Staging Provisioning & Multi-Tenant Harness):** [OPEN - STRICT STAGING BLOCKER] Verified Docker Compose stacks with isolated private backend networks, Traefik routing (`staging-clinic.xoftwarex.com`), and synthetic multi-tenant test data (`DevHarnessSeeder.php`). Zero staging push/deploy is authorized without explicit owner signoff.
+
+### Tier 2: Final Full Legacy V1 Functional Acceptance Gates (Pre-Requisite for Production Migration)
+*Objective: Achieve 100% functional parity across all 36 capabilities documented in the 119-page working manual and Legacy V1 source.*
+
+1. **Gate 2.1 (Clinical Catalog & Odontogram Parity):** [CLOSED - Verified in S1-10.1 & S1-10.3] S1-10.1 (FDI 32-tooth interactive odontogram - COMPLETED) + S1-10.3 (Procedure Template Catalog Integration - COMPLETED).
+2. **Gate 2.2 (Formal Invoicing & POS Multi-Tender Payments):** [CLOSED - Verified in S1-11.1 & S1-11.2] S1-11.1 (`invoices`, `payments`, `INV-YYYYMMDD-XXXX` sequential tenant numbering, Cash/Card/GCash POS recording, balance integrity - COMPLETED) + S1-11.2 (Clinic package installment contracts & Page 119 edit-lock - COMPLETED).
+3. **Gate 2.3 (Administrative Catalogs & Global Transfer Feed):** S1-12.1 (Fee catalog management) + S1-12.2 (Timeline activity & transfer feed).
+4. **Gate 2.4 (Meta Messenger Communications Gateway):** S1-13.1 (Meta Facebook Messenger Platform integration replacing Legacy SMS, tenant Page linking, webhook security).
+5. **Gate 2.5 (High-Fidelity Document & Thermal Print Engine):** S1-14.1 (BIR-compliant official receipts, medical certificates, and patient clinical history print layouts).

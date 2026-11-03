@@ -4,6 +4,7 @@ namespace App\Domains\Clinical\Actions;
 
 use App\Context\TenantContext;
 use App\Domains\Appointment\Services\CalendarChangePublisher;
+use App\Domains\Billing\Actions\CreateInvoiceFromVisitAction;
 use App\Models\Appointment;
 use App\Models\BranchMembership;
 use App\Models\DentistChairSession;
@@ -21,7 +22,8 @@ use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 class CompleteClinicalEncounterAction
 {
     public function __construct(
-        private readonly CalendarChangePublisher $calendarChangePublisher
+        private readonly CalendarChangePublisher $calendarChangePublisher,
+        private readonly CreateInvoiceFromVisitAction $createInvoiceAction
     ) {}
 
     /**
@@ -181,14 +183,15 @@ class CompleteClinicalEncounterAction
                     : Carbon::today()->addMonths(6)->toDateString();
             }
 
-            // 6. Gate C Domain Invariant: Distinguish Clinical Closure vs Financial Settlement
-            // Official receipt only issued if payment was received
-            $receiptNumber = null;
-            $showReceipt = ($totalPaid > 0.001);
+            // 6. Gate C Domain Invariant & S1-11.1 Formal Invoicing Engine
+            // Compile formal BIR-compliant invoice (INV-YYYYMMDD-XXXX) from treatment ledger
+            $invoice = $this->createInvoiceAction->execute($lockedVisit, $actor, [
+                'payment_method' => $data['payment_method'] ?? 'cash',
+                'reference_number' => $data['reference_number'] ?? null,
+            ]);
 
-            if ($showReceipt) {
-                $receiptNumber = 'REC-' . Carbon::today()->format('Ymd') . '-' . sprintf('%04d', $visit->id);
-            }
+            $receiptNumber = $invoice->invoice_number;
+            $showReceipt = ($totalPaid > 0.001);
 
             $paymentStatus = 'UNPAID';
             if ($totalPaid >= $totalBilled && $totalBilled > 0) {
@@ -302,7 +305,8 @@ class CompleteClinicalEncounterAction
                 $patient = $lockedVisit->patient;
                 $doctor = $lockedVisit->treatingDoctor;
                 $receipt = [
-                    'receipt_number' => $receiptNumber,
+                    'receipt_number' => $invoice->invoice_number,
+                    'invoice_id' => (int) $invoice->id,
                     'receipt_date' => now()->format('M j, Y, g:i A'),
                     'patient_id' => $lockedVisit->patient_id,
                     'patient_name' => $patient ? "{$patient->first_name} {$patient->last_name}" : 'Patient',

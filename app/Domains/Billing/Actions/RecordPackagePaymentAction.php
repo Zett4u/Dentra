@@ -1,0 +1,155 @@
+<?php
+
+namespace App\Domains\Billing\Actions;
+
+use App\Context\BranchContext;
+use App\Context\TenantContext;
+use App\Domains\Billing\Services\TenantSequenceService;
+use App\Models\Invoice;
+use App\Models\InvoiceItem;
+use App\Models\PackagePayment;
+use App\Models\PatientPackage;
+use App\Models\PaymentTransaction;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+class RecordPackagePaymentAction
+{
+    public function __construct(
+        protected TenantSequenceService $sequenceService
+    ) {}
+
+    /**
+     * Record a package installment payment, update package running balance,
+     * and generate formal audit-linked invoice and payment transaction records.
+     */
+    public function execute(
+        int $patientPackageId,
+        float $amount,
+        int $userId,
+        string $remarks = '',
+        string $paymentMethod = 'cash',
+        ?int $visitId = null
+    ): PackagePayment {
+        $tenantId = (int) TenantContext::require()->getTenantId();
+        $branchId = (int) BranchContext::require()->getBranchId();
+
+        if ($amount <= 0) {
+            throw ValidationException::withMessages([
+                'amount' => 'Payment amount must be greater than zero.',
+            ]);
+        }
+
+        return DB::transaction(function () use ($tenantId, $branchId, $patientPackageId, $amount, $userId, $remarks, $paymentMethod, $visitId) {
+            /** @var PatientPackage $patientPackage */
+            $patientPackage = PatientPackage::where('tenant_id', $tenantId)
+                ->with('package')
+                ->lockForUpdate()
+                ->findOrFail($patientPackageId);
+
+            if ($patientPackage->status === 'COMPLETED') {
+                throw ValidationException::withMessages([
+                    'amount' => 'This package is already fully paid.',
+                ]);
+            }
+
+            if ($patientPackage->status === 'CANCELLED') {
+                throw ValidationException::withMessages([
+                    'amount' => 'Cannot record payments for a cancelled package.',
+                ]);
+            }
+
+            $currentBalance = (float)$patientPackage->remaining_balance;
+            if ($amount > $currentBalance) {
+                throw ValidationException::withMessages([
+                    'amount' => "Payment amount (₱" . number_format($amount, 2) . ") cannot exceed remaining balance (₱" . number_format($currentBalance, 2) . ").",
+                ]);
+            }
+
+            $newBalance = max(0.00, round($currentBalance - $amount, 2));
+            $paymentDate = now()->toDateString();
+            $remarksClean = trim($remarks) !== '' ? trim($remarks) : 'Installment';
+
+            // 1. Generate sequential formal invoice and payment records
+            $invoiceNumber = $this->sequenceService->generateNextInvoiceNumber($tenantId);
+            $paymentNumber = $this->sequenceService->generateNextPaymentNumber($tenantId);
+
+            $invoice = Invoice::create([
+                'tenant_id' => $tenantId,
+                'branch_id' => $branchId,
+                'invoice_number' => $invoiceNumber,
+                'patient_id' => $patientPackage->patient_id,
+                'doctor_id' => null,
+                'visit_id' => $visitId,
+                'invoice_status' => 'finalized',
+                'payment_status' => 'paid',
+                'subtotal' => $amount,
+                'discount_amount' => 0.00,
+                'tax_amount' => 0.00,
+                'total_amount' => $amount,
+                'amount_paid' => $amount,
+                'balance_due' => 0.00,
+                'notes' => "Package Installment: {$patientPackage->package->package_name} ({$remarksClean})",
+                'created_by_user_id' => $userId,
+                'finalized_at' => now(),
+            ]);
+
+            InvoiceItem::create([
+                'tenant_id' => $tenantId,
+                'invoice_id' => $invoice->id,
+                'source_type' => 'package',
+                'source_id' => $patientPackage->id,
+                'service_name_snapshot' => "{$patientPackage->package->package_name} Installment - {$remarksClean}",
+                'unit_price_snapshot' => $amount,
+                'quantity' => 1,
+                'discount_amount' => 0.00,
+                'line_total' => $amount,
+            ]);
+
+            $paymentTransaction = PaymentTransaction::create([
+                'tenant_id' => $tenantId,
+                'branch_id' => $branchId,
+                'invoice_id' => $invoice->id,
+                'payment_number' => $paymentNumber,
+                'action' => 'payment',
+                'amount' => $amount,
+                'payment_method' => $paymentMethod,
+                'previous_payment_status' => 'unpaid',
+                'new_payment_status' => 'paid',
+                'recorded_by_user_id' => $userId,
+                'reason' => "Package Installment: {$remarksClean}",
+                'recorded_at' => now(),
+            ]);
+
+            // 2. Create the package payment log
+            $payment = PackagePayment::create([
+                'tenant_id' => $tenantId,
+                'branch_id' => $branchId,
+                'patient_package_id' => $patientPackage->id,
+                'visit_id' => $visitId,
+                'invoice_id' => $invoice->id,
+                'payment_transaction_id' => $paymentTransaction->id,
+                'amount_paid' => $amount,
+                'payment_date' => $paymentDate,
+                'remarks' => $remarksClean,
+                'previous_balance' => $currentBalance,
+                'new_balance' => $newBalance,
+                'payment_method' => $paymentMethod,
+                'status' => 'completed',
+                'recorded_by_user_id' => $userId,
+            ]);
+
+            // 3. Update Patient Package running balances
+            $patientPackage->remaining_balance = $newBalance;
+            $patientPackage->amount_paid = round((float)$patientPackage->amount_paid + $amount, 2);
+            if ($newBalance <= 0.001) {
+                $patientPackage->status = 'COMPLETED';
+                $patientPackage->completed_at = now();
+            }
+            $patientPackage->save();
+
+            return $payment;
+        });
+    }
+}
+

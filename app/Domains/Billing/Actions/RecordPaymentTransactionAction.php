@@ -1,0 +1,115 @@
+<?php
+
+namespace App\Domains\Billing\Actions;
+
+use App\Context\TenantContext;
+use App\Domains\Billing\Services\TenantSequenceService;
+use App\Models\Invoice;
+use App\Models\PaymentTransaction;
+use App\Models\User;
+use DomainException;
+use Illuminate\Support\Facades\DB;
+use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
+
+class RecordPaymentTransactionAction
+{
+    public function __construct(
+        protected TenantSequenceService $sequenceService
+    ) {}
+
+    /**
+     * Record a multi-tender payment transaction against an invoice.
+     * Supports Cash, Card, GCash, Bank Transfer.
+     * Recalculates running balance and updates payment status.
+     *
+     * @param Invoice $invoice
+     * @param User $actor
+     * @param array{
+     *     amount: float|int,
+     *     payment_method: string,
+     *     reference_number?: ?string,
+     *     reason?: ?string,
+     *     notes?: ?string
+     * } $payload
+     * @return array{success: bool, invoice: Invoice, payment: PaymentTransaction}
+     */
+    public function execute(Invoice $invoice, User $actor, array $payload): array
+    {
+        $tenantId = (int) TenantContext::current()->getTenantId();
+        if ((int) $invoice->tenant_id !== $tenantId) {
+            throw new AccessDeniedHttpException('Cross-tenant payment recording is strictly denied.');
+        }
+
+        $amount = round((float) ($payload['amount'] ?? 0), 2);
+        if ($amount <= 0.0) {
+            throw new DomainException('Payment amount must be greater than zero.');
+        }
+
+        return DB::transaction(function () use ($invoice, $actor, $tenantId, $amount, $payload) {
+            // Lock invoice
+            $lockedInvoice = Invoice::where('tenant_id', $tenantId)
+                ->where('id', $invoice->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($lockedInvoice->invoice_status === 'void') {
+                throw new DomainException('Cannot post payments to a voided invoice.');
+            }
+
+            if ($lockedInvoice->payment_status === 'paid' && (float) $lockedInvoice->balance_due <= 0.0) {
+                throw new DomainException('This invoice is already fully paid.');
+            }
+
+            $currentBalance = (float) $lockedInvoice->balance_due;
+            if ($amount > $currentBalance + 0.001) {
+                throw new DomainException(sprintf(
+                    'Payment amount (₱%s) exceeds outstanding balance (₱%s).',
+                    number_format($amount, 2),
+                    number_format($currentBalance, 2)
+                ));
+            }
+
+            $previousStatus = $lockedInvoice->payment_status;
+            $newPaid = round((float) $lockedInvoice->amount_paid + $amount, 2);
+            $newBalance = max(0.0, round((float) $lockedInvoice->total_amount - $newPaid, 2));
+
+            $newStatus = ($newBalance <= 0.0) ? 'paid' : 'partial';
+
+            $paymentNumber = $this->sequenceService->nextNumber($tenantId, 'payment');
+            $method = strtolower((string) ($payload['payment_method'] ?? 'cash'));
+            if (! in_array($method, ['cash', 'card', 'gcash', 'bank_transfer', 'other'], true)) {
+                $method = 'cash';
+            }
+
+            $transaction = PaymentTransaction::create([
+                'tenant_id' => $tenantId,
+                'branch_id' => $lockedInvoice->branch_id,
+                'invoice_id' => $lockedInvoice->id,
+                'payment_number' => $paymentNumber,
+                'action' => 'payment',
+                'amount' => $amount,
+                'payment_method' => $method,
+                'reference_number' => $payload['reference_number'] ?? null,
+                'previous_payment_status' => $previousStatus,
+                'new_payment_status' => $newStatus,
+                'recorded_by_user_id' => $actor->id,
+                'reason' => $payload['reason'] ?? 'Point of Sale (POS) Payment',
+                'notes' => $payload['notes'] ?? null,
+                'recorded_at' => now(),
+            ]);
+
+            $lockedInvoice->update([
+                'amount_paid' => $newPaid,
+                'balance_due' => $newBalance,
+                'payment_status' => $newStatus,
+            ]);
+
+            return [
+                'success' => true,
+                'invoice' => $lockedInvoice->fresh(['items', 'payments', 'patient']),
+                'payment' => $transaction,
+            ];
+        });
+    }
+}
+
