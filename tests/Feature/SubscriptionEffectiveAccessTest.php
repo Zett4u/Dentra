@@ -3,12 +3,14 @@
 namespace Tests\Feature;
 
 use App\Context\TenantContext;
+use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Domains\Subscription\Enums\SubscriptionState;
 use App\Domains\Subscription\Models\TenantEffectiveAccess;
 use App\Domains\Subscription\Providers\MockSubscriptionProvider;
 use App\Http\Middleware\EnforceOperationalAccess;
 use App\Models\Tenant;
 use App\Models\TenantMembership;
+use App\Models\TenantSubscription;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Tests\TestCase;
@@ -220,7 +222,7 @@ class SubscriptionEffectiveAccessTest extends TestCase
         $tenant = Tenant::create(['name' => 'Offline Resilient Clinic', 'slug' => 'offline-'.uniqid(), 'status' => 'active']);
 
         // Persist local subscription snapshot
-        \App\Models\TenantSubscription::create([
+        TenantSubscription::create([
             'tenant_id' => $tenant->id,
             'plan_code' => 'pro',
             'status' => SubscriptionState::ACTIVE,
@@ -232,12 +234,37 @@ class SubscriptionEffectiveAccessTest extends TestCase
         ]);
 
         // When central provider is offline/unavailable, provider resolves from local persisted database
-        $provider = app(\App\Domains\Subscription\Contracts\EntitlementResolver::class);
+        $provider = app(EntitlementResolver::class);
         $effectiveAccess = $provider->resolveForTenant((int) $tenant->id);
 
         $this->assertEquals(SubscriptionState::ACTIVE, $effectiveAccess->getSubscriptionState());
         $this->assertTrue($effectiveAccess->getSubscriptionState()->allowsOperationalWrites());
         $this->assertEquals('pro', $effectiveAccess->getPlanCode());
         $this->assertTrue($effectiveAccess->hasEntitlement('appointments'));
+    }
+
+    public function test_stale_offline_snapshot_exceeding_14_days_transitions_to_expired_mode(): void
+    {
+        MockSubscriptionProvider::clearOverrides();
+
+        $tenant = Tenant::create(['name' => 'Stale Offline Clinic', 'slug' => 'stale-offline-'.uniqid(), 'status' => 'active']);
+
+        // Snapshot synced 20 days ago with no explicit future expiration date
+        TenantSubscription::create([
+            'tenant_id' => $tenant->id,
+            'plan_code' => 'pro',
+            'status' => SubscriptionState::ACTIVE,
+            'effective_from' => now()->subMonths(2),
+            'expires_at' => null,
+            'grace_period_ends_at' => null,
+            'last_synced_at' => now()->subDays(20),
+        ]);
+
+        $provider = app(EntitlementResolver::class);
+        $effectiveAccess = $provider->resolveForTenant((int) $tenant->id);
+
+        // Must fail-closed to EXPIRED mode to prevent indefinite privilege extension
+        $this->assertEquals(SubscriptionState::EXPIRED, $effectiveAccess->getSubscriptionState());
+        $this->assertFalse($effectiveAccess->getSubscriptionState()->allowsOperationalWrites());
     }
 }

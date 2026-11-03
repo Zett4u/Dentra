@@ -57,6 +57,9 @@ class MockSubscriptionProvider implements EntitlementResolver
             } else {
                 $state = SubscriptionState::EXPIRED;
             }
+        } elseif ($subscription->last_synced_at && $subscription->last_synced_at->diffInDays($now) > 14) {
+            // Anti-privilege extension: stale offline snapshots (> 14 days without sync) transition to EXPIRED
+            $state = SubscriptionState::EXPIRED;
         }
 
         return new TenantEffectiveAccess(

@@ -39,20 +39,23 @@ class WebhookSecurityService
                 'current_time' => $now,
                 'drift' => abs($now - $timestampInt),
             ]);
+
             return false;
         }
 
-        // 2. Compute HMAC-SHA256 signature
+        // 2. Compute HMAC-SHA256 signature (Supports both standard DENTRA and Xoftware X signing schemes)
         $signingKey = $secret ?? $this->defaultSecret ?? config('services.xoftware.webhook_secret');
         if (empty($signingKey)) {
             Log::error('Webhook verification failed: signing key is not configured.');
+
             return false;
         }
 
-        $expectedSignature = hash_hmac('sha256', "{$timestampInt}.{$webhookId}.{$rawPayload}", $signingKey);
+        $expectedSignature1 = hash_hmac('sha256', "{$timestampInt}.{$webhookId}.{$rawPayload}", $signingKey);
+        $expectedSignature2 = hash_hmac('sha256', "{$timestampInt}.{$rawPayload}", $signingKey);
 
         // 3. Constant-time comparison
-        return hash_equals($expectedSignature, $signature);
+        return hash_equals($expectedSignature1, $signature) || hash_equals($expectedSignature2, $signature);
     }
 
     /**
@@ -60,9 +63,18 @@ class WebhookSecurityService
      */
     public function verifyIssuer(string $issuer): bool
     {
-        $authoritative = config('services.xoftware.issuer', $this->authoritativeIssuer);
+        $authoritative = (string) config('services.xoftware.issuer', $this->authoritativeIssuer);
+        $authoritativeUrl = (string) config('services.xoftware_x.issuer', '');
 
-        return hash_equals($authoritative, $issuer);
+        if (hash_equals($authoritative, $issuer)) {
+            return true;
+        }
+
+        if (! empty($authoritativeUrl) && hash_equals(rtrim($authoritativeUrl, '/'), rtrim($issuer, '/'))) {
+            return true;
+        }
+
+        return false;
     }
 
     /**
@@ -76,10 +88,12 @@ class WebhookSecurityService
             if ($isProcessed) {
                 return false; // Already confirmed processed
             }
+
             return true;
         } catch (Throwable $e) {
             // Redis error must not block durable processing; fall through to MySQL authority
             Log::warning("Redis webhook replay check skipped: {$e->getMessage()}");
+
             return true;
         }
     }

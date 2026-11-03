@@ -9,8 +9,10 @@ use App\Models\TenantSubscription;
 use App\Services\Webhook\WebhookSecurityService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use Throwable;
 
 class WebhookController extends Controller
@@ -24,12 +26,32 @@ class WebhookController extends Controller
      */
     public function handle(Request $request): JsonResponse
     {
-        $webhookId = (string) $request->header('X-Webhook-ID');
+        $webhookId = (string) ($request->header('X-Webhook-ID') ?? $request->header('X-Xoftware-Delivery') ?? $request->json('id') ?? '');
+        if (empty($webhookId)) {
+            $webhookId = (string) Str::uuid();
+        }
+
         $rawPayload = $request->getContent();
         $payload = json_decode($rawPayload, true) ?? [];
 
-        $eventType = $payload['event_type'] ?? 'unknown';
-        $tenantId = isset($payload['tenant_id']) ? (int) $payload['tenant_id'] : null;
+        // Support both CloudEvents v1.0 and standard payload formats
+        $eventData = (isset($payload['data']) && is_array($payload['data'])) ? $payload['data'] : $payload;
+        $eventType = (string) ($payload['event_type'] ?? $payload['type'] ?? $request->header('X-Xoftware-Event') ?? 'unknown');
+
+        // Resolve tenant: match by central organization UUID first, then local tenant ID
+        $orgUuid = $eventData['organization_uuid'] ?? $eventData['org_uuid'] ?? $payload['organization_uuid'] ?? null;
+        $tenantId = null;
+
+        if (! empty($orgUuid)) {
+            $tenant = Tenant::where('xoftware_org_id', $orgUuid)->first();
+            if ($tenant) {
+                $tenantId = $tenant->id;
+            }
+        }
+
+        if (! $tenantId) {
+            $tenantId = isset($eventData['tenant_id']) ? (int) $eventData['tenant_id'] : (isset($payload['tenant_id']) ? (int) $payload['tenant_id'] : null);
+        }
 
         // 1. Fast path: Redis replay optimization
         if (! $this->securityService->checkRedisReplayFilter($webhookId)) {
@@ -69,12 +91,12 @@ class WebhookController extends Controller
 
         // 3. Process business mutations in transactional boundary
         try {
-            DB::transaction(function () use ($eventType, $payload, $tenantId) {
-                $this->processBusinessEvent($eventType, $payload, $tenantId);
+            DB::transaction(function () use ($eventType, $payload, $eventData, $tenantId, $request) {
+                $this->processBusinessEvent($eventType, $payload, $eventData, $tenantId, $request);
             });
 
             // Mark completed in MySQL idempotency log
-            $event->markProcessed();
+            $event?->markProcessed();
 
             // Mark in Redis replay filter so future fast-path checks immediately hit cache
             $this->securityService->markRedisProcessed($webhookId);
@@ -86,7 +108,7 @@ class WebhookController extends Controller
                 'event_type' => $eventType,
             ], 200);
         } catch (Throwable $e) {
-            $event->markFailed($e->getMessage());
+            $event?->markFailed($e->getMessage());
             Log::error("Webhook {$webhookId} processing failed: {$e->getMessage()}");
 
             return response()->json([
@@ -97,13 +119,19 @@ class WebhookController extends Controller
     }
 
     /**
-     * Execute domain state changes according to event type.
+     * Execute domain state changes according to event type with strict ordering and validation.
      */
-    private function processBusinessEvent(string $eventType, array $payload, ?int $tenantId): void
+    private function processBusinessEvent(string $eventType, array $payload, array $eventData, ?int $tenantId, Request $request): void
     {
         switch ($eventType) {
             case 'subscription.updated':
-                if (! $tenantId || ! isset($payload['status'])) {
+            case 'subscription.created':
+            case 'subscription.renewed':
+            case 'subscription.cancelled':
+                $rawStatus = $eventData['status'] ?? $payload['status'] ?? null;
+                if (! $tenantId || ! $rawStatus) {
+                    Log::warning("Ignored webhook {$eventType}: missing tenant ID or status.", ['tenant_id' => $tenantId, 'status' => $rawStatus]);
+
                     return;
                 }
 
@@ -111,60 +139,92 @@ class WebhookController extends Controller
                 $tenant = Tenant::find($tenantId);
                 if (! $tenant) {
                     Log::warning("Ignored webhook subscription update for non-existent tenant {$tenantId}");
+
                     return;
                 }
 
-                // Stop raw webhook subscription-status writes: validate against SubscriptionState enum
-                $rawStatus = (string) $payload['status'];
-                $state = SubscriptionState::tryFrom($rawStatus);
+                // Stop raw webhook subscription-status writes: map upstream lifecycle states safely
+                $rawStatusStr = (string) $rawStatus;
+                $state = SubscriptionState::tryFrom($rawStatusStr);
                 if (! $state) {
-                    $state = match ($rawStatus) {
-                        'past_due' => SubscriptionState::GRACE_PERIOD,
-                        'suspended' => SubscriptionState::EXPIRED,
+                    $state = match (strtolower($rawStatusStr)) {
+                        'trial' => SubscriptionState::TRIAL,
+                        'active', 'renewed', 'resumed' => SubscriptionState::ACTIVE,
+                        'past_due', 'grace_period' => SubscriptionState::GRACE_PERIOD,
+                        'suspended', 'delinquent' => SubscriptionState::EXPIRED, // Operational writes blocked, read-only
+                        'expired' => SubscriptionState::EXPIRED,
+                        'canceled', 'cancelled', 'terminated' => SubscriptionState::CANCELLED,
                         default => null,
                     };
                 }
 
                 if (! $state) {
-                    Log::warning("Ignored webhook subscription update with untrusted/unmapped status: '{$rawStatus}' for tenant {$tenantId}");
+                    Log::warning("Ignored webhook subscription update with untrusted/unmapped status: '{$rawStatusStr}' for tenant {$tenantId}");
+
                     return;
                 }
 
                 $existingSub = TenantSubscription::where('tenant_id', $tenantId)->first();
+
+                // Event Ordering Protection: prevent out-of-order stale events from overwriting fresh state
+                $eventTimestamp = $payload['time'] ?? $payload['created_at'] ?? $request->header('X-Webhook-Timestamp');
+                if ($eventTimestamp && $existingSub && $existingSub->last_synced_at) {
+                    try {
+                        $eventTime = is_numeric($eventTimestamp)
+                            ? Carbon::createFromTimestamp((int) $eventTimestamp)
+                            : Carbon::parse($eventTimestamp);
+
+                        if ($eventTime->lt($existingSub->last_synced_at)) {
+                            Log::warning("Ignored out-of-order webhook event for tenant {$tenantId}. Event time: {$eventTime->toISOString()}, Last synced: {$existingSub->last_synced_at->toISOString()}");
+
+                            return;
+                        }
+                    } catch (Throwable $e) {
+                        Log::warning("Could not parse webhook event timestamp: {$e->getMessage()}");
+                    }
+                }
+
+                $planCode = $eventData['plan_code'] ?? $payload['plan_code'] ?? ($existingSub?->plan_code ?? 'pro');
+                $expiresAt = $eventData['valid_until'] ?? $eventData['expires_at'] ?? $payload['valid_until'] ?? $payload['expires_at'] ?? $existingSub?->expires_at;
+                $graceEndsAt = $eventData['grace_period_ends_at'] ?? $payload['grace_period_ends_at'] ?? $existingSub?->grace_period_ends_at;
+                $entitlements = $eventData['entitlements'] ?? $payload['entitlements'] ?? $existingSub?->entitlements;
+
                 if ($existingSub) {
                     $existingSub->update([
                         'status' => $state,
-                        'plan_code' => $payload['plan_code'] ?? $existingSub->plan_code,
-                        'expires_at' => $payload['valid_until'] ?? $payload['expires_at'] ?? $existingSub->expires_at,
+                        'plan_code' => $planCode,
+                        'expires_at' => $expiresAt ? Carbon::parse($expiresAt) : null,
+                        'grace_period_ends_at' => $graceEndsAt ? Carbon::parse($graceEndsAt) : null,
+                        'entitlements' => $entitlements,
                         'last_synced_at' => now(),
                     ]);
                 } else {
                     TenantSubscription::create([
                         'tenant_id' => $tenantId,
                         'status' => $state,
-                        'plan_code' => $payload['plan_code'] ?? 'trial',
+                        'plan_code' => $planCode,
                         'effective_from' => now(),
-                        'expires_at' => $payload['valid_until'] ?? $payload['expires_at'] ?? null,
+                        'expires_at' => $expiresAt ? Carbon::parse($expiresAt) : null,
+                        'grace_period_ends_at' => $graceEndsAt ? Carbon::parse($graceEndsAt) : null,
+                        'entitlements' => $entitlements,
                         'last_synced_at' => now(),
                     ]);
                 }
                 break;
 
             case 'tenant.status_changed':
-                if ($tenantId && isset($payload['status'])) {
+                if ($tenantId && isset($eventData['status'])) {
                     $validStatuses = ['active', 'suspended', 'closed'];
-                    if (in_array($payload['status'], $validStatuses, true)) {
-                        Tenant::where('id', $tenantId)->update(['status' => $payload['status']]);
+                    if (in_array($eventData['status'], $validStatuses, true)) {
+                        Tenant::where('id', $tenantId)->update(['status' => $eventData['status']]);
                     } else {
-                        Log::warning("Invalid tenant status '{$payload['status']}' received for tenant {$tenantId}");
+                        Log::warning("Invalid tenant status '{$eventData['status']}' received for tenant {$tenantId}");
                     }
                 }
                 break;
 
             case 'tenant.provisioned':
-                // Policy OD-ID-2: DENTRA tenants are provisioned ONLY through a verified bootstrap grant
-                // or audited administrative migration. Webhooks MUST NOT auto-create tenants from untrusted slugs.
-                Log::info("Tenant provisioned webhook received for tenant_id: [{$tenantId}], slug: [" . ($payload['slug'] ?? 'none') . "]. Automatic tenant creation via webhook is rejected by OD-ID-2.");
+                Log::info("Tenant provisioned webhook received for tenant_id: [{$tenantId}], slug: [".($eventData['slug'] ?? 'none').']. Automatic tenant creation via webhook is rejected by OD-ID-2.');
                 break;
 
             default:

@@ -18,15 +18,31 @@ class ValidateWebhookSecurity
      */
     public function handle(Request $request, Closure $next): Response
     {
-        $signature = $request->header('X-Webhook-Signature');
+        $signature = $request->header('X-Webhook-Signature') ?? $request->header('X-Xoftware-Signature');
         $timestamp = $request->header('X-Webhook-Timestamp');
-        $webhookId = $request->header('X-Webhook-ID');
-        $issuer = $request->header('X-Webhook-Issuer', 'xoftware_x');
+        $webhookId = $request->header('X-Webhook-ID') ?? $request->header('X-Xoftware-Delivery') ?? (string) ($request->json('id') ?? '');
+        $issuer = $request->header('X-Webhook-Issuer') ?? $request->header('X-Xoftware-Issuer') ?? (string) ($request->json('source') ?? 'xoftware_x');
+
+        // Parse t=...,v1=... format from X-Xoftware-Signature if present
+        if ($signature && str_contains($signature, 't=') && str_contains($signature, 'v')) {
+            $parsed = [];
+            foreach (explode(',', $signature) as $part) {
+                $kv = explode('=', trim($part), 2);
+                if (count($kv) === 2) {
+                    $parsed[$kv[0]] = $kv[1];
+                }
+            }
+            if (empty($timestamp) && isset($parsed['t'])) {
+                $timestamp = $parsed['t'];
+            }
+            // v1 or v2 key version signature
+            $signature = $parsed['v1'] ?? $parsed['v2'] ?? $parsed['v'] ?? $signature;
+        }
 
         if (empty($signature) || empty($timestamp) || empty($webhookId)) {
             return response()->json([
                 'error' => 'MISSING_WEBHOOK_HEADERS',
-                'message' => 'Missing required webhook security headers (X-Webhook-Signature, X-Webhook-Timestamp, X-Webhook-ID).',
+                'message' => 'Missing required webhook security headers (X-Webhook-Signature/X-Xoftware-Signature, X-Webhook-Timestamp, X-Webhook-ID/X-Xoftware-Delivery).',
             ], 400);
         }
 
