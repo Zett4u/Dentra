@@ -1,0 +1,301 @@
+<?php
+
+namespace Tests\Feature\Auth;
+
+use App\Domains\Identity\Services\XoftwareJwtValidator;
+use App\Models\Branch;
+use App\Models\DentistProfile;
+use App\Models\Tenant;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Http;
+use Tests\TestCase;
+
+class XoftwareSSOFlowTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private string $keyPair;
+
+    private string $publicKey;
+
+    private string $secretKey;
+
+    private string $kid;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        // Generate Ed25519 signing keypair for tests
+        $keyPair = sodium_crypto_sign_keypair();
+        $this->secretKey = sodium_crypto_sign_secretkey($keyPair);
+        $this->publicKey = sodium_crypto_sign_publickey($keyPair);
+        $this->kid = 'test-ed25519-kid-1';
+
+        // Configure Xoftware X integration
+        config([
+            'services.xoftware_x.enabled' => true,
+            'services.xoftware_x.client_id' => 'dentra_test_client',
+            'services.xoftware_x.client_secret' => 'test_client_secret_xyz123',
+            'services.xoftware_x.identity_url' => 'https://identity.xoftware.app',
+            'services.xoftware_x.token_url' => 'https://identity.xoftware.app/oauth/token',
+            'services.xoftware_x.redirect_uri' => 'http://localhost/auth/xoftware-callback',
+            'services.xoftware_x.jwks_url' => 'https://identity.xoftware.app/.well-known/jwks.json',
+        ]);
+
+        // Inject public key into validator cache
+        XoftwareJwtValidator::setJwksKeys([
+            $this->kid => $this->publicKey,
+        ]);
+    }
+
+    private function generateSignedIdToken(array $customClaims = []): string
+    {
+        $header = [
+            'alg' => 'EdDSA',
+            'typ' => 'JWT',
+            'kid' => $this->kid,
+        ];
+
+        $payload = array_merge([
+            'iss' => 'https://identity.xoftware.app',
+            'sub' => 'usr_sso_test_'.uniqid(),
+            'aud' => 'dentra_test_client',
+            'iat' => now()->timestamp,
+            'exp' => now()->timestamp + 3600,
+            'name' => 'Dr. Elena Rostova',
+            'email' => 'elena.rostova@clinic.test',
+        ], $customClaims);
+
+        $validator = app(XoftwareJwtValidator::class);
+        $hB64 = $validator->base64UrlEncode(json_encode($header));
+        $pB64 = $validator->base64UrlEncode(json_encode($payload));
+        $signingInput = "{$hB64}.{$pB64}";
+        $rawSignature = sodium_crypto_sign_detached($signingInput, $this->secretKey);
+        $sB64 = $validator->base64UrlEncode($rawSignature);
+
+        return "{$hB64}.{$pB64}.{$sB64}";
+    }
+
+    public function test_redirect_initiates_oauth_with_pkce_s256_state_and_nonce(): void
+    {
+        $response = $this->get('/auth/xoftware-redirect');
+
+        $response->assertStatus(302);
+        $targetUrl = $response->headers->get('Location');
+
+        $this->assertStringStartsWith('https://identity.xoftware.app/oauth/authorize?', $targetUrl);
+        $this->assertStringContainsString('client_id=dentra_test_client', $targetUrl);
+        $this->assertStringContainsString('redirect_uri=http%3A%2F%2Flocalhost%2Fauth%2Fxoftware-callback', $targetUrl);
+        $this->assertStringContainsString('response_type=code', $targetUrl);
+        $this->assertStringContainsString('code_challenge_method=S256', $targetUrl);
+        $this->assertStringContainsString('scope=openid+profile+email+tenant%3Acontext', $targetUrl);
+
+        // Verify session preserved PKCE and state parameters
+        $oauthSession = session('xoftware_oauth');
+        $this->assertIsArray($oauthSession);
+        $this->assertNotEmpty($oauthSession['state']);
+        $this->assertNotEmpty($oauthSession['nonce']);
+        $this->assertNotEmpty($oauthSession['code_verifier']);
+    }
+
+    public function test_callback_rejects_missing_state_or_state_mismatch(): void
+    {
+        $this->withSession(['xoftware_oauth' => [
+            'state' => 'legitimate-server-state',
+            'nonce' => 'nonce123',
+            'code_verifier' => 'verifier123',
+        ]]);
+
+        $response = $this->get('/auth/xoftware-callback?code=some-code&state=tampered-state');
+
+        $response->assertRedirect('/login');
+        $response->assertSessionHas('error', 'INVALID_OAUTH_STATE');
+    }
+
+    public function test_callback_handles_error_from_identity_provider(): void
+    {
+        $response = $this->get('/auth/xoftware-callback?error=access_denied&error_description=User+declined');
+
+        $response->assertRedirect('/login');
+        $response->assertSessionHas('error', 'access_denied');
+    }
+
+    public function test_callback_exchanges_code_and_authorizes_doctor_to_dcc(): void
+    {
+        // Setup Tenant and Branch
+        $tenant = Tenant::create([
+            'name' => 'Manila Premier Dental',
+            'slug' => 'manila-premier',
+            'status' => 'active',
+            'timezone' => 'Asia/Manila',
+            'currency' => 'PHP',
+            'xoftware_org_id' => 'org-manila-uuid-1',
+        ]);
+
+        $branch = Branch::create([
+            'tenant_id' => $tenant->id,
+            'name' => 'Main Makati Branch',
+            'slug' => 'makati-01',
+            'status' => 'active',
+            'timezone' => 'Asia/Manila',
+        ]);
+
+        $state = 'test-state-doctor';
+        $nonce = 'test-nonce-doctor';
+        $codeVerifier = 'verifier_doctor_1234567890_abcdefg';
+
+        $idToken = $this->generateSignedIdToken([
+            'nonce' => $nonce,
+            'organizations' => [
+                [
+                    'uuid' => 'org-manila-uuid-1',
+                    'name' => 'Manila Premier Dental',
+                    'role' => 'clinic_dentist',
+                    'status' => 'active',
+                ],
+            ],
+        ]);
+
+        // Mock Xoftware token endpoint
+        Http::fake([
+            'https://identity.xoftware.app/oauth/token' => Http::response([
+                'id_token' => $idToken,
+                'access_token' => 'xoft_at_sample_123',
+                'token_type' => 'Bearer',
+                'expires_in' => 3600,
+            ], 200),
+        ]);
+
+        $response = $this->withSession(['xoftware_oauth' => [
+            'state' => $state,
+            'nonce' => $nonce,
+            'code_verifier' => $codeVerifier,
+        ]])->get("/auth/xoftware-callback?code=auth-code-valid&state={$state}");
+
+        // Doctor must be redirected to Doctor Command Center
+        $response->assertRedirect('/app/dcc');
+        $this->assertTrue(Auth::check());
+        $this->assertSame($tenant->id, session('active_tenant_id'));
+        $this->assertSame($branch->id, session('active_branch_id'));
+        $this->assertSame('doctor', Auth::user()->role);
+
+        // Verify DentistProfile was created and verified
+        $profile = DentistProfile::where('tenant_id', $tenant->id)->where('user_id', Auth::id())->first();
+        $this->assertNotNull($profile);
+        $this->assertTrue($profile->isVerified());
+    }
+
+    public function test_callback_authorizes_staff_and_redirects_to_staff_dashboard(): void
+    {
+        $tenant = Tenant::create([
+            'name' => 'Cebu Dental Center',
+            'slug' => 'cebu-dental',
+            'status' => 'active',
+            'timezone' => 'Asia/Manila',
+            'currency' => 'PHP',
+            'xoftware_org_id' => 'org-cebu-uuid-2',
+        ]);
+
+        $branch = Branch::create([
+            'tenant_id' => $tenant->id,
+            'name' => 'IT Park Branch',
+            'slug' => 'cebu-it-01',
+            'status' => 'active',
+            'timezone' => 'Asia/Manila',
+        ]);
+
+        $state = 'test-state-staff';
+        $nonce = 'test-nonce-staff';
+        $codeVerifier = 'verifier_staff_1234567890_abcdefg';
+
+        $idToken = $this->generateSignedIdToken([
+            'nonce' => $nonce,
+            'organizations' => [
+                [
+                    'uuid' => 'org-cebu-uuid-2',
+                    'name' => 'Cebu Dental Center',
+                    'role' => 'staff',
+                    'status' => 'active',
+                ],
+            ],
+        ]);
+
+        Http::fake([
+            'https://identity.xoftware.app/oauth/token' => Http::response([
+                'id_token' => $idToken,
+                'access_token' => 'xoft_at_sample_staff',
+                'token_type' => 'Bearer',
+                'expires_in' => 3600,
+            ], 200),
+        ]);
+
+        $response = $this->withSession(['xoftware_oauth' => [
+            'state' => $state,
+            'nonce' => $nonce,
+            'code_verifier' => $codeVerifier,
+        ]])->get("/auth/xoftware-callback?code=auth-code-valid&state={$state}");
+
+        // Staff redirected to Staff Dashboard
+        $response->assertRedirect('/app/staff/dashboard');
+        $this->assertTrue(Auth::check());
+        $this->assertSame('staff', Auth::user()->role);
+    }
+
+    public function test_callback_fails_closed_when_user_has_no_authorized_tenant_membership(): void
+    {
+        $state = 'test-state-unauthorized';
+        $nonce = 'test-nonce-unauthorized';
+        $codeVerifier = 'verifier_unauthorized_123';
+
+        // Token belongs to completely different organization not in DENTRA
+        $idToken = $this->generateSignedIdToken([
+            'nonce' => $nonce,
+            'organizations' => [
+                [
+                    'uuid' => 'unrelated-org-uuid-999',
+                    'name' => 'Unrelated Bakery LLC',
+                    'role' => 'member',
+                    'status' => 'active',
+                ],
+            ],
+        ]);
+
+        Http::fake([
+            'https://identity.xoftware.app/oauth/token' => Http::response([
+                'id_token' => $idToken,
+                'access_token' => 'xoft_at_unauth',
+                'token_type' => 'Bearer',
+            ], 200),
+        ]);
+
+        $response = $this->withSession(['xoftware_oauth' => [
+            'state' => $state,
+            'nonce' => $nonce,
+            'code_verifier' => $codeVerifier,
+        ]])->get("/auth/xoftware-callback?code=auth-code-valid&state={$state}");
+
+        // Strict Fail-Closed: Access Denied, user is NOT logged in, redirected to /login with error
+        $response->assertRedirect('/login');
+        $response->assertSessionHas('error', 'UNAUTHORIZED_TENANT');
+        $this->assertFalse(Auth::check());
+    }
+
+    public function test_logout_terminates_session_and_redirects_to_login(): void
+    {
+        $user = User::create([
+            'first_name' => 'Logged',
+            'last_name' => 'User',
+            'role' => 'staff',
+            'status' => 'active',
+        ]);
+
+        $response = $this->actingAs($user)->post('/logout');
+
+        $response->assertRedirect('/login');
+        $response->assertSessionHas('notice', 'logged_out');
+        $this->assertFalse(Auth::check());
+    }
+}

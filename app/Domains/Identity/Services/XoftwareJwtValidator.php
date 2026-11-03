@@ -4,12 +4,15 @@ namespace App\Domains\Identity\Services;
 
 use App\Domains\Identity\Exceptions\InvalidJwtException;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
 class XoftwareJwtValidator
 {
     public const ALLOWED_ALGORITHMS = ['RS256', 'ES256', 'EdDSA'];
+
     public const DEFAULT_ISSUER = 'https://identity.xoftware.app';
+
     public const CLOCK_SKEW_SECONDS = 30;
 
     /** @var array<string, string> Cache of kid => public_key_pem */
@@ -18,7 +21,7 @@ class XoftwareJwtValidator
     /**
      * Set or mock JWKS keys for testing / key rotation.
      *
-     * @param array<string, string> $keys [kid => pem]
+     * @param  array<string, string>  $keys  [kid => pem]
      */
     public static function setJwksKeys(array $keys): void
     {
@@ -30,6 +33,7 @@ class XoftwareJwtValidator
      * Enforces: alg allowlist (RS256/ES256), iss, aud, kid, exp, iat, jti replay, and cryptographic signature.
      *
      * @return array<string, mixed> Decoded payload claims
+     *
      * @throws InvalidJwtException
      */
     public function validate(string $jwtString, ?string $expectedAudience = null): array
@@ -70,17 +74,33 @@ class XoftwareJwtValidator
         $now = now()->timestamp;
 
         // 4. Validate Issuer
-        $expectedIssuer = config('services.xoftware_x.identity_url', self::DEFAULT_ISSUER);
-        $iss = $payload['iss'] ?? '';
+        $configuredIssuer = config('services.xoftware_x.issuer') ?: config('services.xoftware_x.identity_url', self::DEFAULT_ISSUER);
+        $iss = rtrim((string) ($payload['iss'] ?? ''), '/');
+        $expectedIssuer = rtrim((string) $configuredIssuer, '/');
         if ($iss !== $expectedIssuer) {
             throw new InvalidJwtException("Invalid token issuer '{$iss}'. Expected '{$expectedIssuer}'.");
         }
 
         // 5. Validate Audience
         $aud = $payload['aud'] ?? '';
-        $expectedAud = $expectedAudience ?? config('app.url', 'https://clinic.app');
-        if ($aud !== $expectedAud) {
-            throw new InvalidJwtException("Invalid token audience '{$aud}'. Expected '{$expectedAud}'.");
+        $audList = is_array($aud) ? $aud : [$aud];
+
+        if ($expectedAudience !== null) {
+            $audMatches = in_array($expectedAudience, $audList, true);
+            $expectedDisplay = $expectedAudience;
+        } else {
+            $allowedAudiences = array_values(array_unique(array_filter([
+                config('services.xoftware_x.client_id'),
+                config('app.url'),
+                'https://clinic.app',
+            ])));
+            $audMatches = ! empty(array_intersect($audList, $allowedAudiences));
+            $expectedDisplay = implode(' or ', $allowedAudiences);
+        }
+
+        if (! $audMatches) {
+            $audDisplay = is_array($aud) ? implode(', ', $aud) : $aud;
+            throw new InvalidJwtException("Invalid token audience '{$audDisplay}'. Expected '{$expectedDisplay}'.");
         }
 
         // 6. Validate Expiration (exp) with ±30s clock skew
@@ -95,15 +115,13 @@ class XoftwareJwtValidator
             throw new InvalidJwtException('JWT issued in the future.');
         }
 
-        // 8. Replay protection via jti
+        // 8. Replay protection via jti (when present)
         $jti = (string) ($payload['jti'] ?? '');
-        if (empty($jti)) {
-            throw new InvalidJwtException('JWT missing mandatory jti claim.');
-        }
-
-        $jtiKey = "jwt_seen_jti:{$jti}";
-        if (Cache::has($jtiKey)) {
-            throw new InvalidJwtException("JWT replay detected for jti: {$jti}");
+        if (! empty($jti)) {
+            $jtiKey = "jwt_seen_jti:{$jti}";
+            if (Cache::has($jtiKey)) {
+                throw new InvalidJwtException("JWT replay detected for jti: {$jti}");
+            }
         }
 
         // 9. Validate kid and Signature
@@ -137,9 +155,11 @@ class XoftwareJwtValidator
             }
         }
 
-        // Record jti to prevent replay
-        $ttl = max(60, $exp - $now + self::CLOCK_SKEW_SECONDS);
-        Cache::put($jtiKey, true, $ttl);
+        // Record jti to prevent replay (when present)
+        if (! empty($jti)) {
+            $ttl = max(60, $exp - $now + self::CLOCK_SKEW_SECONDS);
+            Cache::put("jwt_seen_jti:{$jti}", true, $ttl);
+        }
 
         return $payload;
     }
@@ -154,6 +174,7 @@ class XoftwareJwtValidator
         $configuredKeys = config('services.xoftware_x.jwks_keys', []);
         if (isset($configuredKeys[$kid])) {
             self::$jwksKeys[$kid] = $configuredKeys[$kid];
+
             return self::$jwksKeys[$kid];
         }
 
@@ -161,6 +182,7 @@ class XoftwareJwtValidator
         $cachedKey = Cache::get("jwks_key:{$kid}");
         if ($cachedKey) {
             self::$jwksKeys[$kid] = $cachedKey;
+
             return $cachedKey;
         }
 
@@ -168,7 +190,7 @@ class XoftwareJwtValidator
         $jwksUrl = config('services.xoftware_x.jwks_url');
         if (! empty($jwksUrl)) {
             try {
-                $response = \Illuminate\Support\Facades\Http::timeout(5)->get($jwksUrl);
+                $response = Http::timeout(5)->get($jwksUrl);
                 if ($response->successful()) {
                     $jwks = $response->json();
                     foreach ($jwks['keys'] ?? [] as $key) {

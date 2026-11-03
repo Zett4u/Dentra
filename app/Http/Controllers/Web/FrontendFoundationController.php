@@ -65,10 +65,18 @@ class FrontendFoundationController extends Controller
      * Render the public authentication gateway page.
      * Never exposes authenticated tenant/branch/capability props.
      */
-    public function loginNotice(): Response
+    public function loginNotice(Request $request): Response
     {
+        $error = $request->session()->get('error') ?? $request->query('error');
+        $errorDescription = $request->session()->get('error_description') ?? $request->query('error_description');
+        $notice = $request->session()->get('notice') ?? $request->query('notice');
+
         return Inertia::render('Auth/LoginNotice', [
             'devAuthEnabled' => $this->isDevAuthAllowed(),
+            'error' => $error ? (string) $error : null,
+            'errorDescription' => $errorDescription ? (string) $errorDescription : null,
+            'notice' => $notice ? (string) $notice : null,
+            'ssoUrl' => route('web.auth.xoftware.redirect'),
         ]);
     }
 

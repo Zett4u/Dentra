@@ -27,10 +27,15 @@ use Illuminate\Support\Facades\Route;
 // Root Gateway: Redirects unauthenticated traffic to branded login, authenticated users to role dashboard
 Route::get('/', [FrontendFoundationController::class, 'root'])->name('home');
 
-// External Identity Provider: Server-Side Code Exchange (Section 9B)
+// External Identity Provider: OIDC Authorization Code Flow with PKCE S256
+Route::get('/auth/xoftware-redirect', [XoftwareOAuthController::class, 'redirect'])->name('web.auth.xoftware.redirect');
+Route::get('/auth/xoftware-callback', [XoftwareOAuthController::class, 'callback'])->name('web.auth.xoftware.callback.get');
 Route::post('/auth/xoftware-callback', [XoftwareOAuthController::class, 'exchangeCode'])->name('web.auth.xoftware.callback');
 
-// Public Authentication Gateway Notice (Inertia v2)
+// Session Termination
+Route::match(['get', 'post'], '/logout', [XoftwareOAuthController::class, 'logout'])->name('logout');
+
+// Public Authentication Gateway (Inertia v2)
 Route::get('/login', [FrontendFoundationController::class, 'loginNotice'])->name('login');
 
 // S1-07.4 Public Patient Appointment Confirmation Loop
