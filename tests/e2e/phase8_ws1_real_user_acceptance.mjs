@@ -1,4 +1,4 @@
-import { chromium } from 'playwright';
+import { chromium } from 'playwright-core';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -23,7 +23,10 @@ if (fs.existsSync(envPath)) {
   }
 }
 
-const ARTIFACT_DIR = '/home/zendrick/.gemini/antigravity/brain/ea1486db-c404-4d16-8adf-e28566116c05';
+const isWindows = process.platform === 'win32';
+const ARTIFACT_DIR = isWindows
+  ? 'C:/Users/Zendrick/.gemini/antigravity/brain/ac8b6a49-34b6-4c55-83e1-1ec1e80080c2'
+  : '/mnt/c/Users/Zendrick/.gemini/antigravity/brain/ac8b6a49-34b6-4c55-83e1-1ec1e80080c2';
 const BASE32_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
 function base32Decode(b32) {
@@ -185,10 +188,15 @@ async function run() {
   console.log('PHASE 8 — WS1 REAL USER OPERATIONAL ACCEPTANCE (DENTRA V2 UI)');
   console.log('========================================================================\n');
 
-  const browser = await chromium.launch({
-    headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu'],
-  });
+  const launchOptions = isWindows
+    ? { channel: 'chrome', headless: true }
+    : {
+        executablePath: process.env.CHROMIUM_PATH || '/mnt/c/Program Files/Google/Chrome/Application/chrome.exe',
+        headless: true,
+        args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu'],
+      };
+
+  const browser = await chromium.launch(launchOptions);
 
   const context = await browser.newContext({
     viewport: { width: 1440, height: 900 },
@@ -431,3 +439,4 @@ async function run() {
 }
 
 run();
+
