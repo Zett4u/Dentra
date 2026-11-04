@@ -136,8 +136,9 @@ Route::prefix('v1')->group(function () {
 });
 
 // Inbound Xoftware X Webhooks (Durable MySQL Idempotency + Cryptographic Verification)
-Route::prefix('v1/webhooks')->middleware('webhook.security')->group(function () {
-    Route::post('/xoftware', [WebhookController::class, 'handle'])->name('api.v1.webhooks.xoftware');
+Route::middleware('webhook.security')->group(function () {
+    Route::post('v1/webhooks/xoftware', [WebhookController::class, 'handle'])->name('api.v1.webhooks.xoftware');
+    Route::post('webhooks/xoftware', [WebhookController::class, 'handle'])->name('api.webhooks.xoftware');
 });
 
 // Inbound Channel Provider Webhooks (Delivery reconciliation & opt-outs)
