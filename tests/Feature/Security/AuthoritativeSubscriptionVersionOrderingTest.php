@@ -347,4 +347,152 @@ class AuthoritativeSubscriptionVersionOrderingTest extends TestCase
         $this->assertEquals(1, $legacySub->subscription_version);
         $this->assertEquals($this->subUuid, $legacySub->external_subscription_id);
     }
+
+    /**
+     * Requirement 8: Missing subscription ID cannot bypass or mutate an established subscription.
+     */
+    public function test_missing_subscription_id_cannot_bypass_bound_subscription(): void
+    {
+        // 1. Establish subscription with known authoritative external_subscription_id
+        $this->sendCloudEventWebhook('subscription.created', [
+            'status' => 'active',
+            'version' => 1,
+        ], 'whk_establish_id', time());
+
+        $sub = TenantSubscription::where('tenant_id', $this->tenant->id)->firstOrFail();
+        $this->assertEquals($this->subUuid, $sub->external_subscription_id);
+        $this->assertEquals(SubscriptionState::ACTIVE, $sub->status);
+
+        // 2. Incoming event that omits subscription_uuid completely
+        $now = time();
+        $webhookId = 'whk_missing_id_001';
+        $payload = [
+            'specversion' => '1.0',
+            'id' => $webhookId,
+            'type' => 'subscription.suspended',
+            'source' => 'https://staging.xoftwarex.com',
+            'time' => date('c', $now),
+            'datacontenttype' => 'application/json',
+            'data' => [
+                'organization_uuid' => $this->centralOrgUuid,
+                // subscription_uuid intentionally OMITTED
+                'status' => 'suspended',
+                'version' => 2,
+            ],
+        ];
+
+        $rawPayload = json_encode($payload, JSON_UNESCAPED_SLASHES);
+        $signaturePayload = "{$now}.{$rawPayload}";
+        $hmac = hash_hmac('sha256', $signaturePayload, $this->secret);
+
+        $res = $this->call('POST', '/api/v1/webhooks/xoftware', [], [], [], [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_ACCEPT' => 'application/json',
+            'HTTP_X_XOFTWARE_DELIVERY' => $webhookId,
+            'HTTP_X_XOFTWARE_EVENT' => 'subscription.suspended',
+            'HTTP_X_XOFTWARE_SIGNATURE' => "t={$now},v1={$hmac}",
+            'HTTP_X_WEBHOOK_ISSUER' => 'xoftware_x',
+        ], $rawPayload);
+
+        $res->assertStatus(200);
+
+        // Status MUST NOT have changed to suspended!
+        $sub->refresh();
+        $this->assertEquals(SubscriptionState::ACTIVE, $sub->status);
+        $this->assertEquals(1, $sub->subscription_version);
+    }
+
+    /**
+     * Requirement 9: Stale retired subscription cannot reactivate or mutate tenant after replacement.
+     */
+    public function test_stale_retired_subscription_cannot_reactivate_or_mutate_tenant(): void
+    {
+        $oldSubId = 'sub_retired_original_001';
+        $newSubId = 'sub_replacement_active_002';
+
+        // 1. Establish initial subscription that eventually cancels
+        $payloadOld = [
+            'status' => 'cancelled',
+            'version' => 5,
+            'subscription_uuid' => $oldSubId,
+        ];
+        $this->sendCloudEventWebhook('subscription.created', $payloadOld, 'whk_old_created', time());
+
+        $sub = TenantSubscription::where('tenant_id', $this->tenant->id)->firstOrFail();
+        $this->assertEquals($oldSubId, $sub->external_subscription_id);
+        $this->assertEquals(SubscriptionState::CANCELLED, $sub->status);
+
+        // 2. Legitimate replacement subscription created
+        $payloadNew = [
+            'status' => 'active',
+            'version' => 1,
+            'subscription_uuid' => $newSubId,
+        ];
+        $resReplace = $this->sendCloudEventWebhook('subscription.created', $payloadNew, 'whk_new_replacement', time() + 1);
+        $resReplace->assertStatus(200);
+
+        $sub->refresh();
+        $this->assertEquals($newSubId, $sub->external_subscription_id);
+        $this->assertEquals(SubscriptionState::ACTIVE, $sub->status);
+        $this->assertEquals(1, $sub->subscription_version);
+
+        // 3. Stale event from old retired subscription arrives attempting to change state
+        $payloadStaleOld = [
+            'status' => 'suspended',
+            'version' => 99, // Even with higher version number!
+            'subscription_uuid' => $oldSubId,
+        ];
+        $resStale = $this->sendCloudEventWebhook('subscription.suspended', $payloadStaleOld, 'whk_stale_retired_event', time() + 2);
+        $resStale->assertStatus(200);
+
+        // Active replacement subscription is NOT hijacked or changed by retired subscription!
+        $sub->refresh();
+        $this->assertEquals($newSubId, $sub->external_subscription_id);
+        $this->assertEquals(SubscriptionState::ACTIVE, $sub->status);
+        $this->assertEquals(1, $sub->subscription_version);
+    }
+
+    /**
+     * Requirement 10: Legitimate subscription replacement resets version sequence for new identity.
+     */
+    public function test_legitimate_subscription_replacement_resets_version(): void
+    {
+        $sub1 = 'sub_contract_alpha_2026';
+        $sub2 = 'sub_contract_beta_2026';
+
+        // 1. Contract Alpha reaches version 10 before termination
+        $this->sendCloudEventWebhook('subscription.created', [
+            'status' => 'active',
+            'version' => 10,
+            'subscription_uuid' => $sub1,
+        ], 'whk_alpha_v10', time());
+
+        $sub = TenantSubscription::where('tenant_id', $this->tenant->id)->firstOrFail();
+        $this->assertEquals($sub1, $sub->external_subscription_id);
+        $this->assertEquals(10, $sub->subscription_version);
+
+        // 2. Replacement Contract Beta arrives with version starting at 1
+        $this->sendCloudEventWebhook('subscription.created', [
+            'status' => 'active',
+            'version' => 1,
+            'subscription_uuid' => $sub2,
+            'is_replacement' => true,
+        ], 'whk_beta_v1', time() + 5);
+
+        $sub->refresh();
+        $this->assertEquals($sub2, $sub->external_subscription_id);
+        $this->assertEquals(1, $sub->subscription_version);
+        $this->assertEquals(SubscriptionState::ACTIVE, $sub->status);
+
+        // 3. Subsequent transition on Contract Beta advances to version 2
+        $this->sendCloudEventWebhook('subscription.suspended', [
+            'status' => 'suspended',
+            'version' => 2,
+            'subscription_uuid' => $sub2,
+        ], 'whk_beta_v2', time() + 6);
+
+        $sub->refresh();
+        $this->assertEquals(SubscriptionState::SUSPENDED, $sub->status);
+        $this->assertEquals(2, $sub->subscription_version);
+    }
 }

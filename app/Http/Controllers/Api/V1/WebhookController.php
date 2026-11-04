@@ -188,42 +188,69 @@ class WebhookController extends Controller
                     $isRestricted = in_array($existingSub->status, [SubscriptionState::EXPIRED, SubscriptionState::SUSPENDED, SubscriptionState::CANCELLED], true);
                     $attemptingReactivation = in_array($state, [SubscriptionState::ACTIVE, SubscriptionState::TRIAL, SubscriptionState::GRACE_PERIOD], true);
 
-                    // 1. Authoritative Monotonic Subscription Version Ordering
-                    // Check if event is scoped to the same external subscription or if a new subscription is provisioned
-                    $isSameSubscription = ($existingSub->external_subscription_id === null || $incomingExtSubId === null || $existingSub->external_subscription_id === $incomingExtSubId);
+                    // 1. Subscription Identity & Anti-Bypass Guard
+                    // Once bound, events cannot omit subscription ID or carry a stale/mismatched ID from a retired subscription
+                    $hasEstablishedId = $existingSub->external_subscription_id !== null && $existingSub->external_subscription_id !== '';
 
-                    if ($incomingVersion !== null) {
-                        if ($isSameSubscription && $existingSub->subscription_version !== null && (int) $existingSub->subscription_version > 0) {
-                            if ($incomingVersion <= (int) $existingSub->subscription_version) {
-                                Log::warning("Ignored duplicate or lower subscription version for tenant {$tenantId}. Incoming version: {$incomingVersion}, Current version: {$existingSub->subscription_version}");
-
-                                return;
-                            }
-                        }
-                    } else {
-                        // Legacy unversioned event policy:
-                        // If existing record already has an authoritative monotonic version, reject unversioned event
-                        if ($existingSub->subscription_version !== null && (int) $existingSub->subscription_version > 0) {
-                            Log::warning("Ignored unversioned webhook on version-governed subscription for tenant {$tenantId}. Current version: {$existingSub->subscription_version}");
+                    if ($hasEstablishedId) {
+                        if ($incomingExtSubId === null || $incomingExtSubId === '') {
+                            Log::warning("Blocked subscription webhook event lacking subscription ID for already-bound tenant {$tenantId}. Authoritative ID: '{$existingSub->external_subscription_id}'");
 
                             return;
                         }
 
-                        // Fall back to timestamp ordering for legacy unversioned subscriptions
-                        if ($eventTime && $existingSub->last_synced_at) {
-                            if ($eventTime->lte($existingSub->last_synced_at)) {
-                                Log::warning("Ignored out-of-order webhook event for tenant {$tenantId}. Event time: {$eventTime->toISOString()}, Last synced: {$existingSub->last_synced_at->toISOString()}");
+                        if ($incomingExtSubId !== $existingSub->external_subscription_id) {
+                            $isLegitimateReplacement = ($eventType === 'subscription.created' || ! empty($eventData['is_replacement']) || ! empty($payload['is_replacement']));
+
+                            if (! $isLegitimateReplacement) {
+                                Log::warning("Blocked subscription event with mismatched/retired subscription ID '{$incomingExtSubId}' for tenant {$tenantId}. Authoritative ID is '{$existingSub->external_subscription_id}'");
 
                                 return;
                             }
-                        } elseif ($isRestricted && $attemptingReactivation) {
-                            Log::warning("Blocked reactivation attempt lacking event timestamp for tenant {$tenantId}");
 
-                            return;
+                            // Legitimate replacement: reset version sequence for the new subscription identity
+                            $finalExtSubId = $incomingExtSubId;
+                            $finalVersion = $incomingVersion ?? 1;
                         }
                     }
 
-                    // Anti-reactivation sanity check: even with versions, an expired/cancelled/suspended subscription cannot be reactivated by a stale event
+                    // 2. Authoritative Monotonic Subscription Version Ordering (for same subscription)
+                    $isSameSubscription = (! $hasEstablishedId || $incomingExtSubId === $existingSub->external_subscription_id);
+
+                    if ($isSameSubscription) {
+                        if ($incomingVersion !== null) {
+                            if ($existingSub->subscription_version !== null && (int) $existingSub->subscription_version > 0) {
+                                if ($incomingVersion <= (int) $existingSub->subscription_version) {
+                                    Log::warning("Ignored duplicate or lower subscription version for tenant {$tenantId}. Incoming version: {$incomingVersion}, Current version: {$existingSub->subscription_version}");
+
+                                    return;
+                                }
+                            }
+                        } else {
+                            // Legacy unversioned event policy:
+                            // If existing record already has an authoritative monotonic version, reject unversioned event
+                            if ($existingSub->subscription_version !== null && (int) $existingSub->subscription_version > 0) {
+                                Log::warning("Ignored unversioned webhook on version-governed subscription for tenant {$tenantId}. Current version: {$existingSub->subscription_version}");
+
+                                return;
+                            }
+
+                            // Fall back to timestamp ordering for legacy unversioned subscriptions
+                            if ($eventTime && $existingSub->last_synced_at) {
+                                if ($eventTime->lte($existingSub->last_synced_at)) {
+                                    Log::warning("Ignored out-of-order webhook event for tenant {$tenantId}. Event time: {$eventTime->toISOString()}, Last synced: {$existingSub->last_synced_at->toISOString()}");
+
+                                    return;
+                                }
+                            } elseif ($isRestricted && $attemptingReactivation) {
+                                Log::warning("Blocked reactivation attempt lacking event timestamp for tenant {$tenantId}");
+
+                                return;
+                            }
+                        }
+                    }
+
+                    // Anti-reactivation sanity check: even with versions, an expired/cancelled/suspended subscription cannot be reactivated by a stale retrograde event
                     if ($isRestricted && $attemptingReactivation) {
                         if ($eventTime && $existingSub->last_synced_at && $eventTime->lt($existingSub->last_synced_at)) {
                             Log::warning("Blocked reactivation attempt with retrograde timestamp for tenant {$tenantId}");
@@ -238,8 +265,8 @@ class WebhookController extends Controller
                 $graceEndsAt = $eventData['grace_period_ends_at'] ?? $payload['grace_period_ends_at'] ?? $existingSub?->grace_period_ends_at;
                 $entitlements = $eventData['entitlements'] ?? $payload['entitlements'] ?? $existingSub?->entitlements;
                 $syncedAt = $eventTime ?? now();
-                $finalVersion = $incomingVersion ?? ($existingSub?->subscription_version ?? 0);
-                $finalExtSubId = $incomingExtSubId ?? ($existingSub?->external_subscription_id);
+                $finalVersion = $finalVersion ?? ($incomingVersion ?? ($existingSub?->subscription_version ?? 0));
+                $finalExtSubId = $finalExtSubId ?? ($incomingExtSubId ?? ($existingSub?->external_subscription_id));
 
                 if ($existingSub) {
                     $existingSub->update([
