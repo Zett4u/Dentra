@@ -21,6 +21,9 @@ class TenantSubscription extends Model
         'grace_period_ends_at',
         'entitlements',
         'last_synced_at',
+        'subscription_version',
+        'version',
+        'external_subscription_id',
     ];
 
     protected $casts = [
@@ -30,6 +33,7 @@ class TenantSubscription extends Model
         'grace_period_ends_at' => 'datetime',
         'entitlements' => 'array',
         'last_synced_at' => 'datetime',
+        'subscription_version' => 'integer',
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
     ];
@@ -47,6 +51,16 @@ class TenantSubscription extends Model
                 app(CapabilityResolver::class)->invalidateTenant((int) $sub->tenant_id);
             }
         });
+    }
+
+    public function getVersionAttribute(): int
+    {
+        return (int) ($this->attributes['subscription_version'] ?? 0);
+    }
+
+    public function setVersionAttribute(int|string|null $value): void
+    {
+        $this->attributes['subscription_version'] = (int) ($value ?? 0);
     }
 
     public function tenant(): BelongsTo

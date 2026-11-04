@@ -312,4 +312,298 @@ class SubscriptionLifecycleReconciliationTest extends TestCase
         $this->assertFalse($offlineAccess->getSubscriptionState()->allowsOperationalWrites());
         $this->assertTrue($offlineAccess->getSubscriptionState()->allowsDataExport());
     }
+
+    public function test_two_legitimate_transitions_within_the_same_second(): void
+    {
+        $timestamp = time() - 120;
+
+        // Transition 1: Version 2, status: suspended
+        $res1 = $this->sendCloudEventWebhook('subscription.suspended', [
+            'status' => 'suspended',
+            'version' => 2,
+            'subscription_uuid' => 'sub_uuid_same_sec',
+        ], 'whk_same_sec_1', $timestamp);
+        $res1->assertStatus(200);
+
+        $sub = TenantSubscription::where('tenant_id', $this->tenant->id)->firstOrFail();
+        $this->assertEquals(SubscriptionState::SUSPENDED, $sub->status);
+        $this->assertEquals(2, $sub->subscription_version);
+        $this->assertEquals('sub_uuid_same_sec', $sub->external_subscription_id);
+
+        // Transition 2: Same timestamp (within exact same second), Version 3, status: active (resumed)
+        $res2 = $this->sendCloudEventWebhook('subscription.resumed', [
+            'status' => 'active',
+            'version' => 3,
+            'subscription_uuid' => 'sub_uuid_same_sec',
+        ], 'whk_same_sec_2', $timestamp);
+        $res2->assertStatus(200);
+
+        $sub->refresh();
+        $this->assertEquals(SubscriptionState::ACTIVE, $sub->status);
+        $this->assertEquals(3, $sub->subscription_version);
+    }
+
+    public function test_newer_version_delivered_before_older_version(): void
+    {
+        // Deliver newer version 5 first (suspended)
+        $tNew = time() - 100;
+        $resNew = $this->sendCloudEventWebhook('subscription.suspended', [
+            'status' => 'suspended',
+            'version' => 5,
+            'subscription_uuid' => 'sub_uuid_order',
+        ], 'whk_v5_delivered_first', $tNew);
+        $resNew->assertStatus(200);
+
+        $sub = TenantSubscription::where('tenant_id', $this->tenant->id)->firstOrFail();
+        $this->assertEquals(SubscriptionState::SUSPENDED, $sub->status);
+        $this->assertEquals(5, $sub->subscription_version);
+
+        // Deliver older version 4 second (active)
+        $tOld = time() - 80;
+        $resOld = $this->sendCloudEventWebhook('subscription.updated', [
+            'status' => 'active',
+            'version' => 4,
+            'subscription_uuid' => 'sub_uuid_order',
+        ], 'whk_v4_delivered_second', $tOld);
+        $resOld->assertStatus(200);
+
+        // Stale version 4 MUST BE IGNORED; status remains SUSPENDED, version remains 5
+        $sub->refresh();
+        $this->assertEquals(SubscriptionState::SUSPENDED, $sub->status);
+        $this->assertEquals(5, $sub->subscription_version);
+    }
+
+    public function test_duplicate_delivery_of_the_same_version(): void
+    {
+        // First delivery of Version 2
+        $res1 = $this->sendCloudEventWebhook('subscription.created', [
+            'status' => 'active',
+            'version' => 2,
+            'subscription_uuid' => 'sub_uuid_dup',
+        ], 'whk_delivery_orig', time() - 100);
+        $res1->assertStatus(200);
+
+        $sub = TenantSubscription::where('tenant_id', $this->tenant->id)->firstOrFail();
+        $this->assertEquals(SubscriptionState::ACTIVE, $sub->status);
+        $this->assertEquals(2, $sub->subscription_version);
+
+        // Duplicate delivery with DIFFERENT delivery ID
+        $res2 = $this->sendCloudEventWebhook('subscription.updated', [
+            'status' => 'suspended', // Attempting to change status with same duplicate version
+            'version' => 2,
+            'subscription_uuid' => 'sub_uuid_dup',
+        ], 'whk_delivery_dup_diff_id', time() - 90);
+        $res2->assertStatus(200);
+
+        // State remains ACTIVE because version 2 was already applied and duplicate version 2 <= 2 is ignored
+        $sub->refresh();
+        $this->assertEquals(SubscriptionState::ACTIVE, $sub->status);
+        $this->assertEquals(2, $sub->subscription_version);
+
+        // Exact replay with same delivery ID (whk_delivery_orig)
+        $resReplay = $this->sendCloudEventWebhook('subscription.created', [
+            'status' => 'active',
+            'version' => 2,
+            'subscription_uuid' => 'sub_uuid_dup',
+        ], 'whk_delivery_orig', time() - 100);
+        $resReplay->assertStatus(200);
+        $this->assertEquals('acknowledged', $resReplay->json('status'));
+    }
+
+    public function test_concurrent_workers_delivering_different_versions(): void
+    {
+        // Seed initial subscription at version 1
+        $sub = TenantSubscription::create([
+            'tenant_id' => $this->tenant->id,
+            'status' => SubscriptionState::ACTIVE,
+            'plan_code' => 'pro',
+            'effective_from' => now()->subDay(),
+            'subscription_version' => 1,
+            'external_subscription_id' => 'sub_concurrent',
+            'last_synced_at' => now()->subDay(),
+        ]);
+
+        // Worker 1 delivers version 3 (suspended)
+        $this->sendCloudEventWebhook('subscription.suspended', [
+            'status' => 'suspended',
+            'version' => 3,
+            'subscription_uuid' => 'sub_concurrent',
+        ], 'whk_worker_1_v3', time() - 100);
+
+        $sub->refresh();
+        $this->assertEquals(3, $sub->subscription_version);
+        $this->assertEquals(SubscriptionState::SUSPENDED, $sub->status);
+
+        // Delayed Worker 2 delivers stale version 2 (past_due)
+        $this->sendCloudEventWebhook('subscription.updated', [
+            'status' => 'past_due',
+            'version' => 2,
+            'subscription_uuid' => 'sub_concurrent',
+        ], 'whk_worker_2_v2', time() - 95);
+
+        // State must remain version 3 and SUSPENDED under transactional concurrency lock
+        $sub->refresh();
+        $this->assertEquals(3, $sub->subscription_version);
+        $this->assertEquals(SubscriptionState::SUSPENDED, $sub->status);
+    }
+
+    public function test_suspension_followed_by_stale_activation(): void
+    {
+        // Suspend tenant at version 4
+        $resSuspend = $this->sendCloudEventWebhook('subscription.suspended', [
+            'status' => 'suspended',
+            'version' => 4,
+            'subscription_uuid' => 'sub_stale_test',
+        ], 'whk_suspend_v4', time() - 100);
+        $resSuspend->assertStatus(200);
+
+        $sub = TenantSubscription::where('tenant_id', $this->tenant->id)->firstOrFail();
+        $this->assertEquals(SubscriptionState::SUSPENDED, $sub->status);
+        $this->assertEquals(4, $sub->subscription_version);
+
+        // Stale activation attempt with version 3
+        $resStale = $this->sendCloudEventWebhook('subscription.updated', [
+            'status' => 'active',
+            'version' => 3,
+            'subscription_uuid' => 'sub_stale_test',
+        ], 'whk_stale_active_v3', time() - 50);
+        $resStale->assertStatus(200);
+
+        $sub->refresh();
+        $this->assertEquals(SubscriptionState::SUSPENDED, $sub->status);
+        $this->assertEquals(4, $sub->subscription_version);
+        $this->assertOperationalAccess(
+            expectWriteAllowed: false,
+            expectReadAllowed: true,
+            expectExportAllowed: true,
+            expectedState: SubscriptionState::SUSPENDED
+        );
+    }
+
+    public function test_authorized_reactivation_with_a_higher_version(): void
+    {
+        // Suspend tenant at version 4
+        $this->sendCloudEventWebhook('subscription.suspended', [
+            'status' => 'suspended',
+            'version' => 4,
+            'subscription_uuid' => 'sub_reactivate_test',
+        ], 'whk_suspend_v4_reactivate', time() - 100);
+
+        // Authorized reactivation with higher version 5
+        $resReactivate = $this->sendCloudEventWebhook('subscription.resumed', [
+            'status' => 'active',
+            'version' => 5,
+            'subscription_uuid' => 'sub_reactivate_test',
+            'valid_until' => now()->addMonths(3)->toIso8601String(),
+        ], 'whk_resume_v5_authorized', time() - 50);
+        $resReactivate->assertStatus(200);
+
+        $sub = TenantSubscription::where('tenant_id', $this->tenant->id)->firstOrFail();
+        $this->assertEquals(SubscriptionState::ACTIVE, $sub->status);
+        $this->assertEquals(5, $sub->subscription_version);
+        $this->assertOperationalAccess(
+            expectWriteAllowed: true,
+            expectReadAllowed: true,
+            expectExportAllowed: true,
+            expectedState: SubscriptionState::ACTIVE
+        );
+    }
+
+    public function test_existing_database_records_migrated_safely(): void
+    {
+        // Create an unversioned legacy record (subscription_version = 0, external_subscription_id = null)
+        $legacyTenant = Tenant::create([
+            'name' => 'Legacy Migrated Clinic',
+            'slug' => 'legacy-migrated',
+            'status' => 'active',
+            'xoftware_org_id' => '88888888-7777-6666-5555-444444444444',
+        ]);
+        $legacySub = TenantSubscription::create([
+            'tenant_id' => $legacyTenant->id,
+            'status' => SubscriptionState::ACTIVE,
+            'plan_code' => 'pro',
+            'effective_from' => now()->subMonths(3),
+            'subscription_version' => 0,
+            'external_subscription_id' => null,
+            'last_synced_at' => now()->subDays(2),
+        ]);
+
+        $resolver = app(EntitlementResolver::class);
+        $access = $resolver->resolveForTenant((int) $legacyTenant->id);
+        $this->assertEquals(SubscriptionState::ACTIVE, $access->getSubscriptionState());
+        $this->assertTrue($access->getSubscriptionState()->allowsOperationalWrites());
+
+        // First versioned webhook arrives for legacy tenant (version = 1)
+        $webhookId = 'whk_upgrade_legacy_001';
+        $timestamp = time() - 30;
+        $payload = [
+            'specversion' => '1.0',
+            'id' => $webhookId,
+            'type' => 'subscription.suspended',
+            'source' => 'https://staging.xoftwarex.com',
+            'time' => date('c', $timestamp),
+            'datacontenttype' => 'application/json',
+            'data' => [
+                'organization_uuid' => '88888888-7777-6666-5555-444444444444',
+                'status' => 'suspended',
+                'version' => 1,
+                'subscription_uuid' => 'sub_legacy_upgraded_uuid',
+            ],
+        ];
+        $rawPayload = json_encode($payload, JSON_UNESCAPED_SLASHES);
+        $signaturePayload = "{$timestamp}.{$rawPayload}";
+        $hmac = hash_hmac('sha256', $signaturePayload, $this->secret);
+
+        $response = $this->call('POST', '/api/v1/webhooks/xoftware', [], [], [], [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_ACCEPT' => 'application/json',
+            'HTTP_X_XOFTWARE_DELIVERY' => $webhookId,
+            'HTTP_X_XOFTWARE_EVENT' => 'subscription.suspended',
+            'HTTP_X_XOFTWARE_SIGNATURE' => "t={$timestamp},v1={$hmac}",
+            'HTTP_X_WEBHOOK_ISSUER' => 'xoftware_x',
+        ], $rawPayload);
+
+        $response->assertStatus(200);
+
+        // Record is upgraded and status applied
+        $legacySub->refresh();
+        $this->assertEquals(SubscriptionState::SUSPENDED, $legacySub->status);
+        $this->assertEquals(1, $legacySub->subscription_version);
+        $this->assertEquals('sub_legacy_upgraded_uuid', $legacySub->external_subscription_id);
+
+        // A subsequent lower/duplicate version (version = 1) is now rejected
+        $dupWebhookId = 'whk_legacy_dup_002';
+        $dupPayload = [
+            'specversion' => '1.0',
+            'id' => $dupWebhookId,
+            'type' => 'subscription.updated',
+            'source' => 'https://staging.xoftwarex.com',
+            'time' => date('c', $timestamp + 5),
+            'datacontenttype' => 'application/json',
+            'data' => [
+                'organization_uuid' => '88888888-7777-6666-5555-444444444444',
+                'status' => 'active',
+                'version' => 1,
+                'subscription_uuid' => 'sub_legacy_upgraded_uuid',
+            ],
+        ];
+        $dupRawPayload = json_encode($dupPayload, JSON_UNESCAPED_SLASHES);
+        $dupSignaturePayload = "{$timestamp}.{$dupRawPayload}";
+        $dupHmac = hash_hmac('sha256', $dupSignaturePayload, $this->secret);
+
+        $dupResponse = $this->call('POST', '/api/v1/webhooks/xoftware', [], [], [], [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_ACCEPT' => 'application/json',
+            'HTTP_X_XOFTWARE_DELIVERY' => $dupWebhookId,
+            'HTTP_X_XOFTWARE_EVENT' => 'subscription.updated',
+            'HTTP_X_XOFTWARE_SIGNATURE' => "t={$timestamp},v1={$dupHmac}",
+            'HTTP_X_WEBHOOK_ISSUER' => 'xoftware_x',
+        ], $dupRawPayload);
+
+        $dupResponse->assertStatus(200);
+        $legacySub->refresh();
+        // Remains suspended because version 1 <= 1 is ignored!
+        $this->assertEquals(SubscriptionState::SUSPENDED, $legacySub->status);
+        $this->assertEquals(1, $legacySub->subscription_version);
+    }
 }

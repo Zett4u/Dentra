@@ -132,8 +132,8 @@ class WebhookController extends Controller
                     return;
                 }
 
-                // Verify tenant exists before attempting subscription mutation
-                $tenant = Tenant::find($tenantId);
+                // Verify and lock tenant atomically under transaction to prevent concurrent creation races
+                $tenant = Tenant::where('id', $tenantId)->lockForUpdate()->first();
                 if (! $tenant) {
                     Log::warning("Ignored webhook subscription update for non-existent tenant {$tenantId}");
 
@@ -161,9 +161,17 @@ class WebhookController extends Controller
                     return;
                 }
 
-                $existingSub = TenantSubscription::where('tenant_id', $tenantId)->first();
+                // Pessimistic exclusive row lock on existing subscription
+                $existingSub = TenantSubscription::where('tenant_id', $tenantId)->lockForUpdate()->first();
 
-                // Anti-Reactivation Guard & Event Ordering: prevent stale/out-of-order events from reactivating restricted tenants
+                // Extract authoritative monotonic subscription version and external ID
+                $incomingVersionRaw = $eventData['version'] ?? $payload['version'] ?? $eventData['subscription_version'] ?? $payload['subscription_version'] ?? null;
+                $incomingVersion = ($incomingVersionRaw !== null && is_numeric($incomingVersionRaw)) ? (int) $incomingVersionRaw : null;
+
+                $incomingExtSubIdRaw = $eventData['subscription_uuid'] ?? $eventData['subscription_id'] ?? $payload['subscription_uuid'] ?? $payload['subscription_id'] ?? null;
+                $incomingExtSubId = $incomingExtSubIdRaw !== null ? (string) $incomingExtSubIdRaw : null;
+
+                // Anti-Reactivation Guard & Event Ordering:
                 $eventTimestamp = $eventData['time'] ?? $payload['time'] ?? $payload['created_at'] ?? $request->header('X-Webhook-Timestamp');
                 $eventTime = null;
                 if ($eventTimestamp) {
@@ -180,16 +188,48 @@ class WebhookController extends Controller
                     $isRestricted = in_array($existingSub->status, [SubscriptionState::EXPIRED, SubscriptionState::SUSPENDED, SubscriptionState::CANCELLED], true);
                     $attemptingReactivation = in_array($state, [SubscriptionState::ACTIVE, SubscriptionState::TRIAL, SubscriptionState::GRACE_PERIOD], true);
 
-                    if ($eventTime && $existingSub->last_synced_at) {
-                        if ($eventTime->lte($existingSub->last_synced_at)) {
-                            Log::warning("Ignored out-of-order webhook event for tenant {$tenantId}. Event time: {$eventTime->toISOString()}, Last synced: {$existingSub->last_synced_at->toISOString()}");
+                    // 1. Authoritative Monotonic Subscription Version Ordering
+                    // Check if event is scoped to the same external subscription or if a new subscription is provisioned
+                    $isSameSubscription = ($existingSub->external_subscription_id === null || $incomingExtSubId === null || $existingSub->external_subscription_id === $incomingExtSubId);
+
+                    if ($incomingVersion !== null) {
+                        if ($isSameSubscription && $existingSub->subscription_version !== null && (int) $existingSub->subscription_version > 0) {
+                            if ($incomingVersion <= (int) $existingSub->subscription_version) {
+                                Log::warning("Ignored duplicate or lower subscription version for tenant {$tenantId}. Incoming version: {$incomingVersion}, Current version: {$existingSub->subscription_version}");
+
+                                return;
+                            }
+                        }
+                    } else {
+                        // Legacy unversioned event policy:
+                        // If existing record already has an authoritative monotonic version, reject unversioned event
+                        if ($existingSub->subscription_version !== null && (int) $existingSub->subscription_version > 0) {
+                            Log::warning("Ignored unversioned webhook on version-governed subscription for tenant {$tenantId}. Current version: {$existingSub->subscription_version}");
 
                             return;
                         }
-                    } elseif ($isRestricted && $attemptingReactivation) {
-                        Log::warning("Blocked reactivation attempt lacking event timestamp for tenant {$tenantId}");
 
-                        return;
+                        // Fall back to timestamp ordering for legacy unversioned subscriptions
+                        if ($eventTime && $existingSub->last_synced_at) {
+                            if ($eventTime->lte($existingSub->last_synced_at)) {
+                                Log::warning("Ignored out-of-order webhook event for tenant {$tenantId}. Event time: {$eventTime->toISOString()}, Last synced: {$existingSub->last_synced_at->toISOString()}");
+
+                                return;
+                            }
+                        } elseif ($isRestricted && $attemptingReactivation) {
+                            Log::warning("Blocked reactivation attempt lacking event timestamp for tenant {$tenantId}");
+
+                            return;
+                        }
+                    }
+
+                    // Anti-reactivation sanity check: even with versions, an expired/cancelled/suspended subscription cannot be reactivated by a stale event
+                    if ($isRestricted && $attemptingReactivation) {
+                        if ($eventTime && $existingSub->last_synced_at && $eventTime->lt($existingSub->last_synced_at)) {
+                            Log::warning("Blocked reactivation attempt with retrograde timestamp for tenant {$tenantId}");
+
+                            return;
+                        }
                     }
                 }
 
@@ -198,11 +238,15 @@ class WebhookController extends Controller
                 $graceEndsAt = $eventData['grace_period_ends_at'] ?? $payload['grace_period_ends_at'] ?? $existingSub?->grace_period_ends_at;
                 $entitlements = $eventData['entitlements'] ?? $payload['entitlements'] ?? $existingSub?->entitlements;
                 $syncedAt = $eventTime ?? now();
+                $finalVersion = $incomingVersion ?? ($existingSub?->subscription_version ?? 0);
+                $finalExtSubId = $incomingExtSubId ?? ($existingSub?->external_subscription_id);
 
                 if ($existingSub) {
                     $existingSub->update([
                         'status' => $state,
                         'plan_code' => $planCode,
+                        'subscription_version' => $finalVersion,
+                        'external_subscription_id' => $finalExtSubId,
                         'expires_at' => $expiresAt ? Carbon::parse($expiresAt) : null,
                         'grace_period_ends_at' => $graceEndsAt ? Carbon::parse($graceEndsAt) : null,
                         'entitlements' => $entitlements,
@@ -213,6 +257,8 @@ class WebhookController extends Controller
                         'tenant_id' => $tenantId,
                         'status' => $state,
                         'plan_code' => $planCode,
+                        'subscription_version' => $finalVersion,
+                        'external_subscription_id' => $finalExtSubId,
                         'effective_from' => now(),
                         'expires_at' => $expiresAt ? Carbon::parse($expiresAt) : null,
                         'grace_period_ends_at' => $graceEndsAt ? Carbon::parse($graceEndsAt) : null,
