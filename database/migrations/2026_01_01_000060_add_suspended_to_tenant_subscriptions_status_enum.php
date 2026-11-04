@@ -23,3 +23,4 @@ return new class extends Migration
         DB::statement("ALTER TABLE tenant_subscriptions MODIFY COLUMN status ENUM('trial', 'active', 'expiring', 'grace_period', 'expired', 'cancelled') NOT NULL DEFAULT 'trial'");
     }
 };
+

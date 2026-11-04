@@ -101,3 +101,4 @@ class DatabaseEntitlementResolver implements EntitlementResolver
         return $this->resolveForTenant((int) $tenant->id);
     }
 }
+

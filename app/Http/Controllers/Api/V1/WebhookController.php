@@ -165,28 +165,26 @@ class WebhookController extends Controller
 
                 // Anti-Reactivation Guard & Event Ordering: prevent stale/out-of-order events from reactivating restricted tenants
                 $eventTimestamp = $eventData['time'] ?? $payload['time'] ?? $payload['created_at'] ?? $request->header('X-Webhook-Timestamp');
+                $eventTime = null;
+                if ($eventTimestamp) {
+                    try {
+                        $eventTime = is_numeric($eventTimestamp)
+                            ? Carbon::createFromTimestamp((int) $eventTimestamp)
+                            : Carbon::parse($eventTimestamp);
+                    } catch (Throwable $e) {
+                        Log::warning("Could not parse webhook event timestamp: {$e->getMessage()}");
+                    }
+                }
+
                 if ($existingSub) {
                     $isRestricted = in_array($existingSub->status, [SubscriptionState::EXPIRED, SubscriptionState::SUSPENDED, SubscriptionState::CANCELLED], true);
                     $attemptingReactivation = in_array($state, [SubscriptionState::ACTIVE, SubscriptionState::TRIAL, SubscriptionState::GRACE_PERIOD], true);
 
-                    if ($eventTimestamp && $existingSub->last_synced_at) {
-                        try {
-                            $eventTime = is_numeric($eventTimestamp)
-                                ? Carbon::createFromTimestamp((int) $eventTimestamp)
-                                : Carbon::parse($eventTimestamp);
+                    if ($eventTime && $existingSub->last_synced_at) {
+                        if ($eventTime->lte($existingSub->last_synced_at)) {
+                            Log::warning("Ignored out-of-order webhook event for tenant {$tenantId}. Event time: {$eventTime->toISOString()}, Last synced: {$existingSub->last_synced_at->toISOString()}");
 
-                            if ($eventTime->lte($existingSub->last_synced_at)) {
-                                Log::warning("Ignored out-of-order webhook event for tenant {$tenantId}. Event time: {$eventTime->toISOString()}, Last synced: {$existingSub->last_synced_at->toISOString()}");
-
-                                return;
-                            }
-                        } catch (Throwable $e) {
-                            Log::warning("Could not parse webhook event timestamp: {$e->getMessage()}");
-                            if ($isRestricted && $attemptingReactivation) {
-                                Log::warning("Blocked reactivation attempt with unparseable event timestamp for tenant {$tenantId}");
-
-                                return;
-                            }
+                            return;
                         }
                     } elseif ($isRestricted && $attemptingReactivation) {
                         Log::warning("Blocked reactivation attempt lacking event timestamp for tenant {$tenantId}");
@@ -199,6 +197,7 @@ class WebhookController extends Controller
                 $expiresAt = $eventData['valid_until'] ?? $eventData['expires_at'] ?? $payload['valid_until'] ?? $payload['expires_at'] ?? $existingSub?->expires_at;
                 $graceEndsAt = $eventData['grace_period_ends_at'] ?? $payload['grace_period_ends_at'] ?? $existingSub?->grace_period_ends_at;
                 $entitlements = $eventData['entitlements'] ?? $payload['entitlements'] ?? $existingSub?->entitlements;
+                $syncedAt = $eventTime ?? now();
 
                 if ($existingSub) {
                     $existingSub->update([
@@ -207,7 +206,7 @@ class WebhookController extends Controller
                         'expires_at' => $expiresAt ? Carbon::parse($expiresAt) : null,
                         'grace_period_ends_at' => $graceEndsAt ? Carbon::parse($graceEndsAt) : null,
                         'entitlements' => $entitlements,
-                        'last_synced_at' => now(),
+                        'last_synced_at' => $syncedAt,
                     ]);
                 } else {
                     TenantSubscription::create([
@@ -218,7 +217,7 @@ class WebhookController extends Controller
                         'expires_at' => $expiresAt ? Carbon::parse($expiresAt) : null,
                         'grace_period_ends_at' => $graceEndsAt ? Carbon::parse($graceEndsAt) : null,
                         'entitlements' => $entitlements,
-                        'last_synced_at' => now(),
+                        'last_synced_at' => $syncedAt,
                     ]);
                 }
                 break;
