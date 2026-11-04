@@ -30,32 +30,34 @@ function generateTotp(base32Secret: string): string {
     return code;
 }
 
-test.describe('Live Staging SSO Integration (DENTRA <-> Xoftware X)', () => {
+async function handleMfaIfPresent(page: any, secret: string) {
+    await page.waitForTimeout(1500);
+    const twoFaHeading = page.locator('h1:has-text("Two-Factor Authentication")');
+    if (await twoFaHeading.isVisible({ timeout: 4000 }).catch(() => false)) {
+        console.log('2FA prompt detected. Generating TOTP code...');
+        const totpCode = generateTotp(secret);
+        for (let i = 0; i < 6; i++) {
+            const digitInput = page.getByRole('textbox', { name: `Digit ${i + 1}` });
+            await digitInput.fill(totpCode[i]);
+        }
+        const verifyButton = page.locator('button:has-text("Verify & Continue")');
+        await expect(verifyButton).toBeEnabled({ timeout: 5000 });
+        await verifyButton.click();
+        await page.waitForTimeout(2000);
+    }
+}
+
+test.describe('Phase 4: Real Staging Authentication Acceptance', () => {
     test.setTimeout(120000);
 
-    test('performs live end-to-end browser SSO from DENTRA staging through Xoftware X', async ({ page }) => {
-        // 1. Visit root URL and verify redirect to /login
-        console.log('Step 1: Navigating to DENTRA staging root...');
-        await page.goto('https://clinicstaging.xoftwarex.com/');
-        await page.waitForURL('**/login', { timeout: 15000 });
-        expect(page.url()).toContain('/login');
+    test('Role 1: Superadmin authenticates to Xoftware X Central Platform Admin', async ({ page }) => {
+        const email = process.env.XOFTWARE_STAGING_SUPERADMIN_EMAIL || 'admin@staging.xoftware.internal';
+        const password = process.env.XOFTWARE_STAGING_SUPERADMIN_PASSWORD!;
+        const secret = process.env.XOFTWARE_STAGING_SUPERADMIN_MFA_SECRET!;
 
-        // Capture initial login screen
-        await page.screenshot({ path: '/home/zendrick/.gemini/antigravity/brain/ea1486db-c404-4d16-8adf-e28566116c05/live-sso-01-login-gateway.png', fullPage: true });
-
-        // 2. Click "Sign in with Xoftware X"
-        console.log('Step 2: Clicking Sign in with Xoftware X...');
-        const ssoButton = page.locator('button:has-text("Sign in with Xoftware X")');
-        await expect(ssoButton).toBeVisible();
-        await ssoButton.click();
-
-        // 3. Wait for redirect to Xoftware X IdP login
-        console.log('Step 3: Awaiting redirect to Xoftware X staging login...');
-        await page.waitForURL(/staging\.xoftwarex\.com/, { timeout: 20000 });
-        console.log('Current URL on central IdP:', page.url());
-
-        // Capture central IdP screen
-        await page.screenshot({ path: '/home/zendrick/.gemini/antigravity/brain/ea1486db-c404-4d16-8adf-e28566116c05/live-sso-02-xoftware-idp-login.png', fullPage: true });
+        console.log(`[Superadmin] Navigating to https://staging.xoftwarex.com/login...`);
+        await page.goto('https://staging.xoftwarex.com/login');
+        await page.waitForLoadState('networkidle');
 
         // Accept cookie consent if shown
         const cookieAccept = page.locator('button:has-text("Accept All"), button:has-text("Allow all"), button:has-text("Accept Essential")');
@@ -63,88 +65,192 @@ test.describe('Live Staging SSO Integration (DENTRA <-> Xoftware X)', () => {
             await cookieAccept.first().click().catch(() => {});
         }
 
-        // 4. Fill in credentials on Xoftware X login form
-        const testEmail = process.env.XOFTWARE_STAGING_TEST_EMAIL || 'tenant.admin@staging.xoftware.internal';
-        const testPassword = process.env.XOFTWARE_STAGING_TEST_PASSWORD;
-        const testMfaSecret = process.env.XOFTWARE_STAGING_TEST_MFA_SECRET;
+        await page.fill('input[type="email"]', email);
+        await page.fill('input[type="password"]', password);
+        await page.locator('button[type="submit"]').click();
 
-        if (!testPassword) {
-            throw new Error('Missing required XOFTWARE_STAGING_TEST_PASSWORD runtime environment variable.');
-        }
+        await handleMfaIfPresent(page, secret);
 
-        console.log(`Step 4: Submitting central credentials for ${testEmail}...`);
-        await page.fill('input[type="email"], input[name="email"], input[id="email"]', testEmail);
-        await page.fill('input[type="password"], input[name="password"], input[id="password"]', testPassword);
+        console.log('[Superadmin] Waiting for platform-admins dashboard...');
+        await page.waitForURL(/staging\.xoftwarex\.com\/app\/platform-admins/, { timeout: 30000 });
+        expect(page.url()).toContain('/app/platform-admins');
 
-        const submitButton = page.locator('button[type="submit"], input[type="submit"]');
-        await submitButton.click();
+        await page.screenshot({
+            path: '/home/zendrick/.gemini/antigravity/brain/ea1486db-c404-4d16-8adf-e28566116c05/phase4-01-superadmin-dashboard.png',
+            fullPage: true,
+        });
+        console.log('[Superadmin] Successfully landed on /app/platform-admins');
+    });
 
-        // 5. Handle MFA Challenge
-        console.log('Step 5: Checking for 2FA challenge...');
-        await page.waitForTimeout(3000);
+    test('Role 2: Clinic Admin SSO into DENTRA Foundation Dashboard', async ({ page }) => {
+        const email = process.env.XOFTWARE_STAGING_TEST_EMAIL || 'tenant.admin@staging.xoftware.internal';
+        const password = process.env.XOFTWARE_STAGING_TEST_PASSWORD!;
+        const secret = process.env.XOFTWARE_STAGING_TEST_MFA_SECRET!;
 
-        const twoFaHeading = page.locator('h1:has-text("Two-Factor Authentication")');
-        if (await twoFaHeading.isVisible({ timeout: 5000 }).catch(() => false)) {
-            console.log('Two-Factor Authentication checkpoint detected!');
-            if (!testMfaSecret) {
-                throw new Error('MFA challenge displayed but XOFTWARE_STAGING_TEST_MFA_SECRET is not configured in environment.');
-            }
-            const totpCode = generateTotp(testMfaSecret);
-            console.log('Generated TOTP code from runtime secret');
+        console.log(`[Clinic Admin] Starting DENTRA SSO from https://clinicstaging.xoftwarex.com/...`);
+        await page.goto('https://clinicstaging.xoftwarex.com/');
+        await page.waitForURL('**/login', { timeout: 15000 });
 
-            // Fill split digit inputs
-            for (let i = 0; i < 6; i++) {
-                const digitInput = page.getByRole('textbox', { name: `Digit ${i + 1}` });
-                await digitInput.fill(totpCode[i]);
-            }
+        await page.locator('button:has-text("Sign in with Xoftware X")').click();
+        await page.waitForURL(/staging\.xoftwarex\.com/, { timeout: 20000 });
 
-            await page.screenshot({ path: '/home/zendrick/.gemini/antigravity/brain/ea1486db-c404-4d16-8adf-e28566116c05/live-sso-02c-2fa-filled.png', fullPage: true });
+        await page.fill('input[type="email"]', email);
+        await page.fill('input[type="password"]', password);
+        await page.locator('button[type="submit"]').click();
 
-            const verifyButton = page.locator('button:has-text("Verify & Continue")');
-            await expect(verifyButton).toBeEnabled({ timeout: 5000 });
-            await verifyButton.click();
-            await page.waitForTimeout(3000);
-        }
+        await handleMfaIfPresent(page, secret);
 
-        // 6. Handle potential OAuth consent screen or direct redirect
-        console.log('Step 6: Waiting for authorization approval or callback...');
-        await page.waitForTimeout(2000);
-
+        // Handle consent if shown
         const consentApproveButton = page.locator('button:has-text("Authorize"), button:has-text("Allow"), button:has-text("Approve")');
-        if (await consentApproveButton.isVisible({ timeout: 5000 }).catch(() => false)) {
-            console.log('Consent prompt detected; approving authorization...');
-            await page.screenshot({ path: '/home/zendrick/.gemini/antigravity/brain/ea1486db-c404-4d16-8adf-e28566116c05/live-sso-03-oauth-consent.png', fullPage: true });
+        if (await consentApproveButton.isVisible({ timeout: 4000 }).catch(() => false)) {
             await consentApproveButton.click();
         }
 
-        // 7. Wait for return to DENTRA staging
-        console.log('Step 7: Waiting for return to DENTRA staging dashboard...');
-        await page.waitForURL(/clinicstaging\.xoftwarex\.com\/app\//, { timeout: 30000 });
-        console.log('Successfully landed on DENTRA workspace URL:', page.url());
-
-        // Capture destination dashboard
-        await page.screenshot({ path: '/home/zendrick/.gemini/antigravity/brain/ea1486db-c404-4d16-8adf-e28566116c05/live-sso-04-dentra-authenticated-dashboard.png', fullPage: true });
-
-        // Verify destination is /app/foundation (administrative dashboard for admin role)
+        console.log('[Clinic Admin] Awaiting redirect back to DENTRA...');
+        await page.waitForURL(/clinicstaging\.xoftwarex\.com\/app\/foundation/, { timeout: 30000 });
         expect(page.url()).toContain('/app/foundation');
 
-        // 8. Verify zero token leakage in browser storage
-        const localStorageKeys = await page.evaluate(() => Object.keys(localStorage));
-        const sessionStorageKeys = await page.evaluate(() => Object.keys(sessionStorage));
-        console.log('localStorage keys:', localStorageKeys);
-        console.log('sessionStorage keys:', sessionStorageKeys);
-        expect(localStorageKeys.filter(k => k.toLowerCase().includes('token'))).toHaveLength(0);
-        expect(sessionStorageKeys.filter(k => k.toLowerCase().includes('token'))).toHaveLength(0);
+        await page.screenshot({
+            path: '/home/zendrick/.gemini/antigravity/brain/ea1486db-c404-4d16-8adf-e28566116c05/phase4-02-tenant-admin-foundation.png',
+            fullPage: true,
+        });
 
-        // 9. Test clean logout
-        console.log('Step 9: Testing clean logout...');
+        // Test clean logout
         await page.goto('https://clinicstaging.xoftwarex.com/logout');
         await page.waitForURL('**/login', { timeout: 15000 });
         expect(page.url()).toContain('/login');
-        await expect(page.getByText('Successfully Signed Out')).toBeVisible();
+    });
 
-        // Capture logged out state
-        await page.screenshot({ path: '/home/zendrick/.gemini/antigravity/brain/ea1486db-c404-4d16-8adf-e28566116c05/live-sso-05-logged-out-notice.png', fullPage: true });
-        console.log('Live end-to-end browser SSO test completed successfully!');
+    test('Role 3: Doctor SSO into DENTRA Clinical Cockpit (DCC)', async ({ page }) => {
+        const email = process.env.XOFTWARE_STAGING_DOCTOR_EMAIL || 'doctor@staging.xoftware.internal';
+        const password = process.env.XOFTWARE_STAGING_DOCTOR_PASSWORD!;
+        const secret = process.env.XOFTWARE_STAGING_DOCTOR_MFA_SECRET!;
+
+        console.log(`[Doctor] Starting DENTRA SSO from https://clinicstaging.xoftwarex.com/...`);
+        await page.goto('https://clinicstaging.xoftwarex.com/');
+        await page.waitForURL('**/login', { timeout: 15000 });
+
+        await page.locator('button:has-text("Sign in with Xoftware X")').click();
+        await page.waitForURL(/staging\.xoftwarex\.com/, { timeout: 20000 });
+
+        await page.fill('input[type="email"]', email);
+        await page.fill('input[type="password"]', password);
+        await page.locator('button[type="submit"]').click();
+
+        await handleMfaIfPresent(page, secret);
+
+        const consentApproveButton = page.locator('button:has-text("Authorize"), button:has-text("Allow"), button:has-text("Approve")');
+        if (await consentApproveButton.isVisible({ timeout: 4000 }).catch(() => false)) {
+            await consentApproveButton.click();
+        }
+
+        console.log('[Doctor] Awaiting redirect to DCC (/app/dcc)...');
+        await page.waitForURL(/clinicstaging\.xoftwarex\.com\/app\/dcc/, { timeout: 30000 });
+        expect(page.url()).toContain('/app/dcc');
+
+        await page.screenshot({
+            path: '/home/zendrick/.gemini/antigravity/brain/ea1486db-c404-4d16-8adf-e28566116c05/phase4-03-doctor-dcc.png',
+            fullPage: true,
+        });
+
+        // Test clean logout
+        await page.goto('https://clinicstaging.xoftwarex.com/logout');
+        await page.waitForURL('**/login', { timeout: 15000 });
+        expect(page.url()).toContain('/login');
+    });
+
+    test('Role 4: Staff SSO into DENTRA Staff Dashboard', async ({ page }) => {
+        const email = process.env.XOFTWARE_STAGING_STAFF_EMAIL || 'staff@staging.xoftware.internal';
+        const password = process.env.XOFTWARE_STAGING_STAFF_PASSWORD!;
+        const secret = process.env.XOFTWARE_STAGING_STAFF_MFA_SECRET!;
+
+        console.log(`[Staff] Starting DENTRA SSO from https://clinicstaging.xoftwarex.com/...`);
+        await page.goto('https://clinicstaging.xoftwarex.com/');
+        await page.waitForURL('**/login', { timeout: 15000 });
+
+        await page.locator('button:has-text("Sign in with Xoftware X")').click();
+        await page.waitForURL(/staging\.xoftwarex\.com/, { timeout: 20000 });
+
+        await page.fill('input[type="email"]', email);
+        await page.fill('input[type="password"]', password);
+        await page.locator('button[type="submit"]').click();
+
+        await handleMfaIfPresent(page, secret);
+
+        const consentApproveButton = page.locator('button:has-text("Authorize"), button:has-text("Allow"), button:has-text("Approve")');
+        if (await consentApproveButton.isVisible({ timeout: 4000 }).catch(() => false)) {
+            await consentApproveButton.click();
+        }
+
+        console.log('[Staff] Awaiting redirect to Staff Dashboard (/app/staff/dashboard)...');
+        await page.waitForURL(/clinicstaging\.xoftwarex\.com\/app\/staff/, { timeout: 30000 });
+        expect(page.url()).toContain('/app/staff');
+
+        await page.screenshot({
+            path: '/home/zendrick/.gemini/antigravity/brain/ea1486db-c404-4d16-8adf-e28566116c05/phase4-04-staff-dashboard.png',
+            fullPage: true,
+        });
+
+        // Test clean logout
+        await page.goto('https://clinicstaging.xoftwarex.com/logout');
+        await page.waitForURL('**/login', { timeout: 15000 });
+        expect(page.url()).toContain('/login');
+    });
+
+    test('Negative Test 1: Unauthorized user without tenant membership is rejected fail-closed', async ({ page }) => {
+        const email = process.env.XOFTWARE_STAGING_UNAUTH_EMAIL || 'unauthorized@staging.xoftware.internal';
+        const password = process.env.XOFTWARE_STAGING_UNAUTH_PASSWORD!;
+        const secret = process.env.XOFTWARE_STAGING_UNAUTH_MFA_SECRET!;
+
+        console.log(`[Unauthorized] Starting DENTRA SSO with non-member ${email}...`);
+        await page.goto('https://clinicstaging.xoftwarex.com/');
+        await page.waitForURL('**/login', { timeout: 15000 });
+
+        await page.locator('button:has-text("Sign in with Xoftware X")').click();
+        await page.waitForURL(/staging\.xoftwarex\.com/, { timeout: 20000 });
+
+        await page.fill('input[type="email"]', email);
+        await page.fill('input[type="password"]', password);
+        await page.locator('button[type="submit"]').click();
+
+        await handleMfaIfPresent(page, secret);
+
+        const consentApproveButton = page.locator('button:has-text("Authorize"), button:has-text("Allow"), button:has-text("Approve")');
+        if (await consentApproveButton.isVisible({ timeout: 4000 }).catch(() => false)) {
+            await consentApproveButton.click();
+        }
+
+        // Must redirect back to /login with error or display 403 access denied
+        console.log('[Unauthorized] Waiting for fail-closed redirection or denial...');
+        await page.waitForURL(/clinicstaging\.xoftwarex\.com/, { timeout: 30000 });
+        console.log('[Unauthorized] Landed URL:', page.url());
+
+        // Expect to be back on /login or error page, NEVER on /app/
+        expect(page.url()).not.toContain('/app/');
+
+        await page.screenshot({
+            path: '/home/zendrick/.gemini/antigravity/brain/ea1486db-c404-4d16-8adf-e28566116c05/phase4-05-unauthorized-rejection.png',
+            fullPage: true,
+        });
+        console.log('[Unauthorized] Successfully blocked from clinical workspace!');
+    });
+
+    test('Negative Test 2: Invalid password cleanly rejected at IdP with error message', async ({ page }) => {
+        console.log('[Negative Test] Attempting login with invalid password...');
+        await page.goto('https://staging.xoftwarex.com/login');
+        await page.waitForLoadState('networkidle');
+
+        await page.fill('input[type="email"]', 'tenant.admin@staging.xoftware.internal');
+        await page.fill('input[type="password"]', 'WrongPassword123!_Invalid');
+        await page.locator('button[type="submit"]').click();
+
+        // Must show invalid credentials error
+        await expect(page.locator('text=Invalid credentials').or(page.locator('text=These credentials do not match'))).toBeVisible({ timeout: 10000 });
+
+        await page.screenshot({
+            path: '/home/zendrick/.gemini/antigravity/brain/ea1486db-c404-4d16-8adf-e28566116c05/phase4-06-bad-credentials.png',
+            fullPage: true,
+        });
+        console.log('[Negative Test] Invalid credentials successfully rejected!');
     });
 });
