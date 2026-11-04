@@ -10,6 +10,8 @@ use App\Models\Invoice;
 use App\Models\PatientVisit;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Inertia\Inertia;
+use Inertia\Response as InertiaResponse;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
@@ -23,22 +25,30 @@ class BillingInvoiceController extends Controller
     /**
      * Retrieve an invoice with itemized lines, payments history, and balance due.
      */
-    public function show(Request $request, int $invoiceId): JsonResponse
+    public function show(Request $request, int $invoiceId): JsonResponse|InertiaResponse
     {
         $tenantId = (int) TenantContext::current()->getTenantId();
 
         $invoice = Invoice::where('tenant_id', $tenantId)
             ->where('id', $invoiceId)
-            ->with(['items', 'payments', 'patient', 'doctor', 'branch'])
+            ->with(['items', 'payments.recordedBy', 'patient', 'doctor', 'branch'])
             ->first();
 
         if (! $invoice) {
             throw new NotFoundHttpException('Invoice not found.');
         }
 
-        return response()->json([
-            'success' => true,
-            'invoice' => $this->transformInvoice($invoice),
+        $transformed = $this->transformInvoice($invoice);
+
+        if ($request->wantsJson()) {
+            return response()->json([
+                'success' => true,
+                'invoice' => $transformed,
+            ]);
+        }
+
+        return Inertia::render('Billing/InvoiceShow', [
+            'invoice' => $transformed,
         ]);
     }
 
@@ -165,19 +175,26 @@ class BillingInvoiceController extends Controller
             'patient_phone' => $inv->patient?->phone,
             'doctor_id' => $inv->doctor_id ? (int) $inv->doctor_id : null,
             'doctor_name' => $inv->doctor ? $inv->doctor->name : 'Attending Dentist',
+            'branch_id' => $inv->branch_id ? (int) $inv->branch_id : 1,
+            'branch_name' => $inv->branch ? $inv->branch->name : 'Main Branch',
             'visit_id' => $inv->visit_id ? (int) $inv->visit_id : null,
             'invoice_status' => $inv->invoice_status,
             'payment_status' => $inv->payment_status,
             'subtotal' => (float) $inv->subtotal,
             'discount_amount' => (float) $inv->discount_amount,
+            'tax' => (float) $inv->tax_amount,
             'tax_amount' => (float) $inv->tax_amount,
+            'total' => (float) $inv->total_amount,
             'total_amount' => (float) $inv->total_amount,
+            'total_paid' => (float) $inv->amount_paid,
             'amount_paid' => (float) $inv->amount_paid,
             'balance_due' => (float) $inv->balance_due,
             'notes' => $inv->notes,
+            'issued_at' => $inv->issued_at?->toIso8601String() ?? $inv->created_at?->toIso8601String(),
             'finalized_at' => $inv->finalized_at?->toIso8601String(),
             'items' => $inv->items->map(fn ($item) => [
                 'id' => (int) $item->id,
+                'description' => $item->service_name_snapshot,
                 'service_name' => $item->service_name_snapshot,
                 'tooth_number' => $item->tooth_number_snapshot,
                 'unit_price' => (float) $item->unit_price_snapshot,
@@ -187,12 +204,14 @@ class BillingInvoiceController extends Controller
             ])->values()->all(),
             'payments' => $inv->payments->map(fn ($p) => [
                 'id' => (int) $p->id,
+                'receipt_number' => $p->payment_number,
                 'payment_number' => $p->payment_number,
                 'amount' => (float) $p->amount,
                 'payment_method' => $p->payment_method,
                 'reference_number' => $p->reference_number,
                 'recorded_by' => $p->recordedBy?->name ?? 'Staff',
                 'recorded_at' => $p->recorded_at?->toIso8601String(),
+                'payment_date' => $p->recorded_at?->toIso8601String(),
                 'reason' => $p->reason,
             ])->values()->all(),
         ];

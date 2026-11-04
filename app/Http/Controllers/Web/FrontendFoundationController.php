@@ -4,20 +4,26 @@ namespace App\Http\Controllers\Web;
 
 use App\Context\BranchContext;
 use App\Context\TenantContext;
+use App\Domains\Export\Contracts\DataExportAuthorization;
+use App\Domains\Export\Contracts\TenantDataExport;
 use App\Domains\Patient\Services\PatientCryptoService;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Http\Controllers\Controller;
 use App\Models\Branch;
 use App\Models\BranchMembership;
+use App\Models\DataExport;
 use App\Models\DentistProfile;
 use App\Models\Patient;
 use App\Models\PatientBranchAssignment;
 use App\Models\Tenant;
 use App\Models\TenantMembership;
 use App\Models\User;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -81,7 +87,7 @@ class FrontendFoundationController extends Controller
     }
 
     /**
-     * Render the S1-05 non-clinical Frontend Foundation & Design System proof-of-concept page.
+     * Render the Frontend Foundation & Clinical Administration Hub.
      */
     public function foundation(Request $request): Response
     {
@@ -92,7 +98,94 @@ class FrontendFoundationController extends Controller
             abort(403, 'TENANT_CONTEXT_REQUIRED');
         }
 
+        $tenantId = (int) $tenantContext->getTenantId();
+
+        // 1. Branches
+        $branches = Branch::where('tenant_id', $tenantId)
+            ->withCount('memberships')
+            ->get()
+            ->map(fn ($b) => [
+                'id' => (int) $b->id,
+                'name' => $b->name,
+                'slug' => $b->slug,
+                'status' => $b->status,
+                'address' => $b->address,
+                'phone' => $b->phone,
+                'memberships_count' => (int) $b->memberships_count,
+                'created_at' => $b->created_at?->toIso8601String(),
+            ]);
+
+        // 2. Doctor Credentialing
+        $doctorMemberships = TenantMembership::where('tenant_id', $tenantId)
+            ->where('role', 'doctor')
+            ->with(['user.dentistProfiles'])
+            ->get();
+
+        $dentists = $doctorMemberships->map(function ($m) use ($tenantId) {
+            $u = $m->user;
+            $profile = $u?->getDentistProfile($tenantId);
+
+            return [
+                'user_id' => (int) $u->id,
+                'name' => $u->name,
+                'email' => $u->getEmailAddress(),
+                'dentist_profile_id' => $profile?->id,
+                'license_number' => $profile?->license_number ?? '',
+                'specialization' => $profile?->specialization ?? 'General Dentistry',
+                'can_prescribe' => (bool) ($profile?->can_prescribe ?? false),
+                'can_supervise' => (bool) ($profile?->can_supervise ?? false),
+                'verification_status' => $profile?->verification_status ?? 'unverified',
+                'is_verified' => (bool) ($profile?->isVerified() ?? false),
+                'verified_at' => $profile?->verified_at?->toIso8601String(),
+                'verified_by_name' => $profile?->verifiedBy?->name,
+                'expires_at' => $profile?->expires_at?->format('Y-m-d'),
+            ];
+        });
+
+        // 3. Staff & Branch Assignments
+        $staffMemberships = TenantMembership::where('tenant_id', $tenantId)
+            ->whereIn('role', ['admin', 'doctor', 'staff'])
+            ->with(['user'])
+            ->get();
+
+        $staff = $staffMemberships->map(function ($m) use ($tenantId) {
+            $u = $m->user;
+            $assignedBranchIds = BranchMembership::where('tenant_id', $tenantId)
+                ->where('user_id', $u->id)
+                ->pluck('branch_id')
+                ->map(fn ($id) => (int) $id)
+                ->all();
+
+            return [
+                'user_id' => (int) $u->id,
+                'name' => $u->name,
+                'email' => $u->getEmailAddress(),
+                'tenant_role' => $m->role,
+                'status' => $m->status,
+                'assigned_branch_ids' => $assignedBranchIds,
+            ];
+        });
+
+        // 4. Data Exports
+        $exports = DataExport::where('tenant_id', $tenantId)
+            ->orderBy('id', 'desc')
+            ->take(10)
+            ->get()
+            ->map(fn ($exp) => [
+                'id' => (int) $exp->id,
+                'status' => $exp->status,
+                'checksum' => $exp->checksum,
+                'file_size_bytes' => $exp->file_size_bytes,
+                'created_at' => $exp->created_at?->toIso8601String(),
+                'completed_at' => $exp->completed_at?->toIso8601String(),
+                'download_url' => route('app.foundation.exports.download', ['export' => $exp->id]),
+            ]);
+
         return Inertia::render('Foundation/Index', [
+            'branches' => $branches,
+            'dentists' => $dentists,
+            'staff' => $staff,
+            'exports' => $exports,
             'architecture' => [
                 'adr' => 'ADR-002',
                 'stack' => [
@@ -104,6 +197,197 @@ class FrontendFoundationController extends Controller
                 'tokenStoragePolicy' => 'Strictly HttpOnly session cookies; zero localStorage/sessionStorage tokens.',
                 'sharedPropsPolicy' => 'Strictly non-PHI operational context; patient data forbidden in shared props.',
             ],
+        ]);
+    }
+
+    /**
+     * Create an operational branch for the tenant.
+     */
+    public function storeBranch(Request $request): JsonResponse|RedirectResponse
+    {
+        $tenantId = (int) TenantContext::current()->getTenantId();
+
+        $validated = $request->validate([
+            'name' => 'required|string|max:255',
+            'slug' => 'nullable|string|max:100',
+            'address' => 'nullable|string|max:500',
+            'phone' => 'nullable|string|max:50',
+        ]);
+
+        $slug = ! empty($validated['slug']) ? Str::slug($validated['slug']) : Str::slug($validated['name']);
+
+        $branch = Branch::create([
+            'tenant_id' => $tenantId,
+            'name' => $validated['name'],
+            'slug' => $slug,
+            'status' => 'active',
+            'address' => $validated['address'] ?? null,
+            'phone' => $validated['phone'] ?? null,
+        ]);
+
+        if ($request->wantsJson()) {
+            return response()->json(['success' => true, 'branch' => $branch, 'message' => 'Operational branch created successfully.']);
+        }
+
+        return redirect()->back()->with('success', 'Operational branch created successfully.');
+    }
+
+    /**
+     * Update professional credentials for a dentist (license, specialization, prescribing/supervising flags).
+     */
+    public function updateDentistCredentials(Request $request, int $userId): JsonResponse|RedirectResponse
+    {
+        $tenantId = (int) TenantContext::current()->getTenantId();
+        $targetUser = User::findOrFail($userId);
+
+        $validated = $request->validate([
+            'license_number' => 'required|string|max:100',
+            'specialization' => 'nullable|string|max:100',
+            'can_prescribe' => 'nullable|boolean',
+            'can_supervise' => 'nullable|boolean',
+        ]);
+
+        $profile = DentistProfile::firstOrCreate(
+            ['tenant_id' => $tenantId, 'user_id' => $targetUser->id],
+            [
+                'specialization' => 'General Dentistry',
+                'can_prescribe' => false,
+                'can_supervise' => false,
+            ]
+        );
+
+        $profile->update([
+            'license_number' => trim($validated['license_number']),
+            'specialization' => $validated['specialization'] ?? $profile->specialization,
+            'can_prescribe' => (bool) ($validated['can_prescribe'] ?? false),
+            'can_supervise' => (bool) ($validated['can_supervise'] ?? false),
+        ]);
+
+        if ($request->wantsJson()) {
+            return response()->json(['success' => true, 'message' => 'Dentist credentials updated.']);
+        }
+
+        return redirect()->back()->with('success', 'Dentist credentials updated.');
+    }
+
+    /**
+     * Verify a doctor's credentials and clinical standing.
+     */
+    public function verifyDentist(Request $request, int $userId): JsonResponse|RedirectResponse
+    {
+        $tenantId = (int) TenantContext::current()->getTenantId();
+        $targetUser = User::findOrFail($userId);
+        $profile = DentistProfile::where('tenant_id', $tenantId)->where('user_id', $targetUser->id)->firstOrFail();
+
+        $profile->verify($request->user());
+
+        if ($request->wantsJson()) {
+            return response()->json(['success' => true, 'message' => "Doctor {$targetUser->name} credentials verified."]);
+        }
+
+        return redirect()->back()->with('success', "Doctor {$targetUser->name} credentials verified.");
+    }
+
+    /**
+     * Revoke a doctor's credentials.
+     */
+    public function revokeDentist(Request $request, int $userId): JsonResponse|RedirectResponse
+    {
+        $tenantId = (int) TenantContext::current()->getTenantId();
+        $targetUser = User::findOrFail($userId);
+        $profile = DentistProfile::where('tenant_id', $tenantId)->where('user_id', $targetUser->id)->firstOrFail();
+
+        $profile->revoke($request->user());
+
+        if ($request->wantsJson()) {
+            return response()->json(['success' => true, 'message' => "Doctor {$targetUser->name} credentials revoked."]);
+        }
+
+        return redirect()->back()->with('success', "Doctor {$targetUser->name} credentials revoked.");
+    }
+
+    /**
+     * Assign or unassign staff/doctor to an operational branch.
+     */
+    public function assignStaffBranch(Request $request): JsonResponse|RedirectResponse
+    {
+        $tenantId = (int) TenantContext::current()->getTenantId();
+
+        $validated = $request->validate([
+            'user_id' => 'required|integer',
+            'branch_id' => 'required|integer',
+            'assigned' => 'required|boolean',
+        ]);
+
+        $branch = Branch::where('tenant_id', $tenantId)->findOrFail($validated['branch_id']);
+        $targetUser = User::findOrFail($validated['user_id']);
+
+        if ($validated['assigned']) {
+            BranchMembership::firstOrCreate(
+                [
+                    'tenant_id' => $tenantId,
+                    'branch_id' => $branch->id,
+                    'user_id' => $targetUser->id,
+                ],
+                [
+                    'role' => $targetUser->role ?? 'staff',
+                    'status' => 'active',
+                ]
+            );
+        } else {
+            BranchMembership::where('tenant_id', $tenantId)
+                ->where('branch_id', $branch->id)
+                ->where('user_id', $targetUser->id)
+                ->delete();
+        }
+
+        if ($request->wantsJson()) {
+            return response()->json(['success' => true, 'message' => 'Branch assignment updated.']);
+        }
+
+        return redirect()->back()->with('success', 'Branch assignment updated.');
+    }
+
+    /**
+     * Trigger a cryptographic tenant data export.
+     */
+    public function requestExport(Request $request, TenantDataExport $exportService): JsonResponse|RedirectResponse
+    {
+        $user = $request->user();
+        $tenantCtx = TenantContext::current();
+
+        $export = $exportService->requestExport($user, $tenantCtx);
+        $exportService->processExport($export);
+
+        if ($request->wantsJson()) {
+            return response()->json([
+                'success' => true,
+                'message' => 'Cryptographic clinic data export generated successfully.',
+                'export' => $export->fresh(),
+            ]);
+        }
+
+        return redirect()->back()->with('success', 'Cryptographic clinic data export generated successfully.');
+    }
+
+    /**
+     * Download an authorized clinic data export archive with SHA-256 integrity verification.
+     */
+    public function downloadExport(DataExport $export, DataExportAuthorization $auth, Request $request)
+    {
+        $user = $request->user();
+
+        if (! $auth->canDownloadExport($user, $export)) {
+            abort(403, 'Unauthorized download of clinic export archive.');
+        }
+
+        if (! Storage::disk('local')->exists($export->archive_path)) {
+            abort(404, 'Export archive file not found.');
+        }
+
+        return Storage::disk('local')->download($export->archive_path, basename($export->archive_path), [
+            'Content-Type' => 'application/json',
+            'X-Checksum-SHA256' => $export->checksum,
         ]);
     }
 

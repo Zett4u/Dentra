@@ -52,6 +52,13 @@ Route::post('/dev/session-login', [FrontendFoundationController::class, 'establi
 // Authenticated Clinic Frontend Shell & Clinical Operations
 Route::middleware(['auth', 'tenant.context', 'branch.context'])->prefix('app')->group(function () {
     Route::get('/foundation', [FrontendFoundationController::class, 'foundation'])->name('app.foundation');
+    Route::post('/foundation/branches', [FrontendFoundationController::class, 'storeBranch'])->name('app.foundation.branches.store');
+    Route::post('/foundation/dentists/{userId}/credentials', [FrontendFoundationController::class, 'updateDentistCredentials'])->name('app.foundation.dentists.credentials');
+    Route::post('/foundation/dentists/{userId}/verify', [FrontendFoundationController::class, 'verifyDentist'])->name('app.foundation.dentists.verify');
+    Route::post('/foundation/dentists/{userId}/revoke', [FrontendFoundationController::class, 'revokeDentist'])->name('app.foundation.dentists.revoke');
+    Route::post('/foundation/staff/assign-branch', [FrontendFoundationController::class, 'assignStaffBranch'])->name('app.foundation.staff.assign-branch');
+    Route::post('/foundation/exports', [FrontendFoundationController::class, 'requestExport'])->name('app.foundation.exports.request');
+    Route::get('/foundation/exports/{export}/download', [FrontendFoundationController::class, 'downloadExport'])->name('app.foundation.exports.download');
     Route::get('/patients-shell', [FrontendFoundationController::class, 'patientRegistryShell'])->name('app.patients.shell');
     Route::get('/patients', [PatientDirectoryController::class, 'index'])->name('app.patients.index');
     Route::get('/patients/{patient}', [PatientDirectoryController::class, 'show'])->name('app.patients.show');
