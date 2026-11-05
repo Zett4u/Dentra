@@ -107,18 +107,15 @@ class ClinicalWorkspaceTest extends TestCase
             'joined_at' => now(),
         ]);
 
-        DentistProfile::create([
+        $dentistProfile = DentistProfile::create([
             'tenant_id' => $this->tenantA->id,
             'user_id' => $this->dentistA->id,
             'license_number' => 'DENT-10001',
-            'specialty' => 'General Dentistry',
-            'verification_status' => 'verified',
-            'verified_at' => now(),
-            'verified_by_user_id' => $adminA->id,
+            'specialization' => 'General Dentistry',
             'can_prescribe' => true,
-            'status' => 'active',
             'queue_status' => 'available',
         ]);
+        $dentistProfile->verify($adminA);
 
         // Patient in Tenant A
         $phoneEnc = $this->cryptoService->encryptPhone('+639171234567');
