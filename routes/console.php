@@ -15,3 +15,7 @@ Artisan::command('inspire', function () {
 \Illuminate\Support\Facades\Schedule::command('calendar:prune-changes')
     ->hourly()
     ->withoutOverlapping();
+
+\Illuminate\Support\Facades\Schedule::command('exports:prune-expired')
+    ->daily()
+    ->withoutOverlapping();

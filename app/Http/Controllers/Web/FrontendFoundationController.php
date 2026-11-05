@@ -7,6 +7,7 @@ use App\Context\TenantContext;
 use App\Domains\Export\Contracts\DataExportAuthorization;
 use App\Domains\Export\Contracts\TenantDataExport;
 use App\Domains\Patient\Services\PatientCryptoService;
+use App\Services\Crypto\CryptoService;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Http\Controllers\Controller;
 use App\Models\Branch;
@@ -132,7 +133,7 @@ class FrontendFoundationController extends Controller
                 'dentist_profile_id' => $profile?->id,
                 'license_number' => $profile?->license_number ?? '',
                 'specialization' => $profile?->specialization ?? 'General Dentistry',
-                'can_prescribe' => (bool) ($profile?->can_prescribe ?? false),
+                'can_prescribe' => (bool) ($profile?->canPrescribe() ?? false),
                 'can_supervise' => (bool) ($profile?->can_supervise ?? false),
                 'verification_status' => $profile?->verification_status ?? 'unverified',
                 'is_verified' => (bool) ($profile?->isVerified() ?? false),
@@ -279,14 +280,21 @@ class FrontendFoundationController extends Controller
         );
 
         $newLicense = trim($validated['license_number']);
-        if ($profile->verification_status === 'verified' && (string) $profile->license_number !== $newLicense) {
+        $licenseChanged = ((string) $profile->license_number !== $newLicense);
+
+        if ($licenseChanged) {
             $profile->resetVerification($actor);
         }
+
+        // Clinical Governance: Prescribing authority cannot be granted automatically on manual license number entry
+        // It requires verified professional licensing standing
+        $wantsPrescribe = (bool) ($validated['can_prescribe'] ?? false);
+        $canPrescribe = (! $licenseChanged && $profile->isVerified()) ? $wantsPrescribe : false;
 
         $profile->update([
             'license_number' => $newLicense,
             'specialization' => $validated['specialization'] ?? $profile->specialization,
-            'can_prescribe' => (bool) ($validated['can_prescribe'] ?? false),
+            'can_prescribe' => $canPrescribe,
             'can_supervise' => (bool) ($validated['can_supervise'] ?? false),
         ]);
 
@@ -331,6 +339,10 @@ class FrontendFoundationController extends Controller
 
         // Domain method enforces doctor cannot self-verify and platform admin cannot verify
         $profile->verify($actor);
+
+        // Explicit administrative review grants prescribing authority upon verification
+        $canPrescribe = $request->has('can_prescribe') ? $request->boolean('can_prescribe') : true;
+        $profile->update(['can_prescribe' => $canPrescribe]);
 
         app(\App\Services\Audit\SecurityAuditService::class)->logSecurityEvent(
             actorType: 'user',
@@ -464,9 +476,9 @@ class FrontendFoundationController extends Controller
     }
 
     /**
-     * Download an authorized clinic data export archive with SHA-256 integrity verification.
+     * Download an authorized clinic data export archive with confidentiality and integrity verification.
      */
-    public function downloadExport(int|string $export, DataExportAuthorization $auth, Request $request)
+    public function downloadExport(int|string $export, DataExportAuthorization $auth, Request $request, CryptoService $crypto)
     {
         $exportModel = DataExport::findOrFail($export);
         $user = $request->user();
@@ -475,12 +487,45 @@ class FrontendFoundationController extends Controller
             abort(403, 'Unauthorized download of clinic export archive.');
         }
 
+        if ($exportModel->isExpired()) {
+            abort(410, 'Export archive has expired.');
+        }
+
         if (! Storage::disk('local')->exists($exportModel->archive_path)) {
             abort(404, 'Export archive file not found.');
         }
 
-        return Storage::disk('local')->download($exportModel->archive_path, basename($exportModel->archive_path), [
+        $rawArchive = Storage::disk('local')->get($exportModel->archive_path);
+
+        // Verify on-disk checksum integrity
+        $calculatedChecksum = hash('sha256', $rawArchive);
+        if (! hash_equals((string) $exportModel->checksum, $calculatedChecksum)) {
+            abort(500, 'Export archive checksum mismatch. File integrity compromised.');
+        }
+
+        // Support authorized on-the-fly decryption if explicitly requested by authorized admin
+        if ($request->boolean('decrypt')) {
+            try {
+                $decryptedContent = $crypto->decryptEnvelope($rawArchive);
+                $downloadName = str_replace('.enc.json', '.json', basename($exportModel->archive_path));
+
+                return response($decryptedContent, 200, [
+                    'Content-Type' => 'application/json',
+                    'Content-Disposition' => "attachment; filename=\"{$downloadName}\"",
+                    'X-Archive-Encrypted' => 'false',
+                    'X-Checksum-SHA256' => hash('sha256', $decryptedContent),
+                ]);
+            } catch (\Throwable $e) {
+                abort(500, 'Failed to decrypt export archive.');
+            }
+        }
+
+        // Return AES-256-GCM encrypted envelope
+        return response($rawArchive, 200, [
             'Content-Type' => 'application/json',
+            'Content-Disposition' => 'attachment; filename="'.basename($exportModel->archive_path).'"',
+            'X-Archive-Encrypted' => 'true',
+            'X-Encryption-Algorithm' => 'AES-256-GCM',
             'X-Checksum-SHA256' => $exportModel->checksum,
         ]);
     }

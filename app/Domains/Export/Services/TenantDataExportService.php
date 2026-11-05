@@ -6,6 +6,7 @@ use App\Context\TenantContext;
 use App\Domains\Export\Contracts\DataExportAuthorization;
 use App\Domains\Export\Contracts\TenantDataExport;
 use App\Domains\Patient\Services\PatientCryptoService;
+use App\Services\Crypto\CryptoService;
 use App\Models\Appointment;
 use App\Models\Branch;
 use App\Models\ClinicalNote;
@@ -28,7 +29,8 @@ use RuntimeException;
 class TenantDataExportService implements TenantDataExport
 {
     public function __construct(
-        private readonly DataExportAuthorization $authorization
+        private readonly DataExportAuthorization $authorization,
+        private readonly CryptoService $cryptoService
     ) {}
 
     public function requestExport(User $user, TenantContext $tenantContext): DataExport
@@ -337,16 +339,19 @@ class TenantDataExportService implements TenantDataExport
             ];
 
             $jsonContent = json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
-            $checksum = hash('sha256', $jsonContent);
-            $fileName = "exports/tenant_{$tenantId}/export_{$export->id}_".time().'.json';
+            
+            // GATE 2: Confidentiality envelope encryption using AES-256-GCM
+            $encryptedEnvelope = $this->cryptoService->encryptEnvelope($jsonContent, 'CLINICAL_ENC_KEY_V1');
+            $checksum = hash('sha256', $encryptedEnvelope);
+            $fileName = "exports/tenant_{$tenantId}/export_{$export->id}_".time().'.enc.json';
 
-            Storage::disk('local')->put($fileName, $jsonContent);
+            Storage::disk('local')->put($fileName, $encryptedEnvelope);
 
             $export->update([
                 'status' => 'completed',
                 'archive_path' => $fileName,
                 'checksum' => $checksum,
-                'file_size_bytes' => strlen($jsonContent),
+                'file_size_bytes' => strlen($encryptedEnvelope),
                 'expires_at' => now()->addDays(7),
                 'completed_at' => now(),
             ]);

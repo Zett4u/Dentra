@@ -69,26 +69,42 @@ class RecordPaymentTransactionAction
                 ));
             }
 
-            // Invariant: Anti-duplicate check to reject rapid double-clicks or repeated submissions
+            // Invariant: Database-backed transaction reference uniqueness across the tenant
+            if (! empty($payload['reference_number'])) {
+                $ref = trim((string) $payload['reference_number']);
+                $refExists = PaymentTransaction::where('tenant_id', $tenantId)
+                    ->where('reference_number', $ref)
+                    ->exists();
+
+                if ($refExists) {
+                    throw new DomainException("Duplicate transaction: Reference number '{$ref}' has already been processed.");
+                }
+            }
+
+            // Invariant: Database-backed idempotency key check
+            $idempotencyKey = ! empty($payload['idempotency_key']) ? trim((string) $payload['idempotency_key']) : null;
+            if ($idempotencyKey) {
+                $idempotentExists = PaymentTransaction::where('tenant_id', $tenantId)
+                    ->where(function ($q) use ($idempotencyKey) {
+                        $q->where('reference_number', $idempotencyKey)
+                            ->orWhere('notes', 'LIKE', "%[idempotency:{$idempotencyKey}]%");
+                    })
+                    ->exists();
+
+                if ($idempotentExists) {
+                    throw new DomainException("Duplicate payment submission rejected for idempotency key '{$idempotencyKey}'.");
+                }
+            }
+
+            // Invariant: Anti-duplicate check to reject rapid double-clicks or repeated submissions on same invoice
             $recentDuplicate = PaymentTransaction::where('invoice_id', $lockedInvoice->id)
                 ->where('recorded_by_user_id', $actor->id)
                 ->where('amount', $amount)
-                ->where('created_at', '>=', now()->subSeconds(5))
+                ->where('created_at', '>=', now()->subSeconds(15))
                 ->first();
 
             if ($recentDuplicate) {
                 throw new DomainException('Duplicate payment transaction detected. Please wait before retrying.');
-            }
-
-            // Invariant: If reference number is supplied, prevent duplicate payment references on this invoice
-            if (! empty($payload['reference_number'])) {
-                $refExists = PaymentTransaction::where('invoice_id', $lockedInvoice->id)
-                    ->where('reference_number', trim((string) $payload['reference_number']))
-                    ->exists();
-
-                if ($refExists) {
-                    throw new DomainException("Payment with reference number '{$payload['reference_number']}' has already been recorded on this invoice.");
-                }
             }
 
             $previousStatus = $lockedInvoice->payment_status;

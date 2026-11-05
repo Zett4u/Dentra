@@ -135,6 +135,15 @@ class DentistProfile extends Model
             && ! empty(trim((string) $this->license_number));
     }
 
+    /**
+     * Check if dentist is authorized to prescribe medication.
+     * Enforces that prescribing authority cannot exist without verified professional licensing.
+     */
+    public function canPrescribe(): bool
+    {
+        return $this->isVerified() && (bool) $this->can_prescribe;
+    }
+
     public function verify(User $verifier, ?\DateTimeInterface $expiresAt = null): void
     {
         // Invariant 1: A dentist cannot verify their own profile
