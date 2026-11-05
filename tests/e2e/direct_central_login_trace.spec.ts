@@ -25,7 +25,7 @@ function generateTotp(base32Secret: string): string {
     hmac.update(counterBuffer);
     const digest = hmac.digest();
 
-    const offset = digest[digest.length - 1] & 0xf;
+    const offset = digest[digest.length - 1]! & 0xf;
     const code = ((digest.readUInt32BE(offset) & 0x7fffffff) % 1000000).toString().padStart(6, '0');
     return code;
 }
@@ -104,7 +104,7 @@ test.describe('Direct Central Login Trace & Boundary Audit', () => {
                 const totpCode = generateTotp(item.secret);
                 for (let i = 0; i < 6; i++) {
                     const digitInput = page.getByRole('textbox', { name: `Digit ${i + 1}` });
-                    await digitInput.fill(totpCode[i]);
+                    await digitInput.fill(totpCode[i]!);
                 }
                 const verifyButton = page.locator('button:has-text("Verify & Continue")');
                 await expect(verifyButton).toBeEnabled({ timeout: 5000 });

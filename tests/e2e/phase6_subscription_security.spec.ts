@@ -28,7 +28,7 @@ function generateTotp(base32Secret: string): string {
     hmac.update(counterBuffer);
     const digest = hmac.digest();
 
-    const offset = digest[digest.length - 1] & 0xf;
+    const offset = digest[digest.length - 1]! & 0xf;
     const code = ((digest.readUInt32BE(offset) & 0x7fffffff) % 1000000).toString().padStart(6, '0');
     return code;
 }

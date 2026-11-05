@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import * as crypto from 'crypto';
 import { execSync } from 'child_process';
 
-const ARTIFACT_DIR = '/home/zendrick/.gemini/antigravity/brain/ea1486db-c404-4d16-8adf-e28566116c05';
+// ARTIFACT_DIR removed — unused constant cleaned up
 
 function generateTotp(base32Secret: string): string {
     const base32chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -28,7 +28,7 @@ function generateTotp(base32Secret: string): string {
     hmac.update(counterBuffer);
     const digest = hmac.digest();
 
-    const offset = digest[digest.length - 1] & 0xf;
+    const offset = digest[digest.length - 1]! & 0xf;
     const code = ((digest.readUInt32BE(offset) & 0x7fffffff) % 1000000).toString().padStart(6, '0');
     return code;
 }
