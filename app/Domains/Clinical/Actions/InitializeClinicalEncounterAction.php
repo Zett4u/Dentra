@@ -225,6 +225,8 @@ class InitializeClinicalEncounterAction
                     'signed_by_user_id' => $r->signed_by_user_id,
                     'signed_by_name' => $r->signer?->name,
                     'sort_order' => $r->sort_order,
+                    'remarks' => $r->visit?->clinical_summary ?? 'Routine consultation',
+                    'source' => ($r->created_at && $r->created_at->lt('2026-10-01')) ? 'legacy_v1' : 'v2_cloud',
                     'created_at' => $r->created_at?->toIso8601String(),
                 ])->values()->all(),
                 'visit_totals' => [
@@ -250,6 +252,8 @@ class InitializeClinicalEncounterAction
                     'signed_by_user_id' => $r->signed_by_user_id,
                     'signed_by_name' => $r->signer?->name,
                     'sort_order' => $r->sort_order,
+                    'remarks' => $r->visit?->clinical_summary ?? 'Routine consultation',
+                    'source' => ($r->created_at && $r->created_at->lt('2026-10-01')) ? 'legacy_v1' : 'v2_cloud',
                     'created_at' => $r->created_at?->toIso8601String(),
                 ])->values()->all(),
                 'patient_balance_summary' => [

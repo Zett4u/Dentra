@@ -162,10 +162,46 @@ class ClinicalWorkspaceController extends Controller
             'follow_up_notes' => ['nullable', 'string', 'max:1000'],
             'follow_up_dentist_id' => ['nullable', 'integer'],
             'clinical_summary' => ['nullable', 'string', 'max:2000'],
+            'payment_amount' => ['nullable', 'numeric', 'min:0'],
+            'payment_method' => ['nullable', 'string', 'in:cash,card,gcash,bank_transfer,other'],
+            'reference_number' => ['nullable', 'string', 'max:100'],
         ]);
 
         $result = $action->execute($patientVisit, $actor, $validated);
 
         return response()->json($result);
+    }
+
+    /**
+     * Dispatch official payment receipt via email to registered patient.
+     */
+    public function sendReceipt(Request $request, int $visit): JsonResponse
+    {
+        $tenantId = (int) TenantContext::current()->getTenantId();
+        $patientVisit = PatientVisit::where('id', $visit)
+            ->where('tenant_id', $tenantId)
+            ->with(['patient', 'treatingDoctor', 'tenant'])
+            ->firstOrFail();
+
+        $patient = $patientVisit->patient;
+        $email = $patient?->email;
+
+        if (! $email) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Patient has no email address on record.',
+            ], 422);
+        }
+
+        $invoice = Invoice::where('visit_id', $patientVisit->id)
+            ->where('tenant_id', $tenantId)
+            ->first();
+
+        \Illuminate\Support\Facades\Mail::to($email)->send(new \App\Mail\ClinicalReceiptMail($patientVisit, $invoice));
+
+        return response()->json([
+            'success' => true,
+            'message' => "Official receipt successfully emailed to {$email}.",
+        ]);
     }
 }

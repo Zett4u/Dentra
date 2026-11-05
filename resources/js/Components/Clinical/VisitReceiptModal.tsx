@@ -1,11 +1,15 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Link } from '@inertiajs/react';
+import axios from 'axios';
 
 export interface VisitReceiptModalProps {
     isOpen: boolean;
     onClose: () => void;
+    visitId?: number;
     receipt: {
         receipt_number: string;
+        invoice_id?: number;
+        visit_id?: number;
         receipt_date: string;
         patient_name: string;
         doctor_name: string;
@@ -33,13 +37,36 @@ export interface VisitReceiptModalProps {
 export const VisitReceiptModal: React.FC<VisitReceiptModalProps> = ({
     isOpen,
     onClose,
+    visitId,
     receipt,
     followUpInfo,
 }) => {
+    const [isSendingEmail, setIsSendingEmail] = useState(false);
+    const [emailStatus, setEmailStatus] = useState<string | null>(null);
+
     if (!isOpen) return null;
 
     const handlePrint = () => {
         window.print();
+    };
+
+    const handleEmailReceipt = async () => {
+        const targetVisitId = receipt?.visit_id || visitId;
+        if (!targetVisitId) {
+            setEmailStatus('Encounter visit ID not available.');
+            return;
+        }
+
+        setIsSendingEmail(true);
+        setEmailStatus(null);
+        try {
+            const res = await axios.post(`/app/clinical/encounters/${targetVisitId}/receipt/send`);
+            setEmailStatus(res.data?.message || 'Official receipt emailed to registered patient.');
+        } catch (err: any) {
+            setEmailStatus(err.response?.data?.message || 'Failed to send receipt email.');
+        } finally {
+            setIsSendingEmail(false);
+        }
     };
 
     return (
@@ -174,15 +201,22 @@ export const VisitReceiptModal: React.FC<VisitReceiptModalProps> = ({
                         </button>
                         <button
                             type="button"
-                            onClick={() => alert('Digital copy sent to registered patient email.')}
-                            className="px-4 py-2 border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold rounded-xl transition-colors inline-flex items-center gap-1.5 shadow-xs"
+                            onClick={handleEmailReceipt}
+                            disabled={isSendingEmail}
+                            className="px-4 py-2 border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold rounded-xl transition-colors inline-flex items-center gap-1.5 shadow-xs disabled:opacity-60"
                         >
                             <svg className="w-4 h-4 text-slate-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
                             </svg>
-                            <span>Email Receipt</span>
+                            <span>{isSendingEmail ? 'Sending...' : 'Email Receipt'}</span>
                         </button>
                     </div>
+
+                    {emailStatus && (
+                        <div className="w-full text-xs font-medium text-emerald-700 bg-emerald-50 px-3 py-1.5 rounded-lg border border-emerald-200">
+                            {emailStatus}
+                        </div>
+                    )}
 
                     <div className="flex items-center gap-2">
                         <button

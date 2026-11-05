@@ -37,6 +37,7 @@ Route::match(['get', 'post'], '/logout', [XoftwareOAuthController::class, 'logou
 
 // Public Authentication Gateway (Inertia v2)
 Route::get('/login', [FrontendFoundationController::class, 'loginNotice'])->name('login');
+Route::post('/login', [XoftwareOAuthController::class, 'directLogin'])->name('login.post');
 
 // S1-07.4 Public Patient Appointment Confirmation Loop
 Route::get('/confirm-appointment', [PatientAppointmentConfirmationController::class, 'show'])->name('web.appointment.confirm.view');
@@ -114,6 +115,7 @@ Route::middleware(['auth', 'tenant.context', 'branch.context'])->prefix('app')->
     Route::get('/clinical/encounters/{visit}/ledger', [ClinicalLedgerController::class, 'index'])->name('app.clinical.ledger.index');
     Route::post('/clinical/encounters/{visit}/ledger', [ClinicalLedgerController::class, 'save'])->name('app.clinical.ledger.save');
     Route::post('/clinical/encounters/{visit}/complete', [ClinicalWorkspaceController::class, 'complete'])->name('app.clinical.encounters.complete');
+    Route::post('/clinical/encounters/{visit}/receipt/send', [ClinicalWorkspaceController::class, 'sendReceipt'])->name('app.clinical.encounters.receipt.send');
 
     // S1-10 Odontogram & Dental Charting / Procedure Templates
     Route::get('/clinical/procedure-templates', [ProcedureTemplateController::class, 'index'])->name('app.clinical.procedure-templates.index');

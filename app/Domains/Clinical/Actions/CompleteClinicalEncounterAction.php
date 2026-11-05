@@ -111,6 +111,29 @@ class CompleteClinicalEncounterAction
             $totalDiscount = (float) $ledgerRows->sum('discount_amount');
             $totalBilled = max(0, $totalFee - $totalDiscount);
             $totalPaid = (float) $ledgerRows->sum('paid_amount');
+
+            // Apply checkout payment if recorded directly in completion modal
+            if (!empty($data['payment_amount']) && (float) $data['payment_amount'] > 0) {
+                $checkoutPay = round((float) $data['payment_amount'], 2);
+                $unpaid = max(0, $totalBilled - $totalPaid);
+                $toApply = min($checkoutPay, $unpaid);
+                if ($toApply > 0) {
+                    $remainingToApply = $toApply;
+                    foreach ($ledgerRows as $row) {
+                        if ($remainingToApply <= 0) break;
+                        $rowNet = max(0, (float) $row->fee - (float) $row->discount_amount);
+                        $rowDue = max(0, $rowNet - (float) $row->paid_amount);
+                        if ($rowDue > 0) {
+                            $payThis = min($rowDue, $remainingToApply);
+                            $row->paid_amount = (float) $row->paid_amount + $payThis;
+                            $row->save();
+                            $remainingToApply -= $payThis;
+                        }
+                    }
+                    $totalPaid += $toApply;
+                }
+            }
+
             $balanceDue = max(0, $totalBilled - $totalPaid);
 
             // Sign any unsigned ledger rows for this visit

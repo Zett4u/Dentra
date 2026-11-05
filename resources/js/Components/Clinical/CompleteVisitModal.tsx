@@ -43,6 +43,10 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
     const [schedulingType, setSchedulingType] = useState<'fixed_one_hour' | 'open_time'>('fixed_one_hour');
     const [followUpNotes, setFollowUpNotes] = useState<string>('');
     const [clinicalSummary, setClinicalSummary] = useState<string>('');
+    const [recordPaymentNow, setRecordPaymentNow] = useState<boolean>(visitTotals.balance > 0);
+    const [paymentAmount, setPaymentAmount] = useState<string>(visitTotals.balance > 0 ? String(visitTotals.balance) : '0');
+    const [paymentMethod, setPaymentMethod] = useState<'cash' | 'gcash' | 'card' | 'bank_transfer' | 'other'>('cash');
+    const [referenceNumber, setReferenceNumber] = useState<string>('');
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -74,7 +78,7 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
         setIsSubmitting(true);
 
         try {
-            const payload = {
+            const payload: any = {
                 follow_up_decision: followUpDecision,
                 follow_up_date: followUpDecision !== 'none' ? followUpDate : null,
                 follow_up_time: followUpDecision === 'scheduled' && schedulingType === 'fixed_one_hour' ? followUpTime : null,
@@ -83,6 +87,12 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
                 clinical_summary: clinicalSummary.trim() || null,
                 follow_up_dentist_id: currentDoctor.id,
             };
+
+            if (recordPaymentNow && parseFloat(paymentAmount) > 0) {
+                payload.payment_amount = parseFloat(paymentAmount);
+                payload.payment_method = paymentMethod;
+                payload.reference_number = referenceNumber.trim() || null;
+            }
 
             const response = await axios.post(`/app/clinical/encounters/${visitId}/complete`, payload);
 
@@ -226,6 +236,76 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
                                 </span>
                             </div>
                         ) : null}
+
+                        {/* Checkout Payment Form Option */}
+                        {visitTotals.balance > 0 && (
+                            <div className="pt-3 border-t border-slate-200 space-y-3">
+                                <div className="flex items-center justify-between">
+                                    <label className="flex items-center gap-2 cursor-pointer">
+                                        <input
+                                            type="checkbox"
+                                            checked={recordPaymentNow}
+                                            onChange={(e) => setRecordPaymentNow(e.target.checked)}
+                                            className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                                        />
+                                        <span className="text-xs font-bold text-slate-800">
+                                            Record Payment at Checkout (Issue Official Receipt)
+                                        </span>
+                                    </label>
+                                    <span className="text-[10px] font-bold uppercase tracking-wider text-teal-700 bg-teal-50 px-2 py-0.5 rounded-full border border-teal-200">
+                                        Doctor POS
+                                    </span>
+                                </div>
+
+                                {recordPaymentNow && (
+                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-white p-3 rounded-xl border border-slate-200">
+                                        <div>
+                                            <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                                                Amount Paid (₱) *
+                                            </label>
+                                            <input
+                                                type="number"
+                                                step="0.01"
+                                                min="0.01"
+                                                max={visitTotals.balance}
+                                                required={recordPaymentNow}
+                                                value={paymentAmount}
+                                                onChange={(e) => setPaymentAmount(e.target.value)}
+                                                className="w-full text-xs font-mono font-bold rounded-lg border border-slate-200 p-2 focus:border-teal-500"
+                                            />
+                                        </div>
+                                        <div>
+                                            <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                                                Tender Method *
+                                            </label>
+                                            <select
+                                                value={paymentMethod}
+                                                onChange={(e) => setPaymentMethod(e.target.value as any)}
+                                                className="w-full text-xs rounded-lg border border-slate-200 p-2 focus:border-teal-500"
+                                            >
+                                                <option value="cash">Cash</option>
+                                                <option value="gcash">GCash / e-Wallet</option>
+                                                <option value="card">Credit / Debit Card</option>
+                                                <option value="bank_transfer">Bank Transfer</option>
+                                                <option value="other">Other / HMO</option>
+                                            </select>
+                                        </div>
+                                        <div>
+                                            <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                                                Reference / Auth #
+                                            </label>
+                                            <input
+                                                type="text"
+                                                placeholder="e.g. GCash Ref / Approval"
+                                                value={referenceNumber}
+                                                onChange={(e) => setReferenceNumber(e.target.value)}
+                                                className="w-full text-xs font-mono rounded-lg border border-slate-200 p-2 focus:border-teal-500"
+                                            />
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        )}
                     </div>
 
                     {/* 2. Explicit Follow-Up Decision (Manual pp. 89–95) */}

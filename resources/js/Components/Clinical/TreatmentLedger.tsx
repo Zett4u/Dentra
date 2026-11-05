@@ -16,6 +16,9 @@ export interface TreatmentLedgerRow {
     doctor_name?: string;
     signed_by_name?: string;
     sort_order?: number;
+    remarks?: string | null;
+    source?: 'legacy_v1' | 'v2_cloud' | string;
+    created_at?: string;
 }
 
 export interface LedgerTotals {
@@ -45,6 +48,7 @@ export interface TreatmentLedgerProps {
     currentDoctor: { id: number; name: string };
     onBalanceUpdated?: (summary: PatientBalanceSummary) => void;
     onLedgerUpdated?: (rows: TreatmentLedgerRow[], totals: LedgerTotals) => void;
+    viewMode?: 'split' | 'odontogram' | 'index_card';
 }
 
 export interface ProcedureTemplateItem {
@@ -71,11 +75,12 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
     currentDoctor,
     onBalanceUpdated,
     onLedgerUpdated,
+    viewMode = 'split',
 }, ref) => {
     const [rows, setRows] = useState<TreatmentLedgerRow[]>(initialRows || []);
     const [patientHistory] = useState<TreatmentLedgerRow[]>(initialPatientHistory);
     const [balanceSummary, setBalanceSummary] = useState<PatientBalanceSummary | undefined>(initialBalanceSummary);
-    const [showHistory, setShowHistory] = useState<boolean>(false);
+    const [showHistory, setShowHistory] = useState<boolean>(viewMode === 'index_card' || (initialPatientHistory && initialPatientHistory.length > 0));
 
     const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'dirty' | 'error'>('saved');
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -672,50 +677,115 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
             )}
 
             {/* Previous Visits History Collapsible (Digital Index Card) */}
-            {showHistory && patientHistory.length > 0 && (
-                <div className="p-5 bg-slate-50/50 border-t border-slate-200 space-y-3">
-                    <div className="flex items-center justify-between">
-                        <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-                            Historical Treatment Records ({patientHistory.length})
-                        </h4>
-                        <span className="text-[11px] text-slate-400">
-                            Immutable previous visit entries
-                        </span>
+            {showHistory && (
+                <div data-testid="digital-index-card-section" className="p-5 bg-slate-50/70 border-t border-slate-200 space-y-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                            <span className="p-1.5 rounded-lg bg-[#122a50] text-[#c5a059] shadow-2xs">
+                                <i className="bi bi-card-checklist text-sm" />
+                            </span>
+                            <div>
+                                <h4 className="text-xs font-black text-slate-900 uppercase tracking-wider">
+                                    Legacy Digital Index Card &mdash; Patient Treatment History ({patientHistory.length})
+                                </h4>
+                                <p className="text-[11px] text-slate-500">
+                                    Authoritative multi-visit clinical records, procedures, and financial transactions
+                                </p>
+                            </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                            <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                Immutable History
+                            </span>
+                        </div>
                     </div>
 
-                    <div className="bg-white rounded-lg border border-slate-200 overflow-hidden shadow-2xs">
-                        <table className="w-full text-left text-xs">
+                    <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs">
+                        <table data-testid="digital-index-card-table" className="w-full text-left text-xs border-collapse">
                             <thead>
-                                <tr className="bg-slate-50 text-slate-500 text-[10px] uppercase font-bold border-b border-slate-200">
-                                    <th className="py-2 px-3">Date</th>
-                                    <th className="py-2 px-3">Tooth</th>
-                                    <th className="py-2 px-3">Procedure</th>
-                                    <th className="py-2 px-3">Doctor</th>
-                                    <th className="py-2 px-3 text-right">Fee</th>
-                                    <th className="py-2 px-3 text-right">Paid</th>
-                                    <th className="py-2 px-3 text-right">Balance</th>
+                                <tr className="bg-slate-50 text-slate-600 text-[10px] uppercase font-bold tracking-wider border-b border-slate-200">
+                                    <th className="py-2.5 px-3">Date / Time</th>
+                                    <th className="py-2.5 px-3 text-center">Tooth #</th>
+                                    <th className="py-2.5 px-3 min-w-[180px]">Procedure / Clinical Finding</th>
+                                    <th className="py-2.5 px-3">Attending Doctor / Staff</th>
+                                    <th className="py-2.5 px-3 text-right">Gross Fee</th>
+                                    <th className="py-2.5 px-3 text-right">Discount</th>
+                                    <th className="py-2.5 px-3 text-right">Net Fee</th>
+                                    <th className="py-2.5 px-3 text-right">Paid Amount</th>
+                                    <th className="py-2.5 px-3 text-right">Remaining Balance</th>
+                                    <th className="py-2.5 px-3">Remarks / Notes</th>
+                                    <th className="py-2.5 px-3 text-center">Source</th>
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-100 font-mono text-[11px]">
-                                {patientHistory.map((ph, idx) => {
-                                    const fee = Number(ph.fee) || 0;
-                                    const discount = Number(ph.discount_amount) || 0;
-                                    const net = Math.max(0, fee - discount);
-                                    const paid = Number(ph.paid_amount) || 0;
-                                    const bal = Math.max(0, net - paid);
+                                {patientHistory.length === 0 ? (
+                                    <tr>
+                                        <td colSpan={11} className="py-8 text-center text-slate-400 font-sans text-xs italic">
+                                            No prior historical visits found on this patient's digital index card. New treatment entries will post here upon completion.
+                                        </td>
+                                    </tr>
+                                ) : (
+                                    patientHistory.map((ph, idx) => {
+                                        const fee = Number(ph.fee) || 0;
+                                        const discount = Number(ph.discount_amount) || 0;
+                                        const net = Math.max(0, fee - discount);
+                                        const paid = Number(ph.paid_amount) || 0;
+                                        const bal = Math.max(0, net - paid);
+                                        const isLegacy = ph.source === 'legacy_v1' || !ph.visit_id;
 
-                                    return (
-                                        <tr key={idx} className="hover:bg-slate-50">
-                                            <td className="py-2 px-3 text-slate-600">{ph.ledger_date}</td>
-                                            <td className="py-2 px-3 text-slate-800">{ph.tooth_number || '—'}</td>
-                                            <td className="py-2 px-3 font-sans text-slate-900 font-medium">{ph.finding}</td>
-                                            <td className="py-2 px-3 font-sans text-slate-600">{ph.doctor_name || 'Dr. Attending'}</td>
-                                            <td className="py-2 px-3 text-right text-slate-800">₱{net.toFixed(2)}</td>
-                                            <td className="py-2 px-3 text-right text-emerald-700">₱{paid.toFixed(2)}</td>
-                                            <td className="py-2 px-3 text-right text-rose-600">₱{bal.toFixed(2)}</td>
-                                        </tr>
-                                    );
-                                })}
+                                        return (
+                                            <tr key={idx} className="hover:bg-slate-50/80 transition-colors">
+                                                <td className="py-2.5 px-3 text-slate-700 whitespace-nowrap">
+                                                    {ph.ledger_date}
+                                                </td>
+                                                <td className="py-2.5 px-3 text-center font-bold text-slate-800">
+                                                    {ph.tooth_number ? (
+                                                        <span className="inline-block px-1.5 py-0.5 rounded bg-slate-100 text-slate-800 text-[10px]">
+                                                            T#{ph.tooth_number}
+                                                        </span>
+                                                    ) : (
+                                                        <span className="text-slate-400 font-normal">—</span>
+                                                    )}
+                                                </td>
+                                                <td className="py-2.5 px-3 font-sans text-slate-900 font-semibold">
+                                                    {ph.finding}
+                                                </td>
+                                                <td className="py-2.5 px-3 font-sans text-slate-700">
+                                                    {ph.doctor_name || ph.signed_by_name || 'Dr. Attending'}
+                                                </td>
+                                                <td className="py-2.5 px-3 text-right text-slate-700">
+                                                    ₱{fee.toFixed(2)}
+                                                </td>
+                                                <td className="py-2.5 px-3 text-right text-slate-500">
+                                                    ₱{discount.toFixed(2)}
+                                                </td>
+                                                <td className="py-2.5 px-3 text-right font-bold text-slate-900">
+                                                    ₱{net.toFixed(2)}
+                                                </td>
+                                                <td className="py-2.5 px-3 text-right text-emerald-700 font-bold">
+                                                    ₱{paid.toFixed(2)}
+                                                </td>
+                                                <td className={`py-2.5 px-3 text-right font-bold ${bal > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
+                                                    ₱{bal.toFixed(2)}
+                                                </td>
+                                                <td className="py-2.5 px-3 font-sans text-[11px] text-slate-600 max-w-xs truncate" title={ph.remarks || ''}>
+                                                    {ph.remarks || 'Routine encounter'}
+                                                </td>
+                                                <td className="py-2.5 px-3 text-center font-sans">
+                                                    {isLegacy ? (
+                                                        <span className="inline-flex items-center px-2 py-0.5 rounded text-[9px] font-bold uppercase bg-amber-50 text-amber-800 border border-amber-200">
+                                                            Legacy V1
+                                                        </span>
+                                                    ) : (
+                                                        <span className="inline-flex items-center px-2 py-0.5 rounded text-[9px] font-bold uppercase bg-blue-50 text-blue-800 border border-blue-200">
+                                                            DENTRA V2
+                                                        </span>
+                                                    )}
+                                                </td>
+                                            </tr>
+                                        );
+                                    })
+                                )}
                             </tbody>
                         </table>
                     </div>

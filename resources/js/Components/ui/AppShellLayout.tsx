@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link, usePage } from '@inertiajs/react';
+import { Link, router, usePage } from '@inertiajs/react';
 import type {
     AuthenticatedUser,
     BranchSharedContext,
@@ -39,6 +39,10 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
     // Legacy V1: sidebar is a collapsed icon rail by default, remembered via cookie.
     const [desktopSidebarOpen, setDesktopSidebarOpen] = useState<boolean>(readSidebarCookie);
     const [userMenuOpen, setUserMenuOpen] = useState(false);
+
+    const handleLogout = () => {
+        router.post('/logout');
+    };
 
     useEffect(() => {
         document.cookie = `saas_sidebar_open=${desktopSidebarOpen ? 'true' : 'false'}; path=/; max-age=31536000; SameSite=Lax`;
@@ -252,6 +256,20 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                             <Link href="/app/foundation">Foundation POC</Link>
                         </div>
                     </nav>
+
+                    {/* Sidebar Logout Button */}
+                    <div className="p-3 border-t border-slate-200/80 bg-slate-50/50 mt-auto">
+                        <button
+                            type="button"
+                            data-testid="sidebar-logout-button"
+                            onClick={handleLogout}
+                            title="Sign Out"
+                            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-rose-700 hover:bg-rose-50 transition-colors"
+                        >
+                            <i className="bi bi-box-arrow-right text-base w-4 text-center shrink-0 text-rose-600" />
+                            {labelsVisible && <span>Sign Out</span>}
+                        </button>
+                    </div>
                 </aside>
 
                 <div className={`flex-1 min-w-0 flex flex-col ${activeSection === 'calendar' ? 'h-full min-h-0 overflow-hidden' : ''}`}>
@@ -345,7 +363,30 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                                         Role: {effectiveRole}
                                     </span>
                                 </div>
+                                <div className="border-t border-slate-100 p-2">
+                                    <button
+                                        type="button"
+                                        data-testid="menu-logout-button"
+                                        onClick={handleLogout}
+                                        className="w-full flex items-center gap-2 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50 rounded-lg transition-colors text-left"
+                                    >
+                                        <i className="bi bi-box-arrow-right text-sm text-rose-600" />
+                                        <span>Sign Out</span>
+                                    </button>
+                                </div>
                             </div>
+
+                            {/* Prominent Header Logout Button */}
+                            <button
+                                type="button"
+                                data-testid="header-logout-button"
+                                onClick={handleLogout}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-200 bg-rose-50/70 hover:bg-rose-100 text-rose-700 text-xs font-bold transition-all shadow-2xs active:scale-[0.98]"
+                                title="Sign out of clinic session"
+                            >
+                                <i className="bi bi-box-arrow-right text-xs" />
+                                <span className="hidden sm:inline">Logout</span>
+                            </button>
                         </div>
                     </header>
 
