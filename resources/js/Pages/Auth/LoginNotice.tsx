@@ -22,7 +22,6 @@ export default function LoginNotice({
 }: LoginNoticePageProps) {
     const [isRedirecting, setIsRedirecting] = useState(false);
     const [email, setEmail] = useState('');
-    const [password, setPassword] = useState('');
     const [isLoggingIn, setIsLoggingIn] = useState(false);
 
     const handleSsoClick = () => {
@@ -40,7 +39,7 @@ export default function LoginNotice({
     const handleDirectLogin = (e: React.FormEvent) => {
         e.preventDefault();
         setIsLoggingIn(true);
-        router.post('/login', { email, password }, {
+        router.post('/login', { email }, {
             onFinish: () => setIsLoggingIn(false),
         });
     };
@@ -148,7 +147,7 @@ export default function LoginNotice({
                             </div>
                         )}
 
-                        {/* Direct Workforce Credentials Sign In */}
+                        {/* Workforce email hint: authentication is performed by Xoftware X Central (password + MFA) */}
                         <form onSubmit={handleDirectLogin} className="space-y-4">
                             <div>
                                 <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
@@ -165,23 +164,6 @@ export default function LoginNotice({
                                 />
                             </div>
 
-                            <div>
-                                <div className="flex items-center justify-between mb-1.5">
-                                    <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
-                                        Password
-                                    </label>
-                                </div>
-                                <input
-                                    data-testid="workforce-password-input"
-                                    type="password"
-                                    required
-                                    value={password}
-                                    onChange={(e) => setPassword(e.target.value)}
-                                    placeholder="••••••••••••"
-                                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20 transition-all"
-                                />
-                            </div>
-
                             <Button
                                 data-testid="workforce-login-button"
                                 variant="primary"
@@ -190,7 +172,7 @@ export default function LoginNotice({
                                 className="w-full justify-center bg-teal-700 hover:bg-teal-800 text-white py-3 text-sm font-bold rounded-xl shadow-sm transition-all active:scale-[0.99]"
                                 isLoading={isLoggingIn}
                             >
-                                {isLoggingIn ? 'Authenticating Workforce...' : 'Sign In to Clinic Workspace'}
+                                {isLoggingIn ? 'Redirecting to Xoftware X...' : 'Continue with Xoftware X'}
                             </Button>
                         </form>
 

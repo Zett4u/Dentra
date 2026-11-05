@@ -61,7 +61,7 @@ class DirectLoginAndLogoutTest extends TestCase
         return compact('tenant', 'branch', 'user');
     }
 
-    public function test_workforce_can_login_directly_with_email_and_password(): void
+    public function test_workforce_email_entry_delegates_to_central_and_never_authenticates_locally(): void
     {
         $this->createClinicUser('doctor@clinic.com', 'SecurePass123!', 'doctor');
 
@@ -70,33 +70,22 @@ class DirectLoginAndLogoutTest extends TestCase
             'password' => 'SecurePass123!',
         ]);
 
-        $response->assertRedirect(route('app.dcc.index'));
-        $this->assertAuthenticated();
+        $response->assertRedirect(route('web.auth.xoftware.redirect', ['login_hint' => 'doctor@clinic.com']));
+        $this->assertGuest();
     }
 
-    public function test_staff_direct_login_redirects_to_staff_dashboard(): void
+    public function test_local_password_is_never_sufficient_for_any_role(): void
     {
-        $this->createClinicUser('staff@clinic.com', 'SecurePass123!', 'staff');
-
-        $response = $this->post('/login', [
-            'email' => 'staff@clinic.com',
-            'password' => 'SecurePass123!',
-        ]);
-
-        $response->assertRedirect(route('app.staff.dashboard'));
-        $this->assertAuthenticated();
+        foreach (['doctor', 'staff'] as $role) {
+            $this->createClinicUser("{$role}@clinic.com", 'SecurePass123!', $role);
+            $this->post('/login', ['email' => "{$role}@clinic.com", 'password' => 'SecurePass123!']);
+            $this->assertGuest();
+        }
     }
 
-    public function test_direct_login_fails_with_invalid_credentials(): void
+    public function test_email_entry_requires_valid_email(): void
     {
-        $this->createClinicUser('doctor@clinic.com', 'SecurePass123!', 'doctor');
-
-        $response = $this->post('/login', [
-            'email' => 'doctor@clinic.com',
-            'password' => 'WrongPassword!',
-        ]);
-
-        $response->assertSessionHas('error', 'INVALID_CREDENTIALS');
+        $this->post('/login', ['email' => 'not-an-email'])->assertSessionHasErrors('email');
         $this->assertGuest();
     }
 

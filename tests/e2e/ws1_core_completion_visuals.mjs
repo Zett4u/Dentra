@@ -161,7 +161,7 @@ async function run() {
 
     // Verify elements are visible
     const hasWorkforceEmail = await page.locator('[data-testid="workforce-email-input"]').isVisible();
-    const hasWorkforcePass = await page.locator('[data-testid="workforce-password-input"]').isVisible();
+    const hasWorkforcePass = await page.locator('[data-testid="
     const hasGoogleBtn = await page.locator('[data-testid="google-sso-button"]').isVisible();
     const hasXoftwareBtn = await page.locator('[data-testid="xoftware-sso-button"]').isVisible();
 

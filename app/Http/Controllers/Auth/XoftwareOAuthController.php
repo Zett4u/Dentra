@@ -86,55 +86,18 @@ class XoftwareOAuthController extends Controller
     }
 
     /**
-     * Direct workforce email & password authentication.
+     * Workforce email entry point. Xoftware X Central is the authoritative workforce
+     * identity provider, so no password is accepted or verified locally. The email is only
+     * forwarded as an OIDC login_hint; Central performs password, MFA, suspension and
+     * revocation checks, and the callback enforces tenant membership.
      */
     public function directLogin(Request $request): RedirectResponse
     {
-        $credentials = $request->validate([
-            'email' => ['required', 'string', 'email'],
-            'password' => ['required', 'string'],
+        $data = $request->validate([
+            'email' => ['required', 'string', 'email', 'max:255'],
         ]);
 
-        $user = User::findByEmail($credentials['email']);
-        if (! $user || ! Hash::check($credentials['password'], (string) $user->password)) {
-            return back()->with('error', 'INVALID_CREDENTIALS')
-                ->with('error_description', 'Invalid workforce email or password. If your clinic uses Central SSO, please sign in with Xoftware X or Google.');
-        }
-
-        if ($user->status !== 'active') {
-            return back()->with('error', 'ACCOUNT_INACTIVE')
-                ->with('error_description', 'Your workforce account is currently inactive. Please contact your clinic administrator.');
-        }
-
-        $resolution = $this->resolveTenantAndRole($user, []);
-        if (! $resolution['authorized']) {
-            return back()->with('error', 'UNAUTHORIZED_TENANT')
-                ->with('error_description', $resolution['message'] ?? 'No active clinic membership found for this user account.');
-        }
-
-        $tenant = $resolution['tenant'];
-        $branch = $resolution['branch'];
-        $role = $resolution['role'];
-
-        if ($role && $user->role !== $role) {
-            $user->role = $role;
-            $user->save();
-        }
-
-        Auth::guard('web')->login($user);
-        $request->session()->regenerate();
-        $request->session()->put('active_tenant_id', $tenant->id);
-        if ($branch) {
-            $request->session()->put('active_branch_id', $branch->id);
-        }
-
-        return match ($role) {
-            'doctor' => redirect()->route('app.dcc.index'),
-            'staff' => redirect()->route('app.staff.dashboard'),
-            'admin', 'org_owner', 'branch_admin' => redirect()->route('app.foundation'),
-            default => redirect()->route('login')->with('error', 'UNAUTHORIZED_ROLE')
-                ->with('error_description', 'Your assigned role is not authorized to access DENTRA applications.'),
-        };
+        return redirect()->route('web.auth.xoftware.redirect', ['login_hint' => $data['email']]);
     }
 
     /**
