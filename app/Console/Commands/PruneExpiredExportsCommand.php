@@ -17,6 +17,7 @@ class PruneExpiredExportsCommand extends Command
         $this->info('Starting expired clinic exports cleanup...');
 
         $expiredExports = DataExport::withoutGlobalScopes()
+            ->whereNotNull('archive_path')
             ->where(function ($query) {
                 $query->where('expires_at', '<=', now())
                     ->orWhere(function ($q) {
@@ -24,7 +25,6 @@ class PruneExpiredExportsCommand extends Command
                             ->where('created_at', '<=', now()->subDays(7));
                     });
             })
-            ->where('status', '!=', 'expired')
             ->get();
 
         $count = 0;
@@ -35,8 +35,8 @@ class PruneExpiredExportsCommand extends Command
             }
 
             $export->update([
-                'status' => 'expired',
                 'archive_path' => null,
+                'error_message' => 'Archive pruned after expiration.',
             ]);
             $count++;
         }

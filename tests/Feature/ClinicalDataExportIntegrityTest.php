@@ -249,8 +249,25 @@ class ClinicalDataExportIntegrityTest extends TestCase
         $this->assertEquals($export->checksum, $actualSha256, 'Calculated SHA-256 matches saved checksum.');
         $this->assertEquals(strlen($content), $export->file_size_bytes);
 
-        // 5. Parse and verify clinical records inside the export payload
-        $data = json_decode($content, true, 512, JSON_THROW_ON_ERROR);
+        // 5. Verify the raw archive stored on disk is an authenticated AES-256-GCM envelope
+        $envelope = json_decode($content, true, 512, JSON_THROW_ON_ERROR);
+        $this->assertEquals(1, $envelope['v'] ?? null);
+        $this->assertEquals('AES-256-GCM', $envelope['alg'] ?? null);
+        $this->assertEquals('CLINICAL_ENC_KEY_V1', $envelope['kid'] ?? null);
+        $this->assertNotEmpty($envelope['nonce'] ?? null);
+        $this->assertNotEmpty($envelope['ct'] ?? null);
+        $this->assertNotEmpty($envelope['tag'] ?? null);
+
+        // Raw ciphertext cannot be read as plain JSON clinical records (confidentiality enforcement)
+        $this->assertArrayNotHasKey('export_version', $envelope);
+        $this->assertArrayNotHasKey('tenant', $envelope);
+        $this->assertArrayNotHasKey('patients', $envelope);
+
+        // 6. Decrypt envelope using authorized CryptoService and verify clinical domain completeness
+        $cryptoService = app(\App\Services\Crypto\CryptoService::class);
+        $decryptedJson = $cryptoService->decryptEnvelope($content);
+        $data = json_decode($decryptedJson, true, 512, JSON_THROW_ON_ERROR);
+
         $this->assertEquals('2.0', $data['export_version']);
         $this->assertEquals('Metro Dental Staging', $data['tenant']['name']);
         $this->assertCount(1, $data['branches']);
@@ -376,11 +393,70 @@ class ClinicalDataExportIntegrityTest extends TestCase
         $exportService->processExport($export);
         $export->refresh();
 
+        // Default download returns AES-256-GCM encrypted envelope
+        $responseEncrypted = $this->actingAs($admin)
+            ->withSession(['active_tenant_id' => $tenant->id])
+            ->get("/app/foundation/exports/{$export->id}/download");
+
+        $responseEncrypted->assertStatus(200);
+        $responseEncrypted->assertHeader('X-Checksum-SHA256', $export->checksum);
+        $responseEncrypted->assertHeader('X-Archive-Encrypted', 'true');
+        $responseEncrypted->assertHeader('X-Encryption-Algorithm', 'AES-256-GCM');
+
+        // Explicit authorized decryption returns decrypted clinical JSON
+        $responseDecrypted = $this->actingAs($admin)
+            ->withSession(['active_tenant_id' => $tenant->id])
+            ->get("/app/foundation/exports/{$export->id}/download?decrypt=1");
+
+        $responseDecrypted->assertStatus(200);
+        $responseDecrypted->assertHeader('X-Archive-Encrypted', 'false');
+        $downloadedData = json_decode($responseDecrypted->getContent(), true);
+        $this->assertEquals('2.0', $downloadedData['export_version']);
+    }
+
+    public function test_expired_export_is_rejected_with_410_and_pruned_by_retention_command(): void
+    {
+        Storage::fake('local');
+
+        $tenant = Tenant::create(['name' => 'Clinic Pruning Test', 'slug' => 'clinic-prune', 'status' => 'active']);
+        $admin = User::create(['first_name' => 'Admin', 'last_name' => 'Prune', 'role' => 'admin', 'status' => 'active']);
+        $membership = TenantMembership::create([
+            'tenant_id' => $tenant->id,
+            'user_id' => $admin->id,
+            'role' => 'org_owner',
+            'status' => 'active',
+            'joined_at' => now(),
+        ]);
+
+        $ctx = TenantContext::fromMembership($tenant, $admin, $membership);
+        TenantContext::set($ctx);
+
+        $exportService = app(TenantDataExport::class);
+        $export = $exportService->requestExport($admin, $ctx);
+        $exportService->processExport($export);
+        $export->refresh();
+
+        // Expire the archive
+        $export->update(['expires_at' => now()->subDay()]);
+
+        // 1. Downloading an expired archive returns 410 Gone
         $response = $this->actingAs($admin)
             ->withSession(['active_tenant_id' => $tenant->id])
             ->get("/app/foundation/exports/{$export->id}/download");
 
-        $response->assertStatus(200);
-        $response->assertHeader('X-Checksum-SHA256', $export->checksum);
+        $response->assertStatus(410);
+
+        // 2. Archive file exists prior to pruning
+        $this->assertTrue(Storage::disk('local')->exists($export->archive_path));
+
+        // 3. Run retention pruning command
+        $this->artisan('exports:prune-expired')
+            ->assertExitCode(0);
+
+        // 4. Archive file is deleted from disk and archive path is cleared
+        $this->assertFalse(Storage::disk('local')->exists($export->archive_path));
+        $export->refresh();
+        $this->assertNull($export->archive_path);
+        $this->assertEquals('Archive pruned after expiration.', $export->error_message);
     }
 }

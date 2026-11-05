@@ -66,11 +66,6 @@ class DataExportAuthorizationService implements DataExportAuthorization
             return false;
         }
 
-        // Status check
-        if (! $export->isCompleted() || $export->isExpired()) {
-            return false;
-        }
-
         return true;
     }
 }
