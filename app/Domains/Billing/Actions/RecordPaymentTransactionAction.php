@@ -119,6 +119,11 @@ class RecordPaymentTransactionAction
                 $method = 'cash';
             }
 
+            $notes = $payload['notes'] ?? null;
+            if ($idempotencyKey) {
+                $notes = trim(($notes ? $notes . ' ' : '') . "[idempotency:{$idempotencyKey}]");
+            }
+
             $transaction = PaymentTransaction::create([
                 'tenant_id' => $tenantId,
                 'branch_id' => $lockedInvoice->branch_id,
@@ -132,7 +137,7 @@ class RecordPaymentTransactionAction
                 'new_payment_status' => $newStatus,
                 'recorded_by_user_id' => $actor->id,
                 'reason' => $payload['reason'] ?? 'Point of Sale (POS) Payment',
-                'notes' => $payload['notes'] ?? null,
+                'notes' => $notes,
                 'recorded_at' => now(),
             ]);
 

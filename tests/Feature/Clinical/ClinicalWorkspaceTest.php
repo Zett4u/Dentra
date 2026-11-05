@@ -90,12 +90,33 @@ class ClinicalWorkspaceTest extends TestCase
             'status' => 'active',
         ]);
 
+        $adminA = User::create([
+            'first_name' => 'Admin',
+            'last_name' => 'ClinicA',
+            'email' => 'admin.a.'.uniqid().'@smilecare.test',
+            'password' => bcrypt('Secret123!'),
+            'role' => 'admin',
+            'status' => 'active',
+        ]);
+
+        TenantMembership::create([
+            'tenant_id' => $this->tenantA->id,
+            'user_id' => $adminA->id,
+            'role' => 'admin',
+            'status' => 'active',
+            'joined_at' => now(),
+        ]);
+
         DentistProfile::create([
             'tenant_id' => $this->tenantA->id,
             'user_id' => $this->dentistA->id,
             'license_number' => 'DENT-10001',
             'specialty' => 'General Dentistry',
             'verification_status' => 'verified',
+            'verified_at' => now(),
+            'verified_by_user_id' => $adminA->id,
+            'can_prescribe' => true,
+            'status' => 'active',
             'queue_status' => 'available',
         ]);
 

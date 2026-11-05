@@ -53,11 +53,14 @@ class DataExportTest extends TestCase
         $this->assertNotNull($export->checksum);
         $this->assertTrue(Storage::disk('local')->exists($export->archive_path));
 
-        // 3. Verify file content matches checksum and tenant scoping
+        // 3. Verify file content matches checksum and is encrypted
         $content = Storage::disk('local')->get($export->archive_path);
         $this->assertEquals($export->checksum, hash('sha256', $content));
 
-        $data = json_decode($content, true);
+        // Decrypt envelope using CryptoService to verify contents
+        $cryptoService = app(\App\Services\Crypto\CryptoService::class);
+        $decrypted = $cryptoService->decryptEnvelope($content);
+        $data = json_decode($decrypted, true);
         $this->assertEquals('Alpha Clinic', $data['tenant']['name']);
         $this->assertCount(1, $data['branches']);
     }
