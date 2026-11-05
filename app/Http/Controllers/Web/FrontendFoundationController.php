@@ -466,21 +466,22 @@ class FrontendFoundationController extends Controller
     /**
      * Download an authorized clinic data export archive with SHA-256 integrity verification.
      */
-    public function downloadExport(DataExport $export, DataExportAuthorization $auth, Request $request)
+    public function downloadExport(int|string $export, DataExportAuthorization $auth, Request $request)
     {
+        $exportModel = DataExport::findOrFail($export);
         $user = $request->user();
 
-        if (! $auth->canDownloadExport($user, $export)) {
+        if (! $auth->canDownloadExport($user, $exportModel)) {
             abort(403, 'Unauthorized download of clinic export archive.');
         }
 
-        if (! Storage::disk('local')->exists($export->archive_path)) {
+        if (! Storage::disk('local')->exists($exportModel->archive_path)) {
             abort(404, 'Export archive file not found.');
         }
 
-        return Storage::disk('local')->download($export->archive_path, basename($export->archive_path), [
+        return Storage::disk('local')->download($exportModel->archive_path, basename($exportModel->archive_path), [
             'Content-Type' => 'application/json',
-            'X-Checksum-SHA256' => $export->checksum,
+            'X-Checksum-SHA256' => $exportModel->checksum,
         ]);
     }
 
