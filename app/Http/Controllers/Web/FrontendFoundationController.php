@@ -206,6 +206,13 @@ class FrontendFoundationController extends Controller
     public function storeBranch(Request $request): JsonResponse|RedirectResponse
     {
         $tenantId = (int) TenantContext::current()->getTenantId();
+        $actor = $request->user();
+
+        // Enforce administrative governance
+        $membership = $actor?->getActiveTenantMembership($tenantId);
+        if (! $membership || ! in_array($membership->role, ['org_owner', 'admin'], true)) {
+            abort(403, 'UNAUTHORIZED_ADMIN: Clinic Administrator standing required to configure branches.');
+        }
 
         $validated = $request->validate([
             'name' => 'required|string|max:255',
@@ -234,10 +241,20 @@ class FrontendFoundationController extends Controller
 
     /**
      * Update professional credentials for a dentist (license, specialization, prescribing/supervising flags).
+     * Strictly requires authorized Clinic Administrator standing. Manually entering PRC license number
+     * records metadata only and does NOT grant verified standing without administrative verification.
      */
     public function updateDentistCredentials(Request $request, int $userId): JsonResponse|RedirectResponse
     {
         $tenantId = (int) TenantContext::current()->getTenantId();
+        $actor = $request->user();
+
+        // Invariant: Clinician cannot self-assign prescribing authority or edit credentials without admin standing
+        $membership = $actor?->getActiveTenantMembership($tenantId);
+        if (! $membership || ! in_array($membership->role, ['org_owner', 'admin'], true)) {
+            abort(403, 'UNAUTHORIZED_CREDENTIALER: Clinic Administrator standing required to manage doctor credentials.');
+        }
+
         $targetUser = User::findOrFail($userId);
 
         $validated = $request->validate([
@@ -276,10 +293,19 @@ class FrontendFoundationController extends Controller
     public function verifyDentist(Request $request, int $userId): JsonResponse|RedirectResponse
     {
         $tenantId = (int) TenantContext::current()->getTenantId();
+        $actor = $request->user();
+
+        // Enforce administrative governance
+        $membership = $actor?->getActiveTenantMembership($tenantId);
+        if (! $membership || ! in_array($membership->role, ['org_owner', 'admin'], true)) {
+            abort(403, 'UNAUTHORIZED_CREDENTIALER: Clinic Administrator standing required to verify credentials.');
+        }
+
         $targetUser = User::findOrFail($userId);
         $profile = DentistProfile::where('tenant_id', $tenantId)->where('user_id', $targetUser->id)->firstOrFail();
 
-        $profile->verify($request->user());
+        // Domain method enforces doctor cannot self-verify and platform admin cannot verify
+        $profile->verify($actor);
 
         if ($request->wantsJson()) {
             return response()->json(['success' => true, 'message' => "Doctor {$targetUser->name} credentials verified."]);
@@ -290,14 +316,23 @@ class FrontendFoundationController extends Controller
 
     /**
      * Revoke a doctor's credentials.
+     * Revoking standing immediately invalidates capability cache and blocks encounters/prescriptions.
      */
     public function revokeDentist(Request $request, int $userId): JsonResponse|RedirectResponse
     {
         $tenantId = (int) TenantContext::current()->getTenantId();
+        $actor = $request->user();
+
+        // Enforce administrative governance
+        $membership = $actor?->getActiveTenantMembership($tenantId);
+        if (! $membership || ! in_array($membership->role, ['org_owner', 'admin'], true)) {
+            abort(403, 'UNAUTHORIZED_CREDENTIALER: Clinic Administrator standing required to revoke credentials.');
+        }
+
         $targetUser = User::findOrFail($userId);
         $profile = DentistProfile::where('tenant_id', $tenantId)->where('user_id', $targetUser->id)->firstOrFail();
 
-        $profile->revoke($request->user());
+        $profile->revoke($actor);
 
         if ($request->wantsJson()) {
             return response()->json(['success' => true, 'message' => "Doctor {$targetUser->name} credentials revoked."]);
@@ -312,6 +347,13 @@ class FrontendFoundationController extends Controller
     public function assignStaffBranch(Request $request): JsonResponse|RedirectResponse
     {
         $tenantId = (int) TenantContext::current()->getTenantId();
+        $actor = $request->user();
+
+        // Enforce administrative governance
+        $membership = $actor?->getActiveTenantMembership($tenantId);
+        if (! $membership || ! in_array($membership->role, ['org_owner', 'admin'], true)) {
+            abort(403, 'UNAUTHORIZED_ADMIN: Clinic Administrator standing required to configure branch assignments.');
+        }
 
         $validated = $request->validate([
             'user_id' => 'required|integer',

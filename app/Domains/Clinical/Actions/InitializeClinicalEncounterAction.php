@@ -44,6 +44,15 @@ class InitializeClinicalEncounterAction
             throw new AccessDeniedHttpException('You do not have permission to view encounters for this branch.');
         }
 
+        // Professional Credential Governance:
+        // Revoking standing immediately blocks new/in-progress clinical encounters while preserving historical completed encounters.
+        if ($actor->role === 'doctor' && $visit->status !== 'completed') {
+            $dentistProfile = $actor->getDentistProfile($tenantId);
+            if (! $dentistProfile || ! $dentistProfile->isVerified()) {
+                throw new AccessDeniedHttpException('DOCTOR_CREDENTIALS_REVOKED: Clinical encounters require active, verified professional standing.');
+            }
+        }
+
         // Initialize Clinical Note if not already created
         $note = DB::transaction(function () use ($visit) {
             return ClinicalNote::firstOrCreate(

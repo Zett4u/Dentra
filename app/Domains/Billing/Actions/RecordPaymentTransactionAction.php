@@ -69,6 +69,17 @@ class RecordPaymentTransactionAction
                 ));
             }
 
+            // Invariant: Anti-duplicate check to reject rapid double-clicks or repeated submissions
+            $recentDuplicate = PaymentTransaction::where('invoice_id', $lockedInvoice->id)
+                ->where('recorded_by_user_id', $actor->id)
+                ->where('amount', $amount)
+                ->where('created_at', '>=', now()->subSeconds(5))
+                ->first();
+
+            if ($recentDuplicate) {
+                throw new DomainException('Duplicate payment transaction detected. Please wait before retrying.');
+            }
+
             $previousStatus = $lockedInvoice->payment_status;
             $newPaid = round((float) $lockedInvoice->amount_paid + $amount, 2);
             $newBalance = max(0.0, round((float) $lockedInvoice->total_amount - $newPaid, 2));
