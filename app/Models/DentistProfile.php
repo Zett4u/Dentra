@@ -213,6 +213,18 @@ class DentistProfile extends Model
         ])->save();
     }
 
+    public function resetVerification(?User $actor = null): void
+    {
+        $this->isAuthorizedDomainMutation = true;
+
+        $this->forceFill([
+            'verification_status' => 'unverified',
+            'verified_at' => null,
+            'verified_by_user_id' => null,
+            'status' => 'active',
+        ])->save();
+    }
+
     public function suspend(?User $actor = null): void
     {
         if ($actor !== null) {

@@ -80,6 +80,17 @@ class RecordPaymentTransactionAction
                 throw new DomainException('Duplicate payment transaction detected. Please wait before retrying.');
             }
 
+            // Invariant: If reference number is supplied, prevent duplicate payment references on this invoice
+            if (! empty($payload['reference_number'])) {
+                $refExists = PaymentTransaction::where('invoice_id', $lockedInvoice->id)
+                    ->where('reference_number', trim((string) $payload['reference_number']))
+                    ->exists();
+
+                if ($refExists) {
+                    throw new DomainException("Payment with reference number '{$payload['reference_number']}' has already been recorded on this invoice.");
+                }
+            }
+
             $previousStatus = $lockedInvoice->payment_status;
             $newPaid = round((float) $lockedInvoice->amount_paid + $amount, 2);
             $newBalance = max(0.0, round((float) $lockedInvoice->total_amount - $newPaid, 2));

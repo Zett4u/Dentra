@@ -255,6 +255,11 @@ class FrontendFoundationController extends Controller
             abort(403, 'UNAUTHORIZED_CREDENTIALER: Clinic Administrator standing required to manage doctor credentials.');
         }
 
+        // Invariant: Clinicians cannot self-approve restricted privileges or edit their own credentials
+        if ((int) $actor->id === (int) $userId) {
+            abort(403, 'CLINICIAN_CANNOT_SELF_APPROVE_CREDENTIALS: Clinicians cannot modify or self-approve their own clinical credentials.');
+        }
+
         $targetUser = User::findOrFail($userId);
 
         $validated = $request->validate([
@@ -273,12 +278,32 @@ class FrontendFoundationController extends Controller
             ]
         );
 
+        $newLicense = trim($validated['license_number']);
+        if ($profile->verification_status === 'verified' && (string) $profile->license_number !== $newLicense) {
+            $profile->resetVerification($actor);
+        }
+
         $profile->update([
-            'license_number' => trim($validated['license_number']),
+            'license_number' => $newLicense,
             'specialization' => $validated['specialization'] ?? $profile->specialization,
             'can_prescribe' => (bool) ($validated['can_prescribe'] ?? false),
             'can_supervise' => (bool) ($validated['can_supervise'] ?? false),
         ]);
+
+        app(\App\Services\Audit\SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'user',
+            actorId: (int) $actor->id,
+            action: 'dentist_credentials.updated',
+            tenantId: $tenantId,
+            resourceType: 'dentist_profile',
+            resourceId: (int) $profile->id,
+            context: [
+                'target_user_id' => (int) $targetUser->id,
+                'can_prescribe' => (bool) $profile->can_prescribe,
+                'can_supervise' => (bool) $profile->can_supervise,
+                'verification_status' => $profile->verification_status,
+            ]
+        );
 
         if ($request->wantsJson()) {
             return response()->json(['success' => true, 'message' => 'Dentist credentials updated.']);
@@ -307,6 +332,20 @@ class FrontendFoundationController extends Controller
         // Domain method enforces doctor cannot self-verify and platform admin cannot verify
         $profile->verify($actor);
 
+        app(\App\Services\Audit\SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'user',
+            actorId: (int) $actor->id,
+            action: 'dentist_credentials.verified',
+            tenantId: $tenantId,
+            resourceType: 'dentist_profile',
+            resourceId: (int) $profile->id,
+            context: [
+                'target_user_id' => (int) $targetUser->id,
+                'license_number' => $profile->license_number,
+                'can_prescribe' => (bool) $profile->can_prescribe,
+            ]
+        );
+
         if ($request->wantsJson()) {
             return response()->json(['success' => true, 'message' => "Doctor {$targetUser->name} credentials verified."]);
         }
@@ -333,6 +372,18 @@ class FrontendFoundationController extends Controller
         $profile = DentistProfile::where('tenant_id', $tenantId)->where('user_id', $targetUser->id)->firstOrFail();
 
         $profile->revoke($actor);
+
+        app(\App\Services\Audit\SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'user',
+            actorId: (int) $actor->id,
+            action: 'dentist_credentials.revoked',
+            tenantId: $tenantId,
+            resourceType: 'dentist_profile',
+            resourceId: (int) $profile->id,
+            context: [
+                'target_user_id' => (int) $targetUser->id,
+            ]
+        );
 
         if ($request->wantsJson()) {
             return response()->json(['success' => true, 'message' => "Doctor {$targetUser->name} credentials revoked."]);
