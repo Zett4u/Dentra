@@ -128,9 +128,9 @@ async function run() {
     headless: true,
   });
 
-  const clinicAdminEmail = 'tenant.admin@staging.xoftware.internal';
-  const clinicAdminPassword = 'Xwx_Admin_bc9a7e791cab3d16122a!';
-  const clinicAdminMfa = 'HEZVFXGAM66MJCPKN6UEDJ5XQN62WQTV';
+  const clinicAdminEmail = process.env.CLINIC_ADMIN_EMAIL;
+  const clinicAdminPassword = process.env.CLINIC_ADMIN_PASSWORD;
+  const clinicAdminMfa = process.env.CLINIC_ADMIN_MFA_SECRET;
 
   const superAdminEmail = 'admin@staging.xoftware.internal';
   const superAdminPassword = 'SUp3r!d7cd6f74e8f532a792e74141#X';

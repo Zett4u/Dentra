@@ -79,14 +79,14 @@ async function dismissCookieBanner(page) {
       await dismissBtn.click();
       await page.waitForTimeout(300);
     }
-  } catch (_) {}
+  } catch (_) { }
 }
 
 async function handleMfaIfPresent(page, mfaSecret) {
   try {
     const cookieAccept = page.locator('button:has-text("Accept All"), button:has-text("Allow all"), button:has-text("Accept Essential")');
     if (await cookieAccept.isVisible({ timeout: 1500 }).catch(() => false)) {
-      await cookieAccept.first().click().catch(() => {});
+      await cookieAccept.first().click().catch(() => { });
     }
     await page.waitForTimeout(1000);
     const twoFaHeading = page.locator('h1:has-text("Two-Factor Authentication")');
@@ -103,7 +103,7 @@ async function handleMfaIfPresent(page, mfaSecret) {
       }
       const verifyButton = page.locator('button:has-text("Verify & Continue"), button[type="submit"]:has-text("Verify")').first();
       if (await cookieAccept.isVisible({ timeout: 500 }).catch(() => false)) {
-        await cookieAccept.first().click().catch(() => {});
+        await cookieAccept.first().click().catch(() => { });
       }
       await verifyButton.click({ force: true });
       await page.waitForTimeout(3000);
@@ -137,9 +137,9 @@ async function run() {
     args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage']
   });
 
-  const clinicAdminEmail = 'tenant.admin@staging.xoftware.internal';
-  const clinicAdminPassword = 'Xwx_Admin_bc9a7e791cab3d16122a!';
-  const clinicAdminMfa = 'HEZVFXGAM66MJCPKN6UEDJ5XQN62WQTV';
+  const clinicAdminEmail = process.env.CLINIC_ADMIN_EMAIL;
+  const clinicAdminPassword = process.env.CLINIC_ADMIN_PASSWORD;
+  const clinicAdminMfa = process.env.CLINIC_ADMIN_MFA_SECRET;
 
   try {
     const context = await browser.newContext({
