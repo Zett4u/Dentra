@@ -267,15 +267,22 @@ class XoftwareOAuthController extends Controller
     {
         $resolvedAuth = null;
 
-        // 1. Reconcile OIDC claims organizations projection (RFC 7636 / OIDC Core) across all active orgs
+        // 1. Reconcile OIDC claims organizations projection (RFC 7636 / OIDC Core) across active and historical orgs
         $organizations = $claims['organizations'] ?? [];
         if (! is_array($organizations)) {
             $organizations = [];
         }
 
+        // Support historical continuity claims (OD-SUB-2 / Central 2.1 contract)
+        $historicalOrgs = $claims['historical_organizations'] ?? [];
+        if (is_array($historicalOrgs)) {
+            $organizations = array_merge($organizations, $historicalOrgs);
+        }
+
         foreach ($organizations as $org) {
-            $orgStatus = (string) ($org['status'] ?? 'active');
-            if ($orgStatus !== 'active') {
+            $orgStatus = (string) ($org['status'] ?? ($org['subscription_status'] ?? 'active'));
+            $hasContinuity = ! empty($org['historical_read_continuity']);
+            if ($orgStatus !== 'active' && $orgStatus !== 'expired' && ! $hasContinuity) {
                 continue;
             }
 

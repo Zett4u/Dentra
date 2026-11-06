@@ -39,6 +39,14 @@ class BillingInvoiceController extends Controller
     public function index(Request $request): InertiaResponse|JsonResponse
     {
         $tenantId = (int) TenantContext::current()->getTenantId();
+
+        // Enforce plan entitlement gating: Billing hub requires clinic_billing
+        $effectiveAccess = app(\App\Domains\Subscription\Contracts\EntitlementResolver::class)->resolveForTenant($tenantId);
+        $entitlements = $effectiveAccess->getEntitlements();
+        if ($effectiveAccess->getPlanCode() === 'clinic-starter' || (is_array($entitlements) && isset($entitlements[0]) && ! in_array('clinic_billing', $entitlements, true) && ! in_array('billing', $entitlements, true))) {
+            abort(403, 'PLAN_UPGRADE_REQUIRED: Clinic billing and invoicing require a Pro subscription.');
+        }
+
         $branchId = (int) (BranchContext::current()?->getBranchId() ?? 0);
         $user = $request->user();
 

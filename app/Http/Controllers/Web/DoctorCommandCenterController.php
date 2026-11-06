@@ -37,6 +37,13 @@ class DoctorCommandCenterController extends Controller
         $branchId = (int) $branchContext->getBranchId();
         $user = $request->user();
 
+        // Enforce plan entitlement gating: DCC requires clinical EMR
+        $effectiveAccess = app(\App\Domains\Subscription\Contracts\EntitlementResolver::class)->resolveForTenant($tenantId);
+        $entitlements = $effectiveAccess->getEntitlements();
+        if ($effectiveAccess->getPlanCode() === 'clinic-starter' || (is_array($entitlements) && isset($entitlements[0]) && ! in_array('emr', $entitlements, true))) {
+            abort(403, 'PLAN_UPGRADE_REQUIRED: Doctor Command Center and clinical EMR require a Pro subscription.');
+        }
+
         // Enforce DCC authorization: user must be verified dentist OR hold authorized clinical capabilities
         $capabilityResolver = app(CapabilityResolver::class);
         $canAccessDcc = ($user->role === 'doctor' && $user->isVerifiedDentist($tenantId))

@@ -434,6 +434,45 @@ class CapabilityResolverService implements CapabilityResolver
             return $subState->allowsDataExport();
         }
 
+        // Plan capability gating (Starter vs Pro)
+        $entitlements = $effectiveAccess->getEntitlements();
+        if ($effectiveAccess->getPlanCode() === 'clinic-starter' || (is_array($entitlements) && isset($entitlements[0]))) {
+            $hasFeature = function (string $feature) use ($entitlements, $effectiveAccess): bool {
+                if ($effectiveAccess->getPlanCode() === 'clinic-starter' && in_array($feature, ['emr', 'clinic_billing', 'queue'], true)) {
+                    return false;
+                }
+                if (is_array($entitlements) && isset($entitlements[0])) {
+                    return in_array($feature, $entitlements, true);
+                }
+                return true;
+            };
+
+            if (
+                str_starts_with($capability, 'clinical_') ||
+                str_starts_with($capability, 'clinical_notes.') ||
+                str_starts_with($capability, 'odontogram.') ||
+                str_starts_with($capability, 'xrays.') ||
+                str_starts_with($capability, 'treatment_plans.') ||
+                str_starts_with($capability, 'visits.')
+            ) {
+                if (! $hasFeature('emr')) {
+                    return false;
+                }
+            }
+
+            if (str_starts_with($capability, 'billing.')) {
+                if (! $hasFeature('clinic_billing') && ! $hasFeature('billing')) {
+                    return false;
+                }
+            }
+
+            if (str_starts_with($capability, 'queue.')) {
+                if (! $hasFeature('queue') && ! $hasFeature('emr')) {
+                    return false;
+                }
+            }
+        }
+
         return true;
     }
 

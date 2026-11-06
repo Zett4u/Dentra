@@ -27,9 +27,10 @@ class ExternalIdentityService
             throw new \InvalidArgumentException("Missing 'sub' claim in JWT.");
         }
 
-        // 1. Look up existing mapping
+        // 1. Look up existing mapping (tolerant of usr_ prefix)
+        $cleanSub = str_starts_with($sub, 'usr_') ? substr($sub, 4) : $sub;
         $identity = ExternalIdentity::where('issuer', 'xoftware_x')
-            ->where('subject', $sub)
+            ->whereIn('subject', [$sub, $cleanSub, "usr_{$cleanSub}"])
             ->first();
 
         if ($identity && $identity->user) {
