@@ -559,11 +559,11 @@ class SeedThreeClinicStagingCommand extends Command
             ['time' => '09:30:00', 'end' => '10:00:00', 'status' => 'completed', 'patient_idx' => 0, 'notes' => 'Morning Oral Prophylaxis completed.'],
             ['time' => '11:00:00', 'end' => '11:45:00', 'status' => 'completed', 'patient_idx' => 1, 'notes' => 'Tooth 18 restoration completed.'],
             ['time' => '13:30:00', 'end' => '14:00:00', 'status' => 'completed', 'patient_idx' => 2, 'notes' => 'Dental consultation & X-Ray inspection.'],
-            ['time' => '15:00:00', 'end' => '15:45:00', 'status' => 'seated', 'patient_idx' => 3, 'notes' => 'Currently in Chair 1 for composite filling.'],
-            ['time' => '16:30:00', 'end' => '17:00:00', 'status' => 'checked_in', 'patient_idx' => 4, 'notes' => 'Patient arrived in lobby, waiting for consultation.'],
-            ['time' => '18:00:00', 'end' => '18:45:00', 'status' => 'confirmed', 'patient_idx' => 5, 'notes' => 'Evening follow-up checkup.'],
-            ['time' => '19:30:00', 'end' => '20:15:00', 'status' => 'confirmed', 'patient_idx' => 6, 'notes' => 'Scheduled regular adjustment.'],
-            ['time' => '21:00:00', 'end' => '21:45:00', 'status' => 'confirmed', 'patient_idx' => 7, 'notes' => 'Last evening booking before 10:00 PM.'],
+            ['time' => '15:00:00', 'end' => '15:45:00', 'status' => 'completed', 'patient_idx' => 3, 'notes' => 'Tooth restoration completed.'],
+            ['time' => '16:30:00', 'end' => '17:00:00', 'status' => 'completed', 'patient_idx' => 4, 'notes' => 'Consultation completed.'],
+            ['time' => '18:00:00', 'end' => '18:45:00', 'status' => 'completed', 'patient_idx' => 5, 'notes' => 'Evening follow-up checkup completed.'],
+            ['time' => '19:30:00', 'end' => '20:15:00', 'status' => 'completed', 'patient_idx' => 6, 'notes' => 'Scheduled regular adjustment completed.'],
+            ['time' => '21:00:00', 'end' => '21:45:00', 'status' => 'seated', 'patient_idx' => 7, 'notes' => 'Currently in Chair 1 for evening checkup before 10:00 PM.'],
         ];
 
         $appointments = [];
@@ -593,17 +593,17 @@ class SeedThreeClinicStagingCommand extends Command
         // Live Queue Tickets for Clinic A:
         // A001: Done (patient 0)
         // A002: Done (patient 1)
-        // A003: Current (patient 3)
-        // A004: Current (patient 4)
-        // A005: Waiting (patient 8)
-        // A006: Waiting (patient 9)
+        // A003: Done (patient 2)
+        // A004: Done (patient 5)
+        // A005: Current (patient 7, seated for 21:00 slot)
+        // A006: Waiting (patient 9, walk-in waiting in lobby)
         $queueDefs = [
             ['num' => 'A001', 'status' => 'done', 'patient' => $patients[0], 'app' => $appointments[0], 'is_walk_in' => false, 'time' => '09:15:00'],
             ['num' => 'A002', 'status' => 'done', 'patient' => $patients[1], 'app' => $appointments[1], 'is_walk_in' => false, 'time' => '10:45:00'],
-            ['num' => 'A003', 'status' => 'current', 'patient' => $patients[3], 'app' => $appointments[3], 'is_walk_in' => false, 'time' => '14:50:00'],
-            ['num' => 'A004', 'status' => 'current', 'patient' => $patients[4], 'app' => $appointments[4], 'is_walk_in' => false, 'time' => '16:15:00'],
-            ['num' => 'A005', 'status' => 'waiting', 'patient' => $patients[8], 'app' => null, 'is_walk_in' => true, 'time' => '16:45:00'],
-            ['num' => 'A006', 'status' => 'waiting', 'patient' => $patients[9], 'app' => null, 'is_walk_in' => true, 'time' => '17:00:00'],
+            ['num' => 'A003', 'status' => 'done', 'patient' => $patients[2], 'app' => $appointments[2], 'is_walk_in' => false, 'time' => '13:15:00'],
+            ['num' => 'A004', 'status' => 'done', 'patient' => $patients[5], 'app' => $appointments[5], 'is_walk_in' => false, 'time' => '17:45:00'],
+            ['num' => 'A005', 'status' => 'current', 'patient' => $patients[7], 'app' => $appointments[7], 'is_walk_in' => false, 'time' => '20:50:00'],
+            ['num' => 'A006', 'status' => 'waiting', 'patient' => $patients[9], 'app' => null, 'is_walk_in' => true, 'time' => '21:00:00'],
         ];
 
         foreach ($queueDefs as $q) {
@@ -657,7 +657,7 @@ class SeedThreeClinicStagingCommand extends Command
                 'amount' => 2500.00,
             ],
             [
-                'patient' => $patients[3],
+                'patient' => $patients[7],
                 'status' => 'open',
                 'chief_complaint' => 'Broken filling on upper premolar.',
                 'subjective' => 'Chipped filling while eating nuts yesterday.',
@@ -672,6 +672,13 @@ class SeedThreeClinicStagingCommand extends Command
         ];
 
         foreach ($encounters as $idx => $enc) {
+            $startedAt = ($enc['status'] === 'open')
+                ? Carbon::parse("{$todayStr} 21:05:00", 'Asia/Manila')
+                : Carbon::parse("{$todayStr} 09:30:00", 'Asia/Manila')->addHours($idx * 2);
+            $completedAt = ($enc['status'] === 'completed')
+                ? Carbon::parse("{$todayStr} 10:15:00", 'Asia/Manila')->addHours($idx * 2)
+                : null;
+
             $visit = PatientVisit::withoutGlobalScopes()->updateOrCreate(
                 [
                     'tenant_id' => $tenant->id,
@@ -683,8 +690,8 @@ class SeedThreeClinicStagingCommand extends Command
                     'treating_doctor_id' => $doctor->id,
                     'status' => $enc['status'],
                     'visit_type' => 'consultation',
-                    'started_at' => Carbon::parse("{$todayStr} 09:30:00", 'Asia/Manila')->addHours($idx * 2),
-                    'completed_at' => ($enc['status'] === 'completed') ? Carbon::parse("{$todayStr} 10:15:00", 'Asia/Manila')->addHours($idx * 2) : null,
+                    'started_at' => $startedAt,
+                    'completed_at' => $completedAt,
                     'chief_complaint' => $enc['chief_complaint'],
                     'clinical_summary' => $enc['assessment'],
                     'total_billed' => $enc['amount'],
@@ -972,10 +979,10 @@ class SeedThreeClinicStagingCommand extends Command
         $cSlots = [
             ['time' => '09:00:00', 'end' => '09:30:00', 'status' => 'completed', 'patient' => $patients[0], 'notes' => 'Morning consultation (Starter tier).'],
             ['time' => '11:30:00', 'end' => '12:00:00', 'status' => 'completed', 'patient' => $patients[1], 'notes' => 'Patient visit concluded.'],
-            ['time' => '14:00:00', 'end' => '14:30:00', 'status' => 'confirmed', 'patient' => $patients[2], 'notes' => 'Afternoon confirmed appointment.'],
-            ['time' => '16:00:00', 'end' => '16:30:00', 'status' => 'confirmed', 'patient' => $patients[3], 'notes' => 'Scheduled checkup.'],
-            ['time' => '19:00:00', 'end' => '19:30:00', 'status' => 'confirmed', 'patient' => $patients[4], 'notes' => 'Evening appointment slot.'],
-            ['time' => '21:00:00', 'end' => '21:30:00', 'status' => 'confirmed', 'patient' => $patients[5], 'notes' => 'Last valid evening slot before 10:00 PM.'],
+            ['time' => '14:00:00', 'end' => '14:30:00', 'status' => 'completed', 'patient' => $patients[2], 'notes' => 'Afternoon consultation concluded.'],
+            ['time' => '16:00:00', 'end' => '16:30:00', 'status' => 'completed', 'patient' => $patients[3], 'notes' => 'Scheduled checkup concluded.'],
+            ['time' => '19:00:00', 'end' => '19:30:00', 'status' => 'completed', 'patient' => $patients[4], 'notes' => 'Evening appointment concluded.'],
+            ['time' => '21:00:00', 'end' => '21:30:00', 'status' => 'confirmed', 'patient' => $patients[5], 'notes' => 'Evening booking before 10:00 PM.'],
         ];
 
         foreach ($cSlots as $cs) {
