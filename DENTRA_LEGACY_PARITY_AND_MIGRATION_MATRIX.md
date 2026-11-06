@@ -28,3 +28,4 @@
   - `--dry-run` performs **zero database writes** while validating deterministic IDs and calculating exact financial reconciliation (`source_total_fees` vs `migrated_total_fees`, `source_total_paid` vs `migrated_total_paid`, `source_total_balance` vs `migrated_total_balance`).
   - Live execution is strictly **idempotent**: re-running the migration updates existing records by deterministic keys (`chart_number`, `invoice_number`, `payment_number`) without creating duplicate patients, visits, invoices, or payments.
   - Real Legacy patient production data import into general shared staging remains **BLOCKED** by governance policy until explicit owner authorization; `--sanitize` is used for synthetic staging verification.
+

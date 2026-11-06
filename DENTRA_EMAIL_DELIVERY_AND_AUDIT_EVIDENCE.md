@@ -33,3 +33,4 @@
 - **Model & Table**: [`SecurityAuditEvent.php`](file:///home/zendrick/projects/Clinic/app/Models/SecurityAuditEvent.php) (`security_audit_events` table, migration `000063`)
 - **Controller & UI**: [`AuditTrailController.php`](file:///home/zendrick/projects/Clinic/app/Http/Controllers/Web/AuditTrailController.php), [`Admin/AuditLogs.tsx`](file:///home/zendrick/projects/Clinic/resources/js/Pages/Admin/AuditLogs.tsx) (`/app/audit-logs`)
 - **PHI Redaction**: `SecurityAuditService::scrubPhi()` recursively replaces sensitive keys (`first_name`, `last_name`, `email`, `phone`, `diagnosis`, `clinical_notes`, `prescription`, `password`, `token`, etc.) with `[MASKED_PHI]` before writing to both application logs and `security_audit_events`.
+
