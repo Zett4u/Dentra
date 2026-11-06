@@ -12,6 +12,10 @@ class DentistProfile extends Model
 {
     use HasFactory;
 
+    public const STATUS_UNVERIFIED = 'unverified';
+    public const STATUS_VERIFIED = 'verified';
+    public const STATUS_REVOKED = 'revoked';
+
     /**
      * Mass-assignable attributes.
      * Sensitive credentialing fields (verification_status, verified_at, verified_by_user_id,
@@ -22,8 +26,12 @@ class DentistProfile extends Model
         'user_id',
         'license_number',
         'specialization',
+        'primary_branch_id',
+        'chair_assignment',
         'can_prescribe',
         'can_supervise',
+        'can_collect_payments',
+        'leave_dates',
         'queue_status',
         'expires_at',
     ];
@@ -31,6 +39,8 @@ class DentistProfile extends Model
     protected $casts = [
         'can_prescribe' => 'boolean',
         'can_supervise' => 'boolean',
+        'can_collect_payments' => 'boolean',
+        'leave_dates' => 'array',
         'verified_at' => 'datetime',
         'expires_at' => 'datetime',
         'revoked_at' => 'datetime',

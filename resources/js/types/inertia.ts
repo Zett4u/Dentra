@@ -15,6 +15,7 @@ export interface TenantSharedContext {
     role: string;
     timezone: string;
     currency: string;
+    available_tenants?: Array<{ id: number; name: string; slug: string; role: string }>;
 }
 
 export interface BranchSharedContext {
@@ -23,6 +24,7 @@ export interface BranchSharedContext {
     status: string;
     role: string;
     is_org_admin_bypass: boolean;
+    available_branches?: Array<{ id: number; name: string; slug: string }>;
 }
 
 export interface NavigationBanner {

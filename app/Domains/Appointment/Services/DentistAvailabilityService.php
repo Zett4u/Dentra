@@ -81,6 +81,19 @@ class DentistAvailabilityService
             ];
         }
 
+        // Check if date is on doctor's configured leave / unavailable dates
+        $leaveDates = is_array($profile->leave_dates) ? $profile->leave_dates : [];
+        if (in_array($appointmentDay, $leaveDates, true)) {
+            return [
+                'appointment_day' => $appointmentDay,
+                'dentist_user_id' => $dentistUserId,
+                'dentist_name' => $dentistName,
+                'is_working_day' => false,
+                'reason' => 'on_leave',
+                'slots' => [],
+            ];
+        }
+
         // 4. Resolve dentist schedule (custom or default Mon-Sat 09:00-17:00, lunch 12:00-13:00, Sun off)
         $schedule = DentistSchedule::where('tenant_id', $tenantId)
             ->where('dentist_user_id', $dentistUserId)

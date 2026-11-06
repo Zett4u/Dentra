@@ -21,6 +21,7 @@ class Tenant extends Model
         'timezone',
         'currency',
         'default_clinical_chart',
+        'operations_mode',
         'clinical_preferences',
         'xoftware_org_id',
     ];

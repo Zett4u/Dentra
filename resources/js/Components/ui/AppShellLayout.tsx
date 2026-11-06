@@ -25,6 +25,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
     user,
     tenant,
     branch,
+    capabilities,
     navigation,
     activeSection = 'foundation',
     title,
@@ -35,6 +36,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
     const resolvedTenant = tenant !== undefined ? tenant : (page.props.tenant ?? null);
     const resolvedBranch = branch !== undefined ? branch : (page.props.branch ?? null);
     const resolvedNavigation = navigation !== undefined ? navigation : (page.props.navigation ?? null);
+    const resolvedCapabilities = capabilities !== undefined ? capabilities : (page.props.capabilities ?? null);
     const readSidebarCookie = (): boolean => {
         if (typeof document === 'undefined') return false;
         return document.cookie.split('; ').some((c) => c === 'saas_sidebar_open=true');
@@ -43,10 +45,43 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
     // Legacy V1: sidebar is a collapsed icon rail by default, remembered via cookie.
     const [desktopSidebarOpen, setDesktopSidebarOpen] = useState<boolean>(readSidebarCookie);
     const [userMenuOpen, setUserMenuOpen] = useState(false);
+    const [isLoggingOut, setIsLoggingOut] = useState(false);
+    const [isSwitchingContext, setIsSwitchingContext] = useState(false);
 
     const handleLogout = () => {
-        router.post('/logout');
+        if (isLoggingOut) return;
+        setIsLoggingOut(true);
+        setUserMenuOpen(false);
+        router.post('/logout', {}, {
+            onFinish: () => setIsLoggingOut(false),
+        });
     };
+
+    const handleSwitchBranch = (branchId: number) => {
+        if (isSwitchingContext || !branchId || branchId === resolvedBranch?.id) return;
+        setIsSwitchingContext(true);
+        router.post('/app/context/switch-branch', { branch_id: branchId }, {
+            preserveScroll: true,
+            onFinish: () => {
+                setIsSwitchingContext(false);
+                setUserMenuOpen(false);
+            },
+        });
+    };
+
+    const handleSwitchTenant = (tenantId: number) => {
+        if (isSwitchingContext || !tenantId || tenantId === resolvedTenant?.id) return;
+        setIsSwitchingContext(true);
+        router.post('/app/context/switch-tenant', { tenant_id: tenantId }, {
+            onFinish: () => {
+                setIsSwitchingContext(false);
+                setUserMenuOpen(false);
+            },
+        });
+    };
+
+    const availableBranches = resolvedBranch?.available_branches ?? [];
+    const availableTenants = resolvedTenant?.available_tenants ?? [];
 
     useEffect(() => {
         document.cookie = `saas_sidebar_open=${desktopSidebarOpen ? 'true' : 'false'}; path=/; max-age=31536000; SameSite=Lax`;
@@ -99,32 +134,49 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
         implemented: boolean;
         badge?: string;
     }
+
+    const userCaps = resolvedCapabilities || {};
+    const isAdmin = ['org_owner', 'admin', 'branch_admin'].includes(effectiveRole);
+    const isDoctor = effectiveRole === 'doctor';
+
+    // Capability-based dynamic navigation filtering
+    const canSeeReception = isAdmin || !!userCaps['queue.view'] || !!userCaps['queue.manage'];
+    const canSeeDcc = (isDoctor && !!userCaps['visits.open']) || !!userCaps['clinical_records.read'];
+    const canSeeCalendar = isAdmin || !!userCaps['appointments.view'] || !!userCaps['appointments.create'];
+    const canSeeFollowUp = isAdmin || !!userCaps['appointments.view'] || !!userCaps['patients.view'];
+    const canSeePatients = isAdmin || !!userCaps['patients.view'] || !!userCaps['patients.list'];
+    const canSeePackages = isAdmin || !!userCaps['billing.view'];
+    const canSeeBilling = isAdmin || !!userCaps['billing.view'] || !!userCaps['billing.process_payment'] || !!userCaps['billing.write'];
+    const canSeeAudit = isAdmin || !!userCaps['settings.manage'] || !!userCaps['users.manage'];
+    const canSeeAdmin = isAdmin || !!userCaps['users.manage'] || !!userCaps['branches.manage'] || !!userCaps['settings.manage'];
+
+    const coreItems: NavItem[] = [
+        { id: 'dashboard', label: 'Dashboard', href: '/app/foundation', icon: 'bi-speedometer2', active: activeSection === 'foundation' || activeSection === 'dashboard', implemented: true },
+        ...(canSeeReception ? [{ id: 'reception', label: 'Reception / Queue', href: '/app/staff/dashboard', icon: 'bi-clipboard2-pulse', active: activeSection === 'reception', implemented: true }] : []),
+        ...(canSeeDcc ? [{ id: 'dcc', label: 'Doctor Command Center', href: '/app/dcc', icon: 'bi-hospital', active: activeSection === 'dcc', implemented: true }] : []),
+        ...(canSeeCalendar ? [{ id: 'calendar', label: 'Calendar', href: '/app/calendar', icon: 'bi-calendar-week', active: activeSection === 'calendar', implemented: true }] : []),
+        ...(canSeeFollowUp ? [{ id: 'follow-up', label: 'Follow-Up Center', href: '/app/follow-ups', icon: 'bi-clock-history', active: activeSection === 'follow-up', implemented: true }] : []),
+    ];
+
+    const patientItems: NavItem[] = [
+        ...(canSeePatients ? [{ id: 'patient-records', label: 'Patient Records', href: '/app/patients', icon: 'bi-person-vcard', active: activeSection === 'patients', implemented: true }] : []),
+        ...(canSeePackages ? [{ id: 'clinic-packages', label: 'Clinic Packages', href: '/app/billing/packages', icon: 'bi-box-seam', active: activeSection === 'packages', implemented: true }] : []),
+    ];
+
+    const financialItems: NavItem[] = [
+        ...(canSeeBilling ? [{ id: 'billing', label: 'Billing', href: '/app/billing', icon: 'bi-cash-coin', active: activeSection === 'billing', implemented: true }] : []),
+    ];
+
+    const adminItems: NavItem[] = [
+        ...(canSeeAdmin ? [{ id: 'admin-team', label: 'Team & Branches', href: '/app/foundation', icon: 'bi-people', active: activeSection === 'foundation', implemented: true }] : []),
+        ...(canSeeAudit ? [{ id: 'audit-logs', label: 'Audit & Activity Logs', href: '/app/audit-logs', icon: 'bi-shield-check', active: activeSection === 'audit', implemented: true }] : []),
+    ];
+
     const sections: { label: string; items: NavItem[] }[] = [
-        {
-            label: 'Core Operations',
-            items: [
-                { id: 'dashboard', label: 'Dashboard', href: '/app/foundation', icon: 'bi-speedometer2', active: activeSection === 'foundation' || activeSection === 'dashboard', implemented: true },
-                { id: 'reception', label: 'Reception / Queue', href: '/app/staff/dashboard', icon: 'bi-clipboard2-pulse', active: activeSection === 'reception', implemented: true },
-                { id: 'dcc', label: 'Doctor Command Center', href: '/app/dcc', icon: 'bi-hospital', active: activeSection === 'dcc', implemented: true },
-                { id: 'calendar', label: 'Calendar', href: '/app/calendar', icon: 'bi-calendar-week', active: activeSection === 'calendar', implemented: true },
-                { id: 'follow-up', label: 'Follow-Up Center', href: '/app/follow-ups', icon: 'bi-clock-history', active: activeSection === 'follow-up', implemented: true },
-                { id: 'sms', label: 'SMS', href: '#sms', icon: 'bi-chat-dots', active: false, implemented: false },
-            ],
-        },
-        {
-            label: 'Patients',
-            items: [
-                { id: 'patient-records', label: 'Patient Records', href: '/app/patients', icon: 'bi-person-vcard', active: activeSection === 'patients', implemented: true },
-                { id: 'clinic-packages', label: 'Clinic Packages', href: '/app/billing/packages', icon: 'bi-box-seam', active: activeSection === 'packages', implemented: true },
-            ],
-        },
-        {
-            label: 'Billing & Governance',
-            items: [
-                { id: 'billing', label: 'Billing', href: '/app/billing', icon: 'bi-cash-coin', active: activeSection === 'billing', implemented: true },
-                { id: 'audit-logs', label: 'Audit & Activity Logs', href: '/app/audit-logs', icon: 'bi-shield-check', active: activeSection === 'audit', implemented: true },
-            ],
-        },
+        { label: 'Core Operations', items: coreItems },
+        ...(patientItems.length > 0 ? [{ label: 'Patients', items: patientItems }] : []),
+        ...(financialItems.length > 0 ? [{ label: 'Financial', items: financialItems }] : []),
+        ...(adminItems.length > 0 ? [{ label: 'Administration', items: adminItems }] : []),
     ];
 
     const toggleSidebar = () => {
@@ -274,24 +326,10 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                             <Link href="/app/foundation">Foundation POC</Link>
                         </div>
                     </nav>
-
-                    {/* Sidebar Logout Button */}
-                    <div className="p-3 border-t border-slate-200/80 bg-slate-50/50 mt-auto">
-                        <button
-                            type="button"
-                            data-testid="sidebar-logout-button"
-                            onClick={handleLogout}
-                            title="Sign Out"
-                            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-rose-700 hover:bg-rose-50 transition-colors"
-                        >
-                            <i className="bi bi-box-arrow-right text-base w-4 text-center shrink-0 text-rose-600" />
-                            {labelsVisible && <span>Sign Out</span>}
-                        </button>
-                    </div>
                 </aside>
 
                 <div className={`flex-1 min-w-0 flex flex-col ${activeSection === 'calendar' ? 'h-full min-h-0 overflow-hidden' : ''}`}>
-                    {/* Legacy V1 topbar: title left, bell + short user name right */}
+                    {/* Global Topbar: title left, notifications + single canonical account menu right */}
                     <header
                         style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
                         className="sticky top-0 z-[1020] flex h-16 min-h-16 shrink-0 items-center justify-between gap-4 border-b border-[#dfe6e8] bg-white px-4 sm:px-6"
@@ -316,6 +354,16 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                         </div>
 
                         <div className="relative flex items-center gap-3">
+                            {resolvedBranch && (
+                                <span
+                                    data-testid="header-active-branch-pill"
+                                    className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-700"
+                                >
+                                    <i className="bi bi-geo-alt-fill text-amber-600 text-[11px]" aria-hidden="true" />
+                                    <span className="max-w-36 truncate">{resolvedBranch.name}</span>
+                                </span>
+                            )}
+
                             <button
                                 type="button"
                                 className="relative inline-flex h-9 w-9 items-center justify-center rounded-full text-slate-800 hover:bg-slate-100"
@@ -330,81 +378,160 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                                 </span>
                             </button>
 
+                            {/* Single Canonical Account & Session Menu Button (Responsive Desktop + Mobile) */}
                             <button
                                 type="button"
                                 data-testid="user-menu-button"
                                 onClick={() => setUserMenuOpen((prev) => !prev)}
                                 aria-expanded={userMenuOpen}
                                 aria-haspopup="menu"
-                                className="hidden md:inline-flex items-center gap-1 rounded-md px-1 text-[0.9rem] font-semibold text-slate-900 hover:bg-slate-100"
+                                aria-label="Account and clinic session menu"
+                                className="inline-flex items-center gap-2 rounded-full sm:rounded-xl border border-slate-200 bg-slate-50/80 hover:bg-slate-100 p-1 sm:px-2.5 sm:py-1.5 text-sm font-semibold text-slate-900 transition"
                             >
-                                <span className="max-w-40 truncate" title={userName}>{shortName}</span>
-                                <i className="bi bi-caret-down-fill text-[0.55rem] text-slate-600" aria-hidden="true" />
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => setUserMenuOpen((prev) => !prev)}
-                                aria-label="Account menu"
-                                className="md:hidden inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#122a50] text-sm font-bold text-white"
-                            >
-                                {userName.charAt(0).toUpperCase() || 'U'}
+                                <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#122a50] text-xs font-bold text-[#c5a059]">
+                                    {userName.charAt(0).toUpperCase() || 'U'}
+                                </span>
+                                <span className="hidden md:inline max-w-36 truncate text-xs font-bold text-slate-900" title={userName}>
+                                    {shortName}
+                                </span>
+                                <i className="hidden md:inline bi bi-caret-down-fill text-[0.55rem] text-slate-500" aria-hidden="true" />
                             </button>
 
-                            {/* Account & clinic context (tenant / branch / role) */}
+                            {/* Canonical Account, Clinic/Branch Switcher & Single Log Out Menu */}
                             <div
                                 role="menu"
                                 data-testid="user-menu-panel"
                                 className={
                                     userMenuOpen
-                                        ? 'absolute right-0 top-full z-[1070] mt-2 w-72 rounded-xl border border-slate-200 bg-white p-0 shadow-lg'
+                                        ? 'absolute right-0 top-full z-[1070] mt-2 w-80 rounded-2xl border border-slate-200 bg-white p-0 shadow-xl'
                                         : 'sr-only pointer-events-none'
                                 }
                             >
-                                <div className="border-b border-slate-100 px-3 py-2">
-                                    <div className="truncate text-sm font-bold text-slate-900">{userName}</div>
-                                    <div className="text-xs text-slate-500">{userRole}</div>
+                                <div className="border-b border-slate-100 px-4 py-3 bg-slate-50/60 rounded-t-2xl">
+                                    <div className="truncate text-sm font-bold text-slate-900" data-testid="user-menu-name">
+                                        {userName}
+                                    </div>
+                                    <div className="text-xs text-slate-500 flex items-center gap-1.5 mt-0.5">
+                                        <span data-testid="role-context-badge" className="font-semibold text-[#122a50]">
+                                            Role: {effectiveRole}
+                                        </span>
+                                        <span>•</span>
+                                        <span>{userRole}</span>
+                                    </div>
                                 </div>
-                                <div className="flex flex-col gap-1.5 px-3 py-2.5">
+
+                                <div className="flex flex-col gap-2 px-4 py-3 border-b border-slate-100">
                                     {resolvedTenant && (
-                                        <span data-testid="tenant-context-badge" className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
-                                            <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
-                                            <span>Tenant: {resolvedTenant.name}</span>
-                                        </span>
+                                        <div className="space-y-1">
+                                            <span data-testid="tenant-context-badge" className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                                                <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
+                                                <span>Tenant: {resolvedTenant.name}</span>
+                                            </span>
+                                            {availableTenants.length > 1 && (
+                                                <div className="pt-1">
+                                                    <label htmlFor="switch-tenant-select" className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                                                        Switch Clinic Organization
+                                                    </label>
+                                                    <select
+                                                        id="switch-tenant-select"
+                                                        data-testid="switch-tenant-select"
+                                                        disabled={isSwitchingContext}
+                                                        value={resolvedTenant.id}
+                                                        onChange={(e) => handleSwitchTenant(Number(e.target.value))}
+                                                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800"
+                                                    >
+                                                        {availableTenants.map((t) => (
+                                                            <option key={t.id} value={t.id}>
+                                                                {t.name} ({t.role})
+                                                            </option>
+                                                        ))}
+                                                    </select>
+                                                </div>
+                                            )}
+                                        </div>
                                     )}
+
                                     {resolvedBranch && (
-                                        <span data-testid="branch-context-badge" className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-800">
-                                            <i className="bi bi-geo-alt-fill text-amber-600 text-[11px]" />
-                                            <span>Branch: {resolvedBranch.name}</span>
-                                        </span>
+                                        <div className="space-y-1">
+                                            <span data-testid="branch-context-badge" className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-800">
+                                                <i className="bi bi-geo-alt-fill text-amber-600 text-[11px]" />
+                                                <span>Branch: {resolvedBranch.name}</span>
+                                            </span>
+                                            {availableBranches.length > 1 && (
+                                                <div className="pt-1">
+                                                    <label htmlFor="switch-branch-select" className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                                                        Switch Active Branch
+                                                    </label>
+                                                    <select
+                                                        id="switch-branch-select"
+                                                        data-testid="switch-branch-select"
+                                                        disabled={isSwitchingContext}
+                                                        value={resolvedBranch.id}
+                                                        onChange={(e) => handleSwitchBranch(Number(e.target.value))}
+                                                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800"
+                                                    >
+                                                        {availableBranches.map((b) => (
+                                                            <option key={b.id} value={b.id}>
+                                                                {b.name}
+                                                            </option>
+                                                        ))}
+                                                    </select>
+                                                </div>
+                                            )}
+                                        </div>
                                     )}
-                                    <span data-testid="role-context-badge" className="text-xs font-medium text-slate-600">
-                                        Role: {effectiveRole}
-                                    </span>
+
+                                    {/* Active Operational Capabilities Badges */}
+                                    <div className="pt-2 border-t border-slate-100" data-testid="user-menu-capabilities">
+                                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5 flex items-center justify-between">
+                                            <span>Operational Capabilities</span>
+                                            <span className="text-[9px] font-semibold text-teal-700 bg-teal-50 px-1.5 py-0.5 rounded">
+                                                {isDoctor && !!userCaps['queue.manage'] ? 'All-in-One Doctor' : userRole}
+                                            </span>
+                                        </div>
+                                        <div className="flex flex-wrap gap-1">
+                                            {canSeeReception && (
+                                                <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 text-[10px] font-medium">Reception &amp; Queue</span>
+                                            )}
+                                            {canSeeDcc && (
+                                                <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[10px] font-medium">Doctor DCC</span>
+                                            )}
+                                            {canSeeCalendar && (
+                                                <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-medium">Calendar</span>
+                                            )}
+                                            {canSeeBilling && (
+                                                <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 text-[10px] font-medium">Billing &amp; POS</span>
+                                            )}
+                                            {canSeePatients && (
+                                                <span className="px-1.5 py-0.5 rounded bg-teal-50 text-teal-700 text-[10px] font-medium">Patient Records</span>
+                                            )}
+                                        </div>
+                                    </div>
                                 </div>
-                                <div className="border-t border-slate-100 p-2">
+
+                                <div className="p-2 space-y-1">
+                                    <Link
+                                        href="/app/foundation"
+                                        data-testid="menu-clinic-admin-link"
+                                        onClick={() => setUserMenuOpen(false)}
+                                        className="w-full flex items-center gap-2 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-lg transition-colors no-underline"
+                                    >
+                                        <i className="bi bi-gear text-sm text-slate-500" />
+                                        <span>Clinic Administration &amp; Team</span>
+                                    </Link>
+
                                     <button
                                         type="button"
                                         data-testid="menu-logout-button"
+                                        disabled={isLoggingOut}
                                         onClick={handleLogout}
-                                        className="w-full flex items-center gap-2 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50 rounded-lg transition-colors text-left"
+                                        className="w-full flex items-center gap-2 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50 rounded-lg transition-colors text-left disabled:opacity-50"
                                     >
                                         <i className="bi bi-box-arrow-right text-sm text-rose-600" />
-                                        <span>Sign Out</span>
+                                        <span>{isLoggingOut ? 'Signing Out...' : 'Log Out of Clinic Session'}</span>
                                     </button>
                                 </div>
                             </div>
-
-                            {/* Prominent Header Logout Button */}
-                            <button
-                                type="button"
-                                data-testid="header-logout-button"
-                                onClick={handleLogout}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-200 bg-rose-50/70 hover:bg-rose-100 text-rose-700 text-xs font-bold transition-all shadow-2xs active:scale-[0.98]"
-                                title="Sign out of clinic session"
-                            >
-                                <i className="bi bi-box-arrow-right text-xs" />
-                                <span className="hidden sm:inline">Logout</span>
-                            </button>
                         </div>
                     </header>
 

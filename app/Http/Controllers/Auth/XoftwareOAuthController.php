@@ -12,6 +12,7 @@ use App\Models\DentistProfile;
 use App\Models\Tenant;
 use App\Models\TenantMembership;
 use App\Models\User;
+use App\Models\WorkforceInvitation;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -240,9 +241,14 @@ class XoftwareOAuthController extends Controller
 
     /**
      * Terminate authenticated session cleanly.
+     * Strictly requires POST to prevent accidental GET prefetch logout.
      */
     public function logout(Request $request): RedirectResponse
     {
+        if (! $request->isMethod('post')) {
+            return redirect()->route('home');
+        }
+
         Auth::guard('web')->logout();
         $request->session()->invalidate();
         $request->session()->regenerateToken();
@@ -259,29 +265,9 @@ class XoftwareOAuthController extends Controller
      */
     public function resolveTenantAndRole(User $user, array $claims): array
     {
-        // 1. Check existing active local TenantMembership
-        $membership = $user->tenantMemberships()->where('status', 'active')->first();
-        if ($membership) {
-            $tenant = Tenant::where('id', $membership->tenant_id)->where('status', '!=', 'closed')->first();
-            if ($tenant) {
-                $branchMembership = $user->branchMemberships()
-                    ->where('tenant_id', $tenant->id)
-                    ->where('status', 'active')
-                    ->first();
-                $branch = $branchMembership
-                    ? Branch::withoutGlobalScopes()->where('id', $branchMembership->branch_id)->where('tenant_id', $tenant->id)->first()
-                    : Branch::withoutGlobalScopes()->where('tenant_id', $tenant->id)->where('status', 'active')->first();
+        $resolvedAuth = null;
 
-                return [
-                    'authorized' => true,
-                    'tenant' => $tenant,
-                    'branch' => $branch,
-                    'role' => $membership->role,
-                ];
-            }
-        }
-
-        // 2. Resolve via OIDC claims organizations projection (RFC 7636 / OIDC Core)
+        // 1. Reconcile OIDC claims organizations projection (RFC 7636 / OIDC Core) across all active orgs
         $organizations = $claims['organizations'] ?? [];
         if (! is_array($organizations)) {
             $organizations = [];
@@ -307,7 +293,28 @@ class XoftwareOAuthController extends Controller
             $tenant = Tenant::where('xoftware_org_id', $orgUuid)->where('status', '!=', 'closed')->first();
 
             if ($tenant) {
-                // Map central role to local role
+                // Respect local revocation or suspension: never silently re-activate a locally suspended/revoked membership via OIDC login
+                $existingMembership = TenantMembership::where('tenant_id', $tenant->id)
+                    ->where('user_id', $user->id)
+                    ->first();
+
+                if ($existingMembership && in_array($existingMembership->status, ['suspended', 'inactive'], true)) {
+                    continue;
+                }
+
+                // Check if there is a pending local WorkforceInvitation for this user in this tenant
+                $claimEmail = (string) ($claims['email'] ?? $user->getEmailAddress() ?? '');
+                $pendingInvite = null;
+                if ($claimEmail !== '') {
+                    $emailHmac = WorkforceInvitation::computeEmailHmac($claimEmail);
+                    $pendingInvite = WorkforceInvitation::where('tenant_id', $tenant->id)
+                        ->where('email_lookup_hmac', $emailHmac)
+                        ->where('status', 'pending')
+                        ->orderByDesc('id')
+                        ->first();
+                }
+
+                // Map central role to local role (invitation role or existing local role takes precedence for non-owners)
                 $tenantRole = match ($orgRole) {
                     'owner', 'org_owner' => 'org_owner',
                     'admin', 'tenant_admin' => 'admin',
@@ -316,6 +323,12 @@ class XoftwareOAuthController extends Controller
                     default => null,
                 };
 
+                if ($pendingInvite && $pendingInvite->isPendingValid()) {
+                    $tenantRole = $pendingInvite->role;
+                } elseif ($existingMembership && $existingMembership->status === 'active' && ! empty($existingMembership->role)) {
+                    $tenantRole = $existingMembership->role;
+                }
+
                 if ($tenantRole === null) {
                     continue; // Unknown role; fail-closed for this org
                 }
@@ -323,48 +336,116 @@ class XoftwareOAuthController extends Controller
                 // Provision local tenant membership
                 $membership = TenantMembership::updateOrCreate(
                     ['tenant_id' => $tenant->id, 'user_id' => $user->id],
-                    ['role' => $tenantRole, 'status' => 'active', 'joined_at' => now()]
+                    [
+                        'role' => $tenantRole,
+                        'staff_category' => $pendingInvite?->staff_category ?? ($existingMembership?->staff_category ?? $tenantRole),
+                        'primary_branch_id' => $pendingInvite?->primary_branch_id ?? $existingMembership?->primary_branch_id,
+                        'capability_overrides' => $pendingInvite?->capability_overrides ?? $existingMembership?->capability_overrides,
+                        'status' => 'active',
+                        'joined_at' => $existingMembership?->joined_at ?? now(),
+                    ]
                 );
 
-                // Resolve and assign branch
-                $branch = Branch::withoutGlobalScopes()->where('tenant_id', $tenant->id)->where('status', 'active')->first();
-                if ($branch) {
-                    $branchRole = in_array($tenantRole, ['org_owner', 'admin', 'branch_admin'], true) ? 'branch_admin' : $tenantRole;
-                    BranchMembership::updateOrCreate(
-                        ['tenant_id' => $tenant->id, 'branch_id' => $branch->id, 'user_id' => $user->id],
-                        ['role' => $branchRole, 'status' => 'active']
-                    );
-                }
+                // Resolve and assign permitted branches
+                $branch = null;
+                $branchRole = in_array($tenantRole, ['org_owner', 'admin', 'branch_admin'], true) ? 'branch_admin' : $tenantRole;
 
-                // If doctor: ensure DentistProfile exists, respecting local credential governance
-                if ($tenantRole === 'doctor') {
-                    $profile = DentistProfile::where('tenant_id', $tenant->id)->where('user_id', $user->id)->first();
-                    if (! $profile) {
-                        $profile = DentistProfile::create([
-                            'tenant_id' => $tenant->id,
-                            'user_id' => $user->id,
-                            'license_number' => 'PRC-SSO-'.str_pad((string) $user->id, 5, '0', STR_PAD_LEFT),
-                            'specialization' => 'General Clinical Dentistry',
-                            'queue_status' => 'available',
-                            'can_prescribe' => true,
-                            'can_supervise' => true,
-                        ]);
+                if ($pendingInvite && $pendingInvite->isPendingValid() && ! empty($pendingInvite->branch_ids)) {
+                    $validBranches = Branch::withoutGlobalScopes()
+                        ->where('tenant_id', $tenant->id)
+                        ->whereIn('id', $pendingInvite->branch_ids)
+                        ->where('status', 'active')
+                        ->get();
 
-                        $adminVerifier = User::where('id', '!=', $user->id)
-                            ->whereHas('tenantMemberships', fn ($q) => $q->where('tenant_id', $tenant->id)->whereIn('role', ['admin', 'org_owner'])->where('status', 'active'))
+                    foreach ($validBranches as $b) {
+                        BranchMembership::updateOrCreate(
+                            ['tenant_id' => $tenant->id, 'branch_id' => $b->id, 'user_id' => $user->id],
+                            ['role' => $branchRole, 'status' => 'active']
+                        );
+                    }
+                    $branch = $validBranches->firstWhere('id', $pendingInvite->primary_branch_id) ?? $validBranches->first();
+                } else {
+                    $existingBranchMembership = $user->branchMemberships()
+                        ->where('tenant_id', $tenant->id)
+                        ->where('status', 'active')
+                        ->first();
+                    if ($existingBranchMembership) {
+                        $branch = Branch::withoutGlobalScopes()
+                            ->where('tenant_id', $tenant->id)
+                            ->where('id', $existingBranchMembership->branch_id)
+                            ->where('status', 'active')
                             ->first();
-
-                        if ($adminVerifier) {
-                            $profile->verify($adminVerifier);
+                    }
+                    if (! $branch) {
+                        $branch = Branch::withoutGlobalScopes()->where('tenant_id', $tenant->id)->where('status', 'active')->first();
+                        if ($branch) {
+                            BranchMembership::updateOrCreate(
+                                ['tenant_id' => $tenant->id, 'branch_id' => $branch->id, 'user_id' => $user->id],
+                                ['role' => $branchRole, 'status' => 'active']
+                            );
                         }
                     }
                 }
+
+                // If doctor: ensure DentistProfile exists in UNVERIFIED state (never auto-verify or invent PRC licenses)
+                if ($tenantRole === 'doctor') {
+                    $profile = DentistProfile::where('tenant_id', $tenant->id)->where('user_id', $user->id)->first();
+                    if (! $profile) {
+                        DentistProfile::create([
+                            'tenant_id' => $tenant->id,
+                            'user_id' => $user->id,
+                            'license_number' => $pendingInvite?->license_number,
+                            'specialization' => $pendingInvite?->specialization ?? 'General Clinical Dentistry',
+                            'primary_branch_id' => $branch?->id,
+                            'queue_status' => 'available',
+                            'can_prescribe' => false,
+                            'can_supervise' => false,
+                        ]);
+                    }
+                }
+
+                if ($pendingInvite && $pendingInvite->isPendingValid()) {
+                    $pendingInvite->update([
+                        'status' => 'accepted',
+                        'accepted_at' => now(),
+                        'accepted_by_user_id' => $user->id,
+                    ]);
+                }
+
+                if ($resolvedAuth === null) {
+                    $resolvedAuth = [
+                        'authorized' => true,
+                        'tenant' => $tenant,
+                        'branch' => $branch,
+                        'role' => $tenantRole,
+                    ];
+                }
+            }
+        }
+
+        if ($resolvedAuth !== null) {
+            return $resolvedAuth;
+        }
+
+        // 2. Fall back to existing active local TenantMembership
+        $membership = $user->tenantMemberships()->where('status', 'active')->first();
+        if ($membership) {
+            $tenant = Tenant::where('id', $membership->tenant_id)->where('status', '!=', 'closed')->first();
+            if ($tenant) {
+                $branchMembership = $user->branchMemberships()
+                    ->where('tenant_id', $tenant->id)
+                    ->where('status', 'active')
+                    ->first();
+                $branch = $branchMembership
+                    ? Branch::withoutGlobalScopes()->where('id', $branchMembership->branch_id)->where('tenant_id', $tenant->id)->first()
+                    : Branch::withoutGlobalScopes()->where('tenant_id', $tenant->id)->where('status', 'active')->first();
 
                 return [
                     'authorized' => true,
                     'tenant' => $tenant,
                     'branch' => $branch,
-                    'role' => $tenantRole,
+                    'branch_id' => $branch?->id,
+                    'role' => $membership->role,
                 ];
             }
         }

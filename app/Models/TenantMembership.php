@@ -15,12 +15,22 @@ class TenantMembership extends Model
         'tenant_id',
         'user_id',
         'role',
+        'staff_category',
+        'operational_preset',
+        'workforce_code',
+        'primary_branch_id',
+        'capability_overrides',
         'status',
+        'suspension_reason',
         'joined_at',
+        'revoked_at',
+        'revoked_by_user_id',
     ];
 
     protected $casts = [
+        'capability_overrides' => 'array',
         'joined_at' => 'datetime',
+        'revoked_at' => 'datetime',
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
     ];

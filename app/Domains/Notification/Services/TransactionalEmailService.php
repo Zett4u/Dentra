@@ -9,6 +9,7 @@ use App\Models\Invoice;
 use App\Models\NotificationDelivery;
 use App\Models\Patient;
 use App\Models\PaymentTransaction;
+use App\Models\WorkforceInvitation;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -358,6 +359,107 @@ class TransactionalEmailService
                 patientFirstName: $patientFirstName,
                 introMessage: $intro,
                 details: $details
+            );
+        });
+
+        return $delivery;
+    }
+
+    /**
+     * Dispatch a Workforce Team Invitation email post-commit.
+     */
+    public function dispatchWorkforceInvitationEmail(
+        WorkforceInvitation $invitation,
+        string $acceptUrl,
+        ?int $actorUserId = null
+    ): NotificationDelivery {
+        $invitation->loadMissing(['tenant', 'primaryBranch', 'invitedBy']);
+
+        $clinicName = $invitation->tenant?->name ?? 'Dentra Dental Clinic';
+        $branchName = $invitation->primaryBranch?->name ?? 'Clinic Network';
+        $recipientEmail = trim((string) $invitation->email);
+        $hasValidEmail = ! empty($recipientEmail) && filter_var($recipientEmail, FILTER_VALIDATE_EMAIL);
+
+        $roleLabel = match ($invitation->role) {
+            'doctor' => 'Dentist / Doctor',
+            'admin' => 'Clinic Administrator',
+            'branch_admin' => 'Branch Manager',
+            default => $invitation->staff_category
+                ? ucwords(str_replace('_', ' ', (string) $invitation->staff_category))
+                : 'Clinic Staff',
+        };
+
+        $subject = "You're Invited to Join {$clinicName} on DENTRA";
+        $heading = 'Workforce Team Invitation';
+        $intro = "You have been invited by ".($invitation->invitedBy?->name ?? 'Clinic Administration')." to join {$clinicName} as {$roleLabel}.";
+
+        $idempotencyKey = substr(hash('sha256', implode('|', [
+            'workforce_invite',
+            $invitation->tenant_id,
+            $invitation->id,
+            $invitation->sent_count,
+            now()->format('YmdHi'),
+        ])), 0, 64);
+
+        $delivery = NotificationDelivery::updateOrCreate(
+            ['idempotency_key' => $idempotencyKey],
+            [
+                'tenant_id' => (int) $invitation->tenant_id,
+                'branch_id' => $invitation->primary_branch_id ? (int) $invitation->primary_branch_id : null,
+                'patient_id' => null,
+                'channel' => 'email',
+                'event_type' => 'workforce.invitation',
+                'recipient_reference' => $hasValidEmail ? $recipientEmail : self::maskEmail($recipientEmail),
+                'subject_summary' => $subject,
+                'resource_type' => 'workforce_invitation',
+                'resource_id' => (int) $invitation->id,
+                'triggered_by_user_id' => $actorUserId,
+                'status' => $hasValidEmail ? 'pending' : 'failed_terminal',
+                'delivery_outcome' => $hasValidEmail ? null : 'confirmed_failed',
+                'last_error' => $hasValidEmail ? null : 'Invitation does not have a valid email address.',
+                'attempt_count' => 0,
+            ]
+        );
+
+        if (! $hasValidEmail) {
+            return $delivery;
+        }
+
+        $details = [
+            'Clinic Organization' => $clinicName,
+            'Primary Branch' => $branchName,
+            'Assigned Role' => $roleLabel,
+            'Invitation Expires' => $invitation->expires_at?->format('F j, Y • g:i A') ?? '7 Days',
+        ];
+
+        $recipientFirstName = $invitation->first_name ?: 'Team Member';
+
+        DB::afterCommit(function () use (
+            $delivery,
+            $invitation,
+            $recipientEmail,
+            $clinicName,
+            $branchName,
+            $subject,
+            $heading,
+            $recipientFirstName,
+            $intro,
+            $details,
+            $acceptUrl
+        ) {
+            SendClinicTransactionalEmailJob::dispatch(
+                deliveryId: (int) $delivery->id,
+                tenantId: (int) $invitation->tenant_id,
+                recipientEmail: (string) $recipientEmail,
+                clinicName: $clinicName,
+                branchName: $branchName,
+                emailSubject: $subject,
+                heading: $heading,
+                patientFirstName: $recipientFirstName,
+                introMessage: $intro,
+                details: $details,
+                actionLabel: 'Accept Workforce Invitation',
+                actionUrl: $acceptUrl
             );
         });
 

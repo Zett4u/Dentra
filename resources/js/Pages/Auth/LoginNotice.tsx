@@ -292,8 +292,18 @@ export default function LoginNotice({
                                         DEBUG ONLY
                                     </span>
                                 </div>
-                                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                                     <Button
+                                        data-testid="dev-login-org_owner"
+                                        variant="outline"
+                                        size="sm"
+                                        className="text-xs justify-center"
+                                        onClick={() => handleDevLogin('org_owner', '/app/foundation')}
+                                    >
+                                        Sign In as Clinic Owner (PoC)
+                                    </Button>
+                                    <Button
+                                        data-testid="dev-login-staff"
                                         variant="outline"
                                         size="sm"
                                         className="text-xs justify-center"
@@ -302,6 +312,7 @@ export default function LoginNotice({
                                         Sign In as Receptionist (PoC)
                                     </Button>
                                     <Button
+                                        data-testid="dev-login-doctor"
                                         variant="outline"
                                         size="sm"
                                         className="text-xs justify-center"

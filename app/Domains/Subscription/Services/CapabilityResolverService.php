@@ -62,7 +62,7 @@ class CapabilityResolverService implements CapabilityResolver
     /**
      * Clinical capabilities strictly reserved for verified dentists in the treating practice.
      */
-    protected const CLINICAL_CAPABILITIES = [
+    public const CLINICAL_CAPABILITIES = [
         'clinical_records.read',
         'clinical_records.write',
         'clinical_notes.read',
@@ -75,6 +75,66 @@ class CapabilityResolverService implements CapabilityResolver
         'treatment_plans.approve',
         'visits.open',
         'visits.complete',
+    ];
+
+    /**
+     * Operational capabilities that Clinic Owners / Administrators may delegate or restrict
+     * for non-patient workforce members (never includes clinical signing/prescribing or tenant ownership).
+     */
+    public const DELEGABLE_CAPABILITIES = [
+        'patients.view',
+        'patients.list',
+        'patients.create',
+        'patients.edit',
+        'appointments.view',
+        'appointments.create',
+        'appointments.reschedule',
+        'appointments.manage_status',
+        'appointments.cancel',
+        'queue.view',
+        'queue.manage',
+        'billing.view',
+        'billing.write',
+        'billing.process_payment',
+        'reports.view',
+        'reminders.manage',
+        'reminders.email',
+        'reminders.sms',
+        'services.manage',
+    ];
+
+    /**
+     * Operational Presets for Flexible Clinic Operations Modes (Solo Practice vs Team-Based vs Custom).
+     */
+    public const PRESET_SOLO_PRACTICE_ALL_IN_ONE = 'all_in_one';
+    public const PRESET_DOCTOR_ONLY = 'doctor_only';
+    public const PRESET_RECEPTION_ONLY = 'reception_only';
+    public const PRESET_CUSTOM = 'custom';
+
+    /**
+     * Complete operational suite delegable to an All-in-One Doctor in a solo or hybrid practice.
+     * Note: Clinical signing/prescribing strictly requires verified DentistProfile in addition to these.
+     */
+    public const ALL_IN_ONE_CAPABILITIES = [
+        'queue.view',
+        'queue.manage',
+        'patients.view',
+        'patients.list',
+        'patients.create',
+        'patients.edit',
+        'appointments.view',
+        'appointments.create',
+        'appointments.reschedule',
+        'appointments.manage_status',
+        'appointments.cancel',
+        'reminders.manage',
+        'reminders.email',
+        'reminders.sms',
+        'billing.view',
+        'billing.write',
+        'billing.process_payment',
+        'reports.view',
+        'services.manage',
     ];
 
     /**
@@ -102,8 +162,8 @@ class CapabilityResolverService implements CapabilityResolver
         'appointments.reschedule' => ['staff', 'doctor', 'admin', 'org_owner'],
         'appointments.manage_status' => ['staff', 'doctor', 'admin', 'org_owner'],
         'appointments.cancel' => ['staff', 'doctor', 'admin', 'org_owner'],
-        'queue.view' => ['staff', 'doctor', 'admin'],
-        'queue.manage' => ['staff', 'doctor', 'admin'],
+        'queue.view' => ['staff', 'doctor', 'admin', 'org_owner'],
+        'queue.manage' => ['staff', 'admin', 'org_owner'],
         'visits.open' => ['doctor'],
         'visits.complete' => ['doctor'],
         'clinical_records.write' => ['doctor'],
@@ -255,15 +315,93 @@ class CapabilityResolverService implements CapabilityResolver
             return $this->resolveDelegatedView($user, $tenantCtx, $resource);
         }
 
-        // --- Factor 4: Role / Permission ---
+        // --- Factor 4: Role / Permission & Delegated Capability Overrides ---
+        $effectiveLookupRole = $userRole === 'branch_admin' ? 'admin' : $userRole;
+        if ($capability === 'branches.manage' && $userRole === 'branch_admin') {
+            $effectiveLookupRole = 'branch_admin';
+        }
+
         $allowedRoles = self::ROLE_PERMISSIONS[$capability] ?? [];
-        if (! in_array($userRole, $allowedRoles, true)) {
+        $hasRolePermission = in_array($effectiveLookupRole, $allowedRoles, true);
+
+        $membership = $membership ?? $user->getActiveTenantMembership($tenantCtx->getTenantId());
+
+        // Resolve branch context and branch membership if applicable
+        $branchMembership = ($branchCtx !== null)
+            ? $user->getActiveBranchMembership($tenantCtx->getTenantId(), $branchCtx->getBranchId())
+            : null;
+
+        $tenantOperationsMode = Tenant::withoutGlobalScopes()->whereKey($tenantCtx->getTenantId())->value('operations_mode') ?? 'team_based';
+
+        $branchOperationsMode = 'inherited';
+        if ($branchCtx !== null) {
+            $branchOperationsMode = Branch::withoutGlobalScopes()
+                ->where('tenant_id', $tenantCtx->getTenantId())
+                ->whereKey($branchCtx->getBranchId())
+                ->value('operations_mode') ?? 'inherited';
+        }
+
+        $effectiveMode = ($branchOperationsMode !== 'inherited' && ! empty($branchOperationsMode))
+            ? $branchOperationsMode
+            : $tenantOperationsMode;
+
+        // Resolve effective operational preset:
+        // Priority: branch_membership -> tenant_membership -> clinic operations_mode fallback
+        $effectivePreset = null;
+        if ($branchMembership && ! empty($branchMembership->operational_preset)) {
+            $effectivePreset = $branchMembership->operational_preset;
+        } elseif ($membership && ! empty($membership->operational_preset)) {
+            $effectivePreset = $membership->operational_preset;
+        } elseif ($effectiveMode === 'solo_practice' && $userRole === 'doctor') {
+            $effectivePreset = self::PRESET_SOLO_PRACTICE_ALL_IN_ONE;
+        } elseif ($userRole === 'doctor') {
+            $effectivePreset = self::PRESET_DOCTOR_ONLY;
+        }
+
+        // Apply All-in-One Doctor capability expansion
+        if ($userRole === 'doctor' && $effectivePreset === self::PRESET_SOLO_PRACTICE_ALL_IN_ONE) {
+            if (in_array($capability, self::ALL_IN_ONE_CAPABILITIES, true)) {
+                $hasRolePermission = true;
+            }
+        }
+
+        // Doctor financial collection delegation from DentistProfile
+        if ($userRole === 'doctor' && in_array($capability, ['billing.process_payment', 'billing.write'], true)) {
+            $dentistProfile = $user->getDentistProfile($tenantCtx->getTenantId());
+            if ($dentistProfile && $dentistProfile->can_collect_payments) {
+                $hasRolePermission = true;
+            }
+        }
+
+        // Dental assistant default restriction: cannot independently record billing writes unless explicitly delegated
+        if ($userRole === 'staff' && ($membership?->staff_category === 'dental_assistant') && in_array($capability, ['billing.process_payment', 'billing.write'], true)) {
+            $hasRolePermission = false;
+        }
+
+        // Merge tenant overrides and branch overrides (branch overrides take precedence)
+        $tenantOverrides = is_array($membership?->capability_overrides) ? $membership->capability_overrides : [];
+        $branchOverrides = is_array($branchMembership?->capability_overrides) ? $branchMembership->capability_overrides : [];
+        $effectiveOverrides = array_merge($tenantOverrides, $branchOverrides);
+
+        if (array_key_exists($capability, $effectiveOverrides)) {
+            if ($effectiveOverrides[$capability] === false) {
+                $hasRolePermission = false;
+            } elseif (
+                $effectiveOverrides[$capability] === true
+                && in_array($capability, self::DELEGABLE_CAPABILITIES, true)
+                && ! in_array($userRole, ['patient', 'guest'], true)
+            ) {
+                $hasRolePermission = true;
+            }
+        }
+
+        if (! $hasRolePermission) {
             return false;
         }
 
-        // Clinical capabilities require a verified, active DentistProfile in this tenant
+        // Clinical capabilities ALWAYS require a verified, active DentistProfile in this tenant and doctor role
         if (in_array($capability, self::CLINICAL_CAPABILITIES, true)) {
-            if (! $user->isVerifiedDentist($tenantCtx->getTenantId())) {
+            if ($userRole !== 'doctor' || ! $user->isVerifiedDentist($tenantCtx->getTenantId())) {
                 return false;
             }
         }
@@ -437,11 +575,15 @@ class CapabilityResolverService implements CapabilityResolver
 
         $activeMembership = $user->getActiveTenantMembership($tenantId);
         $hasAnyMembership = $activeMembership !== null || $user->tenantMemberships()->exists();
+        $overridesHash = $activeMembership && ! empty($activeMembership->capability_overrides)
+            ? substr(md5(json_encode($activeMembership->capability_overrides)), 0, 8)
+            : 'noov';
         $membershipState = $activeMembership
-            ? sprintf('m:%s:%s', $activeMembership->role, $activeMembership->status)
+            ? sprintf('m:%s:%s:%s:%s', $activeMembership->role, $activeMembership->status, (string) $activeMembership->staff_category, $overridesHash)
             : sprintf('nom:%d:%s', $hasAnyMembership ? 1 : 0, (string) $tenantCtx->getRole());
 
         $tenantTracksBranches = BranchMembership::withoutGlobalScopes()->where('tenant_id', $tenantId)->exists();
+        $bm = null;
         if ($branchCtx !== null) {
             $dbBranchStatus = (string) Branch::withoutGlobalScopes()
                 ->where('tenant_id', $tenantId)
@@ -463,6 +605,16 @@ class CapabilityResolverService implements CapabilityResolver
             $branchState = sprintf('nob:%d:%d', $tenantTracksBranches ? 1 : 0, $hasAnyActiveBranch ? 1 : 0);
         }
 
+        $branchOverridesHash = ($bm && ! empty($bm->capability_overrides))
+            ? substr(md5(json_encode($bm->capability_overrides)), 0, 8)
+            : 'nobov';
+        $branchPreset = $bm ? (string) $bm->operational_preset : 'nobp';
+        $tenantPreset = $activeMembership ? (string) $activeMembership->operational_preset : 'notp';
+        $tenantOpsMode = (string) Tenant::withoutGlobalScopes()->whereKey($tenantId)->value('operations_mode');
+        $branchOpsMode = ($branchCtx !== null)
+            ? (string) Branch::withoutGlobalScopes()->where('tenant_id', $tenantId)->whereKey($branchId)->value('operations_mode')
+            : 'nobop';
+
         $isVerifiedDentist = $user->isVerifiedDentist($tenantId) ? 1 : 0;
         $subState = $this->entitlementResolver->resolveForTenant($tenantId)->getSubscriptionState()->value;
         $txLevel = DB::transactionLevel();
@@ -472,6 +624,7 @@ class CapabilityResolverService implements CapabilityResolver
             $tenantState,
             $membershipState,
             $branchState,
+            "presets:{$tenantPreset}:{$branchPreset}:{$tenantOpsMode}:{$branchOpsMode}:{$branchOverridesHash}",
             "dentist:{$isVerifiedDentist}",
             "sub:{$subState}",
             "tx:{$txLevel}",

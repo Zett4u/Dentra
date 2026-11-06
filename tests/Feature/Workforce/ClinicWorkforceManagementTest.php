@@ -1,0 +1,806 @@
+<?php
+
+namespace Tests\Feature\Workforce;
+
+use App\Context\TenantContext;
+use App\Domains\Appointment\Services\DentistAvailabilityService;
+use App\Domains\Subscription\Contracts\CapabilityResolver;
+use App\Domains\Subscription\Enums\SubscriptionState;
+use App\Models\Appointment;
+use App\Models\Branch;
+use App\Models\BranchMembership;
+use App\Models\DentistProfile;
+use App\Models\DentistSchedule;
+use App\Models\NotificationDelivery;
+use App\Models\Patient;
+use App\Models\PatientBranchAssignment;
+use App\Models\SecurityAuditEvent;
+use App\Models\Tenant;
+use App\Models\TenantMembership;
+use App\Models\TenantSubscription;
+use App\Models\User;
+use App\Models\Visit;
+use App\Models\WorkforceInvitation;
+use Carbon\Carbon;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Queue;
+use Tests\TestCase;
+
+class ClinicWorkforceManagementTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private function createProClinicFixture(): array
+    {
+        $tenant = Tenant::create([
+            'name' => 'Metro Manila Dental Group',
+            'slug' => 'metro-manila-dental-'.uniqid(),
+            'xoftware_org_id' => 'org-uuid-'.uniqid(),
+            'status' => 'active',
+            'timezone' => 'Asia/Manila',
+            'currency' => 'PHP',
+        ]);
+
+        TenantSubscription::create([
+            'tenant_id' => $tenant->id,
+            'plan_code' => 'dentra_pro',
+            'status' => SubscriptionState::ACTIVE,
+            'effective_from' => now()->subDays(5),
+            'expires_at' => now()->addDays(25),
+            'entitlements' => [
+                'max_users' => 15,
+                'max_doctors' => 5,
+                'max_branches' => 5,
+            ],
+            'subscription_version' => 1,
+        ]);
+
+        $mainBranch = Branch::create([
+            'tenant_id' => $tenant->id,
+            'name' => 'Makati Main Branch',
+            'slug' => 'makati-main',
+            'status' => 'active',
+            'timezone' => 'Asia/Manila',
+            'operating_hours' => 'Mon–Sat • 9:00 AM – 6:00 PM',
+        ]);
+
+        $owner = new User([
+            'first_name' => 'Victoria',
+            'last_name' => 'Dominguez',
+            'role' => 'admin',
+            'status' => 'active',
+            'password' => 'central-sso-only',
+        ]);
+        $owner->setEmailAddress('owner.victoria.'.uniqid().'@metrodental.ph');
+        $owner->save();
+
+        TenantMembership::create([
+            'tenant_id' => $tenant->id,
+            'user_id' => $owner->id,
+            'role' => 'org_owner',
+            'staff_category' => 'clinic_owner',
+            'primary_branch_id' => $mainBranch->id,
+            'status' => 'active',
+            'joined_at' => now(),
+        ]);
+
+        BranchMembership::create([
+            'tenant_id' => $tenant->id,
+            'branch_id' => $mainBranch->id,
+            'user_id' => $owner->id,
+            'role' => 'branch_admin',
+            'status' => 'active',
+        ]);
+
+        return compact('tenant', 'mainBranch', 'owner');
+    }
+
+    public function test_scenario_a_first_clinic_setup_branch_creation_and_invitation_lifecycle(): void
+    {
+        Queue::fake();
+        $fx = $this->createProClinicFixture();
+        $tenant = $fx['tenant'];
+        $mainBranch = $fx['mainBranch'];
+        $owner = $fx['owner'];
+
+        $this->actingAs($owner)->withSession([
+            'active_tenant_id' => $tenant->id,
+            'active_branch_id' => $mainBranch->id,
+        ]);
+
+        // 1. Create a second operational branch
+        $branchRes = $this->postJson('/app/foundation/branches', [
+            'name' => 'BGC High Street Branch',
+            'slug' => 'bgc-high-street',
+            'address' => 'Bonifacio High Street, Taguig',
+            'phone' => '+63 2 8888 9999',
+            'operating_hours' => 'Mon–Sun • 10:00 AM – 7:00 PM',
+        ]);
+        $branchRes->assertOk()->assertJsonPath('success', true);
+        $bgcBranchId = (int) $branchRes->json('branch.id');
+
+        // 2. Invite a doctor and a receptionist
+        $docInviteRes = $this->postJson('/app/foundation/invitations', [
+            'email' => 'dr.miguel.santos@metrodental.ph',
+            'first_name' => 'Miguel',
+            'last_name' => 'Santos',
+            'role' => 'doctor',
+            'staff_category' => 'dentist',
+            'branch_ids' => [$mainBranch->id, $bgcBranchId],
+            'primary_branch_id' => $mainBranch->id,
+            'license_number' => 'PRC-DENT-004512',
+            'specialization' => 'Orthodontics',
+        ]);
+        $docInviteRes->assertCreated()->assertJsonPath('success', true);
+        $docToken = (string) $docInviteRes->json('invitation_token');
+        $docInvitationId = (int) $docInviteRes->json('invitation.id');
+
+        // Assert transactional invitation email delivery record created
+        $this->assertDatabaseHas('notification_deliveries', [
+            'tenant_id' => $tenant->id,
+            'event_type' => 'workforce.invitation',
+            'resource_type' => 'workforce_invitation',
+            'resource_id' => $docInvitationId,
+        ]);
+
+        // 3. Resend invitation rotates token
+        $resendRes = $this->postJson("/app/foundation/invitations/{$docInvitationId}/resend");
+        $resendRes->assertOk();
+        $rotatedToken = (string) $resendRes->json('invitation_token');
+        $this->assertNotSame($docToken, $rotatedToken);
+
+        // Old token is no longer valid
+        $this->getJson("/invitations/workforce/{$docToken}")->assertStatus(404);
+        // New token is valid
+        $this->getJson("/invitations/workforce/{$rotatedToken}")
+            ->assertOk()
+            ->assertJsonPath('valid', true)
+            ->assertJsonPath('role', 'doctor');
+
+        // 4. Wrong email user cannot claim the invitation token
+        $wrongUser = new User([
+            'first_name' => 'Intruder',
+            'last_name' => 'User',
+            'role' => 'staff',
+            'status' => 'active',
+            'password' => 'sso-only',
+        ]);
+        $wrongUser->setEmailAddress('wrong.person@example.com');
+        $wrongUser->save();
+
+        $this->actingAs($wrongUser)
+            ->postJson("/invitations/workforce/{$rotatedToken}/accept")
+            ->assertStatus(403);
+
+        // 5. Matching Central user accepts invitation
+        $doctorUser = new User([
+            'first_name' => 'Miguel',
+            'last_name' => 'Santos',
+            'role' => 'doctor',
+            'status' => 'active',
+            'password' => 'sso-only',
+        ]);
+        $doctorUser->setEmailAddress('dr.miguel.santos@metrodental.ph');
+        $doctorUser->save();
+
+        $acceptRes = $this->actingAs($doctorUser)
+            ->postJson("/invitations/workforce/{$rotatedToken}/accept");
+        $acceptRes->assertOk()->assertJsonPath('role', 'doctor');
+
+        // Single-use token cannot be reused
+        $this->actingAs($doctorUser)
+            ->postJson("/invitations/workforce/{$rotatedToken}/accept")
+            ->assertStatus(422);
+    }
+
+    public function test_scenario_b_doctor_unverified_restrictions_prc_verification_schedule_and_leave(): void
+    {
+        $fx = $this->createProClinicFixture();
+        $tenant = $fx['tenant'];
+        $mainBranch = $fx['mainBranch'];
+        $owner = $fx['owner'];
+
+        $doctor = new User([
+            'first_name' => 'Elena',
+            'last_name' => 'Reyes',
+            'role' => 'doctor',
+            'status' => 'active',
+            'password' => 'sso-only',
+        ]);
+        $doctor->setEmailAddress('dr.elena@metrodental.ph');
+        $doctor->save();
+
+        TenantMembership::create([
+            'tenant_id' => $tenant->id,
+            'user_id' => $doctor->id,
+            'role' => 'doctor',
+            'staff_category' => 'dentist',
+            'primary_branch_id' => $mainBranch->id,
+            'status' => 'active',
+            'joined_at' => now(),
+        ]);
+
+        BranchMembership::create([
+            'tenant_id' => $tenant->id,
+            'branch_id' => $mainBranch->id,
+            'user_id' => $doctor->id,
+            'role' => 'doctor',
+            'status' => 'active',
+        ]);
+
+        $profile = DentistProfile::create([
+            'tenant_id' => $tenant->id,
+            'user_id' => $doctor->id,
+            'primary_branch_id' => $mainBranch->id,
+            'license_number' => null,
+            'specialization' => 'Endodontics',
+            'verification_status' => DentistProfile::STATUS_UNVERIFIED,
+            'can_prescribe' => false,
+            'can_supervise' => false,
+        ]);
+
+        $docMem = TenantMembership::where('tenant_id', $tenant->id)->where('user_id', $doctor->id)->firstOrFail();
+        $resolver = app(CapabilityResolver::class);
+        $tenantCtx = TenantContext::fromMembership($tenant, $doctor, $docMem);
+
+        // 1. Unverified doctor has ZERO clinical charting/signing capabilities
+        $this->assertFalse($resolver->can($doctor, 'clinical_records.write', $tenantCtx));
+        $this->assertFalse($resolver->can($doctor, 'odontogram.write', $tenantCtx));
+        $this->assertFalse($resolver->can($doctor, 'visits.complete', $tenantCtx));
+
+        // 2. Doctor cannot self-verify or edit their own PRC credentials
+        $this->actingAs($doctor)->withSession([
+            'active_tenant_id' => $tenant->id,
+            'active_branch_id' => $mainBranch->id,
+        ]);
+        $this->postJson("/app/foundation/dentists/{$doctor->id}/verify")->assertStatus(403);
+        $this->postJson("/app/foundation/dentists/{$doctor->id}/credentials", [
+            'license_number' => 'PRC-SELF-999',
+        ])->assertStatus(403);
+
+        // 3. Owner updates PRC license, chair assignment, payment collection flag, and leave dates
+        $leaveDate = Carbon::tomorrow('Asia/Manila')->format('Y-m-d');
+        $this->actingAs($owner)->withSession([
+            'active_tenant_id' => $tenant->id,
+            'active_branch_id' => $mainBranch->id,
+        ]);
+
+        $credRes = $this->postJson("/app/foundation/dentists/{$doctor->id}/credentials", [
+            'license_number' => 'PRC-DENT-008812',
+            'specialization' => 'Endodontics & Microsurgery',
+            'chair_assignment' => 'Operatory Chair 3',
+            'can_collect_payments' => true,
+            'can_prescribe' => true,
+            'can_supervise' => true,
+            'leave_dates' => [$leaveDate],
+        ]);
+        $credRes->assertOk();
+
+        // Still unverified until explicit verify call
+        $this->assertFalse($profile->fresh()->isVerified());
+
+        // 4. Owner explicitly verifies PRC standing
+        $this->postJson("/app/foundation/dentists/{$doctor->id}/verify")
+            ->assertOk();
+
+        $this->assertTrue($profile->fresh()->isVerified());
+        $this->assertTrue($resolver->can($doctor, 'clinical_records.write', $tenantCtx));
+        $this->assertTrue($resolver->can($doctor, 'odontogram.write', $tenantCtx));
+        $this->assertTrue($resolver->can($doctor, 'billing.write', $tenantCtx));
+
+        // 5. Owner configures weekly schedule and verifies leave date blocks availability
+        $this->postJson("/app/foundation/dentists/{$doctor->id}/schedule", [
+            'branch_id' => $mainBranch->id,
+            'mon_working' => true, 'mon_start' => '09:00', 'mon_end' => '17:00',
+            'tue_working' => true, 'tue_start' => '09:00', 'tue_end' => '17:00',
+            'wed_working' => true, 'wed_start' => '09:00', 'wed_end' => '17:00',
+            'thu_working' => true, 'thu_start' => '09:00', 'thu_end' => '17:00',
+            'fri_working' => true, 'fri_start' => '09:00', 'fri_end' => '17:00',
+            'sat_working' => true, 'sat_start' => '09:00', 'sat_end' => '17:00',
+            'sun_working' => true, 'sun_start' => '09:00', 'sun_end' => '17:00',
+            'slot_duration_minutes' => 30,
+            'leave_dates' => [$leaveDate],
+        ])->assertOk();
+
+        TenantContext::set($tenantCtx);
+        $availability = app(DentistAvailabilityService::class)->getAvailableSlots(
+            $tenant->id,
+            $mainBranch->id,
+            $doctor->id,
+            $leaveDate
+        );
+        $this->assertFalse($availability['is_working_day']);
+        $this->assertSame('on_leave', $availability['reason']);
+    }
+
+    public function test_scenario_c_multi_branch_isolation_branch_switching_and_immediate_access_loss(): void
+    {
+        $fx = $this->createProClinicFixture();
+        $tenant = $fx['tenant'];
+        $branch1 = $fx['mainBranch'];
+        $owner = $fx['owner'];
+
+        $branch2 = Branch::create([
+            'tenant_id' => $tenant->id,
+            'name' => 'Quezon City Branch',
+            'slug' => 'qc-branch',
+            'status' => 'active',
+            'timezone' => 'Asia/Manila',
+        ]);
+
+        // Receptionist assigned ONLY to Branch 1
+        $receptionist = new User([
+            'first_name' => 'Camille',
+            'last_name' => 'Lopez',
+            'role' => 'staff',
+            'status' => 'active',
+            'password' => 'sso-only',
+        ]);
+        $receptionist->setEmailAddress('camille.lopez@metrodental.ph');
+        $receptionist->save();
+
+        TenantMembership::create([
+            'tenant_id' => $tenant->id,
+            'user_id' => $receptionist->id,
+            'role' => 'staff',
+            'staff_category' => 'receptionist',
+            'primary_branch_id' => $branch1->id,
+            'status' => 'active',
+            'joined_at' => now(),
+        ]);
+
+        BranchMembership::create([
+            'tenant_id' => $tenant->id,
+            'branch_id' => $branch1->id,
+            'user_id' => $receptionist->id,
+            'role' => 'staff',
+            'status' => 'active',
+        ]);
+
+        // Receptionist cannot switch to Branch 2
+        $this->actingAs($receptionist)->withSession([
+            'active_tenant_id' => $tenant->id,
+            'active_branch_id' => $branch1->id,
+        ]);
+
+        $this->postJson('/app/context/switch-branch', ['branch_id' => $branch2->id])
+            ->assertStatus(403);
+
+        // Owner assigns Receptionist to Branch 2
+        $this->actingAs($owner)->withSession([
+            'active_tenant_id' => $tenant->id,
+            'active_branch_id' => $branch1->id,
+        ]);
+        $this->postJson('/app/foundation/staff/assign-branch', [
+            'user_id' => $receptionist->id,
+            'branch_id' => $branch2->id,
+            'assigned' => true,
+        ])->assertOk();
+
+        // Receptionist can now switch to Branch 2 without logging out
+        $this->actingAs($receptionist)->withSession([
+            'active_tenant_id' => $tenant->id,
+            'active_branch_id' => $branch1->id,
+        ]);
+        $this->postJson('/app/context/switch-branch', ['branch_id' => $branch2->id])
+            ->assertOk()
+            ->assertJsonPath('active_branch_id', $branch2->id);
+        $this->assertAuthenticatedAs($receptionist);
+
+        // Owner unassigns Branch 2 from Receptionist
+        $this->actingAs($owner)->withSession([
+            'active_tenant_id' => $tenant->id,
+            'active_branch_id' => $branch1->id,
+        ]);
+        $this->postJson('/app/foundation/staff/assign-branch', [
+            'user_id' => $receptionist->id,
+            'branch_id' => $branch2->id,
+            'assigned' => false,
+        ])->assertOk();
+
+        // Receptionist immediately loses access to Branch 2 via header or switch
+        $this->actingAs($receptionist)
+            ->withSession(['active_tenant_id' => $tenant->id, 'active_branch_id' => $branch2->id])
+            ->withHeader('X-Branch-Id', (string) $branch2->id)
+            ->get('/app/patients')
+            ->assertStatus(403);
+    }
+
+    public function test_scenario_d_permission_boundaries_dental_assistant_delegation_and_owner_protection(): void
+    {
+        $fx = $this->createProClinicFixture();
+        $tenant = $fx['tenant'];
+        $branch = $fx['mainBranch'];
+        $owner = $fx['owner'];
+
+        $admin = new User([
+            'first_name' => 'Paolo',
+            'last_name' => 'Admin',
+            'role' => 'admin',
+            'status' => 'active',
+            'password' => 'sso-only',
+        ]);
+        $admin->setEmailAddress('paolo.admin@metrodental.ph');
+        $admin->save();
+
+        TenantMembership::create([
+            'tenant_id' => $tenant->id,
+            'user_id' => $admin->id,
+            'role' => 'admin',
+            'staff_category' => 'clinic_manager',
+            'primary_branch_id' => $branch->id,
+            'status' => 'active',
+            'joined_at' => now(),
+        ]);
+        BranchMembership::create([
+            'tenant_id' => $tenant->id,
+            'branch_id' => $branch->id,
+            'user_id' => $admin->id,
+            'role' => 'branch_admin',
+            'status' => 'active',
+        ]);
+
+        // 1. Admin cannot suspend, revoke, or demote the Clinic Owner
+        $this->actingAs($admin)->withSession([
+            'active_tenant_id' => $tenant->id,
+            'active_branch_id' => $branch->id,
+        ]);
+        $this->postJson("/app/foundation/members/{$owner->id}/suspend")->assertStatus(403);
+        $this->postJson("/app/foundation/members/{$owner->id}/revoke")->assertStatus(403);
+        $this->patchJson("/app/foundation/members/{$owner->id}", ['role' => 'staff'])->assertStatus(403);
+
+        // 2. Admin cannot self-escalate to org_owner
+        $this->patchJson("/app/foundation/members/{$admin->id}", ['role' => 'org_owner'])->assertStatus(403);
+
+        // 3. Dental Assistant default restriction vs explicit delegation
+        $assistant = new User([
+            'first_name' => 'Joy',
+            'last_name' => 'Assistant',
+            'role' => 'staff',
+            'status' => 'active',
+            'password' => 'sso-only',
+        ]);
+        $assistant->setEmailAddress('joy.assistant@metrodental.ph');
+        $assistant->save();
+
+        TenantMembership::create([
+            'tenant_id' => $tenant->id,
+            'user_id' => $assistant->id,
+            'role' => 'staff',
+            'staff_category' => 'dental_assistant',
+            'primary_branch_id' => $branch->id,
+            'status' => 'active',
+            'joined_at' => now(),
+        ]);
+        BranchMembership::create([
+            'tenant_id' => $tenant->id,
+            'branch_id' => $branch->id,
+            'user_id' => $assistant->id,
+            'role' => 'staff',
+            'status' => 'active',
+        ]);
+
+        $assistantMem = TenantMembership::where('tenant_id', $tenant->id)->where('user_id', $assistant->id)->firstOrFail();
+        $resolver = app(CapabilityResolver::class);
+        $assistantCtx = TenantContext::fromMembership($tenant, $assistant, $assistantMem);
+
+        // By default, dental_assistant cannot create invoices
+        $this->assertFalse($resolver->can($assistant, 'billing.write', $assistantCtx));
+
+        // Admin delegates billing.write AND attempts to delegate clinical_records.write (which must be stripped)
+        $this->patchJson("/app/foundation/members/{$assistant->id}", [
+            'capability_overrides' => [
+                'billing.write' => true,
+                'clinical_records.write' => true,
+                'odontogram.write' => true,
+            ],
+        ])->assertOk();
+
+        // Delegable billing.write is granted, but clinical_records.write is NEVER granted to non-dentist
+        $this->assertTrue($resolver->can($assistant, 'billing.write', $assistantCtx));
+        $this->assertFalse($resolver->can($assistant, 'clinical_records.write', $assistantCtx));
+        $this->assertFalse($resolver->can($assistant, 'odontogram.write', $assistantCtx));
+
+        // 4. Clinic Owner without verified dentist standing cannot sign clinical records
+        $ownerMem = TenantMembership::where('tenant_id', $tenant->id)->where('user_id', $owner->id)->firstOrFail();
+        $ownerCtx = TenantContext::fromMembership($tenant, $owner, $ownerMem);
+        $this->assertFalse($resolver->can($owner, 'clinical_records.write', $ownerCtx));
+        $this->assertFalse($resolver->can($owner, 'odontogram.write', $ownerCtx));
+    }
+
+    public function test_scenario_e_existing_central_user_joining_second_clinic_without_duplicate_user(): void
+    {
+        $fxA = $this->createProClinicFixture();
+        $clinicA = $fxA['tenant'];
+        $branchA = $fxA['mainBranch'];
+
+        $fxB = $this->createProClinicFixture();
+        $clinicB = $fxB['tenant'];
+        $branchB = $fxB['mainBranch'];
+        $ownerB = $fxB['owner'];
+
+        $sharedEmail = 'dr.shared.specialist@dentra.ph';
+        $doctor = new User([
+            'first_name' => 'Rafael',
+            'last_name' => 'Villanueva',
+            'role' => 'doctor',
+            'status' => 'active',
+            'password' => 'sso-only',
+        ]);
+        $doctor->setEmailAddress($sharedEmail);
+        $doctor->save();
+
+        TenantMembership::create([
+            'tenant_id' => $clinicA->id,
+            'user_id' => $doctor->id,
+            'role' => 'doctor',
+            'status' => 'active',
+            'joined_at' => now(),
+        ]);
+        BranchMembership::create([
+            'tenant_id' => $clinicA->id,
+            'branch_id' => $branchA->id,
+            'user_id' => $doctor->id,
+            'role' => 'doctor',
+            'status' => 'active',
+        ]);
+
+        // Clinic B invites the same email
+        $this->actingAs($ownerB)->withSession([
+            'active_tenant_id' => $clinicB->id,
+            'active_branch_id' => $branchB->id,
+        ]);
+        $inviteRes = $this->postJson('/app/foundation/invitations', [
+            'email' => $sharedEmail,
+            'first_name' => 'Rafael',
+            'last_name' => 'Villanueva',
+            'role' => 'doctor',
+            'branch_ids' => [$branchB->id],
+        ])->assertCreated();
+
+        $token = (string) $inviteRes->json('invitation_token');
+
+        // Doctor accepts Clinic B invitation
+        $this->actingAs($doctor)
+            ->postJson("/invitations/workforce/{$token}/accept")
+            ->assertOk();
+
+        // Strictly ONE User record exists for this email, with TWO separate TenantMemberships
+        $this->assertSame(1, User::where('email_lookup_hmac', WorkforceInvitation::computeEmailHmac($sharedEmail))->count());
+        $this->assertSame(2, TenantMembership::where('user_id', $doctor->id)->where('status', 'active')->count());
+
+        // Doctor can switch between Clinic A and Clinic B without logging out
+        $this->actingAs($doctor)->withSession([
+            'active_tenant_id' => $clinicB->id,
+            'active_branch_id' => $branchB->id,
+        ]);
+
+        $this->postJson('/app/context/switch-tenant', ['tenant_id' => $clinicA->id])
+            ->assertOk()
+            ->assertJsonPath('active_tenant_id', $clinicA->id);
+
+        $this->assertAuthenticatedAs($doctor);
+    }
+
+    public function test_scenario_f_starter_seat_and_branch_quotas_and_subscription_grace_restrictions(): void
+    {
+        $tenant = Tenant::create([
+            'name' => 'Starter Dental Clinic',
+            'slug' => 'starter-dental-'.uniqid(),
+            'status' => 'active',
+            'timezone' => 'Asia/Manila',
+            'currency' => 'PHP',
+        ]);
+
+        $sub = TenantSubscription::create([
+            'tenant_id' => $tenant->id,
+            'plan_code' => 'dentra_starter',
+            'status' => SubscriptionState::ACTIVE,
+            'effective_from' => now()->subDays(2),
+            'expires_at' => now()->addDays(28),
+            'entitlements' => [
+                'max_users' => 2,
+                'max_doctors' => 1,
+                'max_branches' => 1,
+            ],
+            'subscription_version' => 1,
+        ]);
+
+        $branch = Branch::create([
+            'tenant_id' => $tenant->id,
+            'name' => 'Starter Main Branch',
+            'slug' => 'starter-main',
+            'status' => 'active',
+            'timezone' => 'Asia/Manila',
+        ]);
+
+        $owner = new User([
+            'first_name' => 'Starter',
+            'last_name' => 'Owner',
+            'role' => 'admin',
+            'status' => 'active',
+            'password' => 'sso-only',
+        ]);
+        $owner->setEmailAddress('owner@starterclinic.ph');
+        $owner->save();
+
+        TenantMembership::create([
+            'tenant_id' => $tenant->id,
+            'user_id' => $owner->id,
+            'role' => 'org_owner',
+            'status' => 'active',
+            'joined_at' => now(),
+        ]);
+        BranchMembership::create([
+            'tenant_id' => $tenant->id,
+            'branch_id' => $branch->id,
+            'user_id' => $owner->id,
+            'role' => 'branch_admin',
+            'status' => 'active',
+        ]);
+
+        $this->actingAs($owner)->withSession([
+            'active_tenant_id' => $tenant->id,
+            'active_branch_id' => $branch->id,
+        ]);
+
+        // 1. Starter clinic with max_branches = 1 cannot add a 2nd branch
+        $this->postJson('/app/foundation/branches', [
+            'name' => 'Unauthorized Second Branch',
+        ])->assertStatus(422);
+
+        // 2. Invite 1 doctor (uses 2nd of 2 seats and 1st of 1 doctor seat)
+        $this->postJson('/app/foundation/invitations', [
+            'email' => 'doc1@starterclinic.ph',
+            'first_name' => 'Doc',
+            'last_name' => 'One',
+            'role' => 'doctor',
+            'branch_ids' => [$branch->id],
+        ])->assertCreated();
+
+        // 3. Inviting a 3rd user is blocked because 1 active + 1 pending invitation reserves all 2 seats
+        $this->postJson('/app/foundation/invitations', [
+            'email' => 'staff2@starterclinic.ph',
+            'first_name' => 'Staff',
+            'last_name' => 'Two',
+            'role' => 'staff',
+            'branch_ids' => [$branch->id],
+        ])->assertStatus(422);
+
+        // 4. Transition subscription to GRACE_PERIOD — inviting new members is blocked
+        $sub->update([
+            'status' => SubscriptionState::GRACE_PERIOD,
+            'entitlements' => ['max_users' => 10, 'max_doctors' => 5, 'max_branches' => 5],
+        ]);
+
+        $this->postJson('/app/foundation/invitations', [
+            'email' => 'grace.invite@starterclinic.ph',
+            'first_name' => 'Grace',
+            'last_name' => 'Blocked',
+            'role' => 'staff',
+            'branch_ids' => [$branch->id],
+        ])->assertStatus(403);
+    }
+
+    public function test_scenario_g_get_logout_never_terminates_session_while_post_logout_cleanly_terminates(): void
+    {
+        $fx = $this->createProClinicFixture();
+        $owner = $fx['owner'];
+        $tenant = $fx['tenant'];
+        $branch = $fx['mainBranch'];
+
+        $this->actingAs($owner)->withSession([
+            'active_tenant_id' => $tenant->id,
+            'active_branch_id' => $branch->id,
+        ]);
+
+        // 1. GET /logout must NOT terminate the session
+        $getRes = $this->get('/logout');
+        $getRes->assertRedirect(route('home'));
+        $this->assertAuthenticatedAs($owner);
+
+        // 2. POST /logout cleanly terminates the session
+        $postRes = $this->post('/logout');
+        $postRes->assertRedirect(route('login'));
+        $this->assertGuest();
+
+        // 3. Protected routes redirect to /login after logout
+        $this->get('/app/foundation')->assertRedirect(route('login'));
+    }
+
+    public function test_scenario_h_historical_attribution_preserved_after_member_suspension_or_revocation(): void
+    {
+        $fx = $this->createProClinicFixture();
+        $tenant = $fx['tenant'];
+        $branch = $fx['mainBranch'];
+        $owner = $fx['owner'];
+
+        $doctor = new User([
+            'first_name' => 'Marco',
+            'last_name' => 'Diaz',
+            'role' => 'doctor',
+            'status' => 'active',
+            'password' => 'sso-only',
+        ]);
+        $doctor->setEmailAddress('dr.marco@metrodental.ph');
+        $doctor->save();
+
+        TenantMembership::create([
+            'tenant_id' => $tenant->id,
+            'user_id' => $doctor->id,
+            'role' => 'doctor',
+            'status' => 'active',
+            'joined_at' => now(),
+        ]);
+        BranchMembership::create([
+            'tenant_id' => $tenant->id,
+            'branch_id' => $branch->id,
+            'user_id' => $doctor->id,
+            'role' => 'doctor',
+            'status' => 'active',
+        ]);
+
+        $profile = DentistProfile::create([
+            'tenant_id' => $tenant->id,
+            'user_id' => $doctor->id,
+            'license_number' => 'PRC-007711',
+            'specialization' => 'General Dentistry',
+            'can_prescribe' => true,
+            'can_supervise' => true,
+        ]);
+        $profile->verify($owner);
+
+        $patient = Patient::create([
+            'tenant_id' => $tenant->id,
+            'chart_number' => 'PT-HIST-0001',
+            'first_name' => 'Ana',
+            'last_name' => 'Reyes',
+            'dob' => '1992-03-10',
+            'gender' => 'female',
+            'status' => 'active',
+        ]);
+        PatientBranchAssignment::create([
+            'tenant_id' => $tenant->id,
+            'patient_id' => $patient->id,
+            'branch_id' => $branch->id,
+            'assignment_type' => 'primary',
+            'assigned_at' => now(),
+        ]);
+
+        $appointment = Appointment::create([
+            'tenant_id' => $tenant->id,
+            'branch_id' => $branch->id,
+            'patient_id' => $patient->id,
+            'dentist_user_id' => $doctor->id,
+            'scheduling_type' => 'fixed_one_hour',
+            'appointment_day' => now()->format('Y-m-d'),
+            'scheduled_start_at' => now()->subHour(),
+            'scheduled_end_at' => now(),
+            'status' => 'completed',
+        ]);
+
+        // Owner revokes the doctor's clinic membership
+        $this->actingAs($owner)->withSession([
+            'active_tenant_id' => $tenant->id,
+            'active_branch_id' => $branch->id,
+        ]);
+
+        $this->postJson("/app/foundation/members/{$doctor->id}/revoke")
+            ->assertOk()
+            ->assertJsonPath('status', 'inactive');
+
+        // Historical appointment still exists and preserves dentist_user_id attribution
+        $this->assertDatabaseHas('appointments', [
+            'id' => $appointment->id,
+            'dentist_user_id' => $doctor->id,
+            'status' => 'completed',
+        ]);
+
+        // Audit trail recorded the revocation
+        $this->assertTrue(
+            SecurityAuditEvent::where('tenant_id', $tenant->id)
+                ->where('action', 'workforce.member.revoked')
+                ->exists()
+        );
+    }
+}

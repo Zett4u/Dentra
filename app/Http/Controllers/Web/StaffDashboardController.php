@@ -37,6 +37,14 @@ class StaffDashboardController extends Controller
 
         $tenantId = (int) $tenantContext->getTenantId();
         $branchId = (int) $branchContext->getBranchId();
+
+        if (
+            ! $this->capabilityResolver->can($request->user(), 'queue.manage', $tenantContext, $branchContext)
+            && ! in_array($tenantContext->getRole(), ['org_owner', 'admin'], true)
+        ) {
+            abort(403, 'UNAUTHORIZED_RECEPTION: Reception & Queue access required.');
+        }
+
         $today = now()->toDateString();
 
         // 1. Fetch Verified Branch Dentists with queue_status

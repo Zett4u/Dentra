@@ -199,10 +199,16 @@ class XoftwareSSOFlowTest extends TestCase
         $this->assertSame($branch->id, session('active_branch_id'));
         $this->assertSame('doctor', Auth::user()->role);
 
-        // Verify DentistProfile was created and verified
+        // Verify DentistProfile was created in unverified standing (no auto-verification on SSO login)
         $profile = DentistProfile::where('tenant_id', $tenant->id)->where('user_id', Auth::id())->first();
         $this->assertNotNull($profile);
-        $this->assertTrue($profile->isVerified());
+        $this->assertFalse($profile->isVerified());
+        $this->assertFalse($profile->canPrescribe());
+
+        // Only explicit Clinic Admin verification after PRC license submission grants verified standing
+        $profile->update(['license_number' => 'PRC-DENT-004411']);
+        $profile->verify($clinicAdmin);
+        $this->assertTrue($profile->fresh()->isVerified());
     }
 
     public function test_callback_authorizes_staff_and_redirects_to_staff_dashboard(): void

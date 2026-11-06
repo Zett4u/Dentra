@@ -18,11 +18,14 @@ class Branch extends Model
         'name',
         'slug',
         'status',
+        'operations_mode',
         'address',
         'phone',
+        'operating_hours',
     ];
 
     protected $casts = [
+        'operating_hours' => 'array',
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
     ];

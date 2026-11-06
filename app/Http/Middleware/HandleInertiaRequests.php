@@ -63,6 +63,23 @@ class HandleInertiaRequests extends Middleware
                     return null;
                 }
                 $tenantContext = TenantContext::current();
+                $user = $request->user();
+
+                $availableTenants = $user
+                    ? $user->tenantMemberships()
+                        ->where('status', 'active')
+                        ->with('tenant:id,name,slug,status')
+                        ->get()
+                        ->filter(fn ($m) => $m->tenant && $m->tenant->status !== 'closed')
+                        ->map(fn ($m) => [
+                            'id' => (int) $m->tenant->id,
+                            'name' => (string) $m->tenant->name,
+                            'slug' => (string) $m->tenant->slug,
+                            'role' => (string) $m->role,
+                        ])
+                        ->values()
+                        ->all()
+                    : [];
 
                 return [
                     'id' => $tenantContext->getTenantId(),
@@ -72,6 +89,7 @@ class HandleInertiaRequests extends Middleware
                     'role' => $tenantContext->getRole(),
                     'timezone' => $tenantContext->getTimezone(),
                     'currency' => $tenantContext->getCurrency(),
+                    'available_tenants' => $availableTenants,
                 ];
             },
             'branch' => function () use ($request) {
@@ -79,6 +97,40 @@ class HandleInertiaRequests extends Middleware
                     return null;
                 }
                 $branchContext = BranchContext::current();
+                $tenantContext = TenantContext::current();
+                $user = $request->user();
+                $tenantId = $tenantContext->getTenantId();
+
+                $availableBranches = [];
+                if ($user) {
+                    if ($tenantContext->isAdmin()) {
+                        $availableBranches = \App\Models\Branch::where('tenant_id', $tenantId)
+                            ->where('status', 'active')
+                            ->orderBy('id')
+                            ->get(['id', 'name', 'slug', 'status'])
+                            ->map(fn ($b) => [
+                                'id' => (int) $b->id,
+                                'name' => (string) $b->name,
+                                'slug' => (string) $b->slug,
+                            ])
+                            ->values()
+                            ->all();
+                    } else {
+                        $availableBranches = $user->branchMemberships()
+                            ->where('tenant_id', $tenantId)
+                            ->where('status', 'active')
+                            ->with('branch:id,name,slug,status')
+                            ->get()
+                            ->filter(fn ($bm) => $bm->branch && $bm->branch->status === 'active')
+                            ->map(fn ($bm) => [
+                                'id' => (int) $bm->branch->id,
+                                'name' => (string) $bm->branch->name,
+                                'slug' => (string) $bm->branch->slug,
+                            ])
+                            ->values()
+                            ->all();
+                    }
+                }
 
                 return $branchContext ? [
                     'id' => $branchContext->getBranchId(),
@@ -86,6 +138,7 @@ class HandleInertiaRequests extends Middleware
                     'status' => $branchContext->getStatus(),
                     'role' => $branchContext->getRole(),
                     'is_org_admin_bypass' => $branchContext->isOrgAdminBypass(),
+                    'available_branches' => $availableBranches,
                 ] : null;
             },
             'capabilities' => function () use ($request) {

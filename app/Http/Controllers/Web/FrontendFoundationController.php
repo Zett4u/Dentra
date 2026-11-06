@@ -6,19 +6,28 @@ use App\Context\BranchContext;
 use App\Context\TenantContext;
 use App\Domains\Export\Contracts\DataExportAuthorization;
 use App\Domains\Export\Contracts\TenantDataExport;
+use App\Domains\Notification\Services\TransactionalEmailService;
 use App\Domains\Patient\Services\PatientCryptoService;
-use App\Services\Crypto\CryptoService;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
+use App\Domains\Subscription\Enums\SubscriptionState;
+use App\Domains\Subscription\Services\CapabilityResolverService;
 use App\Http\Controllers\Controller;
+use App\Models\Appointment;
 use App\Models\Branch;
 use App\Models\BranchMembership;
 use App\Models\DataExport;
 use App\Models\DentistProfile;
+use App\Models\DentistSchedule;
 use App\Models\Patient;
 use App\Models\PatientBranchAssignment;
+use App\Models\SecurityAuditEvent;
 use App\Models\Tenant;
 use App\Models\TenantMembership;
+use App\Models\TenantSubscription;
 use App\Models\User;
+use App\Models\WorkforceInvitation;
+use App\Services\Audit\SecurityAuditService;
+use App\Services\Crypto\CryptoService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -101,38 +110,110 @@ class FrontendFoundationController extends Controller
 
         $tenantId = (int) $tenantContext->getTenantId();
 
-        // 1. Branches
-        $branches = Branch::where('tenant_id', $tenantId)
-            ->withCount('memberships')
-            ->get()
-            ->map(fn ($b) => [
-                'id' => (int) $b->id,
-                'name' => $b->name,
-                'slug' => $b->slug,
-                'status' => $b->status,
-                'address' => $b->address,
-                'phone' => $b->phone,
-                'memberships_count' => (int) $b->memberships_count,
-                'created_at' => $b->created_at?->toIso8601String(),
-            ]);
+        // 1. Operational Branches
+        $allBranchMemberships = BranchMembership::where('tenant_id', $tenantId)
+            ->where('status', 'active')
+            ->get();
 
-        // 2. Doctor Credentialing
+        $branches = Branch::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->orderBy('id')
+            ->get()
+            ->map(function ($b) use ($allBranchMemberships) {
+                $branchMems = $allBranchMemberships->where('branch_id', $b->id);
+
+                return [
+                    'id' => (int) $b->id,
+                    'name' => $b->name,
+                    'slug' => $b->slug,
+                    'status' => $b->status,
+                    'address' => $b->address,
+                    'phone' => $b->phone,
+                    'operations_mode' => $b->operations_mode ?? 'inherited',
+                    'operating_hours' => $b->operating_hours ?? 'Mon–Sat • 9:00 AM – 6:00 PM',
+                    'memberships_count' => $branchMems->count(),
+                    'doctors_count' => $branchMems->where('role', 'doctor')->count(),
+                    'staff_count' => $branchMems->whereIn('role', ['staff', 'branch_admin'])->count(),
+                    'created_at' => $b->created_at?->toIso8601String(),
+                ];
+            });
+
+        // 2. Doctor Credentialing, Branch Assignments, Weekly Schedules & Leave Dates
         $doctorMemberships = TenantMembership::where('tenant_id', $tenantId)
             ->where('role', 'doctor')
             ->with(['user.dentistProfiles'])
             ->get();
 
-        $dentists = $doctorMemberships->map(function ($m) use ($tenantId) {
+        $allSchedules = DentistSchedule::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->get();
+
+        $dentists = $doctorMemberships->map(function ($m) use ($tenantId, $allBranchMemberships, $allSchedules) {
             $u = $m->user;
             $profile = $u?->getDentistProfile($tenantId);
+            $assignedBranchIds = $allBranchMemberships
+                ->where('user_id', $u->id)
+                ->pluck('branch_id')
+                ->map(fn ($id) => (int) $id)
+                ->values()
+                ->all();
+
+            $docSchedules = $allSchedules
+                ->where('dentist_user_id', $u->id)
+                ->map(fn (DentistSchedule $s) => [
+                    'id' => (int) $s->id,
+                    'branch_id' => (int) $s->branch_id,
+                    'mon_working' => (bool) $s->mon_working,
+                    'mon_start' => substr((string) $s->mon_start, 0, 5),
+                    'mon_end' => substr((string) $s->mon_end, 0, 5),
+                    'tue_working' => (bool) $s->tue_working,
+                    'tue_start' => substr((string) $s->tue_start, 0, 5),
+                    'tue_end' => substr((string) $s->tue_end, 0, 5),
+                    'wed_working' => (bool) $s->wed_working,
+                    'wed_start' => substr((string) $s->wed_start, 0, 5),
+                    'wed_end' => substr((string) $s->wed_end, 0, 5),
+                    'thu_working' => (bool) $s->thu_working,
+                    'thu_start' => substr((string) $s->thu_start, 0, 5),
+                    'thu_end' => substr((string) $s->thu_end, 0, 5),
+                    'fri_working' => (bool) $s->fri_working,
+                    'fri_start' => substr((string) $s->fri_start, 0, 5),
+                    'fri_end' => substr((string) $s->fri_end, 0, 5),
+                    'sat_working' => (bool) $s->sat_working,
+                    'sat_start' => substr((string) $s->sat_start, 0, 5),
+                    'sat_end' => substr((string) $s->sat_end, 0, 5),
+                    'sun_working' => (bool) $s->sun_working,
+                    'sun_start' => substr((string) $s->sun_start, 0, 5),
+                    'sun_end' => substr((string) $s->sun_end, 0, 5),
+                    'lunch_start' => $s->lunch_start ? substr((string) $s->lunch_start, 0, 5) : '12:00',
+                    'lunch_end' => $s->lunch_end ? substr((string) $s->lunch_end, 0, 5) : '13:00',
+                    'slot_duration_minutes' => (int) ($s->slot_duration_minutes ?: 30),
+                    'appointment_buffer_minutes' => (int) ($s->appointment_buffer_minutes ?: 0),
+                    'max_patients_per_day' => (int) ($s->max_patients_per_day ?: 16),
+                ])
+                ->values()
+                ->all();
+
+            $upcomingAppointmentsCount = Appointment::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('dentist_user_id', $u->id)
+                ->whereIn('status', ['scheduled', 'confirmed', 'rescheduled'])
+                ->count();
 
             return [
                 'user_id' => (int) $u->id,
                 'name' => $u->name,
                 'email' => $u->getEmailAddress(),
+                'membership_status' => $m->status,
                 'dentist_profile_id' => $profile?->id,
                 'license_number' => $profile?->license_number ?? '',
                 'specialization' => $profile?->specialization ?? 'General Dentistry',
+                'primary_branch_id' => $profile?->primary_branch_id
+                    ? (int) $profile->primary_branch_id
+                    : ($m->primary_branch_id ? (int) $m->primary_branch_id : ($assignedBranchIds[0] ?? null)),
+                'assigned_branch_ids' => $assignedBranchIds,
+                'chair_assignment' => $profile?->chair_assignment ?? '',
+                'can_collect_payments' => (bool) ($profile?->can_collect_payments ?? false),
+                'queue_status' => $profile?->queue_status ?? 'available',
                 'can_prescribe' => (bool) ($profile?->canPrescribe() ?? false),
                 'can_supervise' => (bool) ($profile?->can_supervise ?? false),
                 'verification_status' => $profile?->verification_status ?? 'unverified',
@@ -140,34 +221,140 @@ class FrontendFoundationController extends Controller
                 'verified_at' => $profile?->verified_at?->toIso8601String(),
                 'verified_by_name' => $profile?->verifiedBy?->name,
                 'expires_at' => $profile?->expires_at?->format('Y-m-d'),
+                'leave_dates' => is_array($profile?->leave_dates) ? array_values($profile->leave_dates) : [],
+                'schedules' => $docSchedules,
+                'upcoming_appointments_count' => $upcomingAppointmentsCount,
             ];
-        });
+        })->values();
 
-        // 3. Staff & Branch Assignments
-        $staffMemberships = TenantMembership::where('tenant_id', $tenantId)
-            ->whereIn('role', ['admin', 'doctor', 'staff'])
+        // 3. Unified Team Members & Staff Directory
+        $allTenantMemberships = TenantMembership::where('tenant_id', $tenantId)
             ->with(['user'])
+            ->orderBy('id')
             ->get();
 
-        $staff = $staffMemberships->map(function ($m) use ($tenantId) {
+        $recentAuditByActor = SecurityAuditEvent::where('tenant_id', $tenantId)
+            ->orderByDesc('id')
+            ->limit(100)
+            ->get();
+
+        $members = $allTenantMemberships->map(function (TenantMembership $m) use ($tenantId, $tenantContext, $allBranchMemberships, $dentists, $recentAuditByActor) {
             $u = $m->user;
-            $assignedBranchIds = BranchMembership::where('tenant_id', $tenantId)
+            if (! $u) {
+                return null;
+            }
+            $assignedBranchIds = $allBranchMemberships
                 ->where('user_id', $u->id)
                 ->pluck('branch_id')
                 ->map(fn ($id) => (int) $id)
+                ->values()
                 ->all();
 
+            $resolvedMap = $m->status === 'active'
+                ? $this->capabilityResolver->resolveCapabilities($u, $tenantContext, null)
+                : [];
+            $effectiveCaps = array_keys(array_filter($resolvedMap, fn ($allowed) => (bool) $allowed));
+
+            $docInfo = $dentists->firstWhere('user_id', (int) $u->id);
+
+            $memberLogs = $recentAuditByActor
+                ->filter(function (SecurityAuditEvent $log) use ($u) {
+                    $ctx = is_array($log->context) ? $log->context : [];
+                    return (int) $log->actor_id === (int) $u->id
+                        || (isset($ctx['target_user_id']) && (int) $ctx['target_user_id'] === (int) $u->id);
+                })
+                ->take(5)
+                ->map(fn (SecurityAuditEvent $log) => [
+                    'id' => (int) $log->id,
+                    'action' => $log->action,
+                    'created_at' => ($log->occurred_at ?? $log->created_at)?->toIso8601String(),
+                    'context' => $log->context,
+                ])
+                ->values()
+                ->all();
+
+            $staffCategory = $m->staff_category ?: match ($m->role) {
+                'org_owner' => 'clinic_owner',
+                'admin' => 'clinic_manager',
+                'branch_admin' => 'clinic_manager',
+                'doctor' => 'dentist',
+                default => 'receptionist',
+            };
+
             return [
+                'membership_id' => (int) $m->id,
                 'user_id' => (int) $u->id,
                 'name' => $u->name,
+                'first_name' => $u->first_name,
+                'last_name' => $u->last_name,
                 'email' => $u->getEmailAddress(),
+                'phone' => $u->phone,
+                'workforce_code' => $m->workforce_code ?: ('WF-'.str_pad((string) $u->id, 4, '0', STR_PAD_LEFT)),
                 'tenant_role' => $m->role,
+                'staff_category' => $staffCategory,
+                'operational_preset' => $m->operational_preset ?? ($m->role === 'doctor' ? 'doctor_only' : 'team_based'),
                 'status' => $m->status,
+                'suspension_reason' => $m->suspension_reason,
+                'primary_branch_id' => $m->primary_branch_id ? (int) $m->primary_branch_id : ($assignedBranchIds[0] ?? null),
                 'assigned_branch_ids' => $assignedBranchIds,
+                'branch_assignments' => $allBranchMemberships
+                    ->where('user_id', $u->id)
+                    ->map(fn (BranchMembership $bm) => [
+                        'branch_id' => (int) $bm->branch_id,
+                        'role' => $bm->role,
+                        'operational_preset' => $bm->operational_preset,
+                        'capability_overrides' => is_array($bm->capability_overrides) ? $bm->capability_overrides : [],
+                    ])
+                    ->values()
+                    ->all(),
+                'capability_overrides' => is_array($m->capability_overrides) ? $m->capability_overrides : [],
+                'effective_capabilities' => $effectiveCaps,
+                'dentist_profile' => $docInfo,
+                'joined_at' => ($m->joined_at ?? $m->created_at)?->toIso8601String(),
+                'revoked_at' => $m->revoked_at?->toIso8601String(),
+                'recent_activity' => $memberLogs,
             ];
-        });
+        })->filter()->values();
 
-        // 4. Data Exports
+        $staff = $members;
+
+        // 4. Workforce Invitations
+        $invitations = WorkforceInvitation::where('tenant_id', $tenantId)
+            ->with(['invitedBy', 'primaryBranch'])
+            ->orderByDesc('id')
+            ->get()
+            ->map(function (WorkforceInvitation $inv) {
+                if ($inv->status === 'pending' && $inv->isExpired()) {
+                    $inv->update(['status' => 'expired']);
+                }
+
+                return [
+                    'id' => (int) $inv->id,
+                    'email' => $inv->email,
+                    'first_name' => $inv->first_name,
+                    'last_name' => $inv->last_name,
+                    'full_name' => trim(($inv->first_name ?? '').' '.($inv->last_name ?? '')) ?: $inv->email,
+                    'role' => $inv->role,
+                    'staff_category' => $inv->staff_category,
+                    'branch_ids' => is_array($inv->branch_ids) ? array_map('intval', $inv->branch_ids) : [],
+                    'primary_branch_id' => $inv->primary_branch_id ? (int) $inv->primary_branch_id : null,
+                    'primary_branch_name' => $inv->primaryBranch?->name,
+                    'license_number' => $inv->license_number,
+                    'specialization' => $inv->specialization,
+                    'status' => $inv->status,
+                    'sent_count' => (int) $inv->sent_count,
+                    'last_sent_at' => $inv->last_sent_at?->toIso8601String(),
+                    'expires_at' => $inv->expires_at?->toIso8601String(),
+                    'accepted_at' => $inv->accepted_at?->toIso8601String(),
+                    'revoked_at' => $inv->revoked_at?->toIso8601String(),
+                    'invited_by_name' => $inv->invitedBy?->name ?? 'Clinic Administrator',
+                ];
+            });
+
+        // 5. Seat & Branch Quota Governance + Role/Permission Matrix
+        $quotaInfo = $this->resolveTenantQuotas($tenantId);
+
+        // 6. Data Exports
         $exports = DataExport::where('tenant_id', $tenantId)
             ->orderBy('id', 'desc')
             ->take(10)
@@ -182,13 +369,14 @@ class FrontendFoundationController extends Controller
                 'download_url' => route('app.foundation.exports.download', ['export' => $exp->id]),
             ]);
 
-        // 5. Clinic Preferences & Procedure Catalog
+        // 7. Clinic Preferences & Procedure Catalog
         $tenantModel = Tenant::find($tenantId);
         $clinicSettings = [
             'name' => $tenantModel?->name ?? 'DENTRA Clinic',
             'timezone' => $tenantModel?->timezone ?? 'Asia/Manila',
             'currency' => $tenantModel?->currency ?? 'PHP',
             'default_clinical_chart' => $tenantModel?->default_clinical_chart ?? 'split',
+            'operations_mode' => $tenantModel?->operations_mode ?? 'team_based',
         ];
 
         $procedureTemplates = \App\Models\ProcedureTemplate::where('tenant_id', $tenantId)
@@ -209,6 +397,9 @@ class FrontendFoundationController extends Controller
             'branches' => $branches,
             'dentists' => $dentists,
             'staff' => $staff,
+            'members' => $members,
+            'invitations' => $invitations,
+            'seatGovernance' => $quotaInfo,
             'exports' => $exports,
             'clinicSettings' => $clinicSettings,
             'procedureTemplates' => $procedureTemplates,
@@ -227,6 +418,239 @@ class FrontendFoundationController extends Controller
     }
 
     /**
+     * Resolve plan seat/branch quotas and the authoritative role-permission matrix for the tenant.
+     *
+     * @return array<string, mixed>
+     */
+    private function resolveTenantQuotas(int $tenantId): array
+    {
+        $sub = TenantSubscription::where('tenant_id', $tenantId)->orderByDesc('id')->first();
+        $planCode = $sub?->plan_code ?? 'dentra_starter';
+        $subState = $sub?->status instanceof SubscriptionState ? $sub->status->value : (string) ($sub?->status ?? 'active');
+        $entitlements = is_array($sub?->entitlements) ? $sub->entitlements : [];
+
+        $isProOrHigher = str_contains(strtolower($planCode), 'pro') || str_contains(strtolower($planCode), 'enterprise');
+
+        $maxUsers = isset($entitlements['max_users']) ? (int) $entitlements['max_users'] : ($isProOrHigher ? 25 : 5);
+        $maxDoctors = isset($entitlements['max_doctors']) ? (int) $entitlements['max_doctors'] : ($isProOrHigher ? 10 : 2);
+        $maxBranches = isset($entitlements['max_branches']) ? (int) $entitlements['max_branches'] : ($isProOrHigher ? 5 : 1);
+
+        $activeMemberships = TenantMembership::where('tenant_id', $tenantId)->where('status', 'active')->get();
+        $usedUsers = $activeMemberships->count();
+        $usedDoctors = $activeMemberships->where('role', 'doctor')->count();
+
+        $pendingInvites = WorkforceInvitation::where('tenant_id', $tenantId)
+            ->where('status', 'pending')
+            ->where('expires_at', '>', now())
+            ->get();
+        $pendingCount = $pendingInvites->count();
+        $pendingDoctorCount = $pendingInvites->where('role', 'doctor')->count();
+
+        $usedBranches = Branch::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('status', 'active')
+            ->count();
+
+        return [
+            'plan_code' => $planCode,
+            'subscription_state' => $subState,
+            'grace_period_ends_at' => $sub?->grace_period_ends_at?->toIso8601String(),
+            'max_users' => $maxUsers,
+            'used_users' => $usedUsers,
+            'pending_invitations' => $pendingCount,
+            'reserved_seats' => $usedUsers + $pendingCount,
+            'max_doctors' => $maxDoctors,
+            'used_doctors' => $usedDoctors,
+            'pending_doctor_invitations' => $pendingDoctorCount,
+            'reserved_doctor_seats' => $usedDoctors + $pendingDoctorCount,
+            'max_branches' => $maxBranches,
+            'used_branches' => $usedBranches,
+            'delegable_capabilities' => [
+                ['key' => 'patients.create', 'label' => 'Register New Patients', 'group' => 'Patient Registry'],
+                ['key' => 'patients.edit', 'label' => 'Edit Patient Demographics', 'group' => 'Patient Registry'],
+                ['key' => 'appointments.create', 'label' => 'Schedule New Appointments', 'group' => 'Appointments & Follow-Ups'],
+                ['key' => 'appointments.reschedule', 'label' => 'Reschedule Appointments', 'group' => 'Appointments & Follow-Ups'],
+                ['key' => 'queue.manage', 'label' => 'Manage Live Reception Queue & Walk-Ins', 'group' => 'Live Queue'],
+                ['key' => 'billing.view', 'label' => 'View Invoices, Balances & Packages', 'group' => 'Billing & Receipts'],
+                ['key' => 'billing.write', 'label' => 'Create Invoices & Manage Billing', 'group' => 'Billing & Receipts'],
+                ['key' => 'billing.process_payment', 'label' => 'Record POS & Installment Payments', 'group' => 'Billing & Receipts'],
+                ['key' => 'reports.view', 'label' => 'View Operational & Financial Reports', 'group' => 'Reports & Audit'],
+                ['key' => 'services.manage', 'label' => 'Manage Clinic Procedure Templates', 'group' => 'Administration'],
+            ],
+            'role_permission_matrix' => [
+                ['category' => 'Patient Registration & Demographics', 'org_owner' => 'Full', 'admin' => 'Full', 'branch_admin' => 'Branch', 'doctor_verified' => 'Branch', 'doctor_unverified' => 'View Only', 'receptionist' => 'Branch', 'dental_assistant' => 'View Only (Delegable)', 'administrative_staff' => 'Branch'],
+                ['category' => 'Appointment Scheduling & Reschedule', 'org_owner' => 'Full', 'admin' => 'Full', 'branch_admin' => 'Branch', 'doctor_verified' => 'Assigned', 'doctor_unverified' => 'View Only', 'receptionist' => 'Branch', 'dental_assistant' => 'View Only (Delegable)', 'administrative_staff' => 'Branch'],
+                ['category' => 'Follow-Up Center & Recall Emails', 'org_owner' => 'Full', 'admin' => 'Full', 'branch_admin' => 'Branch', 'doctor_verified' => 'Create & Send', 'doctor_unverified' => 'Denied', 'receptionist' => 'Branch Send', 'dental_assistant' => 'View Only', 'administrative_staff' => 'Branch Send'],
+                ['category' => 'Live Queue & Walk-In Intake', 'org_owner' => 'Full', 'admin' => 'Full', 'branch_admin' => 'Branch', 'doctor_verified' => 'Chair Call & Complete', 'doctor_unverified' => 'Denied', 'receptionist' => 'Branch Intake', 'dental_assistant' => 'Assist Queue', 'administrative_staff' => 'View Only'],
+                ['category' => 'Doctor Command Center (DCC)', 'org_owner' => 'Denied (Unless Verified Doctor)', 'admin' => 'Denied (Unless Verified Doctor)', 'branch_admin' => 'Denied', 'doctor_verified' => 'Full Clinical Access', 'doctor_unverified' => 'Restricted (Pending PRC)', 'receptionist' => 'Denied', 'dental_assistant' => 'Denied', 'administrative_staff' => 'Denied'],
+                ['category' => 'Odontogram & Dental Charting Writes', 'org_owner' => 'Denied (Unless Verified Doctor)', 'admin' => 'Denied (Unless Verified Doctor)', 'branch_admin' => 'Denied', 'doctor_verified' => 'Full Charting', 'doctor_unverified' => 'Denied', 'receptionist' => 'Denied', 'dental_assistant' => 'Read-Limited', 'administrative_staff' => 'Denied'],
+                ['category' => 'Digital Index Card & Treatment Notes', 'org_owner' => 'Read-Limited', 'admin' => 'Read-Limited', 'branch_admin' => 'Read-Limited', 'doctor_verified' => 'Full Author & Sign', 'doctor_unverified' => 'Denied', 'receptionist' => 'Read-Limited', 'dental_assistant' => 'Read-Limited', 'administrative_staff' => 'Denied'],
+                ['category' => 'Clinical Encounter Sign-Off & Prescribing', 'org_owner' => 'Never Auto-Granted', 'admin' => 'Never Auto-Granted', 'branch_admin' => 'Never', 'doctor_verified' => 'Verified PRC Required', 'doctor_unverified' => 'Blocked Until Verified', 'receptionist' => 'Never', 'dental_assistant' => 'Never', 'administrative_staff' => 'Never'],
+                ['category' => 'Billing, Payments, Packages & Receipts', 'org_owner' => 'Full + Void', 'admin' => 'Full + Void', 'branch_admin' => 'Branch Billing', 'doctor_verified' => 'If Payment Flag Enabled', 'doctor_unverified' => 'Denied', 'receptionist' => 'Create & Collect', 'dental_assistant' => 'Denied (Unless Delegated)', 'administrative_staff' => 'Create & Collect'],
+                ['category' => 'Service Catalog & Procedure Templates', 'org_owner' => 'Full', 'admin' => 'Full', 'branch_admin' => 'Branch', 'doctor_verified' => 'Manage Templates', 'doctor_unverified' => 'View Only', 'receptionist' => 'View Only', 'dental_assistant' => 'View Only', 'administrative_staff' => 'View Only'],
+                ['category' => 'Staff & Doctor Administration', 'org_owner' => 'Full + Verify PRC', 'admin' => 'Full + Verify PRC', 'branch_admin' => 'Branch Staff Only', 'doctor_verified' => 'Denied (No Self-Verify)', 'doctor_unverified' => 'Denied', 'receptionist' => 'Denied', 'dental_assistant' => 'Denied', 'administrative_staff' => 'Denied'],
+                ['category' => 'Branch Configuration & Switching', 'org_owner' => 'Create / Edit / All Branches', 'admin' => 'Create / Edit / All Branches', 'branch_admin' => 'Assigned Branch Edit', 'doctor_verified' => 'Switch Assigned Branches', 'doctor_unverified' => 'Assigned Branch', 'receptionist' => 'Switch Assigned Branches', 'dental_assistant' => 'Switch Assigned Branches', 'administrative_staff' => 'Switch Assigned Branches'],
+                ['category' => 'Audit Logs & Activity History', 'org_owner' => 'Full Tenant Audit', 'admin' => 'Full Tenant Audit', 'branch_admin' => 'Branch Audit', 'doctor_verified' => 'Patient Activity', 'doctor_unverified' => 'Denied', 'receptionist' => 'Patient Activity', 'dental_assistant' => 'Denied', 'administrative_staff' => 'Delegable'],
+                ['category' => 'Cryptographic Data Export', 'org_owner' => 'Request & Decrypt', 'admin' => 'Request & Download', 'branch_admin' => 'Denied', 'doctor_verified' => 'Denied', 'doctor_unverified' => 'Denied', 'receptionist' => 'Denied', 'dental_assistant' => 'Denied', 'administrative_staff' => 'Denied'],
+            ],
+        ];
+    }
+
+    /**
+     * Switch the authenticated user's active operational branch within the current clinic tenant.
+     * Never terminates session or logs out the user.
+     */
+    public function switchBranch(Request $request): JsonResponse|RedirectResponse
+    {
+        $tenantId = (int) TenantContext::current()->getTenantId();
+        $user = $request->user();
+
+        $validated = $request->validate([
+            'branch_id' => 'required|integer',
+        ]);
+
+        $targetBranchId = (int) $validated['branch_id'];
+        $branch = Branch::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('id', $targetBranchId)
+            ->where('status', 'active')
+            ->first();
+
+        if (! $branch) {
+            abort(403, 'BRANCH_NOT_AVAILABLE: Target branch does not exist or is inactive in this clinic.');
+        }
+
+        $tenantMembership = $user->getActiveTenantMembership($tenantId);
+        if (! $tenantMembership) {
+            abort(403, 'UNAUTHORIZED_TENANT_MEMBERSHIP');
+        }
+
+        $isAdminOrOwner = in_array($tenantMembership->role, ['org_owner', 'admin'], true);
+        $hasBranchMembership = BranchMembership::where('tenant_id', $tenantId)
+            ->where('branch_id', $branch->id)
+            ->where('user_id', $user->id)
+            ->where('status', 'active')
+            ->exists();
+
+        if (! $isAdminOrOwner && ! $hasBranchMembership) {
+            abort(403, 'UNAUTHORIZED_BRANCH_SWITCH: You are not assigned to this clinic branch.');
+        }
+
+        $request->session()->put('active_branch_id', (int) $branch->id);
+
+        app(SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'user',
+            actorId: (int) $user->id,
+            action: 'context.branch_switched',
+            tenantId: $tenantId,
+            resourceType: 'branch',
+            resourceId: (int) $branch->id,
+            context: [
+                'branch_name' => $branch->name,
+                'branch_slug' => $branch->slug,
+            ]
+        );
+
+        if ($request->wantsJson()) {
+            return response()->json([
+                'success' => true,
+                'active_branch_id' => (int) $branch->id,
+                'branch_name' => $branch->name,
+                'message' => "Switched active branch to {$branch->name}.",
+            ]);
+        }
+
+        return redirect()->back()->with('success', "Switched active branch to {$branch->name}.");
+    }
+
+    /**
+     * Switch the authenticated user's active clinic organization (Tenant) when authorized in multiple clinics.
+     * Never terminates session or logs out the user.
+     */
+    public function switchTenant(Request $request): JsonResponse|RedirectResponse
+    {
+        $user = $request->user();
+        $validated = $request->validate([
+            'tenant_id' => 'required|integer',
+        ]);
+
+        $targetTenantId = (int) $validated['tenant_id'];
+        $membership = TenantMembership::where('tenant_id', $targetTenantId)
+            ->where('user_id', $user->id)
+            ->where('status', 'active')
+            ->first();
+
+        if (! $membership) {
+            abort(403, 'UNAUTHORIZED_TENANT_SWITCH: You do not hold an active membership in the requested clinic organization.');
+        }
+
+        $tenant = Tenant::where('id', $targetTenantId)->where('status', '!=', 'closed')->first();
+        if (! $tenant) {
+            abort(403, 'TENANT_UNAVAILABLE: Target clinic organization is not available.');
+        }
+
+        $branchMembership = BranchMembership::where('tenant_id', $tenant->id)
+            ->where('user_id', $user->id)
+            ->where('status', 'active')
+            ->first();
+
+        $branch = null;
+        if ($membership->primary_branch_id) {
+            $branch = Branch::withoutGlobalScopes()
+                ->where('tenant_id', $tenant->id)
+                ->where('id', $membership->primary_branch_id)
+                ->where('status', 'active')
+                ->first();
+        }
+        if (! $branch && $branchMembership) {
+            $branch = Branch::withoutGlobalScopes()
+                ->where('tenant_id', $tenant->id)
+                ->where('id', $branchMembership->branch_id)
+                ->where('status', 'active')
+                ->first();
+        }
+        if (! $branch && in_array($membership->role, ['org_owner', 'admin'], true)) {
+            $branch = Branch::withoutGlobalScopes()
+                ->where('tenant_id', $tenant->id)
+                ->where('status', 'active')
+                ->first();
+        }
+
+        $request->session()->put('active_tenant_id', (int) $tenant->id);
+        if ($branch) {
+            $request->session()->put('active_branch_id', (int) $branch->id);
+        } else {
+            $request->session()->forget('active_branch_id');
+        }
+
+        app(SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'user',
+            actorId: (int) $user->id,
+            action: 'context.tenant_switched',
+            tenantId: (int) $tenant->id,
+            resourceType: 'tenant',
+            resourceId: (int) $tenant->id,
+            context: [
+                'tenant_name' => $tenant->name,
+                'role' => $membership->role,
+                'active_branch_id' => $branch?->id,
+            ]
+        );
+
+        if ($request->wantsJson()) {
+            return response()->json([
+                'success' => true,
+                'active_tenant_id' => (int) $tenant->id,
+                'active_branch_id' => $branch?->id,
+                'tenant_name' => $tenant->name,
+                'message' => "Switched active clinic to {$tenant->name}.",
+            ]);
+        }
+
+        return redirect()->back()->with('success', "Switched active clinic to {$tenant->name}.");
+    }
+
+    /**
      * Update Clinic Settings & Clinical Preferences (including Default Clinical Chart mode).
      */
     public function updateClinicalPreferences(Request $request): JsonResponse|RedirectResponse
@@ -241,6 +665,7 @@ class FrontendFoundationController extends Controller
 
         $validated = $request->validate([
             'default_clinical_chart' => 'required|string|in:digital_index_card,odontogram,split',
+            'operations_mode' => 'nullable|string|in:solo_practice,team_based,custom',
             'name' => 'nullable|string|max:255',
             'timezone' => 'nullable|string|max:64',
             'currency' => 'nullable|string|max:10',
@@ -250,6 +675,9 @@ class FrontendFoundationController extends Controller
         $updates = [
             'default_clinical_chart' => $validated['default_clinical_chart'],
         ];
+        if (! empty($validated['operations_mode'])) {
+            $updates['operations_mode'] = $validated['operations_mode'];
+        }
         if (! empty($validated['name'])) {
             $updates['name'] = trim($validated['name']);
         }
@@ -262,15 +690,19 @@ class FrontendFoundationController extends Controller
 
         $tenant->update($updates);
 
-        app(\App\Services\Audit\SecurityAuditService::class)->logSecurityEvent(
+        $this->capabilityResolver->invalidateTenant($tenantId);
+        $this->capabilityResolver->clearCache();
+
+        app(SecurityAuditService::class)->logSecurityEvent(
             actorType: 'user',
             actorId: (int) $actor->id,
-            action: 'clinic.preferences.updated',
+            action: ! empty($validated['operations_mode']) ? 'clinic.operations_mode.updated' : 'clinic.preferences.updated',
             tenantId: $tenantId,
             resourceType: 'tenant',
             resourceId: (int) $tenant->id,
             context: [
                 'default_clinical_chart' => $validated['default_clinical_chart'],
+                'operations_mode' => $tenant->operations_mode,
             ]
         );
 
@@ -278,7 +710,8 @@ class FrontendFoundationController extends Controller
             return response()->json([
                 'success' => true,
                 'default_clinical_chart' => $tenant->default_clinical_chart,
-                'message' => 'Clinical preferences and default chart view updated.',
+                'operations_mode' => $tenant->operations_mode,
+                'message' => 'Clinical preferences and operations mode updated.',
             ]);
         }
 
@@ -320,7 +753,7 @@ class FrontendFoundationController extends Controller
             ]
         );
 
-        app(\App\Services\Audit\SecurityAuditService::class)->logSecurityEvent(
+        app(SecurityAuditService::class)->logSecurityEvent(
             actorType: 'user',
             actorId: (int) $actor->id,
             action: 'clinic.procedure_template.saved',
@@ -345,7 +778,7 @@ class FrontendFoundationController extends Controller
     }
 
     /**
-     * Create an operational branch for the tenant.
+     * Create an operational branch for the tenant (respecting subscription state and max_branches quota).
      */
     public function storeBranch(Request $request): JsonResponse|RedirectResponse
     {
@@ -358,14 +791,28 @@ class FrontendFoundationController extends Controller
             abort(403, 'UNAUTHORIZED_ADMIN: Clinic Administrator standing required to configure branches.');
         }
 
+        $quotas = $this->resolveTenantQuotas($tenantId);
+        if (in_array($quotas['subscription_state'], ['grace', 'grace_period', 'expired', 'suspended', 'none', 'cancelled'], true)) {
+            abort(403, 'SUBSCRIPTION_RESTRICTED: Cannot provision new branches while subscription is in '.$quotas['subscription_state'].' state.');
+        }
+
+        if ($quotas['used_branches'] >= $quotas['max_branches']) {
+            abort(422, "BRANCH_QUOTA_EXCEEDED: Your current plan ({$quotas['plan_code']}) allows up to {$quotas['max_branches']} active branch(es). Please upgrade your subscription to add more branches.");
+        }
+
         $validated = $request->validate([
             'name' => 'required|string|max:255',
             'slug' => 'nullable|string|max:100',
             'address' => 'nullable|string|max:500',
             'phone' => 'nullable|string|max:50',
+            'operating_hours' => 'nullable|string|max:255',
+            'operations_mode' => 'nullable|string|in:inherited,solo_practice,team_based,custom',
         ]);
 
         $slug = ! empty($validated['slug']) ? Str::slug($validated['slug']) : Str::slug($validated['name']);
+        if (Branch::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('slug', $slug)->exists()) {
+            $slug .= '-'.strtolower(Str::random(4));
+        }
 
         $branch = Branch::create([
             'tenant_id' => $tenantId,
@@ -374,7 +821,28 @@ class FrontendFoundationController extends Controller
             'status' => 'active',
             'address' => $validated['address'] ?? null,
             'phone' => $validated['phone'] ?? null,
+            'operating_hours' => $validated['operating_hours'] ?? 'Mon–Sat • 9:00 AM – 6:00 PM',
+            'operations_mode' => $validated['operations_mode'] ?? 'inherited',
         ]);
+
+        // Assign the creating administrator to the new branch automatically
+        BranchMembership::firstOrCreate(
+            ['tenant_id' => $tenantId, 'branch_id' => $branch->id, 'user_id' => $actor->id],
+            ['role' => 'branch_admin', 'status' => 'active']
+        );
+
+        app(SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'user',
+            actorId: (int) $actor->id,
+            action: 'branch.created',
+            tenantId: $tenantId,
+            resourceType: 'branch',
+            resourceId: (int) $branch->id,
+            context: [
+                'name' => $branch->name,
+                'slug' => $branch->slug,
+            ]
+        );
 
         if ($request->wantsJson()) {
             return response()->json(['success' => true, 'branch' => $branch, 'message' => 'Operational branch created successfully.']);
@@ -384,7 +852,961 @@ class FrontendFoundationController extends Controller
     }
 
     /**
-     * Update professional credentials for a dentist (license, specialization, prescribing/supervising flags).
+     * Update an existing branch (name, address, phone, operating_hours, or active/inactive status).
+     * Deactivating a branch preserves all historical clinical and financial records.
+     */
+    public function updateBranch(Request $request, int $branchId): JsonResponse|RedirectResponse
+    {
+        $tenantId = (int) TenantContext::current()->getTenantId();
+        $actor = $request->user();
+
+        $membership = $actor?->getActiveTenantMembership($tenantId);
+        if (! $membership || ! in_array($membership->role, ['org_owner', 'admin', 'branch_admin'], true)) {
+            abort(403, 'UNAUTHORIZED_ADMIN: Clinic Administrator standing required to update branch configuration.');
+        }
+
+        $branch = Branch::withoutGlobalScopes()->where('tenant_id', $tenantId)->findOrFail($branchId);
+
+        if ($membership->role === 'branch_admin') {
+            $hasBranch = BranchMembership::where('tenant_id', $tenantId)
+                ->where('branch_id', $branch->id)
+                ->where('user_id', $actor->id)
+                ->where('status', 'active')
+                ->exists();
+            if (! $hasBranch) {
+                abort(403, 'UNAUTHORIZED_BRANCH_ADMIN: Branch Managers can only edit their assigned branch.');
+            }
+        }
+
+        $validated = $request->validate([
+            'name' => 'sometimes|required|string|max:255',
+            'address' => 'nullable|string|max:500',
+            'phone' => 'nullable|string|max:50',
+            'operating_hours' => 'nullable|string|max:255',
+            'operations_mode' => 'nullable|string|in:inherited,solo_practice,team_based,custom',
+            'status' => 'nullable|string|in:active,inactive',
+        ]);
+
+        if (isset($validated['status']) && $validated['status'] !== $branch->status) {
+            if (! in_array($membership->role, ['org_owner', 'admin'], true)) {
+                abort(403, 'UNAUTHORIZED_ADMIN: Only Clinic Owners or Administrators can activate or deactivate a branch.');
+            }
+            if ($validated['status'] === 'active') {
+                $quotas = $this->resolveTenantQuotas($tenantId);
+                if ($quotas['used_branches'] >= $quotas['max_branches']) {
+                    abort(422, "BRANCH_QUOTA_EXCEEDED: Your plan allows up to {$quotas['max_branches']} active branch(es).");
+                }
+            }
+        }
+
+        $branch->update(array_filter([
+            'name' => $validated['name'] ?? $branch->name,
+            'address' => array_key_exists('address', $validated) ? $validated['address'] : $branch->address,
+            'phone' => array_key_exists('phone', $validated) ? $validated['phone'] : $branch->phone,
+            'operating_hours' => array_key_exists('operating_hours', $validated) ? $validated['operating_hours'] : $branch->operating_hours,
+            'operations_mode' => array_key_exists('operations_mode', $validated) ? $validated['operations_mode'] : $branch->operations_mode,
+            'status' => $validated['status'] ?? $branch->status,
+        ], fn ($v) => true));
+
+        $this->capabilityResolver->invalidateTenant($tenantId);
+        $this->capabilityResolver->clearCache();
+
+        app(SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'user',
+            actorId: (int) $actor->id,
+            action: 'branch.updated',
+            tenantId: $tenantId,
+            resourceType: 'branch',
+            resourceId: (int) $branch->id,
+            context: [
+                'name' => $branch->name,
+                'status' => $branch->status,
+            ]
+        );
+
+        if ($request->wantsJson()) {
+            return response()->json([
+                'success' => true,
+                'branch' => $branch->fresh(),
+                'message' => "Branch '{$branch->name}' updated successfully.",
+            ]);
+        }
+
+        return redirect()->back()->with('success', "Branch '{$branch->name}' updated successfully.");
+    }
+
+    /**
+     * Create and dispatch a tenant-bound, email-bound workforce invitation (Section 4).
+     */
+    public function storeInvitation(Request $request, TransactionalEmailService $emailService): JsonResponse|RedirectResponse
+    {
+        $tenantId = (int) TenantContext::current()->getTenantId();
+        $actor = $request->user();
+
+        $membership = $actor?->getActiveTenantMembership($tenantId);
+        if (! $membership || ! in_array($membership->role, ['org_owner', 'admin', 'branch_admin'], true)) {
+            abort(403, 'UNAUTHORIZED_ADMIN: Clinic Administrator standing required to invite team members.');
+        }
+
+        $quotas = $this->resolveTenantQuotas($tenantId);
+        if (in_array($quotas['subscription_state'], ['grace', 'grace_period', 'expired', 'suspended', 'none', 'cancelled'], true)) {
+            abort(403, 'SUBSCRIPTION_RESTRICTED: Cannot invite new team members while subscription is in '.$quotas['subscription_state'].' state.');
+        }
+
+        $validated = $request->validate([
+            'email' => 'required|email|max:255',
+            'first_name' => 'required|string|max:120',
+            'last_name' => 'required|string|max:120',
+            'role' => 'required|string|in:admin,branch_admin,doctor,staff',
+            'staff_category' => 'nullable|string|in:receptionist,dental_assistant,administrative_staff,clinic_manager,dentist',
+            'branch_ids' => 'required|array|min:1',
+            'branch_ids.*' => 'integer',
+            'primary_branch_id' => 'nullable|integer',
+            'license_number' => 'nullable|string|max:100',
+            'specialization' => 'nullable|string|max:120',
+            'capability_overrides' => 'nullable|array',
+        ]);
+
+        // Role hierarchy enforcement
+        if ($membership->role === 'branch_admin' && in_array($validated['role'], ['admin', 'branch_admin'], true)) {
+            abort(403, 'PRIVILEGE_ESCALATION_BLOCKED: Branch Managers can only invite Doctors or Staff for their assigned branches.');
+        }
+
+        // Seat quota enforcement (active members + pending valid invitations reserve seats)
+        if ($quotas['reserved_seats'] >= $quotas['max_users']) {
+            abort(422, "SEAT_QUOTA_EXCEEDED: Your current plan ({$quotas['plan_code']}) allows up to {$quotas['max_users']} workforce seats ({$quotas['used_users']} active + {$quotas['pending_invitations']} pending).");
+        }
+
+        if ($validated['role'] === 'doctor' && $quotas['reserved_doctor_seats'] >= $quotas['max_doctors']) {
+            abort(422, "DOCTOR_QUOTA_EXCEEDED: Your current plan ({$quotas['plan_code']}) allows up to {$quotas['max_doctors']} dentist seats.");
+        }
+
+        // Verify all requested branch_ids belong to this tenant
+        $validBranchIds = Branch::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->whereIn('id', $validated['branch_ids'])
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->values()
+            ->all();
+
+        if (empty($validBranchIds)) {
+            abort(422, 'INVALID_BRANCH_ASSIGNMENT: At least one valid clinic branch must be selected.');
+        }
+
+        if ($membership->role === 'branch_admin') {
+            $actorBranchIds = BranchMembership::where('tenant_id', $tenantId)
+                ->where('user_id', $actor->id)
+                ->where('status', 'active')
+                ->pluck('branch_id')
+                ->map(fn ($id) => (int) $id)
+                ->all();
+            foreach ($validBranchIds as $bId) {
+                if (! in_array($bId, $actorBranchIds, true)) {
+                    abort(403, 'UNAUTHORIZED_BRANCH_SCOPE: Branch Managers can only invite personnel to branches they manage.');
+                }
+            }
+        }
+
+        $emailNormalized = WorkforceInvitation::normalizeEmail($validated['email']);
+        $emailHmac = WorkforceInvitation::computeEmailHmac($emailNormalized);
+
+        // Check if user is already an active member of this tenant
+        $existingUser = User::findByEmail($emailNormalized);
+        if ($existingUser) {
+            $existingMem = TenantMembership::where('tenant_id', $tenantId)
+                ->where('user_id', $existingUser->id)
+                ->where('status', 'active')
+                ->first();
+            if ($existingMem) {
+                abort(422, 'ALREADY_ACTIVE_MEMBER: This email already belongs to an active team member in this clinic.');
+            }
+        }
+
+        // Revoke any older pending invitation for the same email in this tenant before issuing a fresh one
+        WorkforceInvitation::where('tenant_id', $tenantId)
+            ->where('email_lookup_hmac', $emailHmac)
+            ->where('status', 'pending')
+            ->update([
+                'status' => 'revoked',
+                'revoked_at' => now(),
+                'revoked_by_user_id' => $actor->id,
+            ]);
+
+        $rawToken = bin2hex(random_bytes(32));
+        $primaryBranchId = ! empty($validated['primary_branch_id']) && in_array((int) $validated['primary_branch_id'], $validBranchIds, true)
+            ? (int) $validated['primary_branch_id']
+            : $validBranchIds[0];
+
+        $staffCategory = $validated['staff_category'] ?? match ($validated['role']) {
+            'doctor' => 'dentist',
+            'admin', 'branch_admin' => 'clinic_manager',
+            default => 'receptionist',
+        };
+
+        $invitation = WorkforceInvitation::create([
+            'tenant_id' => $tenantId,
+            'email' => $emailNormalized,
+            'email_lookup_hmac' => $emailHmac,
+            'first_name' => trim($validated['first_name']),
+            'last_name' => trim($validated['last_name']),
+            'role' => $validated['role'],
+            'staff_category' => $staffCategory,
+            'branch_ids' => $validBranchIds,
+            'primary_branch_id' => $primaryBranchId,
+            'license_number' => ! empty($validated['license_number']) ? trim($validated['license_number']) : null,
+            'specialization' => ! empty($validated['specialization']) ? trim($validated['specialization']) : null,
+            'capability_overrides' => $this->sanitizeDelegableOverrides($validated['capability_overrides'] ?? null),
+            'token_hash' => hash('sha256', $rawToken),
+            'status' => 'pending',
+            'invited_by_user_id' => $actor->id,
+            'sent_count' => 1,
+            'last_sent_at' => now(),
+            'expires_at' => now()->addDays(7),
+        ]);
+
+        $acceptUrl = route('web.invitations.workforce.show', ['token' => $rawToken]);
+        $emailService->dispatchWorkforceInvitationEmail($invitation, $acceptUrl, (int) $actor->id);
+
+        app(SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'user',
+            actorId: (int) $actor->id,
+            action: 'workforce.invitation.created',
+            tenantId: $tenantId,
+            resourceType: 'workforce_invitation',
+            resourceId: (int) $invitation->id,
+            context: [
+                'invited_email_masked' => TransactionalEmailService::maskEmail($emailNormalized),
+                'role' => $invitation->role,
+                'staff_category' => $invitation->staff_category,
+                'branch_ids' => $validBranchIds,
+            ]
+        );
+
+        if ($request->wantsJson()) {
+            return response()->json([
+                'success' => true,
+                'invitation' => $invitation,
+                'invitation_token' => $rawToken,
+                'accept_url' => $acceptUrl,
+                'message' => "Workforce invitation sent to {$emailNormalized}.",
+            ], 201);
+        }
+
+        return redirect()->back()
+            ->with('success', "Workforce invitation sent to {$emailNormalized}.")
+            ->with('latest_invitation_accept_url', $acceptUrl);
+    }
+
+    /**
+     * Resend a pending workforce invitation with a rotated token and fresh 7-day expiry.
+     */
+    public function resendInvitation(Request $request, int $invitationId, TransactionalEmailService $emailService): JsonResponse|RedirectResponse
+    {
+        $tenantId = (int) TenantContext::current()->getTenantId();
+        $actor = $request->user();
+
+        $membership = $actor?->getActiveTenantMembership($tenantId);
+        if (! $membership || ! in_array($membership->role, ['org_owner', 'admin', 'branch_admin'], true)) {
+            abort(403, 'UNAUTHORIZED_ADMIN: Clinic Administrator standing required to resend invitations.');
+        }
+
+        $invitation = WorkforceInvitation::where('tenant_id', $tenantId)->findOrFail($invitationId);
+        if (in_array($invitation->status, ['accepted', 'revoked'], true)) {
+            abort(422, "INVITATION_NOT_RESENDABLE: Cannot resend an invitation with status '{$invitation->status}'.");
+        }
+
+        $rawToken = bin2hex(random_bytes(32));
+        $invitation->update([
+            'token_hash' => hash('sha256', $rawToken),
+            'status' => 'pending',
+            'sent_count' => (int) $invitation->sent_count + 1,
+            'last_sent_at' => now(),
+            'expires_at' => now()->addDays(7),
+        ]);
+
+        $acceptUrl = route('web.invitations.workforce.show', ['token' => $rawToken]);
+        $emailService->dispatchWorkforceInvitationEmail($invitation, $acceptUrl, (int) $actor->id);
+
+        app(SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'user',
+            actorId: (int) $actor->id,
+            action: 'workforce.invitation.resent',
+            tenantId: $tenantId,
+            resourceType: 'workforce_invitation',
+            resourceId: (int) $invitation->id,
+            context: [
+                'sent_count' => (int) $invitation->sent_count,
+            ]
+        );
+
+        if ($request->wantsJson()) {
+            return response()->json([
+                'success' => true,
+                'invitation' => $invitation->fresh(),
+                'invitation_token' => $rawToken,
+                'accept_url' => $acceptUrl,
+                'message' => "Invitation resent to {$invitation->email}.",
+            ]);
+        }
+
+        return redirect()->back()
+            ->with('success', "Invitation resent to {$invitation->email}.")
+            ->with('latest_invitation_accept_url', $acceptUrl);
+    }
+
+    /**
+     * Revoke a pending workforce invitation immediately.
+     */
+    public function revokeInvitation(Request $request, int $invitationId): JsonResponse|RedirectResponse
+    {
+        $tenantId = (int) TenantContext::current()->getTenantId();
+        $actor = $request->user();
+
+        $membership = $actor?->getActiveTenantMembership($tenantId);
+        if (! $membership || ! in_array($membership->role, ['org_owner', 'admin', 'branch_admin'], true)) {
+            abort(403, 'UNAUTHORIZED_ADMIN: Clinic Administrator standing required to revoke invitations.');
+        }
+
+        $invitation = WorkforceInvitation::where('tenant_id', $tenantId)->findOrFail($invitationId);
+        if ($invitation->status === 'accepted') {
+            abort(422, 'INVITATION_ALREADY_ACCEPTED: Use Revoke Membership to remove an active member.');
+        }
+
+        $invitation->update([
+            'status' => 'revoked',
+            'revoked_at' => now(),
+            'revoked_by_user_id' => $actor->id,
+        ]);
+
+        app(SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'user',
+            actorId: (int) $actor->id,
+            action: 'workforce.invitation.revoked',
+            tenantId: $tenantId,
+            resourceType: 'workforce_invitation',
+            resourceId: (int) $invitation->id,
+            context: [
+                'role' => $invitation->role,
+            ]
+        );
+
+        if ($request->wantsJson()) {
+            return response()->json([
+                'success' => true,
+                'invitation' => $invitation->fresh(),
+                'message' => 'Workforce invitation revoked.',
+            ]);
+        }
+
+        return redirect()->back()->with('success', 'Workforce invitation revoked.');
+    }
+
+    /**
+     * Inspect a workforce invitation token (GET /invitations/workforce/{token}).
+     */
+    public function showWorkforceInvitation(Request $request, string $token): JsonResponse|RedirectResponse
+    {
+        $tokenHash = hash('sha256', trim($token));
+        $invitation = WorkforceInvitation::with(['tenant', 'primaryBranch'])->where('token_hash', $tokenHash)->first();
+
+        if (! $invitation) {
+            if ($request->wantsJson()) {
+                return response()->json(['valid' => false, 'reason' => 'NOT_FOUND'], 404);
+            }
+            return redirect()->route('login', ['error' => 'INVITATION_NOT_FOUND']);
+        }
+
+        if ($invitation->status === 'pending' && $invitation->isExpired()) {
+            $invitation->update(['status' => 'expired']);
+        }
+
+        $isValid = $invitation->isPendingValid();
+
+        if ($request->wantsJson()) {
+            return response()->json([
+                'valid' => $isValid,
+                'status' => $invitation->status,
+                'clinic_name' => $invitation->tenant?->name,
+                'role' => $invitation->role,
+                'staff_category' => $invitation->staff_category,
+                'email' => $invitation->email,
+                'expires_at' => $invitation->expires_at?->toIso8601String(),
+            ], $isValid ? 200 : 410);
+        }
+
+        if (! $isValid) {
+            return redirect()->route('login', [
+                'error' => 'INVITATION_'.strtoupper($invitation->status),
+                'error_description' => "This workforce invitation is {$invitation->status}.",
+            ]);
+        }
+
+        return redirect()->route('login', [
+            'notice' => 'workforce_invitation_ready',
+            'login_hint' => $invitation->email,
+        ]);
+    }
+
+    /**
+     * Accept a workforce invitation token for an authenticated Central-backed user (POST /invitations/workforce/{token}/accept).
+     * Strictly enforces single-use, non-expired, non-revoked, and email-matching invariants.
+     */
+    public function acceptWorkforceInvitation(Request $request, string $token): JsonResponse|RedirectResponse
+    {
+        $tokenHash = hash('sha256', trim($token));
+        $invitation = WorkforceInvitation::with(['tenant'])->where('token_hash', $tokenHash)->first();
+
+        if (! $invitation) {
+            abort(404, 'INVITATION_NOT_FOUND: Workforce invitation token is invalid.');
+        }
+
+        if ($invitation->status === 'revoked') {
+            abort(422, 'INVITATION_REVOKED: This workforce invitation has been revoked by the clinic administrator.');
+        }
+
+        if ($invitation->status === 'accepted') {
+            abort(422, 'INVITATION_ALREADY_USED: This workforce invitation token has already been used.');
+        }
+
+        if ($invitation->isExpired()) {
+            $invitation->update(['status' => 'expired']);
+            abort(422, 'INVITATION_EXPIRED: This workforce invitation has expired.');
+        }
+
+        $user = $request->user();
+        if (! $user) {
+            abort(401, 'CENTRAL_AUTH_REQUIRED: Please sign in through Xoftware X Central to accept this clinic invitation.');
+        }
+
+        $userEmail = WorkforceInvitation::normalizeEmail((string) $user->getEmailAddress());
+        $invitedEmail = WorkforceInvitation::normalizeEmail((string) $invitation->email);
+
+        if ($userEmail === '' || ! hash_equals($invitedEmail, $userEmail)) {
+            abort(403, 'INVITATION_EMAIL_MISMATCH: This invitation was issued for a different email address and cannot be claimed by your account.');
+        }
+
+        $tenantId = (int) $invitation->tenant_id;
+
+        $membership = TenantMembership::updateOrCreate(
+            ['tenant_id' => $tenantId, 'user_id' => $user->id],
+            [
+                'role' => $invitation->role,
+                'staff_category' => $invitation->staff_category,
+                'primary_branch_id' => $invitation->primary_branch_id,
+                'capability_overrides' => $invitation->capability_overrides,
+                'status' => 'active',
+                'suspension_reason' => null,
+                'revoked_at' => null,
+                'revoked_by_user_id' => null,
+                'joined_at' => now(),
+            ]
+        );
+
+        $branchRole = in_array($invitation->role, ['org_owner', 'admin', 'branch_admin'], true) ? 'branch_admin' : $invitation->role;
+        $branchIds = is_array($invitation->branch_ids) ? array_map('intval', $invitation->branch_ids) : [];
+
+        $validBranches = Branch::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->whereIn('id', $branchIds)
+            ->where('status', 'active')
+            ->get();
+
+        foreach ($validBranches as $b) {
+            BranchMembership::updateOrCreate(
+                ['tenant_id' => $tenantId, 'branch_id' => $b->id, 'user_id' => $user->id],
+                ['role' => $branchRole, 'status' => 'active']
+            );
+        }
+
+        $primaryBranch = $validBranches->firstWhere('id', $invitation->primary_branch_id) ?? $validBranches->first();
+
+        // Section 5 invariant: Invited doctor starts UNVERIFIED until explicit clinic admin review
+        if ($invitation->role === 'doctor') {
+            DentistProfile::firstOrCreate(
+                ['tenant_id' => $tenantId, 'user_id' => $user->id],
+                [
+                    'license_number' => $invitation->license_number,
+                    'specialization' => $invitation->specialization ?? 'General Clinical Dentistry',
+                    'primary_branch_id' => $primaryBranch?->id,
+                    'verification_status' => DentistProfile::STATUS_UNVERIFIED,
+                    'queue_status' => 'available',
+                    'can_prescribe' => false,
+                    'can_supervise' => false,
+                ]
+            );
+        }
+
+        $invitation->update([
+            'status' => 'accepted',
+            'accepted_at' => now(),
+            'accepted_by_user_id' => $user->id,
+        ]);
+
+        $this->capabilityResolver->invalidateUser((int) $user->id);
+
+        app(SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'user',
+            actorId: (int) $user->id,
+            action: 'workforce.invitation.accepted',
+            tenantId: $tenantId,
+            resourceType: 'workforce_invitation',
+            resourceId: (int) $invitation->id,
+            context: [
+                'role' => $invitation->role,
+                'branch_ids' => $validBranches->pluck('id')->all(),
+            ]
+        );
+
+        $request->session()->put('active_tenant_id', $tenantId);
+        if ($primaryBranch) {
+            $request->session()->put('active_branch_id', (int) $primaryBranch->id);
+        }
+
+        if ($request->wantsJson()) {
+            return response()->json([
+                'success' => true,
+                'tenant_id' => $tenantId,
+                'role' => $membership->role,
+                'branch_id' => $primaryBranch?->id,
+                'message' => 'Workforce invitation accepted.',
+            ]);
+        }
+
+        return redirect()->route('home')->with('success', 'Workforce invitation accepted.');
+    }
+
+    /**
+     * Update a clinic team member's local role, staff category, branch assignments, primary branch,
+     * delegable capabilities, and local profile fields (Section 3, 6, 8).
+     */
+    public function updateMember(Request $request, int $userId): JsonResponse|RedirectResponse
+    {
+        $tenantId = (int) TenantContext::current()->getTenantId();
+        $actor = $request->user();
+
+        $actorMembership = $actor?->getActiveTenantMembership($tenantId);
+        if (! $actorMembership || ! in_array($actorMembership->role, ['org_owner', 'admin', 'branch_admin'], true)) {
+            abort(403, 'UNAUTHORIZED_ADMIN: Clinic Administrator standing required to update team members.');
+        }
+
+        $targetMembership = TenantMembership::where('tenant_id', $tenantId)
+            ->where('user_id', $userId)
+            ->firstOrFail();
+        $targetUser = User::findOrFail($userId);
+
+        // Governance Rule 1: Clinic Owner protection — non-owner cannot alter an org_owner
+        if ($targetMembership->role === 'org_owner' && $actorMembership->role !== 'org_owner') {
+            abort(403, 'OWNER_PROTECTION: Only a Clinic Owner can modify another Clinic Owner membership.');
+        }
+
+        // Governance Rule 2: Branch Manager scope
+        if ($actorMembership->role === 'branch_admin') {
+            if (in_array($targetMembership->role, ['org_owner', 'admin', 'branch_admin'], true)) {
+                abort(403, 'UNAUTHORIZED_BRANCH_ADMIN: Branch Managers cannot modify Owners, Administrators, or other Branch Managers.');
+            }
+        }
+
+        $validated = $request->validate([
+            'first_name' => 'nullable|string|max:120',
+            'last_name' => 'nullable|string|max:120',
+            'phone' => 'nullable|string|max:40',
+            'workforce_code' => 'nullable|string|max:64',
+            'role' => 'nullable|string|in:org_owner,admin,branch_admin,doctor,staff',
+            'staff_category' => 'nullable|string|in:clinic_owner,clinic_manager,dentist,receptionist,dental_assistant,administrative_staff',
+            'primary_branch_id' => 'nullable|integer',
+            'branch_ids' => 'nullable|array',
+            'branch_ids.*' => 'integer',
+            'operational_preset' => 'nullable|string|in:all_in_one,doctor_only,reception_only,custom',
+            'capability_overrides' => 'nullable|array',
+            'branch_capabilities' => 'nullable|array',
+            'branch_capabilities.*.branch_id' => 'required|integer',
+            'branch_capabilities.*.operational_preset' => 'nullable|string|in:all_in_one,doctor_only,reception_only,custom',
+            'branch_capabilities.*.capability_overrides' => 'nullable|array',
+        ]);
+
+        // Governance Rule 3: Prevent self-escalation of role or capability overrides
+        if ((int) $actor->id === (int) $targetUser->id) {
+            if (isset($validated['role']) && $validated['role'] !== $targetMembership->role) {
+                abort(403, 'SELF_ESCALATION_BLOCKED: Users cannot change or escalate their own clinic role.');
+            }
+            if (array_key_exists('capability_overrides', $validated)) {
+                abort(403, 'SELF_ESCALATION_BLOCKED: Users cannot modify their own capability overrides.');
+            }
+        }
+
+        // Governance Rule 4: Role assignment hierarchy
+        $newRole = $validated['role'] ?? $targetMembership->role;
+        if ($newRole === 'org_owner' && $actorMembership->role !== 'org_owner') {
+            abort(403, 'PRIVILEGE_ESCALATION_BLOCKED: Only a Clinic Owner can grant Clinic Owner standing.');
+        }
+        if ($actorMembership->role === 'branch_admin' && in_array($newRole, ['org_owner', 'admin', 'branch_admin'], true)) {
+            abort(403, 'PRIVILEGE_ESCALATION_BLOCKED: Branch Managers cannot assign administrative roles.');
+        }
+
+        // Doctor seat quota check if changing non-doctor to doctor
+        if ($newRole === 'doctor' && $targetMembership->role !== 'doctor') {
+            $quotas = $this->resolveTenantQuotas($tenantId);
+            if ($quotas['used_doctors'] >= $quotas['max_doctors']) {
+                abort(422, "DOCTOR_QUOTA_EXCEEDED: Your plan allows up to {$quotas['max_doctors']} dentist seats.");
+            }
+        }
+
+        // Update local user metadata if provided
+        $userUpdates = [];
+        if (! empty($validated['first_name'])) {
+            $userUpdates['first_name'] = trim($validated['first_name']);
+        }
+        if (! empty($validated['last_name'])) {
+            $userUpdates['last_name'] = trim($validated['last_name']);
+        }
+        if (array_key_exists('phone', $validated)) {
+            $userUpdates['phone'] = $validated['phone'];
+        }
+        if (! empty($userUpdates)) {
+            $targetUser->update($userUpdates);
+        }
+
+        // Sync branch assignments if provided
+        if (array_key_exists('branch_ids', $validated) && is_array($validated['branch_ids'])) {
+            $validBranchIds = Branch::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->whereIn('id', $validated['branch_ids'])
+                ->pluck('id')
+                ->map(fn ($id) => (int) $id)
+                ->values()
+                ->all();
+
+            $branchRole = in_array($newRole, ['org_owner', 'admin', 'branch_admin'], true) ? 'branch_admin' : $newRole;
+
+            BranchMembership::where('tenant_id', $tenantId)
+                ->where('user_id', $targetUser->id)
+                ->whereNotIn('branch_id', $validBranchIds)
+                ->delete();
+
+            foreach ($validBranchIds as $bId) {
+                BranchMembership::updateOrCreate(
+                    ['tenant_id' => $tenantId, 'branch_id' => $bId, 'user_id' => $targetUser->id],
+                    ['role' => $branchRole, 'status' => 'active']
+                );
+            }
+        }
+
+        $sanitizedOverrides = array_key_exists('capability_overrides', $validated)
+            ? $this->sanitizeDelegableOverrides($validated['capability_overrides'])
+            : $targetMembership->capability_overrides;
+
+        $targetMembership->update([
+            'role' => $newRole,
+            'staff_category' => $validated['staff_category'] ?? $targetMembership->staff_category,
+            'operational_preset' => array_key_exists('operational_preset', $validated) ? $validated['operational_preset'] : $targetMembership->operational_preset,
+            'workforce_code' => $validated['workforce_code'] ?? $targetMembership->workforce_code,
+            'primary_branch_id' => array_key_exists('primary_branch_id', $validated) ? $validated['primary_branch_id'] : $targetMembership->primary_branch_id,
+            'capability_overrides' => $sanitizedOverrides,
+        ]);
+
+        // Sync branch-specific presets and capability overrides
+        if (array_key_exists('branch_capabilities', $validated) && is_array($validated['branch_capabilities'])) {
+            foreach ($validated['branch_capabilities'] as $bCap) {
+                $bId = (int) $bCap['branch_id'];
+                $bm = BranchMembership::where('tenant_id', $tenantId)
+                    ->where('user_id', $targetUser->id)
+                    ->where('branch_id', $bId)
+                    ->first();
+                if ($bm) {
+                    $bmUpdates = [];
+                    if (array_key_exists('operational_preset', $bCap)) {
+                        $bmUpdates['operational_preset'] = $bCap['operational_preset'];
+                    }
+                    if (array_key_exists('capability_overrides', $bCap)) {
+                        $bmUpdates['capability_overrides'] = $this->sanitizeDelegableOverrides($bCap['capability_overrides']);
+                    }
+                    if (! empty($bmUpdates)) {
+                        $bm->update($bmUpdates);
+                    }
+                }
+            }
+        }
+
+        // If promoted to doctor, ensure unverified DentistProfile exists
+        if ($newRole === 'doctor') {
+            DentistProfile::firstOrCreate(
+                ['tenant_id' => $tenantId, 'user_id' => $targetUser->id],
+                [
+                    'specialization' => 'General Dentistry',
+                    'verification_status' => DentistProfile::STATUS_UNVERIFIED,
+                    'can_prescribe' => false,
+                    'can_supervise' => false,
+                ]
+            );
+        }
+
+        $this->capabilityResolver->invalidateUser((int) $targetUser->id);
+        $this->capabilityResolver->clearCache();
+
+        if (array_key_exists('operational_preset', $validated)) {
+            app(SecurityAuditService::class)->logSecurityEvent(
+                actorType: 'user',
+                actorId: (int) $actor->id,
+                action: 'workforce.preset.applied',
+                tenantId: $tenantId,
+                resourceType: 'tenant_membership',
+                resourceId: (int) $targetMembership->id,
+                context: [
+                    'target_user_id' => (int) $targetUser->id,
+                    'preset' => $validated['operational_preset'],
+                ]
+            );
+        }
+
+        app(SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'user',
+            actorId: (int) $actor->id,
+            action: 'workforce.member.updated',
+            tenantId: $tenantId,
+            resourceType: 'tenant_membership',
+            resourceId: (int) $targetMembership->id,
+            context: [
+                'target_user_id' => (int) $targetUser->id,
+                'role' => $targetMembership->role,
+                'staff_category' => $targetMembership->staff_category,
+            ]
+        );
+
+        if ($request->wantsJson()) {
+            return response()->json([
+                'success' => true,
+                'membership' => $targetMembership->fresh(),
+                'message' => "Updated team member {$targetUser->name}.",
+            ]);
+        }
+
+        return redirect()->back()->with('success', "Updated team member {$targetUser->name}.");
+    }
+
+    /**
+     * Dedicated capability and operational preset editor for workforce members.
+     */
+    public function updateMemberCapabilities(Request $request, int $userId): JsonResponse|RedirectResponse
+    {
+        return $this->updateMember($request, $userId);
+    }
+
+    /**
+     * Suspend a clinic member's local access immediately while preserving all historical clinical/financial records.
+     */
+    public function suspendMember(Request $request, int $userId): JsonResponse|RedirectResponse
+    {
+        $tenantId = (int) TenantContext::current()->getTenantId();
+        $actor = $request->user();
+
+        $actorMembership = $actor?->getActiveTenantMembership($tenantId);
+        if (! $actorMembership || ! in_array($actorMembership->role, ['org_owner', 'admin'], true)) {
+            abort(403, 'UNAUTHORIZED_ADMIN: Clinic Administrator standing required to suspend team members.');
+        }
+
+        if ((int) $actor->id === (int) $userId) {
+            abort(403, 'CANNOT_SUSPEND_SELF: You cannot suspend your own active session.');
+        }
+
+        $targetMembership = TenantMembership::where('tenant_id', $tenantId)
+            ->where('user_id', $userId)
+            ->firstOrFail();
+
+        if ($targetMembership->role === 'org_owner' && $actorMembership->role !== 'org_owner') {
+            abort(403, 'OWNER_PROTECTION: An Administrator cannot suspend a Clinic Owner.');
+        }
+
+        $validated = $request->validate([
+            'reason' => 'nullable|string|max:255',
+        ]);
+
+        $targetMembership->update([
+            'status' => 'suspended',
+            'suspension_reason' => $validated['reason'] ?? 'Suspended by Clinic Administration',
+        ]);
+
+        $this->capabilityResolver->invalidateUser($userId);
+
+        app(SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'user',
+            actorId: (int) $actor->id,
+            action: 'workforce.member.suspended',
+            tenantId: $tenantId,
+            resourceType: 'tenant_membership',
+            resourceId: (int) $targetMembership->id,
+            context: [
+                'target_user_id' => $userId,
+                'reason' => $targetMembership->suspension_reason,
+            ]
+        );
+
+        if ($request->wantsJson()) {
+            return response()->json([
+                'success' => true,
+                'status' => 'suspended',
+                'message' => 'Team member clinic access suspended.',
+            ]);
+        }
+
+        return redirect()->back()->with('success', 'Team member clinic access suspended.');
+    }
+
+    /**
+     * Restore a suspended or inactive clinic member's local access.
+     */
+    public function restoreMember(Request $request, int $userId): JsonResponse|RedirectResponse
+    {
+        $tenantId = (int) TenantContext::current()->getTenantId();
+        $actor = $request->user();
+
+        $actorMembership = $actor?->getActiveTenantMembership($tenantId);
+        if (! $actorMembership || ! in_array($actorMembership->role, ['org_owner', 'admin'], true)) {
+            abort(403, 'UNAUTHORIZED_ADMIN: Clinic Administrator standing required to restore team members.');
+        }
+
+        $targetMembership = TenantMembership::where('tenant_id', $tenantId)
+            ->where('user_id', $userId)
+            ->firstOrFail();
+
+        if ($targetMembership->status !== 'active') {
+            $quotas = $this->resolveTenantQuotas($tenantId);
+            if ($quotas['used_users'] >= $quotas['max_users']) {
+                abort(422, "SEAT_QUOTA_EXCEEDED: Cannot restore member because all {$quotas['max_users']} plan seats are currently occupied.");
+            }
+        }
+
+        $targetMembership->update([
+            'status' => 'active',
+            'suspension_reason' => null,
+            'revoked_at' => null,
+            'revoked_by_user_id' => null,
+        ]);
+
+        BranchMembership::where('tenant_id', $tenantId)
+            ->where('user_id', $userId)
+            ->update(['status' => 'active']);
+
+        $this->capabilityResolver->invalidateUser($userId);
+
+        app(SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'user',
+            actorId: (int) $actor->id,
+            action: 'workforce.member.restored',
+            tenantId: $tenantId,
+            resourceType: 'tenant_membership',
+            resourceId: (int) $targetMembership->id,
+            context: [
+                'target_user_id' => $userId,
+            ]
+        );
+
+        if ($request->wantsJson()) {
+            return response()->json([
+                'success' => true,
+                'status' => 'active',
+                'message' => 'Team member clinic access restored.',
+            ]);
+        }
+
+        return redirect()->back()->with('success', 'Team member clinic access restored.');
+    }
+
+    /**
+     * Revoke a member's clinic membership while preserving all historical encounters, invoices, and audit trails.
+     */
+    public function revokeMember(Request $request, int $userId): JsonResponse|RedirectResponse
+    {
+        $tenantId = (int) TenantContext::current()->getTenantId();
+        $actor = $request->user();
+
+        $actorMembership = $actor?->getActiveTenantMembership($tenantId);
+        if (! $actorMembership || ! in_array($actorMembership->role, ['org_owner', 'admin'], true)) {
+            abort(403, 'UNAUTHORIZED_ADMIN: Clinic Administrator standing required to revoke clinic membership.');
+        }
+
+        if ((int) $actor->id === (int) $userId) {
+            abort(403, 'CANNOT_REVOKE_SELF: You cannot revoke your own clinic membership.');
+        }
+
+        $targetMembership = TenantMembership::where('tenant_id', $tenantId)
+            ->where('user_id', $userId)
+            ->firstOrFail();
+
+        if ($targetMembership->role === 'org_owner' && $actorMembership->role !== 'org_owner') {
+            abort(403, 'OWNER_PROTECTION: An Administrator cannot revoke a Clinic Owner membership.');
+        }
+
+        $targetMembership->update([
+            'status' => 'inactive',
+            'revoked_at' => now(),
+            'revoked_by_user_id' => $actor->id,
+        ]);
+
+        BranchMembership::where('tenant_id', $tenantId)
+            ->where('user_id', $userId)
+            ->update(['status' => 'inactive']);
+
+        $dentistProfile = DentistProfile::where('tenant_id', $tenantId)->where('user_id', $userId)->first();
+        if ($dentistProfile && $dentistProfile->isVerified()) {
+            $dentistProfile->revoke($actor);
+        }
+
+        $this->capabilityResolver->invalidateUser($userId);
+
+        app(SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'user',
+            actorId: (int) $actor->id,
+            action: 'workforce.member.revoked',
+            tenantId: $tenantId,
+            resourceType: 'tenant_membership',
+            resourceId: (int) $targetMembership->id,
+            context: [
+                'target_user_id' => $userId,
+                'previous_role' => $targetMembership->role,
+            ]
+        );
+
+        if ($request->wantsJson()) {
+            return response()->json([
+                'success' => true,
+                'status' => 'inactive',
+                'message' => 'Clinic membership revoked. Historical clinical and financial records remain preserved.',
+            ]);
+        }
+
+        return redirect()->back()->with('success', 'Clinic membership revoked.');
+    }
+
+    /**
+     * Sanitize per-member capability overrides to strictly delegable non-clinical capabilities.
+     *
+     * @param  array<string, mixed>|null  $overrides
+     * @return array<string, bool>|null
+     */
+    private function sanitizeDelegableOverrides(?array $overrides): ?array
+    {
+        if (! is_array($overrides) || empty($overrides)) {
+            return null;
+        }
+
+        $clean = [];
+        foreach ($overrides as $cap => $val) {
+            if (
+                is_string($cap)
+                && in_array($cap, CapabilityResolverService::DELEGABLE_CAPABILITIES, true)
+                && ! in_array($cap, CapabilityResolverService::CLINICAL_CAPABILITIES, true)
+            ) {
+                $clean[$cap] = (bool) $val;
+            }
+        }
+
+        return empty($clean) ? null : $clean;
+    }
+
+    /**
+     * Update professional credentials for a dentist (license, specialization, prescribing/supervising flags,
+     * chair assignment, payment collection flag, queue status, expiry date, and leave dates).
      * Strictly requires authorized Clinic Administrator standing. Manually entering PRC license number
      * records metadata only and does NOT grant verified standing without administrative verification.
      */
@@ -411,6 +1833,13 @@ class FrontendFoundationController extends Controller
             'specialization' => 'nullable|string|max:100',
             'can_prescribe' => 'nullable|boolean',
             'can_supervise' => 'nullable|boolean',
+            'can_collect_payments' => 'nullable|boolean',
+            'chair_assignment' => 'nullable|string|max:60',
+            'primary_branch_id' => 'nullable|integer',
+            'queue_status' => 'nullable|string|in:available,busy,on_break,offline',
+            'expires_at' => 'nullable|date',
+            'leave_dates' => 'nullable|array',
+            'leave_dates.*' => 'date_format:Y-m-d',
         ]);
 
         $profile = DentistProfile::firstOrCreate(
@@ -439,9 +1868,17 @@ class FrontendFoundationController extends Controller
             'specialization' => $validated['specialization'] ?? $profile->specialization,
             'can_prescribe' => $canPrescribe,
             'can_supervise' => (bool) ($validated['can_supervise'] ?? false),
+            'can_collect_payments' => array_key_exists('can_collect_payments', $validated) ? (bool) $validated['can_collect_payments'] : (bool) $profile->can_collect_payments,
+            'chair_assignment' => array_key_exists('chair_assignment', $validated) ? $validated['chair_assignment'] : $profile->chair_assignment,
+            'primary_branch_id' => array_key_exists('primary_branch_id', $validated) ? $validated['primary_branch_id'] : $profile->primary_branch_id,
+            'queue_status' => $validated['queue_status'] ?? ($profile->queue_status ?: 'available'),
+            'expires_at' => array_key_exists('expires_at', $validated) ? $validated['expires_at'] : $profile->expires_at,
+            'leave_dates' => array_key_exists('leave_dates', $validated) ? array_values(array_unique($validated['leave_dates'] ?? [])) : $profile->leave_dates,
         ]);
 
-        app(\App\Services\Audit\SecurityAuditService::class)->logSecurityEvent(
+        $this->capabilityResolver->invalidateUser((int) $targetUser->id);
+
+        app(SecurityAuditService::class)->logSecurityEvent(
             actorType: 'user',
             actorId: (int) $actor->id,
             action: 'dentist_credentials.updated',
@@ -452,15 +1889,135 @@ class FrontendFoundationController extends Controller
                 'target_user_id' => (int) $targetUser->id,
                 'can_prescribe' => (bool) $profile->can_prescribe,
                 'can_supervise' => (bool) $profile->can_supervise,
+                'can_collect_payments' => (bool) $profile->can_collect_payments,
                 'verification_status' => $profile->verification_status,
             ]
         );
 
         if ($request->wantsJson()) {
-            return response()->json(['success' => true, 'message' => 'Dentist credentials updated.']);
+            return response()->json(['success' => true, 'profile' => $profile->fresh(), 'message' => 'Dentist credentials updated.']);
         }
 
         return redirect()->back()->with('success', 'Dentist credentials updated.');
+    }
+
+    /**
+     * Configure a dentist's branch-specific weekly schedule and leave/unavailable dates (Section 5).
+     */
+    public function updateDentistSchedule(Request $request, int $userId): JsonResponse|RedirectResponse
+    {
+        $tenantId = (int) TenantContext::current()->getTenantId();
+        $actor = $request->user();
+
+        $membership = $actor?->getActiveTenantMembership($tenantId);
+        if (! $membership || ! in_array($membership->role, ['org_owner', 'admin', 'branch_admin'], true)) {
+            abort(403, 'UNAUTHORIZED_ADMIN: Clinic Administrator standing required to manage doctor schedules.');
+        }
+
+        $targetUser = User::findOrFail($userId);
+
+        $validated = $request->validate([
+            'branch_id' => 'required|integer',
+            'mon_working' => 'required|boolean',
+            'mon_start' => 'required|string|max:8',
+            'mon_end' => 'required|string|max:8',
+            'tue_working' => 'required|boolean',
+            'tue_start' => 'required|string|max:8',
+            'tue_end' => 'required|string|max:8',
+            'wed_working' => 'required|boolean',
+            'wed_start' => 'required|string|max:8',
+            'wed_end' => 'required|string|max:8',
+            'thu_working' => 'required|boolean',
+            'thu_start' => 'required|string|max:8',
+            'thu_end' => 'required|string|max:8',
+            'fri_working' => 'required|boolean',
+            'fri_start' => 'required|string|max:8',
+            'fri_end' => 'required|string|max:8',
+            'sat_working' => 'required|boolean',
+            'sat_start' => 'required|string|max:8',
+            'sat_end' => 'required|string|max:8',
+            'sun_working' => 'required|boolean',
+            'sun_start' => 'required|string|max:8',
+            'sun_end' => 'required|string|max:8',
+            'lunch_start' => 'nullable|string|max:8',
+            'lunch_end' => 'nullable|string|max:8',
+            'slot_duration_minutes' => 'nullable|integer|min:10|max:180',
+            'appointment_buffer_minutes' => 'nullable|integer|min:0|max:60',
+            'max_patients_per_day' => 'nullable|integer|min:1|max:100',
+            'leave_dates' => 'nullable|array',
+            'leave_dates.*' => 'date_format:Y-m-d',
+        ]);
+
+        $branch = Branch::withoutGlobalScopes()->where('tenant_id', $tenantId)->findOrFail((int) $validated['branch_id']);
+
+        $schedule = DentistSchedule::withoutGlobalScopes()->updateOrCreate(
+            [
+                'tenant_id' => $tenantId,
+                'dentist_user_id' => $targetUser->id,
+                'branch_id' => $branch->id,
+            ],
+            [
+                'mon_working' => (bool) $validated['mon_working'],
+                'mon_start' => $validated['mon_start'],
+                'mon_end' => $validated['mon_end'],
+                'tue_working' => (bool) $validated['tue_working'],
+                'tue_start' => $validated['tue_start'],
+                'tue_end' => $validated['tue_end'],
+                'wed_working' => (bool) $validated['wed_working'],
+                'wed_start' => $validated['wed_start'],
+                'wed_end' => $validated['wed_end'],
+                'thu_working' => (bool) $validated['thu_working'],
+                'thu_start' => $validated['thu_start'],
+                'thu_end' => $validated['thu_end'],
+                'fri_working' => (bool) $validated['fri_working'],
+                'fri_start' => $validated['fri_start'],
+                'fri_end' => $validated['fri_end'],
+                'sat_working' => (bool) $validated['sat_working'],
+                'sat_start' => $validated['sat_start'],
+                'sat_end' => $validated['sat_end'],
+                'sun_working' => (bool) $validated['sun_working'],
+                'sun_start' => $validated['sun_start'],
+                'sun_end' => $validated['sun_end'],
+                'lunch_start' => $validated['lunch_start'] ?? '12:00',
+                'lunch_end' => $validated['lunch_end'] ?? '13:00',
+                'slot_duration_minutes' => (int) ($validated['slot_duration_minutes'] ?? 30),
+                'appointment_buffer_minutes' => (int) ($validated['appointment_buffer_minutes'] ?? 0),
+                'max_patients_per_day' => (int) ($validated['max_patients_per_day'] ?? 16),
+            ]
+        );
+
+        if (array_key_exists('leave_dates', $validated)) {
+            $profile = DentistProfile::firstOrCreate(
+                ['tenant_id' => $tenantId, 'user_id' => $targetUser->id],
+                ['specialization' => 'General Dentistry', 'can_prescribe' => false, 'can_supervise' => false]
+            );
+            $profile->update([
+                'leave_dates' => array_values(array_unique($validated['leave_dates'] ?? [])),
+            ]);
+        }
+
+        app(SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'user',
+            actorId: (int) $actor->id,
+            action: 'dentist_schedule.updated',
+            tenantId: $tenantId,
+            resourceType: 'dentist_schedule',
+            resourceId: (int) $schedule->id,
+            context: [
+                'target_user_id' => (int) $targetUser->id,
+                'branch_id' => (int) $branch->id,
+            ]
+        );
+
+        if ($request->wantsJson()) {
+            return response()->json([
+                'success' => true,
+                'schedule' => $schedule,
+                'message' => "Updated weekly schedule for {$targetUser->name} at {$branch->name}.",
+            ]);
+        }
+
+        return redirect()->back()->with('success', "Updated weekly schedule for {$targetUser->name} at {$branch->name}.");
     }
 
     /**
@@ -487,7 +2044,9 @@ class FrontendFoundationController extends Controller
         $canPrescribe = $request->has('can_prescribe') ? $request->boolean('can_prescribe') : true;
         $profile->update(['can_prescribe' => $canPrescribe]);
 
-        app(\App\Services\Audit\SecurityAuditService::class)->logSecurityEvent(
+        $this->capabilityResolver->invalidateUser((int) $targetUser->id);
+
+        app(SecurityAuditService::class)->logSecurityEvent(
             actorType: 'user',
             actorId: (int) $actor->id,
             action: 'dentist_credentials.verified',
@@ -528,7 +2087,9 @@ class FrontendFoundationController extends Controller
 
         $profile->revoke($actor);
 
-        app(\App\Services\Audit\SecurityAuditService::class)->logSecurityEvent(
+        $this->capabilityResolver->invalidateUser((int) $targetUser->id);
+
+        app(SecurityAuditService::class)->logSecurityEvent(
             actorType: 'user',
             actorId: (int) $actor->id,
             action: 'dentist_credentials.revoked',
@@ -557,7 +2118,7 @@ class FrontendFoundationController extends Controller
 
         // Enforce administrative governance
         $membership = $actor?->getActiveTenantMembership($tenantId);
-        if (! $membership || ! in_array($membership->role, ['org_owner', 'admin'], true)) {
+        if (! $membership || ! in_array($membership->role, ['org_owner', 'admin', 'branch_admin'], true)) {
             abort(403, 'UNAUTHORIZED_ADMIN: Clinic Administrator standing required to configure branch assignments.');
         }
 
@@ -567,18 +2128,34 @@ class FrontendFoundationController extends Controller
             'assigned' => 'required|boolean',
         ]);
 
-        $branch = Branch::where('tenant_id', $tenantId)->findOrFail($validated['branch_id']);
+        $branch = Branch::withoutGlobalScopes()->where('tenant_id', $tenantId)->findOrFail($validated['branch_id']);
         $targetUser = User::findOrFail($validated['user_id']);
+        $targetTenantMem = TenantMembership::where('tenant_id', $tenantId)->where('user_id', $targetUser->id)->first();
+
+        if ($membership->role === 'branch_admin') {
+            $actorHasBranch = BranchMembership::where('tenant_id', $tenantId)
+                ->where('branch_id', $branch->id)
+                ->where('user_id', $actor->id)
+                ->where('status', 'active')
+                ->exists();
+            if (! $actorHasBranch) {
+                abort(403, 'UNAUTHORIZED_BRANCH_SCOPE: Branch Managers can only manage assignments for their own branch.');
+            }
+        }
+
+        $branchRole = in_array($targetTenantMem?->role, ['org_owner', 'admin', 'branch_admin'], true)
+            ? 'branch_admin'
+            : ($targetTenantMem?->role ?? $targetUser->role ?? 'staff');
 
         if ($validated['assigned']) {
-            BranchMembership::firstOrCreate(
+            BranchMembership::updateOrCreate(
                 [
                     'tenant_id' => $tenantId,
                     'branch_id' => $branch->id,
                     'user_id' => $targetUser->id,
                 ],
                 [
-                    'role' => $targetUser->role ?? 'staff',
+                    'role' => $branchRole,
                     'status' => 'active',
                 ]
             );
@@ -588,6 +2165,22 @@ class FrontendFoundationController extends Controller
                 ->where('user_id', $targetUser->id)
                 ->delete();
         }
+
+        $this->capabilityResolver->invalidateUser((int) $targetUser->id);
+
+        app(SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'user',
+            actorId: (int) $actor->id,
+            action: $validated['assigned'] ? 'workforce.branch.assigned' : 'workforce.branch.unassigned',
+            tenantId: $tenantId,
+            resourceType: 'branch_membership',
+            resourceId: (int) $branch->id,
+            context: [
+                'target_user_id' => (int) $targetUser->id,
+                'branch_id' => (int) $branch->id,
+                'assigned' => (bool) $validated['assigned'],
+            ]
+        );
 
         if ($request->wantsJson()) {
             return response()->json(['success' => true, 'message' => 'Branch assignment updated.']);
@@ -746,6 +2339,36 @@ class FrontendFoundationController extends Controller
                 'name' => 'Makati Flagship Branch',
                 'status' => 'active',
                 'timezone' => 'Asia/Manila',
+                'operating_hours' => 'Mon–Sat • 9:00 AM – 6:00 PM',
+            ]
+        );
+
+        $secondBranch = Branch::withoutGlobalScopes()->firstOrCreate(
+            [
+                'tenant_id' => $tenant->id,
+                'slug' => 'bgc-satellite',
+            ],
+            [
+                'name' => 'BGC Satellite Branch',
+                'status' => 'active',
+                'timezone' => 'Asia/Manila',
+                'operating_hours' => 'Mon–Fri • 10:00 AM – 7:00 PM',
+            ]
+        );
+
+        TenantSubscription::firstOrCreate(
+            ['tenant_id' => $tenant->id],
+            [
+                'plan_code' => 'dentra_pro',
+                'status' => SubscriptionState::ACTIVE,
+                'effective_from' => now()->subDays(10),
+                'expires_at' => now()->addDays(25),
+                'entitlements' => [
+                    'max_users' => 25,
+                    'max_doctors' => 10,
+                    'max_branches' => 5,
+                ],
+                'subscription_version' => 1,
             ]
         );
 
@@ -783,6 +2406,18 @@ class FrontendFoundationController extends Controller
             [
                 'tenant_id' => $tenant->id,
                 'branch_id' => $branch->id,
+                'user_id' => $user->id,
+            ],
+            [
+                'role' => $branchRole,
+                'status' => 'active',
+            ]
+        );
+
+        BranchMembership::updateOrCreate(
+            [
+                'tenant_id' => $tenant->id,
+                'branch_id' => $secondBranch->id,
                 'user_id' => $user->id,
             ],
             [

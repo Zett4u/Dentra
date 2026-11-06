@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Head, router } from '@inertiajs/react';
+import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 
 export interface ClinicPackageItem {
     id: number;
@@ -190,11 +191,11 @@ export default function Packages({ packages, filters }: PackagesProps) {
     };
 
     return (
-        <div className="min-h-screen bg-slate-50 flex flex-col font-sans">
+        <AppShellLayout activeSection="packages" title="Clinic Packages & Installment Plans">
             <Head title="Clinic Packages & Amortization Plans — DENTRA" />
 
             {/* Header */}
-            <header className="bg-slate-900 border-b border-slate-800 text-white">
+            <div className="bg-slate-900 rounded-2xl border border-slate-800 text-white mb-6">
                 <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
                     <div>
                         <div className="flex items-center gap-2">
@@ -223,7 +224,7 @@ export default function Packages({ packages, filters }: PackagesProps) {
                         </button>
                     </div>
                 </div>
-            </header>
+            </div>
 
             {/* Controls & Filter Bar */}
             <div className="bg-white border-b border-slate-200">
@@ -699,7 +700,7 @@ export default function Packages({ packages, filters }: PackagesProps) {
                     </div>
                 </div>
             )}
-        </div>
+        </AppShellLayout>
     );
 }
 

@@ -26,6 +26,9 @@ class ResolveBranchContext
 
         $tenantId = $tenantContext->getTenantId();
         $requestedBranchId = $request->header('X-Branch-Id');
+        $sessionBranchId = (! $requestedBranchId && $request->hasSession())
+            ? $request->session()->get('active_branch_id')
+            : null;
 
         $selectedBranch = null;
         $isOrgAdminBypass = false;
@@ -46,32 +49,64 @@ class ResolveBranchContext
             // Check if user has explicit branch membership
             $membership = $user->getActiveBranchMembership($tenantId, (int) $branch->id);
 
-            if ($membership) {
+            if ($membership && $branch->status === 'active') {
                 $selectedBranch = $branch;
                 $userBranchRole = $membership->role;
             } elseif ($tenantContext->isAdmin()) {
                 // Org Admin / Owner bypass allowed across branches within their verified tenant
                 $selectedBranch = $branch;
-                $isOrgAdminBypass = true;
-                $userBranchRole = $tenantContext->getRole();
+                $isOrgAdminBypass = ($membership === null);
+                $userBranchRole = $membership?->role ?? $tenantContext->getRole();
             } else {
                 return response()->json([
                     'error' => 'BRANCH_ACCESS_DENIED',
                     'message' => 'User does not have access to the requested clinic branch.',
                 ], 403);
             }
-        } else {
-            // Default to user's primary/first branch membership if available
+        } elseif ($sessionBranchId) {
+            $branch = Branch::where('id', (int) $sessionBranchId)
+                ->where('tenant_id', $tenantId)
+                ->where('status', 'active')
+                ->first();
+
+            if ($branch) {
+                $membership = $user->getActiveBranchMembership($tenantId, (int) $branch->id);
+                if ($membership) {
+                    $selectedBranch = $branch;
+                    $userBranchRole = $membership->role;
+                } elseif ($tenantContext->isAdmin()) {
+                    $selectedBranch = $branch;
+                    $isOrgAdminBypass = true;
+                    $userBranchRole = $tenantContext->getRole();
+                } else {
+                    $request->session()->forget('active_branch_id');
+                }
+            } else {
+                $request->session()->forget('active_branch_id');
+            }
+        }
+
+        if (! $selectedBranch && ! $requestedBranchId) {
+            // Default to user's primary/first active branch membership if available
             $firstBranchMembership = $user->branchMemberships()
                 ->where('tenant_id', $tenantId)
                 ->where('status', 'active')
+                ->whereHas('branch', fn ($q) => $q->where('status', 'active'))
                 ->first();
 
             if ($firstBranchMembership) {
                 $selectedBranch = Branch::find($firstBranchMembership->branch_id);
                 $userBranchRole = $firstBranchMembership->role;
+                if ($selectedBranch && $request->hasSession()) {
+                    $request->session()->put('active_branch_id', $selectedBranch->id);
+                }
             } elseif ($tenantContext->isAdmin()) {
-                // If org admin has no specific branch assigned, they can still view tenant wide
+                // If org admin has no specific branch assigned, default to first active tenant branch if present
+                $firstTenantBranch = Branch::where('tenant_id', $tenantId)->where('status', 'active')->orderBy('id')->first();
+                if ($firstTenantBranch) {
+                    $selectedBranch = $firstTenantBranch;
+                    $userBranchRole = $tenantContext->getRole();
+                }
                 $isOrgAdminBypass = true;
             }
         }

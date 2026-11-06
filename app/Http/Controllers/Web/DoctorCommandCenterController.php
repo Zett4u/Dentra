@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Web;
 
 use App\Context\BranchContext;
 use App\Context\TenantContext;
+use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Http\Controllers\Controller;
 use App\Models\Appointment;
 use App\Models\DentistProfile;
@@ -35,6 +36,16 @@ class DoctorCommandCenterController extends Controller
         $tenantId = (int) $tenantContext->getTenantId();
         $branchId = (int) $branchContext->getBranchId();
         $user = $request->user();
+
+        // Enforce DCC authorization: user must be verified dentist OR hold authorized clinical capabilities
+        $capabilityResolver = app(CapabilityResolver::class);
+        $canAccessDcc = ($user->role === 'doctor' && $user->isVerifiedDentist($tenantId))
+            || $capabilityResolver->can($user, 'visits.open', $tenantContext, $branchContext)
+            || $capabilityResolver->can($user, 'clinical_records.read', $tenantContext, $branchContext);
+
+        if (! $canAccessDcc) {
+            abort(403, 'UNAUTHORIZED_DCC_ACCESS: Doctor Command Center is restricted to licensed dentists and authorized clinicians.');
+        }
 
         // If user is a dentist, use their user ID.
         // If user is staff/admin viewing DCC on behalf of a dentist, respect ?dentist_id parameter.
@@ -91,6 +102,15 @@ class DoctorCommandCenterController extends Controller
         $tenantId = (int) $tenantContext->getTenantId();
         $branchId = (int) $branchContext->getBranchId();
         $user = $request->user();
+
+        $capabilityResolver = app(CapabilityResolver::class);
+        $canAccessDcc = ($user->role === 'doctor' && $user->isVerifiedDentist($tenantId))
+            || $capabilityResolver->can($user, 'visits.open', $tenantContext, $branchContext)
+            || $capabilityResolver->can($user, 'clinical_records.read', $tenantContext, $branchContext);
+
+        if (! $canAccessDcc) {
+            abort(403, 'UNAUTHORIZED_DCC_ACCESS: Doctor Command Center is restricted to licensed dentists and authorized clinicians.');
+        }
 
         $targetDentistUserId = (int) ($request->input('dentist_id') ?: $user->id);
 

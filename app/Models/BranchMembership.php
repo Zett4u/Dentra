@@ -16,10 +16,13 @@ class BranchMembership extends Model
         'branch_id',
         'user_id',
         'role',
+        'operational_preset',
+        'capability_overrides',
         'status',
     ];
 
     protected $casts = [
+        'capability_overrides' => 'array',
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
     ];

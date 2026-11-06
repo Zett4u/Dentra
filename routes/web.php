@@ -53,13 +53,33 @@ Route::get('/display/{tenantSlug}/{branchSlug}/state', [PublicQueueDisplayContro
 // Non-Production Development Session Helper (Hard-blocked with 404 outside local/testing)
 Route::post('/dev/session-login', [FrontendFoundationController::class, 'establishDevSession'])->name('dev.session.login');
 
+// Workforce Invitation Inspection & Acceptance (Central-backed identity required for acceptance)
+Route::get('/invitations/workforce/{token}', [FrontendFoundationController::class, 'showWorkforceInvitation'])->name('web.invitations.workforce.show');
+Route::post('/invitations/workforce/{token}/accept', [FrontendFoundationController::class, 'acceptWorkforceInvitation'])->middleware('auth')->name('web.invitations.workforce.accept');
+
 // Authenticated Clinic Frontend Shell & Clinical Operations
 Route::middleware(['auth', 'tenant.context', 'branch.context'])->prefix('app')->group(function () {
+    // Active Branch & Clinic Organization Switching (Non-Logout Context Switchers)
+    Route::post('/context/switch-branch', [FrontendFoundationController::class, 'switchBranch'])->name('app.context.switch-branch');
+    Route::post('/context/switch-tenant', [FrontendFoundationController::class, 'switchTenant'])->name('app.context.switch-tenant');
+
+    // Clinic Administration, Team & Workforce Management
     Route::get('/foundation', [FrontendFoundationController::class, 'foundation'])->name('app.foundation');
     Route::post('/foundation/branches', [FrontendFoundationController::class, 'storeBranch'])->name('app.foundation.branches.store');
+    Route::match(['patch', 'post'], '/foundation/branches/{branchId}', [FrontendFoundationController::class, 'updateBranch'])->name('app.foundation.branches.update');
+    Route::post('/foundation/invitations', [FrontendFoundationController::class, 'storeInvitation'])->name('app.foundation.invitations.store');
+    Route::post('/foundation/invitations/{invitationId}/resend', [FrontendFoundationController::class, 'resendInvitation'])->name('app.foundation.invitations.resend');
+    Route::post('/foundation/invitations/{invitationId}/revoke', [FrontendFoundationController::class, 'revokeInvitation'])->name('app.foundation.invitations.revoke');
+    Route::match(['patch', 'post'], '/foundation/members/{userId}', [FrontendFoundationController::class, 'updateMember'])->name('app.foundation.members.update');
+    Route::post('/foundation/members/{userId}/capabilities', [FrontendFoundationController::class, 'updateMemberCapabilities'])->name('app.foundation.members.capabilities');
+    Route::post('/foundation/members/{userId}/suspend', [FrontendFoundationController::class, 'suspendMember'])->name('app.foundation.members.suspend');
+    Route::post('/foundation/members/{userId}/restore', [FrontendFoundationController::class, 'restoreMember'])->name('app.foundation.members.restore');
+    Route::post('/foundation/members/{userId}/revoke', [FrontendFoundationController::class, 'revokeMember'])->name('app.foundation.members.revoke');
     Route::post('/foundation/clinical-preferences', [FrontendFoundationController::class, 'updateClinicalPreferences'])->name('app.foundation.clinical-preferences');
+    Route::post('/foundation/preferences', [FrontendFoundationController::class, 'updateClinicalPreferences'])->name('app.foundation.preferences');
     Route::post('/foundation/procedure-templates', [FrontendFoundationController::class, 'storeProcedureTemplate'])->name('app.foundation.procedure-templates.store');
     Route::post('/foundation/dentists/{userId}/credentials', [FrontendFoundationController::class, 'updateDentistCredentials'])->name('app.foundation.dentists.credentials');
+    Route::post('/foundation/dentists/{userId}/schedule', [FrontendFoundationController::class, 'updateDentistSchedule'])->name('app.foundation.dentists.schedule');
     Route::post('/foundation/dentists/{userId}/verify', [FrontendFoundationController::class, 'verifyDentist'])->name('app.foundation.dentists.verify');
     Route::post('/foundation/dentists/{userId}/revoke', [FrontendFoundationController::class, 'revokeDentist'])->name('app.foundation.dentists.revoke');
     Route::post('/foundation/staff/assign-branch', [FrontendFoundationController::class, 'assignStaffBranch'])->name('app.foundation.staff.assign-branch');
