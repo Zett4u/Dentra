@@ -89,8 +89,17 @@ class AppointmentCalendarController extends Controller
         // Selected dentist filter (0 = All Doctors by default, matching Legacy V1)
         $selectedDentistId = (int) $request->input('dentist_id', 0);
 
-        // 2. Fetch accessible patients for booking modal
-        $patients = Patient::where('tenant_id', $tenantId)
+        // 2. Fetch accessible patients for booking modal (strictly scoped to tenant and active branch unless org admin)
+        $patientsQuery = Patient::where('tenant_id', $tenantId);
+        if (! $branchContext->isOrgAdminBypass() && $branchId > 0) {
+            $patientsQuery->whereHas('branchAssignments', function ($sub) use ($tenantId, $branchId) {
+                $sub->withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('branch_id', $branchId);
+            });
+        }
+
+        $patients = $patientsQuery
             ->orderBy('last_name')
             ->orderBy('first_name')
             ->limit(100)

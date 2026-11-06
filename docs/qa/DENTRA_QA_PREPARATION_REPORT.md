@@ -215,3 +215,4 @@ docker exec dentra-web php artisan test --filter=ClinicQaLabVerificationTest
 # TypeScript check (e2e)
 PATH=/home/zendrick/.local/node-v22/bin:$PATH npx tsc --noEmit
 ```
+

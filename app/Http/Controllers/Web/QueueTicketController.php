@@ -20,14 +20,33 @@ use Illuminate\Validation\ValidationException;
 class QueueTicketController extends Controller
 {
     /**
+     * Ensure both TenantContext and BranchContext are active before executing queue mutations.
+     *
+     * @return array{0: int, 1: int}
+     */
+    private function requireTenantAndBranch(): array
+    {
+        $tenantContext = TenantContext::current();
+        if (! $tenantContext) {
+            abort(403, 'TENANT_CONTEXT_REQUIRED');
+        }
+
+        $branchContext = BranchContext::current();
+        if (! $branchContext) {
+            abort(403, 'BRANCH_ACCESS_DENIED');
+        }
+
+        return [(int) $tenantContext->getTenantId(), (int) $branchContext->getBranchId()];
+    }
+
+    /**
      * Reception check-in: Admittance to clinic queue.
      */
     public function store(
         StoreQueueTicketRequest $request,
         CheckInQueueTicketAction $action
     ): JsonResponse {
-        $tenantId = (int) TenantContext::current()->getTenantId();
-        $branchId = (int) BranchContext::current()->getBranchId();
+        [$tenantId, $branchId] = $this->requireTenantAndBranch();
 
         $data = array_merge($request->validated(), [
             'tenant_id' => $tenantId,
@@ -70,8 +89,7 @@ class QueueTicketController extends Controller
         AssignQueueDentistRequest $request,
         AssignAlternateDentistAction $action
     ): JsonResponse {
-        $tenantId = (int) TenantContext::current()->getTenantId();
-        $branchId = (int) BranchContext::current()->getBranchId();
+        [$tenantId, $branchId] = $this->requireTenantAndBranch();
 
         $ticket = QueueTicket::where('id', (int) $ticketId)
             ->where('tenant_id', $tenantId)
@@ -114,8 +132,7 @@ class QueueTicketController extends Controller
         Request $request,
         CancelQueueTicketAction $action
     ): JsonResponse {
-        $tenantId = (int) TenantContext::current()->getTenantId();
-        $branchId = (int) BranchContext::current()->getBranchId();
+        [$tenantId, $branchId] = $this->requireTenantAndBranch();
 
         $ticket = QueueTicket::where('id', (int) $ticketId)
             ->where('tenant_id', $tenantId)
@@ -160,8 +177,7 @@ class QueueTicketController extends Controller
         Request $request,
         ClaimNextQueuePatientAction $action
     ): JsonResponse {
-        $tenantId = (int) TenantContext::current()->getTenantId();
-        $branchId = (int) BranchContext::current()->getBranchId();
+        [$tenantId, $branchId] = $this->requireTenantAndBranch();
 
         $dentistUserId = (int) ($request->input('dentist_user_id') ?: $request->user()->id);
 
@@ -209,8 +225,7 @@ class QueueTicketController extends Controller
         Request $request,
         CallQueuePatientAction $action
     ): JsonResponse {
-        $tenantId = (int) TenantContext::current()->getTenantId();
-        $branchId = (int) BranchContext::current()->getBranchId();
+        [$tenantId, $branchId] = $this->requireTenantAndBranch();
 
         $ticket = QueueTicket::where('id', (int) $ticketId)
             ->where('tenant_id', $tenantId)
@@ -254,8 +269,7 @@ class QueueTicketController extends Controller
         Request $request,
         CallQueuePatientAction $action
     ): JsonResponse {
-        $tenantId = (int) TenantContext::current()->getTenantId();
-        $branchId = (int) BranchContext::current()->getBranchId();
+        [$tenantId, $branchId] = $this->requireTenantAndBranch();
 
         $ticket = QueueTicket::where('id', (int) $ticketId)
             ->where('tenant_id', $tenantId)

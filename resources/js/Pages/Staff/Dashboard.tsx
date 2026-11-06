@@ -117,7 +117,13 @@ export default function StaffDashboard({
     const [isSubmitting, setIsSubmitting] = useState(false);
 
     // Walk-in form state
-    const [selectedPatientId, setSelectedPatientId] = useState<string>('');
+    const [selectedPatientId, setSelectedPatientId] = useState<string>(() => {
+        if (typeof window !== 'undefined') {
+            const params = new URLSearchParams(window.location.search);
+            return params.get('patient_id') || '';
+        }
+        return '';
+    });
     const [assignToPrimary, setAssignToPrimary] = useState<boolean>(true);
     const [selectedDoctorId, setSelectedDoctorId] = useState<string>('');
 
@@ -728,9 +734,17 @@ export default function StaffDashboard({
 
                             <form onSubmit={handleAddWalkIn} className="space-y-4">
                                 <div>
-                                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                                        Select Patient
-                                    </label>
+                                    <div className="flex items-center justify-between mb-1.5">
+                                        <label className="block text-xs font-semibold text-slate-700">
+                                            Select Patient
+                                        </label>
+                                        <a
+                                            href="/app/patients"
+                                            className="text-[11px] font-semibold text-[#354a78] hover:underline"
+                                        >
+                                            + Register / Directory
+                                        </a>
+                                    </div>
                                     <select
                                         value={selectedPatientId}
                                         onChange={(e) => setSelectedPatientId(e.target.value)}

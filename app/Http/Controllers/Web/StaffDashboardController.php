@@ -25,8 +25,18 @@ class StaffDashboardController extends Controller
 
     public function index(Request $request): Response|JsonResponse
     {
-        $tenantId = (int) TenantContext::current()->getTenantId();
-        $branchId = (int) BranchContext::current()->getBranchId();
+        $tenantContext = TenantContext::current();
+        if (! $tenantContext) {
+            abort(403, 'TENANT_CONTEXT_REQUIRED');
+        }
+
+        $branchContext = BranchContext::current();
+        if (! $branchContext) {
+            abort(403, 'BRANCH_ACCESS_DENIED');
+        }
+
+        $tenantId = (int) $tenantContext->getTenantId();
+        $branchId = (int) $branchContext->getBranchId();
         $today = now()->toDateString();
 
         // 1. Fetch Verified Branch Dentists with queue_status
@@ -155,8 +165,18 @@ class StaffDashboardController extends Controller
 
         $branch = Branch::find($branchId);
 
-        $patientOptions = Patient::where('tenant_id', $tenantId)
-            ->where('status', 'active')
+        $patientOptionsQuery = Patient::where('tenant_id', $tenantId)
+            ->where('status', 'active');
+
+        if (! $branchContext->isOrgAdminBypass() && $branchId > 0) {
+            $patientOptionsQuery->whereHas('branchAssignments', function ($sub) use ($tenantId, $branchId) {
+                $sub->withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('branch_id', $branchId);
+            });
+        }
+
+        $patientOptions = $patientOptionsQuery
             ->orderBy('first_name', 'asc')
             ->limit(100)
             ->get()

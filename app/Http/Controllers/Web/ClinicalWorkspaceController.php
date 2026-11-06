@@ -8,6 +8,7 @@ use App\Domains\Clinical\Actions\InitializeClinicalEncounterAction;
 use App\Http\Controllers\Controller;
 use App\Models\ClinicalNote;
 use App\Models\ClinicalNoteAmendment;
+use App\Models\Invoice;
 use App\Models\PatientVisit;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;

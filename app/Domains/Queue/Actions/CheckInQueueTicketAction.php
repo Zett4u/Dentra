@@ -2,12 +2,14 @@
 
 namespace App\Domains\Queue\Actions;
 
+use App\Context\BranchContext;
 use App\Domains\Appointment\Services\CalendarChangePublisher;
 use App\Domains\Queue\Services\QueueNumberService;
 use App\Models\Appointment;
 use App\Models\AppointmentStatusHistory;
 use App\Models\DentistProfile;
 use App\Models\Patient;
+use App\Models\PatientBranchAssignment;
 use App\Models\QueueTicket;
 use App\Models\User;
 use App\Models\WalkInIntake;
@@ -56,10 +58,31 @@ class CheckInQueueTicketAction
         $idempotencyKey = ! empty($data['idempotency_key']) ? trim((string) $data['idempotency_key']) : null;
         $notes = ! empty($data['notes']) ? trim((string) $data['notes']) : null;
 
-        // 1. Validate Patient
+        // 1. Validate Patient & Branch Isolation
         $patient = Patient::where('tenant_id', $tenantId)->find($patientId);
         if (! $patient) {
             throw new DomainException('Patient record not found for this clinic.');
+        }
+
+        $branchContext = BranchContext::current();
+        $isOrgAdminBypass = $branchContext?->isOrgAdminBypass() ?? false;
+        if (! $isOrgAdminBypass) {
+            $hasAnyBranchAssignment = PatientBranchAssignment::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('patient_id', $patientId)
+                ->exists();
+
+            if ($hasAnyBranchAssignment) {
+                $isAssignedToBranch = PatientBranchAssignment::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('patient_id', $patientId)
+                    ->where('branch_id', $branchId)
+                    ->exists();
+
+                if (! $isAssignedToBranch) {
+                    throw new DomainException('Patient belongs to another clinic branch and cannot be checked in here.');
+                }
+            }
         }
 
         return DB::transaction(function () use (

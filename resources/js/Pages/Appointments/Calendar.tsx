@@ -97,7 +97,13 @@ export default function CalendarPage({
     const [calendarAppointments, setCalendarAppointments] = useState<CalendarAppointment[]>(appointments);
     const [selectedAppointment, setSelectedAppointment] = useState<CalendarEventProps | null>(null);
     const [reschedulingAppointment, setReschedulingAppointment] = useState<CalendarEventProps | null>(null);
-    const [isCreateModalOpen, setIsCreateModalOpen] = useState<boolean>(false);
+    const [isCreateModalOpen, setIsCreateModalOpen] = useState<boolean>(() => {
+        if (typeof window !== 'undefined' && canCreate && !isReadOnly) {
+            const params = new URLSearchParams(window.location.search);
+            return Boolean(params.get('patient_id'));
+        }
+        return false;
+    });
     const [activeDate, setActiveDate] = useState<string>(currentDate);
     const activeDateRef = useRef<string>(activeDate);
     activeDateRef.current = activeDate;

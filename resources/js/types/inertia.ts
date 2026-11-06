@@ -125,6 +125,7 @@ export interface DirectoryPatientRecord {
     branch_code: string;
     status: string;
     is_pediatric: boolean;
+    latest_visit_id?: number | null;
     created_at: string | null;
 }
 
@@ -158,6 +159,70 @@ export interface PatientProfileBranch {
     assigned_at: string | null;
 }
 
+export interface PatientProfileAppointment {
+    id: number;
+    appointment_day: string;
+    time_label: string;
+    scheduling_type: string;
+    status: string;
+    dentist_name: string;
+    branch_name: string;
+}
+
+export interface PatientProfileEncounter {
+    id: number;
+    visit_date: string;
+    visit_type: string;
+    status: string;
+    chief_complaint: string | null;
+    clinical_summary: string | null;
+    dentist_name: string;
+    total_billed: number;
+    total_paid: number;
+    balance_due: number;
+    workspace_url: string;
+}
+
+export interface PatientProfileToothSummary {
+    id: number;
+    tooth_number: number;
+    surface: string;
+    condition: string;
+    severity: string;
+    notes: string | null;
+    recorded_at: string | null;
+}
+
+export interface PatientProfileIndexCardRow {
+    id: number;
+    visit_id: number | null;
+    ledger_date: string;
+    tooth_number: string;
+    finding: string;
+    fee: number;
+    discount_amount: number;
+    net_fee: number;
+    paid_amount: number;
+    balance: number;
+    doctor_name: string;
+    provenance: string;
+}
+
+export interface PatientProfileBillingRow {
+    id: number;
+    invoice_number: string;
+    visit_id: number | null;
+    invoice_status: string;
+    payment_status: string;
+    subtotal: number;
+    discount_amount: number;
+    total_amount: number;
+    amount_paid: number;
+    balance_due: number;
+    issued_at: string;
+    invoice_url: string;
+}
+
 export interface PatientProfileRecord {
     id: number;
     chart_number: string;
@@ -185,6 +250,26 @@ export interface PatientProfileRecord {
         slug: string;
     } | null;
     branches: PatientProfileBranch[];
+    latest_visit_id?: number | null;
+    appointments?: PatientProfileAppointment[];
+    encounters?: PatientProfileEncounter[];
+    odontogram_summary?: PatientProfileToothSummary[];
+    index_card?: PatientProfileIndexCardRow[];
+    index_card_totals?: {
+        fee: number;
+        discount: number;
+        net: number;
+        paid: number;
+        balance: number;
+    };
+    billing?: PatientProfileBillingRow[];
+    billing_totals?: {
+        subtotal: number;
+        discount: number;
+        total: number;
+        paid: number;
+        balance_due: number;
+    };
     allergies_summary: string | null;
     medical_alerts_summary: string | null;
 }

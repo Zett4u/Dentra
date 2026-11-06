@@ -5,9 +5,14 @@ namespace App\Domains\Patient\Services;
 use App\Context\BranchContext;
 use App\Context\TenantContext;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
+use App\Models\Appointment;
+use App\Models\Invoice;
 use App\Models\Patient;
 use App\Models\PatientBranchAssignment;
+use App\Models\PatientToothRecord;
+use App\Models\PatientVisit;
 use App\Models\User;
+use App\Models\VisitTreatmentLedger;
 use App\Services\Audit\SecurityAuditService;
 use Illuminate\Auth\Access\AuthorizationException;
 
@@ -95,7 +100,173 @@ class PatientProfileService
             ];
         })->values()->all();
 
-        // 8. Return Sanitized Read-Only Profile Payload
+        $tenantId = (int) $tenantCtx->getTenantId();
+        $patientId = (int) $patient->id;
+
+        // 8. Load Tenant-Scoped Appointments, Clinical Encounters, Odontogram, Digital Index Card, and Billing
+        $appointments = Appointment::where('tenant_id', $tenantId)
+            ->where('patient_id', $patientId)
+            ->with(['dentist', 'branch'])
+            ->orderByDesc('appointment_day')
+            ->orderByDesc('id')
+            ->limit(25)
+            ->get()
+            ->map(function (Appointment $appt) {
+                $timeLabel = $appt->scheduling_type === 'open_time'
+                    ? 'Open Time (Anytime)'
+                    : ($appt->scheduled_start_at
+                        ? $appt->scheduled_start_at->format('h:i A').($appt->scheduled_end_at ? ' – '.$appt->scheduled_end_at->format('h:i A') : '')
+                        : 'Flexible');
+
+                return [
+                    'id' => (int) $appt->id,
+                    'appointment_day' => $appt->appointment_day?->format('Y-m-d') ?? 'N/A',
+                    'time_label' => $timeLabel,
+                    'scheduling_type' => (string) $appt->scheduling_type,
+                    'status' => (string) $appt->status,
+                    'dentist_name' => $appt->dentist ? trim("Dr. {$appt->dentist->first_name} {$appt->dentist->last_name}") : 'Unassigned',
+                    'branch_name' => (string) ($appt->branch?->name ?? 'Main Clinic'),
+                ];
+            })
+            ->values()
+            ->all();
+
+        $encounters = PatientVisit::where('tenant_id', $tenantId)
+            ->where('patient_id', $patientId)
+            ->with(['treatingDoctor', 'scheduledDoctor'])
+            ->orderByDesc('id')
+            ->limit(25)
+            ->get()
+            ->map(function (PatientVisit $visit) {
+                $doc = $visit->treatingDoctor ?? $visit->scheduledDoctor;
+
+                return [
+                    'id' => (int) $visit->id,
+                    'visit_date' => ($visit->started_at ?? $visit->created_at)?->format('Y-m-d h:i A') ?? 'N/A',
+                    'visit_type' => (string) ($visit->visit_type ?? 'consultation'),
+                    'status' => (string) $visit->status,
+                    'chief_complaint' => $visit->chief_complaint,
+                    'clinical_summary' => $visit->clinical_summary,
+                    'dentist_name' => $doc ? trim("Dr. {$doc->first_name} {$doc->last_name}") : 'Assigned Clinician',
+                    'total_billed' => (float) $visit->total_billed,
+                    'total_paid' => (float) $visit->total_paid,
+                    'balance_due' => (float) $visit->balance_due,
+                    'workspace_url' => '/app/clinical/encounters/'.$visit->id,
+                ];
+            })
+            ->values()
+            ->all();
+
+        $odontogramSummary = PatientToothRecord::where('tenant_id', $tenantId)
+            ->where('patient_id', $patientId)
+            ->where('is_active', true)
+            ->orderBy('tooth_number')
+            ->get()
+            ->map(function (PatientToothRecord $rec) {
+                return [
+                    'id' => (int) $rec->id,
+                    'tooth_number' => (int) $rec->tooth_number,
+                    'surface' => (string) ($rec->surface ?? 'Whole'),
+                    'condition' => (string) $rec->condition,
+                    'severity' => (string) ($rec->severity ?? 'moderate'),
+                    'notes' => $rec->notes,
+                    'recorded_at' => $rec->recorded_at?->format('Y-m-d') ?? $rec->created_at?->format('Y-m-d'),
+                ];
+            })
+            ->values()
+            ->all();
+
+        $ledgerRows = VisitTreatmentLedger::where('tenant_id', $tenantId)
+            ->where('patient_id', $patientId)
+            ->where('is_deleted', false)
+            ->with(['doctor', 'signer'])
+            ->orderByDesc('ledger_date')
+            ->orderBy('sort_order')
+            ->orderBy('id')
+            ->get();
+
+        $indexCard = [];
+        $totalFee = 0.0;
+        $totalDiscount = 0.0;
+        $totalNet = 0.0;
+        $totalPaid = 0.0;
+        $totalBalance = 0.0;
+
+        foreach ($ledgerRows as $row) {
+            $fee = round((float) $row->fee, 2);
+            $discount = round((float) $row->discount_amount, 2);
+            $net = round(max(0.0, $fee - $discount), 2);
+            $paid = round((float) $row->paid_amount, 2);
+            $balance = round(max(0.0, $net - $paid), 2);
+
+            $totalFee += $fee;
+            $totalDiscount += $discount;
+            $totalNet += $net;
+            $totalPaid += $paid;
+            $totalBalance += $balance;
+
+            $doc = $row->doctor ?? $row->signer;
+
+            $indexCard[] = [
+                'id' => (int) $row->id,
+                'visit_id' => $row->visit_id ? (int) $row->visit_id : null,
+                'ledger_date' => $row->ledger_date?->format('Y-m-d') ?? $row->created_at?->format('Y-m-d') ?? 'N/A',
+                'tooth_number' => $row->tooth_number ?: '—',
+                'finding' => (string) $row->finding,
+                'fee' => $fee,
+                'discount_amount' => $discount,
+                'net_fee' => $net,
+                'paid_amount' => $paid,
+                'balance' => $balance,
+                'doctor_name' => $doc ? trim("Dr. {$doc->first_name} {$doc->last_name}") : 'Clinic Dentist',
+                'provenance' => 'V2 Clinical Ledger',
+            ];
+        }
+
+        $invoices = Invoice::where('tenant_id', $tenantId)
+            ->where('patient_id', $patientId)
+            ->orderByDesc('id')
+            ->get();
+
+        $billing = [];
+        $billingSubtotal = 0.0;
+        $billingDiscount = 0.0;
+        $billingTotal = 0.0;
+        $billingPaid = 0.0;
+        $billingBalance = 0.0;
+
+        foreach ($invoices as $inv) {
+            $sub = round((float) $inv->subtotal, 2);
+            $disc = round((float) $inv->discount_amount, 2);
+            $tot = round((float) $inv->total_amount, 2);
+            $pd = round((float) $inv->amount_paid, 2);
+            $bal = round((float) $inv->balance_due, 2);
+
+            if ($inv->invoice_status !== 'voided') {
+                $billingSubtotal += $sub;
+                $billingDiscount += $disc;
+                $billingTotal += $tot;
+                $billingPaid += $pd;
+                $billingBalance += $bal;
+            }
+
+            $billing[] = [
+                'id' => (int) $inv->id,
+                'invoice_number' => (string) $inv->invoice_number,
+                'visit_id' => $inv->visit_id ? (int) $inv->visit_id : null,
+                'invoice_status' => (string) $inv->invoice_status,
+                'payment_status' => (string) $inv->payment_status,
+                'subtotal' => $sub,
+                'discount_amount' => $disc,
+                'total_amount' => $tot,
+                'amount_paid' => $pd,
+                'balance_due' => $bal,
+                'issued_at' => ($inv->finalized_at ?? $inv->created_at)?->format('Y-m-d h:i A') ?? 'N/A',
+                'invoice_url' => '/app/billing/invoices/'.$inv->id,
+            ];
+        }
+
+        // 9. Return Sanitized Read-Only Profile Payload
         return [
             'id' => (int) $patient->id,
             'chart_number' => (string) $patient->chart_number,
@@ -123,6 +294,26 @@ class PatientProfileService
                 'slug' => (string) $primaryBranch->slug,
             ] : null,
             'branches' => $branches,
+            'latest_visit_id' => $encounters[0]['id'] ?? null,
+            'appointments' => $appointments,
+            'encounters' => $encounters,
+            'odontogram_summary' => $odontogramSummary,
+            'index_card' => $indexCard,
+            'index_card_totals' => [
+                'fee' => round($totalFee, 2),
+                'discount' => round($totalDiscount, 2),
+                'net' => round($totalNet, 2),
+                'paid' => round($totalPaid, 2),
+                'balance' => round($totalBalance, 2),
+            ],
+            'billing' => $billing,
+            'billing_totals' => [
+                'subtotal' => round($billingSubtotal, 2),
+                'discount' => round($billingDiscount, 2),
+                'total' => round($billingTotal, 2),
+                'paid' => round($billingPaid, 2),
+                'balance_due' => round($billingBalance, 2),
+            ],
             // Clinical fields remain locked under clinical governance
             'allergies_summary' => null,
             'medical_alerts_summary' => null,

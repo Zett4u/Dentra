@@ -166,6 +166,31 @@ class Patient extends Model
         return $this->hasMany(WalkInIntake::class);
     }
 
+    public function visits(): HasMany
+    {
+        return $this->hasMany(PatientVisit::class, 'patient_id');
+    }
+
+    public function latestVisit(): HasOne
+    {
+        return $this->hasOne(PatientVisit::class, 'patient_id')->latestOfMany('id');
+    }
+
+    public function toothRecords(): HasMany
+    {
+        return $this->hasMany(PatientToothRecord::class, 'patient_id');
+    }
+
+    public function treatmentLedgers(): HasMany
+    {
+        return $this->hasMany(VisitTreatmentLedger::class, 'patient_id');
+    }
+
+    public function invoices(): HasMany
+    {
+        return $this->hasMany(Invoice::class, 'patient_id');
+    }
+
     public function isActive(): bool
     {
         return $this->status === 'active';

@@ -21,16 +21,28 @@ class ResolveTenantContext
 
         // 1. If authenticated, attempt resolution from user's primary/session active tenant
         if ($user) {
-            $sessionTenantId = $request->hasSession() ? $request->session()->get('active_tenant_id') : null;
-
-            if ($sessionTenantId) {
-                $membership = $user->getActiveTenantMembership((int) $sessionTenantId);
-                if ($membership) {
-                    $tenant = Tenant::find($sessionTenantId);
-                }
+            if (($user->status ?? 'active') !== 'active') {
+                return response()->json([
+                    'error' => 'USER_ACCOUNT_INACTIVE',
+                    'message' => 'User account is suspended or inactive.',
+                ], 403);
             }
 
-            // Fallback to user's first active tenant membership
+            $sessionTenantId = $request->hasSession() ? $request->session()->get('active_tenant_id') : null;
+
+            if ($sessionTenantId !== null) {
+                $membership = $user->getActiveTenantMembership((int) $sessionTenantId);
+                if (! $membership) {
+                    return response()->json([
+                        'error' => 'TENANT_MEMBERSHIP_REQUIRED',
+                        'message' => 'User does not hold an active membership in this clinic.',
+                    ], 403);
+                }
+
+                $tenant = Tenant::find($sessionTenantId);
+            }
+
+            // Fallback to user's first active tenant membership only when no explicit session tenant was requested
             if (! $tenant) {
                 $firstMembership = $user->tenantMemberships()->where('status', 'active')->first();
                 if ($firstMembership) {
@@ -55,6 +67,13 @@ class ResolveTenantContext
                 $subdomain = explode('.', $host)[0];
                 $tenant = Tenant::where('slug', $subdomain)->where('status', '!=', 'closed')->first();
             }
+        }
+
+        if (! $tenant && $user) {
+            return response()->json([
+                'error' => 'TENANT_MEMBERSHIP_REQUIRED',
+                'message' => 'User does not hold an active membership in any clinic.',
+            ], 403);
         }
 
         if ($tenant) {

@@ -63,7 +63,16 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
         ? currentUser.id
         : (defaultDentistId ?? (dentists[0]?.id ?? ''));
 
-    const [patientId, setPatientId] = useState<number | string>(patients[0]?.id ?? '');
+    const [patientId, setPatientId] = useState<number | string>(() => {
+        if (typeof window !== 'undefined') {
+            const params = new URLSearchParams(window.location.search);
+            const qPid = params.get('patient_id');
+            if (qPid && patients.some((p) => String(p.id) === qPid)) {
+                return Number(qPid);
+            }
+        }
+        return patients[0]?.id ?? '';
+    });
     const [dentistId, setDentistId] = useState<number | string>(resolvedInitialDentistId);
     const [appointmentDay, setAppointmentDay] = useState<string>(defaultDate ?? today);
     const [schedulingType, setSchedulingType] = useState<'fixed_one_hour' | 'open_time' | 'walk_in'>('fixed_one_hour');

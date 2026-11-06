@@ -338,6 +338,13 @@ export default function FoundationIndex({
         >
             <Head title="Clinic Administration & Foundation · DENTRA V2" />
 
+            <div data-testid="permitted-capabilities-list" className="sr-only">
+                {Object.entries(capabilities ?? {})
+                    .filter(([, allowed]) => Boolean(allowed))
+                    .map(([cap]) => cap)
+                    .join(', ')}
+            </div>
+
             <PageHeader
                 eyebrow={`Clinic Administration · ${tenant?.name || 'DENTRA Practice'}`}
                 title="Practice Operations & Governance"

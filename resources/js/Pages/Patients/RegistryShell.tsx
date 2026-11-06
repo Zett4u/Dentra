@@ -260,8 +260,8 @@ export default function RegistryShell({
     }, [isLiveMode, patients, searchQuery, viewMode]);
 
     // Open Profile Handler
-    const handleOpenProfile = async (row: TablePatientRow) => {
-        setActiveProfileTab('overview');
+    const handleOpenProfile = async (row: TablePatientRow, initialTab: ProfileTab = 'overview') => {
+        setActiveProfileTab(initialTab);
         setIsProfileModalOpen(true);
 
         if (row.__type === 'synthetic') {
@@ -468,21 +468,43 @@ export default function RegistryShell({
                                 <strong className="font-mono">{flash.registeredPatient.chart_number}</strong> with primary branch assignment to{' '}
                                 <strong>{branch?.name ?? 'Makati Flagship Branch'}</strong>.
                             </p>
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    const chart = flash?.registeredPatient?.chart_number ?? '';
-                                    setSearchQuery(chart);
-                                    if (isLiveMode) {
-                                        router.get('/app/patients', { search: chart }, { preserveState: true, replace: true });
-                                    }
-                                }}
-                                data-testid="search-registered-patient-button"
-                                className="inline-flex items-center gap-1 rounded-full border border-emerald-400 bg-white px-3 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 transition shadow-2xs"
-                            >
-                                <i className="bi bi-search text-xs" />
-                                <span>Search this patient</span>
-                            </button>
+                            <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        const chart = flash?.registeredPatient?.chart_number ?? '';
+                                        setSearchQuery(chart);
+                                        if (isLiveMode) {
+                                            router.get('/app/patients', { search: chart }, { preserveState: true, replace: true });
+                                        }
+                                    }}
+                                    data-testid="search-registered-patient-button"
+                                    className="inline-flex items-center gap-1 rounded-full border border-emerald-400 bg-white px-3 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 transition shadow-2xs cursor-pointer"
+                                >
+                                    <i className="bi bi-search text-xs" />
+                                    <span>Search this patient</span>
+                                </button>
+                                {isLiveMode && flash.registeredPatient.id && (
+                                    <>
+                                        <a
+                                            href={`/app/calendar?patient_id=${flash.registeredPatient.id}`}
+                                            data-testid="book-registered-patient-button"
+                                            className="inline-flex items-center gap-1 rounded-full bg-[#354a78] px-3 py-1 text-xs font-semibold text-white hover:bg-[#122a50] transition shadow-2xs"
+                                        >
+                                            <i className="bi bi-calendar-plus text-xs" />
+                                            <span>Book Appointment</span>
+                                        </a>
+                                        <a
+                                            href={`/app/staff/dashboard?patient_id=${flash.registeredPatient.id}`}
+                                            data-testid="walkin-registered-patient-button"
+                                            className="inline-flex items-center gap-1 rounded-full border border-[#354a78] bg-white px-3 py-1 text-xs font-semibold text-[#354a78] hover:bg-slate-50 transition shadow-2xs"
+                                        >
+                                            <i className="bi bi-person-walking text-xs" />
+                                            <span>Admit Walk-In</span>
+                                        </a>
+                                    </>
+                                )}
+                            </div>
                         </div>
                     </div>
                 )}
@@ -713,9 +735,29 @@ export default function RegistryShell({
                                                             {/* 2. Workspace (Doctor Workspace - S1-07) */}
                                                             <button
                                                                 type="button"
-                                                                disabled
-                                                                title="Doctor Workspace scheduled for S1-07"
-                                                                className="btn btn-sm btn-outline-info rounded-full font-semibold shadow-2xs inline-flex items-center justify-center gap-1 text-xs px-2.5 py-1.5 border border-cyan-300 text-cyan-700 opacity-55 cursor-not-allowed"
+                                                                disabled={!isLiveMode}
+                                                                title={
+                                                                    isLiveMode
+                                                                        ? pt.__type === 'live' && pt.latest_visit_id
+                                                                            ? `Open Clinical Encounter #${pt.latest_visit_id}`
+                                                                            : 'Open Clinical Chart & Digital Index Card'
+                                                                        : 'Doctor Workspace scheduled for S1-07'
+                                                                }
+                                                                onClick={(e) => {
+                                                                    e.stopPropagation();
+                                                                    if (!isLiveMode) return;
+                                                                    if (pt.__type === 'live' && pt.latest_visit_id) {
+                                                                        window.location.href = `/app/clinical/encounters/${pt.latest_visit_id}`;
+                                                                    } else {
+                                                                        handleOpenProfile(pt, 'clinical');
+                                                                    }
+                                                                }}
+                                                                className={[
+                                                                    'btn btn-sm btn-outline-info rounded-full font-semibold shadow-2xs inline-flex items-center justify-center gap-1 text-xs px-2.5 py-1.5 border border-cyan-300 text-cyan-700',
+                                                                    isLiveMode
+                                                                        ? 'hover:bg-cyan-50 hover:text-cyan-900 transition cursor-pointer'
+                                                                        : 'opacity-55 cursor-not-allowed',
+                                                                ].join(' ')}
                                                                 style={{ minWidth: '105px', height: '32px' }}
                                                             >
                                                                 <i className="bi bi-journal-medical" />
@@ -725,9 +767,23 @@ export default function RegistryShell({
                                                             {/* 3. Appt. (Appointments - S1-08) */}
                                                             <button
                                                                 type="button"
-                                                                disabled
-                                                                title="Appointment creation scheduled for S1-08"
-                                                                className="btn btn-sm btn-outline-primary rounded-full font-semibold shadow-2xs inline-flex items-center justify-center gap-1 text-xs px-2.5 py-1.5 border border-[#354a78] text-[#354a78] opacity-55 cursor-not-allowed"
+                                                                disabled={!isLiveMode}
+                                                                title={
+                                                                    isLiveMode
+                                                                        ? 'Schedule or view appointments for this patient'
+                                                                        : 'Appointment creation scheduled for S1-08'
+                                                                }
+                                                                onClick={(e) => {
+                                                                    e.stopPropagation();
+                                                                    if (!isLiveMode) return;
+                                                                    window.location.href = `/app/calendar?patient_id=${pt.id}`;
+                                                                }}
+                                                                className={[
+                                                                    'btn btn-sm btn-outline-primary rounded-full font-semibold shadow-2xs inline-flex items-center justify-center gap-1 text-xs px-2.5 py-1.5 border border-[#354a78] text-[#354a78]',
+                                                                    isLiveMode
+                                                                        ? 'hover:bg-[#354a78]/10 transition cursor-pointer'
+                                                                        : 'opacity-55 cursor-not-allowed',
+                                                                ].join(' ')}
                                                                 style={{ minWidth: '75px', height: '32px' }}
                                                             >
                                                                 <i className="bi bi-calendar-plus" />
@@ -1264,67 +1320,319 @@ export default function RegistryShell({
                                         ))}
                                     </div>
 
-                                    {/* Demographics 4-Box Grid (Exact Legacy V1 Sub-Cards) */}
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                                        <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
-                                            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block mb-1">
-                                                Primary Branch / Assigned Dr
-                                            </span>
-                                            <span className="font-bold text-[#122a50] flex items-center gap-1.5 truncate">
-                                                <i className="bi bi-person-badge text-[#354a78]" />
-                                                <span>{selectedLiveProfile?.primary_branch?.name ?? selectedSyntheticPatient?.branchName ?? 'Makati Flagship Branch'}</span>
-                                            </span>
-                                        </div>
-
-                                        <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
-                                            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block mb-1">
-                                                Phone Number
-                                            </span>
-                                            <span className="font-bold text-[#122a50] flex items-center gap-1.5 truncate">
-                                                <i className="bi bi-telephone text-emerald-600" />
-                                                <span data-testid="profile-decrypted-phone">
-                                                    {selectedLiveProfile?.phone ?? selectedSyntheticPatient?.maskedMobile}
+                                    {/* Tab 1: Demographics 4-Box Grid (Exact Legacy V1 Sub-Cards) */}
+                                    {activeProfileTab === 'overview' && (
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                                            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
+                                                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block mb-1">
+                                                    Primary Branch / Assigned Dr
                                                 </span>
-                                            </span>
-                                        </div>
-
-                                        <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
-                                            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block mb-1">
-                                                Email Address
-                                            </span>
-                                            <span className="font-bold text-[#122a50] flex items-center gap-1.5 truncate">
-                                                <i className="bi bi-envelope text-blue-600" />
-                                                <span data-testid="profile-decrypted-email">
-                                                    {selectedLiveProfile?.email ?? selectedSyntheticPatient?.maskedEmail ?? '—'}
+                                                <span className="font-bold text-[#122a50] flex items-center gap-1.5 truncate">
+                                                    <i className="bi bi-person-badge text-[#354a78]" />
+                                                    <span>{selectedLiveProfile?.primary_branch?.name ?? selectedSyntheticPatient?.branchName ?? 'Makati Flagship Branch'}</span>
                                                 </span>
-                                            </span>
-                                        </div>
+                                            </div>
 
-                                        <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
-                                            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block mb-1">
-                                                Home Address
-                                            </span>
-                                            <span className="font-bold text-[#122a50] flex items-center gap-1.5 truncate">
-                                                <i className="bi bi-geo-alt text-amber-600" />
-                                                <span>{selectedLiveProfile?.address || 'Unit 12B Legaspi Village, Makati'}</span>
-                                            </span>
-                                        </div>
-
-                                        {/* Emergency Contact */}
-                                        <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 sm:col-span-2">
-                                            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block mb-1">
-                                                Emergency Contact
-                                            </span>
-                                            <span className="font-bold text-[#122a50] flex items-center gap-1.5">
-                                                <i className="bi bi-shield-exclamation text-rose-600" />
-                                                <span>
-                                                    {selectedLiveProfile?.emergency_contact_name
-                                                        ? `${selectedLiveProfile.emergency_contact_name} · ${selectedLiveProfile.emergency_contact_phone ?? 'No phone'}`
-                                                        : 'Maria Dela Cruz · +639189998877'}
+                                            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
+                                                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block mb-1">
+                                                    Phone Number
                                                 </span>
-                                            </span>
+                                                <span className="font-bold text-[#122a50] flex items-center gap-1.5 truncate">
+                                                    <i className="bi bi-telephone text-emerald-600" />
+                                                    <span data-testid="profile-decrypted-phone">
+                                                        {selectedLiveProfile?.phone ?? selectedSyntheticPatient?.maskedMobile}
+                                                    </span>
+                                                </span>
+                                            </div>
+
+                                            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
+                                                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block mb-1">
+                                                    Email Address
+                                                </span>
+                                                <span className="font-bold text-[#122a50] flex items-center gap-1.5 truncate">
+                                                    <i className="bi bi-envelope text-blue-600" />
+                                                    <span data-testid="profile-decrypted-email">
+                                                        {selectedLiveProfile?.email ?? selectedSyntheticPatient?.maskedEmail ?? '—'}
+                                                    </span>
+                                                </span>
+                                            </div>
+
+                                            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
+                                                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block mb-1">
+                                                    Home Address
+                                                </span>
+                                                <span className="font-bold text-[#122a50] flex items-center gap-1.5 truncate">
+                                                    <i className="bi bi-geo-alt text-amber-600" />
+                                                    <span>
+                                                        {selectedLiveProfile
+                                                            ? (selectedLiveProfile.address || '—')
+                                                            : 'Unit 12B Legaspi Village, Makati'}
+                                                    </span>
+                                                </span>
+                                            </div>
+
+                                            {/* Emergency Contact */}
+                                            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 sm:col-span-2">
+                                                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block mb-1">
+                                                    Emergency Contact
+                                                </span>
+                                                <span className="font-bold text-[#122a50] flex items-center gap-1.5">
+                                                    <i className="bi bi-shield-exclamation text-rose-600" />
+                                                    <span>
+                                                        {selectedLiveProfile
+                                                            ? (selectedLiveProfile.emergency_contact_name
+                                                                ? `${selectedLiveProfile.emergency_contact_name} · ${selectedLiveProfile.emergency_contact_phone ?? 'No phone'}`
+                                                                : '—')
+                                                            : 'Maria Dela Cruz · +639189998877'}
+                                                    </span>
+                                                </span>
+                                            </div>
                                         </div>
-                                    </div>
+                                    )}
+
+                                    {/* Tab 2: Appointments & Queue Actions */}
+                                    {activeProfileTab === 'appointments' && (
+                                        <div className="space-y-3 text-xs" data-testid="profile-appointments-tab">
+                                            <div className="flex flex-wrap items-center justify-between gap-2 p-3 bg-slate-50 rounded-xl border border-slate-200">
+                                                <div>
+                                                    <p className="font-bold text-[#122a50]">Clinic Scheduling & Walk-In Queue</p>
+                                                    <p className="text-[11px] text-slate-500">Schedule a fixed/open-time appointment or admit the patient to today&apos;s walk-in queue.</p>
+                                                </div>
+                                                {selectedLiveProfile && (
+                                                    <div className="flex items-center gap-2">
+                                                        <a
+                                                            href={`/app/calendar?patient_id=${selectedLiveProfile.id}`}
+                                                            className="inline-flex items-center gap-1 rounded-full bg-[#354a78] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#122a50] transition"
+                                                        >
+                                                            <i className="bi bi-calendar-plus" />
+                                                            <span>Book Appointment</span>
+                                                        </a>
+                                                        <a
+                                                            href={`/app/staff/dashboard?patient_id=${selectedLiveProfile.id}`}
+                                                            className="inline-flex items-center gap-1 rounded-full border border-[#354a78] bg-white px-3 py-1.5 text-xs font-bold text-[#354a78] hover:bg-slate-100 transition"
+                                                        >
+                                                            <i className="bi bi-person-walking" />
+                                                            <span>Admit Walk-In</span>
+                                                        </a>
+                                                    </div>
+                                                )}
+                                            </div>
+
+                                            {selectedLiveProfile?.appointments && selectedLiveProfile.appointments.length > 0 ? (
+                                                <div className="overflow-x-auto rounded-xl border border-slate-200">
+                                                    <table className="w-full text-left border-collapse text-xs">
+                                                        <thead className="bg-slate-50 text-slate-600 uppercase text-[10px]">
+                                                            <tr>
+                                                                <th className="p-2.5">Date</th>
+                                                                <th className="p-2.5">Schedule</th>
+                                                                <th className="p-2.5">Doctor</th>
+                                                                <th className="p-2.5">Status</th>
+                                                            </tr>
+                                                        </thead>
+                                                        <tbody className="divide-y divide-slate-100">
+                                                            {selectedLiveProfile.appointments.map((appt) => (
+                                                                <tr key={appt.id}>
+                                                                    <td className="p-2.5 font-semibold text-slate-800">{appt.appointment_day}</td>
+                                                                    <td className="p-2.5 text-slate-600">{appt.time_label}</td>
+                                                                    <td className="p-2.5 text-slate-700">{appt.dentist_name}</td>
+                                                                    <td className="p-2.5">
+                                                                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold uppercase text-slate-700">
+                                                                            {appt.status}
+                                                                        </span>
+                                                                    </td>
+                                                                </tr>
+                                                            ))}
+                                                        </tbody>
+                                                    </table>
+                                                </div>
+                                            ) : (
+                                                <div className="p-6 text-center rounded-xl border border-dashed border-slate-200 text-slate-500">
+                                                    No appointments recorded yet for this patient in this clinic.
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
+
+                                    {/* Tab 3: Clinical Chart, Odontogram Summary & Digital Index Card */}
+                                    {activeProfileTab === 'clinical' && (
+                                        <div className="space-y-4 text-xs" data-testid="profile-clinical-tab">
+                                            {/* Clinical Encounters */}
+                                            <div className="space-y-2">
+                                                <div className="flex items-center justify-between">
+                                                    <h5 className="font-bold text-[#122a50] uppercase tracking-wider text-[11px]">
+                                                        Clinical Encounters & SOAP Workspace
+                                                    </h5>
+                                                    {selectedLiveProfile?.latest_visit_id && (
+                                                        <a
+                                                            href={`/app/clinical/encounters/${selectedLiveProfile.latest_visit_id}`}
+                                                            className="inline-flex items-center gap-1 rounded-full bg-cyan-700 px-3 py-1 text-[11px] font-bold text-white hover:bg-cyan-800 transition"
+                                                        >
+                                                            <i className="bi bi-journal-medical" />
+                                                            <span>Open Clinical Workspace</span>
+                                                        </a>
+                                                    )}
+                                                </div>
+                                                {selectedLiveProfile?.encounters && selectedLiveProfile.encounters.length > 0 ? (
+                                                    <div className="space-y-2">
+                                                        {selectedLiveProfile.encounters.map((enc) => (
+                                                            <div
+                                                                key={enc.id}
+                                                                className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl border border-slate-200 bg-slate-50"
+                                                            >
+                                                                <div>
+                                                                    <p className="font-bold text-[#122a50]">
+                                                                        Encounter #{enc.id} &middot; {enc.visit_date}
+                                                                    </p>
+                                                                    <p className="text-[11px] text-slate-600">
+                                                                        {enc.dentist_name} &middot; Status:{' '}
+                                                                        <span className="font-semibold uppercase">{enc.status}</span>
+                                                                    </p>
+                                                                </div>
+                                                                <a
+                                                                    href={enc.workspace_url}
+                                                                    className="rounded-full border border-[#354a78] bg-white px-3 py-1 text-[11px] font-bold text-[#354a78] hover:bg-slate-100 transition"
+                                                                >
+                                                                    Open Encounter
+                                                                </a>
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                ) : (
+                                                    <div className="p-4 text-center rounded-xl border border-dashed border-slate-200 text-slate-500">
+                                                        No chairside clinical encounters opened yet.
+                                                    </div>
+                                                )}
+                                            </div>
+
+                                            {/* Odontogram Summary */}
+                                            <div className="space-y-2">
+                                                <h5 className="font-bold text-[#122a50] uppercase tracking-wider text-[11px]">
+                                                    Odontogram Active Findings ({selectedLiveProfile?.odontogram_summary?.length ?? 0})
+                                                </h5>
+                                                {selectedLiveProfile?.odontogram_summary && selectedLiveProfile.odontogram_summary.length > 0 ? (
+                                                    <div className="flex flex-wrap gap-1.5">
+                                                        {selectedLiveProfile.odontogram_summary.map((t) => (
+                                                            <span
+                                                                key={t.id}
+                                                                className="inline-flex items-center gap-1 rounded-lg border border-cyan-200 bg-cyan-50 px-2.5 py-1 text-[11px] font-semibold text-cyan-950"
+                                                            >
+                                                                <strong>FDI #{t.tooth_number}</strong> ({t.surface}): {t.condition}
+                                                            </span>
+                                                        ))}
+                                                    </div>
+                                                ) : (
+                                                    <p className="text-[11px] text-slate-500">No active tooth conditions recorded yet.</p>
+                                                )}
+                                            </div>
+
+                                            {/* Digital Index Card */}
+                                            <div className="space-y-2">
+                                                <h5 className="font-bold text-[#122a50] uppercase tracking-wider text-[11px]">
+                                                    Digital Index Card (Treatment Ledger)
+                                                </h5>
+                                                {selectedLiveProfile?.index_card && selectedLiveProfile.index_card.length > 0 ? (
+                                                    <div className="overflow-x-auto rounded-xl border border-slate-200">
+                                                        <table className="w-full text-left border-collapse text-[11px]" data-testid="profile-index-card-table">
+                                                            <thead className="bg-slate-50 text-slate-600 uppercase text-[10px]">
+                                                                <tr>
+                                                                    <th className="p-2">Date</th>
+                                                                    <th className="p-2">Tooth</th>
+                                                                    <th className="p-2">Procedure / Remarks</th>
+                                                                    <th className="p-2">Clinician</th>
+                                                                    <th className="p-2 text-right">Net Fee</th>
+                                                                    <th className="p-2 text-right">Paid</th>
+                                                                    <th className="p-2 text-right">Balance</th>
+                                                                </tr>
+                                                            </thead>
+                                                            <tbody className="divide-y divide-slate-100">
+                                                                {selectedLiveProfile.index_card.map((row) => (
+                                                                    <tr key={row.id}>
+                                                                        <td className="p-2 whitespace-nowrap">{row.ledger_date}</td>
+                                                                        <td className="p-2 font-mono font-bold">{row.tooth_number}</td>
+                                                                        <td className="p-2 font-medium text-slate-800">{row.finding}</td>
+                                                                        <td className="p-2 text-slate-600">{row.doctor_name}</td>
+                                                                        <td className="p-2 text-right font-mono">₱{row.net_fee.toFixed(2)}</td>
+                                                                        <td className="p-2 text-right font-mono text-emerald-700">₱{row.paid_amount.toFixed(2)}</td>
+                                                                        <td className="p-2 text-right font-mono font-bold text-rose-700">₱{row.balance.toFixed(2)}</td>
+                                                                    </tr>
+                                                                ))}
+                                                            </tbody>
+                                                        </table>
+                                                    </div>
+                                                ) : (
+                                                    <div className="p-4 text-center rounded-xl border border-dashed border-slate-200 text-slate-500">
+                                                        No Digital Index Card entries recorded yet.
+                                                    </div>
+                                                )}
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    {/* Tab 4: Billing & Invoices */}
+                                    {activeProfileTab === 'billing' && (
+                                        <div className="space-y-3 text-xs" data-testid="profile-billing-tab">
+                                            <div className="grid grid-cols-3 gap-2">
+                                                <div className="p-2.5 rounded-xl border border-slate-200 bg-slate-50">
+                                                    <span className="text-[10px] uppercase text-slate-400 block">Total Billed</span>
+                                                    <span className="font-bold text-sm text-[#122a50] font-mono">
+                                                        ₱{(selectedLiveProfile?.billing_totals?.total ?? selectedLiveProfile?.index_card_totals?.net ?? 0).toFixed(2)}
+                                                    </span>
+                                                </div>
+                                                <div className="p-2.5 rounded-xl border border-emerald-200 bg-emerald-50/60">
+                                                    <span className="text-[10px] uppercase text-emerald-700 block">Total Paid</span>
+                                                    <span className="font-bold text-sm text-emerald-800 font-mono">
+                                                        ₱{(selectedLiveProfile?.billing_totals?.paid ?? selectedLiveProfile?.index_card_totals?.paid ?? 0).toFixed(2)}
+                                                    </span>
+                                                </div>
+                                                <div className="p-2.5 rounded-xl border border-rose-200 bg-rose-50/60">
+                                                    <span className="text-[10px] uppercase text-rose-700 block">Balance Due</span>
+                                                    <span className="font-bold text-sm text-rose-800 font-mono">
+                                                        ₱{(selectedLiveProfile?.billing_totals?.balance_due ?? selectedLiveProfile?.index_card_totals?.balance ?? 0).toFixed(2)}
+                                                    </span>
+                                                </div>
+                                            </div>
+
+                                            {selectedLiveProfile?.billing && selectedLiveProfile.billing.length > 0 ? (
+                                                <div className="overflow-x-auto rounded-xl border border-slate-200">
+                                                    <table className="w-full text-left border-collapse text-xs">
+                                                        <thead className="bg-slate-50 text-slate-600 uppercase text-[10px]">
+                                                            <tr>
+                                                                <th className="p-2.5">Invoice #</th>
+                                                                <th className="p-2.5">Status</th>
+                                                                <th className="p-2.5 text-right">Total</th>
+                                                                <th className="p-2.5 text-right">Paid</th>
+                                                                <th className="p-2.5 text-right">Balance</th>
+                                                                <th className="p-2.5 text-right">Action</th>
+                                                            </tr>
+                                                        </thead>
+                                                        <tbody className="divide-y divide-slate-100">
+                                                            {selectedLiveProfile.billing.map((inv) => (
+                                                                <tr key={inv.id}>
+                                                                    <td className="p-2.5 font-mono font-bold text-[#122a50]">{inv.invoice_number}</td>
+                                                                    <td className="p-2.5 uppercase text-[10px] font-bold">{inv.payment_status}</td>
+                                                                    <td className="p-2.5 text-right font-mono">₱{inv.total_amount.toFixed(2)}</td>
+                                                                    <td className="p-2.5 text-right font-mono text-emerald-700">₱{inv.amount_paid.toFixed(2)}</td>
+                                                                    <td className="p-2.5 text-right font-mono font-bold text-rose-700">₱{inv.balance_due.toFixed(2)}</td>
+                                                                    <td className="p-2.5 text-right">
+                                                                        <a
+                                                                            href={inv.invoice_url}
+                                                                            className="rounded-full border border-[#354a78] px-2.5 py-0.5 text-[10px] font-bold text-[#354a78] hover:bg-slate-100"
+                                                                        >
+                                                                            View / Pay
+                                                                        </a>
+                                                                    </td>
+                                                                </tr>
+                                                            ))}
+                                                        </tbody>
+                                                    </table>
+                                                </div>
+                                            ) : (
+                                                <div className="p-6 text-center rounded-xl border border-dashed border-slate-200 text-slate-500">
+                                                    No finalized invoices recorded yet for this patient.
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
                                 </>
                             )}
                         </div>

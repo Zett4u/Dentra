@@ -87,6 +87,7 @@ class PatientDirectoryService
             ->orderBy('id', 'asc')
             ->with([
                 'primaryBranchAssignment.branch',
+                'latestVisit',
             ]);
 
         // 6. Bounded Pagination
@@ -191,6 +192,7 @@ class PatientDirectoryService
             'branch_code' => $primaryBranch?->slug ?? 'N/A',
             'status' => (string) $patient->status,
             'is_pediatric' => $patient->dob ? $patient->dob->age < 18 : false,
+            'latest_visit_id' => $patient->relationLoaded('latestVisit') && $patient->latestVisit ? (int) $patient->latestVisit->id : null,
             'created_at' => $patient->created_at?->toIso8601String(),
         ];
     }

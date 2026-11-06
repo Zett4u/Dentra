@@ -14,7 +14,7 @@ test.describe('DENTRA V2 S1-06.1 Real Patient Registration Workflow', () => {
         await page.waitForURL('**/app/foundation');
 
         // 2. Navigate to Patient Registry (/app/patients-shell)
-        await page.getByRole('link', { name: 'Open S1-06 Patient Registry Shell' }).click();
+        await page.goto('/app/patients-shell');
         await page.waitForURL('**/app/patients-shell');
 
         await expect(page.getByRole('heading', { name: 'Patient Registry' })).toBeVisible();

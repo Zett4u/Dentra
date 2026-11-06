@@ -97,6 +97,18 @@ test.describe('DENTRA V2 S1-06.2 Live Patient Directory & Read-Only Profile Work
         await expect(drawer).toContainText('Luis Navarro · +639187776655');
         await expect(drawer).toContainText('Makati Flagship Branch');
 
+        // 8b. Verify Profile Tabs connect to Appointments, Clinical Chart (Index Card & Odontogram), and Billing
+        await drawer.getByRole('button', { name: 'Appointments (S1-08)' }).click();
+        await expect(page.getByTestId('profile-appointments-tab')).toBeVisible();
+
+        await drawer.getByRole('button', { name: 'Clinical Chart (S1-07)' }).click();
+        await expect(page.getByTestId('profile-clinical-tab')).toBeVisible();
+
+        await drawer.getByRole('button', { name: 'Billing & Ledger' }).click();
+        await expect(page.getByTestId('profile-billing-tab')).toBeVisible();
+
+        await drawer.getByRole('button', { name: 'Demographics', exact: true }).click();
+
         // Capture Profile Drawer Evidence Screenshot
         await page.screenshot({
             path: '/home/zendrick/projects/Clinic/docs/phases/S1-06-2-PATIENT-DIRECTORY/s1-06-2-patient-profile.png',

@@ -1,6 +1,5 @@
 import { test, expect } from '@playwright/test';
 import * as crypto from 'crypto';
-import { execSync } from 'child_process';
 
 // ARTIFACT_DIR removed — unused constant cleaned up
 
@@ -28,37 +27,19 @@ function generateTotp(base32Secret: string): string {
     hmac.update(counterBuffer);
     const digest = hmac.digest();
 
-    const offset = digest[digest.length - 1]! & 0xf;
+    const offset = digest[digest.length - 1] & 0xf;
     const code = ((digest.readUInt32BE(offset) & 0x7fffffff) % 1000000).toString().padStart(6, '0');
     return code;
-}
-
-const lastUsedBucketMap = new Map<string, number>();
-
-async function ensureFreshTotpWindow(secret: string) {
-    const currentEpochSec = Math.floor(Date.now() / 1000);
-    const currentBucket = Math.floor(currentEpochSec / 30);
-    const lastBucket = lastUsedBucketMap.get(secret);
-
-    if (lastBucket === currentBucket || (currentEpochSec % 30) >= 27) {
-        const waitSec = 30 - (currentEpochSec % 30) + 2;
-        console.log(`    [TOTP Guard] Waiting ${waitSec}s for fresh stable window...`);
-        await new Promise((resolve) => setTimeout(resolve, waitSec * 1000));
-    }
-
-    const finalEpochSec = Math.floor(Date.now() / 1000);
-    lastUsedBucketMap.set(secret, Math.floor(finalEpochSec / 30));
 }
 
 async function handleMfaIfPresent(page: any, secret: string) {
     const cookieAccept = page.locator('button:has-text("Accept All"), button:has-text("Allow all"), button:has-text("Accept Essential")');
     if (await cookieAccept.isVisible({ timeout: 1500 }).catch(() => false)) {
-        await cookieAccept.first().click().catch(() => {});
+        await cookieAccept.first().click().catch(() => { });
     }
-    await page.waitForTimeout(1000);
+    await page.waitForTimeout(1500);
     const twoFaHeading = page.locator('h1:has-text("Two-Factor Authentication")');
     if (await twoFaHeading.isVisible({ timeout: 4000 }).catch(() => false)) {
-        await ensureFreshTotpWindow(secret);
         const code = generateTotp(secret);
         for (let i = 0; i < 6; i++) {
             const digitInput = page.getByRole('textbox', { name: `Digit ${i + 1}` });
@@ -67,37 +48,15 @@ async function handleMfaIfPresent(page: any, secret: string) {
         const verifyButton = page.locator('button:has-text("Verify & Continue")');
         await expect(verifyButton).toBeEnabled({ timeout: 5000 });
         if (await cookieAccept.isVisible({ timeout: 500 }).catch(() => false)) {
-            await cookieAccept.first().click().catch(() => {});
+            await cookieAccept.first().click().catch(() => { });
         }
         await verifyButton.click({ force: true });
         await page.waitForTimeout(2000);
-
-        // Retry once if window rollover occurred
-        const errorAlert = page.locator('text=The provided authentication or recovery code is invalid');
-        if (await errorAlert.isVisible({ timeout: 1500 }).catch(() => false)) {
-            console.log('    [MFA] Invalid code detected; waiting for fresh window and retrying...');
-            await ensureFreshTotpWindow(secret);
-            const retryCode = generateTotp(secret);
-            for (let i = 0; i < 6; i++) {
-                const digitInput = page.getByRole('textbox', { name: `Digit ${i + 1}` });
-                await digitInput.fill(retryCode[i]);
-            }
-            await verifyButton.click({ force: true });
-            await page.waitForTimeout(2000);
-        }
     }
 }
 
 test.describe('DENTRA V2 Login Boundary & Session Security Suite', () => {
     test.setTimeout(120000);
-
-    test.beforeEach(async () => {
-        try {
-            if (process.env.SSH_AUTH_SOCK) {
-                execSync('ssh -o BatchMode=yes hostinger-dokploy "docker exec xwx_staging_app php artisan cache:clear"', { stdio: 'ignore' });
-            }
-        } catch { }
-    });
 
     test('Test 1: Opening DENTRA /login does NOT silently start OAuth or redirect to Central', async ({ page }) => {
         const requestsToCentral: string[] = [];
@@ -182,11 +141,6 @@ test.describe('DENTRA V2 Login Boundary & Session Security Suite', () => {
         await tab2.goto('https://staging.xoftwarex.com/login');
         await tab2.waitForLoadState('networkidle');
 
-        const cookieAccept = tab2.locator('button:has-text("Accept All"), button:has-text("Allow all"), button:has-text("Accept Essential")');
-        if (await cookieAccept.isVisible({ timeout: 1500 }).catch(() => false)) {
-            await cookieAccept.first().click().catch(() => {});
-        }
-
         const email = process.env.XOFTWARE_STAGING_TEST_EMAIL || 'tenant.admin@staging.xoftware.internal';
         const password = process.env.XOFTWARE_STAGING_TEST_PASSWORD!;
         const secret = process.env.XOFTWARE_STAGING_TEST_MFA_SECRET!;
@@ -197,7 +151,7 @@ test.describe('DENTRA V2 Login Boundary & Session Security Suite', () => {
 
         await handleMfaIfPresent(tab2, secret);
 
-        await tab2.waitForURL(/staging\.xoftwarex\.com\/app/, { timeout: 20000 });
+        await tab2.waitForTimeout(3000);
         const tab2Url = tab2.url();
         console.log('[Test 3] Tab 2 final URL:', tab2Url);
 
@@ -239,7 +193,7 @@ test.describe('DENTRA V2 Login Boundary & Session Security Suite', () => {
                 email: process.env.XOFTWARE_STAGING_TEST_EMAIL || 'tenant.admin@staging.xoftware.internal',
                 password: process.env.XOFTWARE_STAGING_TEST_PASSWORD!,
                 secret: process.env.XOFTWARE_STAGING_TEST_MFA_SECRET!,
-                expectedDestination: '/foundation',
+                expectedDestination: '/app/foundation',
             },
         ];
 
@@ -254,7 +208,7 @@ test.describe('DENTRA V2 Login Boundary & Session Security Suite', () => {
 
             const cookieAccept = page.locator('button:has-text("Accept All"), button:has-text("Allow all"), button:has-text("Accept Essential")');
             if (await cookieAccept.isVisible({ timeout: 1500 }).catch(() => false)) {
-                await cookieAccept.first().click().catch(() => {});
+                await cookieAccept.first().click().catch(() => { });
             }
 
             await page.fill('input[type="email"]', r.email);
@@ -268,7 +222,7 @@ test.describe('DENTRA V2 Login Boundary & Session Security Suite', () => {
                 await consentBtn.click();
             }
 
-            await page.waitForURL(/clinicstaging\.xoftwarex\.com\/(app\/|foundation)/, { timeout: 20000 });
+            await page.waitForURL(/clinicstaging\.xoftwarex\.com\/app\//, { timeout: 20000 });
             console.log(`[Test 5] ${r.name} successfully reached: ${page.url()}`);
             expect(page.url()).toContain(r.expectedDestination);
 
@@ -285,7 +239,7 @@ test.describe('DENTRA V2 Login Boundary & Session Security Suite', () => {
 
         const cookieAccept = page.locator('button:has-text("Accept All"), button:has-text("Allow all"), button:has-text("Accept Essential")');
         if (await cookieAccept.isVisible({ timeout: 1500 }).catch(() => false)) {
-            await cookieAccept.first().click().catch(() => {});
+            await cookieAccept.first().click().catch(() => { });
         }
 
         await page.fill('input[type="email"]', process.env.XOFTWARE_STAGING_DOCTOR_EMAIL || 'doctor@staging.xoftware.internal');

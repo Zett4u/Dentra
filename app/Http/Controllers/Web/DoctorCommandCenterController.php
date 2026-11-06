@@ -22,8 +22,18 @@ class DoctorCommandCenterController extends Controller
      */
     public function index(Request $request): Response|JsonResponse
     {
-        $tenantId = (int) TenantContext::current()->getTenantId();
-        $branchId = (int) BranchContext::current()->getBranchId();
+        $tenantContext = TenantContext::current();
+        if (! $tenantContext) {
+            abort(403, 'TENANT_CONTEXT_REQUIRED');
+        }
+
+        $branchContext = BranchContext::current();
+        if (! $branchContext) {
+            abort(403, 'BRANCH_ACCESS_DENIED');
+        }
+
+        $tenantId = (int) $tenantContext->getTenantId();
+        $branchId = (int) $branchContext->getBranchId();
         $user = $request->user();
 
         // If user is a dentist, use their user ID.
@@ -68,8 +78,18 @@ class DoctorCommandCenterController extends Controller
      */
     public function summary(Request $request): JsonResponse
     {
-        $tenantId = (int) TenantContext::current()->getTenantId();
-        $branchId = (int) BranchContext::current()->getBranchId();
+        $tenantContext = TenantContext::current();
+        if (! $tenantContext) {
+            abort(403, 'TENANT_CONTEXT_REQUIRED');
+        }
+
+        $branchContext = BranchContext::current();
+        if (! $branchContext) {
+            abort(403, 'BRANCH_ACCESS_DENIED');
+        }
+
+        $tenantId = (int) $tenantContext->getTenantId();
+        $branchId = (int) $branchContext->getBranchId();
         $user = $request->user();
 
         $targetDentistUserId = (int) ($request->input('dentist_id') ?: $user->id);
@@ -180,8 +200,19 @@ class DoctorCommandCenterController extends Controller
             ];
         };
 
-        $patientOptions = Patient::where('tenant_id', $tenantId)
-            ->where('status', 'active')
+        $branchContext = BranchContext::current();
+        $patientOptionsQuery = Patient::where('tenant_id', $tenantId)
+            ->where('status', 'active');
+
+        if (! ($branchContext?->isOrgAdminBypass() ?? false) && $branchId > 0) {
+            $patientOptionsQuery->whereHas('branchAssignments', function ($sub) use ($tenantId, $branchId) {
+                $sub->withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('branch_id', $branchId);
+            });
+        }
+
+        $patientOptions = $patientOptionsQuery
             ->orderBy('first_name', 'asc')
             ->limit(100)
             ->get()
