@@ -9,6 +9,7 @@ use App\Models\PatientToothRecord;
 use App\Models\PatientVisit;
 use App\Models\TenantMembership;
 use App\Models\User;
+use App\Models\VisitTreatmentLedger;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
@@ -27,11 +28,24 @@ class SaveToothConditionAction
         'implant',
     ];
 
+    public const VALID_TREATMENT_STATUSES = [
+        'existing',
+        'proposed',
+        'in_progress',
+        'completed',
+    ];
+
     public const VALID_TEETH = [
+        // Adult / Permanent (32 teeth)
         11, 12, 13, 14, 15, 16, 17, 18,
         21, 22, 23, 24, 25, 26, 27, 28,
         31, 32, 33, 34, 35, 36, 37, 38,
         41, 42, 43, 44, 45, 46, 47, 48,
+        // Primary / Deciduous (20 teeth)
+        51, 52, 53, 54, 55,
+        61, 62, 63, 64, 65,
+        71, 72, 73, 74, 75,
+        81, 82, 83, 84, 85,
     ];
 
     public function __construct(
@@ -39,7 +53,8 @@ class SaveToothConditionAction
     ) {}
 
     /**
-     * Records or updates tooth condition and surfaces for a patient encounter.
+     * Records or updates tooth condition, surfaces, and treatment status for a patient encounter,
+     * optionally syncing proposed/completed procedures to the Digital Index Card without fabricating receipts.
      */
     public function execute(int $patientId, ?int $visitId, User $actor, array $payload): array
     {
@@ -71,6 +86,7 @@ class SaveToothConditionAction
         }
 
         // 4. If Visit provided, verify visit in Tenant
+        $visit = null;
         if ($visitId) {
             $visit = PatientVisit::where('id', $visitId)
                 ->where('tenant_id', $tenantId)
@@ -96,7 +112,12 @@ class SaveToothConditionAction
 
         $condition = strtolower(trim((string) ($payload['condition'] ?? '')));
         if (! in_array($condition, self::VALID_CONDITIONS, true)) {
-            throw new BadRequestHttpException('Invalid tooth condition specified: ' . $condition);
+            throw new BadRequestHttpException('Invalid tooth condition specified: '.$condition);
+        }
+
+        $treatmentStatus = strtolower(trim((string) ($payload['treatment_status'] ?? 'existing')));
+        if (! in_array($treatmentStatus, self::VALID_TREATMENT_STATUSES, true)) {
+            $treatmentStatus = 'existing';
         }
 
         $surfaces = $payload['surfaces'] ?? 'whole';
@@ -106,14 +127,21 @@ class SaveToothConditionAction
 
         $severity = ! empty($payload['severity']) ? trim((string) $payload['severity']) : null;
         $notes = ! empty($payload['notes']) ? trim((string) $payload['notes']) : null;
+        $procedureName = ! empty($payload['procedure_name']) ? trim((string) $payload['procedure_name']) : null;
+        $syncToLedger = (bool) ($payload['sync_to_ledger'] ?? false);
+        $fee = isset($payload['fee']) ? round((float) $payload['fee'], 2) : 0.00;
 
         // 6. Execute atomic persistence
         DB::transaction(function () use (
             $toothNumbers,
             $condition,
+            $treatmentStatus,
+            $procedureName,
             $surfaces,
             $severity,
             $notes,
+            $syncToLedger,
+            $fee,
             $patientId,
             $visitId,
             $tenantId,
@@ -126,31 +154,32 @@ class SaveToothConditionAction
                     continue;
                 }
 
+                $dentitionType = $tooth >= 51 ? 'primary' : 'permanent';
+
                 if ($condition === 'sound') {
-                    // Mark previous active conditions as inactive
                     PatientToothRecord::where('tenant_id', $tenantId)
                         ->where('patient_id', $patientId)
                         ->where('tooth_number', $tooth)
                         ->where('is_active', true)
                         ->update(['is_active' => false]);
 
-                    // Add healthy record
                     PatientToothRecord::create([
-                        'tenant_id'           => $tenantId,
-                        'branch_id'           => $branchId,
-                        'patient_id'          => $patientId,
-                        'visit_id'            => $visitId,
-                        'tooth_number'        => $tooth,
-                        'surface'             => 'whole',
-                        'condition'           => 'sound',
-                        'severity'            => null,
-                        'notes'               => $notes ?: 'Marked healthy/sound',
+                        'tenant_id' => $tenantId,
+                        'branch_id' => $branchId,
+                        'patient_id' => $patientId,
+                        'visit_id' => $visitId,
+                        'tooth_number' => $tooth,
+                        'dentition_type' => $dentitionType,
+                        'surface' => 'whole',
+                        'condition' => 'sound',
+                        'treatment_status' => 'existing',
+                        'severity' => null,
+                        'notes' => $notes ?: 'Marked healthy/sound',
                         'recorded_by_user_id' => $actor->id,
-                        'recorded_at'         => now(),
-                        'is_active'           => true,
+                        'recorded_at' => now(),
+                        'is_active' => true,
                     ]);
                 } else {
-                    // Deactivate prior whole or same surface records
                     if ($surfaces === 'whole' || in_array($condition, ['missing', 'crown', 'implant'], true)) {
                         PatientToothRecord::where('tenant_id', $tenantId)
                             ->where('patient_id', $patientId)
@@ -159,19 +188,52 @@ class SaveToothConditionAction
                             ->update(['is_active' => false]);
                     }
 
+                    $linkedLedgerId = null;
+                    if ($syncToLedger && $visitId && $branchId) {
+                        $ledgerStatus = match ($treatmentStatus) {
+                            'proposed' => 'planned',
+                            'completed' => 'completed',
+                            default => 'in_progress',
+                        };
+                        $findingText = $procedureName ?: ucfirst(str_replace('_', ' ', $condition)).($surfaces !== 'whole' ? " ({$surfaces})" : '');
+                        $ledgerRow = VisitTreatmentLedger::create([
+                            'tenant_id' => $tenantId,
+                            'branch_id' => $branchId,
+                            'patient_id' => $patientId,
+                            'doctor_id' => $actor->id,
+                            'visit_id' => $visitId,
+                            'ledger_date' => now()->toDateString(),
+                            'tooth_number' => (string) $tooth,
+                            'finding' => $findingText,
+                            'remarks' => $notes,
+                            'fee' => $fee,
+                            'discount_amount' => 0.00,
+                            'paid_amount' => 0.00, // Never fabricates a paid receipt from Odontogram charting
+                            'status' => $ledgerStatus,
+                            'signed_by_user_id' => $actor->id,
+                            'sort_order' => 99,
+                            'is_deleted' => false,
+                        ]);
+                        $linkedLedgerId = $ledgerRow->id;
+                    }
+
                     PatientToothRecord::create([
-                        'tenant_id'           => $tenantId,
-                        'branch_id'           => $branchId,
-                        'patient_id'          => $patientId,
-                        'visit_id'            => $visitId,
-                        'tooth_number'        => $tooth,
-                        'surface'             => $surfaces,
-                        'condition'           => $condition,
-                        'severity'            => $severity,
-                        'notes'               => $notes,
+                        'tenant_id' => $tenantId,
+                        'branch_id' => $branchId,
+                        'patient_id' => $patientId,
+                        'visit_id' => $visitId,
+                        'linked_ledger_id' => $linkedLedgerId,
+                        'tooth_number' => $tooth,
+                        'dentition_type' => $dentitionType,
+                        'surface' => $surfaces,
+                        'condition' => $condition,
+                        'treatment_status' => $treatmentStatus,
+                        'procedure_name' => $procedureName,
+                        'severity' => $severity,
+                        'notes' => $notes,
                         'recorded_by_user_id' => $actor->id,
-                        'recorded_at'         => now(),
-                        'is_active'           => true,
+                        'recorded_at' => now(),
+                        'is_active' => true,
                     ]);
                 }
             }
@@ -181,4 +243,3 @@ class SaveToothConditionAction
         return $this->getOdontogramAction->execute($patientId, $tenantId);
     }
 }
-

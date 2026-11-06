@@ -289,11 +289,19 @@ class RescheduleAppointmentAction
 
             if ($requiresConfirmation) {
                 $tokenData = $this->tokenService->createConfirmationToken($locked, $actor->id);
-                SendAppointmentConfirmationEmailJob::dispatch(
-                    (int) $locked->id,
-                    (int) $tokenData['token_id'],
-                    (string) $tokenData['raw_token'],
-                    $tenantId
+                DB::afterCommit(function () use ($locked, $tokenData, $tenantId) {
+                    SendAppointmentConfirmationEmailJob::dispatch(
+                        (int) $locked->id,
+                        (int) $tokenData['token_id'],
+                        (string) $tokenData['raw_token'],
+                        $tenantId
+                    );
+                });
+            } else {
+                app(\App\Domains\Notification\Services\TransactionalEmailService::class)->dispatchAppointmentEmail(
+                    $locked,
+                    'appointment.rescheduled',
+                    $actor->id
                 );
             }
 

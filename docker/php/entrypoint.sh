@@ -16,11 +16,22 @@ mkdir -p /var/www/html/storage/framework/cache/data \
 
 mkdir -p /var/www/html/bootstrap/cache 2>/dev/null || true
 
-# If composer install is currently in progress in another container, wait for completion
-while [ -f "/var/www/html/storage/.composer_installing" ]; do
-    echo "==> [Init] Waiting for Composer installation to complete..."
+# If composer install is currently in progress in another container, wait for completion (with stale lock protection)
+if [ -f "/var/www/html/storage/.composer_installing" ] && [ -f "/var/www/html/vendor/autoload.php" ]; then
+    rm -f /var/www/html/storage/.composer_installing 2>/dev/null || true
+fi
+
+WAIT_COUNT=0
+while [ -f "/var/www/html/storage/.composer_installing" ] && [ $WAIT_COUNT -lt 60 ]; do
+    echo "==> [Init] Waiting for Composer installation to complete ($WAIT_COUNT/60)..."
     sleep 2
+    WAIT_COUNT=$((WAIT_COUNT + 1))
 done
+
+if [ -f "/var/www/html/storage/.composer_installing" ]; then
+    echo "==> [Init] Clearing stale .composer_installing lock file..."
+    rm -f /var/www/html/storage/.composer_installing 2>/dev/null || true
+fi
 
 # Install Composer production dependencies if vendor is missing (only if writable)
 if [ ! -f "/var/www/html/vendor/autoload.php" ] && [ -w "/var/www/html" ]; then

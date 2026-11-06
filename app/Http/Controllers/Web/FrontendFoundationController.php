@@ -182,11 +182,36 @@ class FrontendFoundationController extends Controller
                 'download_url' => route('app.foundation.exports.download', ['export' => $exp->id]),
             ]);
 
+        // 5. Clinic Preferences & Procedure Catalog
+        $tenantModel = Tenant::find($tenantId);
+        $clinicSettings = [
+            'name' => $tenantModel?->name ?? 'DENTRA Clinic',
+            'timezone' => $tenantModel?->timezone ?? 'Asia/Manila',
+            'currency' => $tenantModel?->currency ?? 'PHP',
+            'default_clinical_chart' => $tenantModel?->default_clinical_chart ?? 'split',
+        ];
+
+        $procedureTemplates = \App\Models\ProcedureTemplate::where('tenant_id', $tenantId)
+            ->orderBy('sort_order')
+            ->orderBy('finding_text')
+            ->get()
+            ->map(fn (\App\Models\ProcedureTemplate $pt) => [
+                'id' => (int) $pt->id,
+                'trigger_keyword' => $pt->trigger_keyword,
+                'finding_text' => $pt->finding_text,
+                'default_fee' => (float) $pt->default_fee,
+                'clinical_summary' => $pt->clinical_summary,
+                'tooth_number_hint' => $pt->tooth_number_hint,
+                'is_active' => (bool) $pt->is_active,
+            ]);
+
         return Inertia::render('Foundation/Index', [
             'branches' => $branches,
             'dentists' => $dentists,
             'staff' => $staff,
             'exports' => $exports,
+            'clinicSettings' => $clinicSettings,
+            'procedureTemplates' => $procedureTemplates,
             'architecture' => [
                 'adr' => 'ADR-002',
                 'stack' => [
@@ -199,6 +224,124 @@ class FrontendFoundationController extends Controller
                 'sharedPropsPolicy' => 'Strictly non-PHI operational context; patient data forbidden in shared props.',
             ],
         ]);
+    }
+
+    /**
+     * Update Clinic Settings & Clinical Preferences (including Default Clinical Chart mode).
+     */
+    public function updateClinicalPreferences(Request $request): JsonResponse|RedirectResponse
+    {
+        $tenantId = (int) TenantContext::current()->getTenantId();
+        $actor = $request->user();
+
+        $membership = $actor?->getActiveTenantMembership($tenantId);
+        if (! $membership || ! in_array($membership->role, ['org_owner', 'admin', 'branch_admin'], true)) {
+            abort(403, 'UNAUTHORIZED_ADMIN: Clinic Administrator standing required to update clinical preferences.');
+        }
+
+        $validated = $request->validate([
+            'default_clinical_chart' => 'required|string|in:digital_index_card,odontogram,split',
+            'name' => 'nullable|string|max:255',
+            'timezone' => 'nullable|string|max:64',
+            'currency' => 'nullable|string|max:10',
+        ]);
+
+        $tenant = Tenant::findOrFail($tenantId);
+        $updates = [
+            'default_clinical_chart' => $validated['default_clinical_chart'],
+        ];
+        if (! empty($validated['name'])) {
+            $updates['name'] = trim($validated['name']);
+        }
+        if (! empty($validated['timezone'])) {
+            $updates['timezone'] = trim($validated['timezone']);
+        }
+        if (! empty($validated['currency'])) {
+            $updates['currency'] = strtoupper(trim($validated['currency']));
+        }
+
+        $tenant->update($updates);
+
+        app(\App\Services\Audit\SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'user',
+            actorId: (int) $actor->id,
+            action: 'clinic.preferences.updated',
+            tenantId: $tenantId,
+            resourceType: 'tenant',
+            resourceId: (int) $tenant->id,
+            context: [
+                'default_clinical_chart' => $validated['default_clinical_chart'],
+            ]
+        );
+
+        if ($request->wantsJson()) {
+            return response()->json([
+                'success' => true,
+                'default_clinical_chart' => $tenant->default_clinical_chart,
+                'message' => 'Clinical preferences and default chart view updated.',
+            ]);
+        }
+
+        return redirect()->back()->with('success', 'Clinical preferences updated.');
+    }
+
+    /**
+     * Add or update a service/procedure catalog template for the clinic.
+     */
+    public function storeProcedureTemplate(Request $request): JsonResponse|RedirectResponse
+    {
+        $tenantId = (int) TenantContext::current()->getTenantId();
+        $actor = $request->user();
+
+        $membership = $actor?->getActiveTenantMembership($tenantId);
+        if (! $membership || ! in_array($membership->role, ['org_owner', 'admin', 'branch_admin', 'doctor'], true)) {
+            abort(403, 'UNAUTHORIZED: Only Clinic Administrators or Doctors can manage procedure templates.');
+        }
+
+        $validated = $request->validate([
+            'trigger_keyword' => 'required|string|max:60',
+            'finding_text' => 'required|string|max:255',
+            'default_fee' => 'required|numeric|min:0',
+            'clinical_summary' => 'nullable|string|max:500',
+            'tooth_number_hint' => 'nullable|string|max:30',
+        ]);
+
+        $template = \App\Models\ProcedureTemplate::updateOrCreate(
+            [
+                'tenant_id' => $tenantId,
+                'trigger_keyword' => strtolower(trim($validated['trigger_keyword'])),
+            ],
+            [
+                'finding_text' => trim($validated['finding_text']),
+                'default_fee' => (float) $validated['default_fee'],
+                'clinical_summary' => $validated['clinical_summary'] ?? null,
+                'tooth_number_hint' => $validated['tooth_number_hint'] ?? null,
+                'is_active' => true,
+            ]
+        );
+
+        app(\App\Services\Audit\SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'user',
+            actorId: (int) $actor->id,
+            action: 'clinic.procedure_template.saved',
+            tenantId: $tenantId,
+            resourceType: 'procedure_template',
+            resourceId: (int) $template->id,
+            context: [
+                'trigger_keyword' => $template->trigger_keyword,
+                'default_fee' => (float) $template->default_fee,
+            ]
+        );
+
+        if ($request->wantsJson()) {
+            return response()->json([
+                'success' => true,
+                'template' => $template,
+                'message' => "Procedure template '{$template->finding_text}' saved.",
+            ]);
+        }
+
+        return redirect()->back()->with('success', 'Procedure template saved.');
     }
 
     /**
@@ -632,6 +775,10 @@ class FrontendFoundationController extends Controller
             ]
         );
 
+        $branchRole = in_array($role, ['org_owner', 'admin', 'branch_admin'], true)
+            ? 'branch_admin'
+            : (in_array($role, ['doctor', 'staff'], true) ? $role : 'staff');
+
         BranchMembership::updateOrCreate(
             [
                 'tenant_id' => $tenant->id,
@@ -639,7 +786,7 @@ class FrontendFoundationController extends Controller
                 'user_id' => $user->id,
             ],
             [
-                'role' => $role,
+                'role' => $branchRole,
                 'status' => 'active',
             ]
         );

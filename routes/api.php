@@ -8,6 +8,7 @@ use App\Domains\Export\Contracts\TenantDataExport;
 use App\Domains\Navigation\Services\NavigationCapabilityModel;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Http\Controllers\Api\ProviderWebhookController;
+use App\Http\Controllers\Api\V1\HealthCheckController;
 use App\Http\Controllers\Api\V1\ReminderActionController;
 use App\Http\Controllers\Api\V1\SseStreamController;
 use App\Http\Controllers\Api\V1\WebhookController;
@@ -17,6 +18,10 @@ use App\Models\Patient;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
+
+// Public Runtime & Satellite Readiness Probe
+Route::get('/v1/health', HealthCheckController::class)->name('api.v1.health');
+Route::get('/health', HealthCheckController::class)->name('api.health');
 
 Route::middleware(['auth:sanctum', 'tenant.context', 'branch.context'])->group(function () {
 

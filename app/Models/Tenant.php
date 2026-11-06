@@ -20,10 +20,13 @@ class Tenant extends Model
         'custom_domain',
         'timezone',
         'currency',
+        'default_clinical_chart',
+        'clinical_preferences',
         'xoftware_org_id',
     ];
 
     protected $casts = [
+        'clinical_preferences' => 'array',
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
     ];

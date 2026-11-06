@@ -11,6 +11,7 @@ import { VisitReceiptModal } from '@/Components/Clinical/VisitReceiptModal';
 import PatientPackageTab from '@/Components/Clinical/PatientPackageTab';
 
 interface EncounterPayload {
+    default_clinical_chart?: 'digital_index_card' | 'odontogram' | 'split';
     visit: EncounterVisit;
     patient: EncounterPatient;
     treating_doctor: { id: number; name: string; email: string };
@@ -47,7 +48,12 @@ interface WorkspaceProps {
 export default function Workspace({ encounter }: WorkspaceProps) {
     const { visit, patient, treating_doctor, scheduled_doctor, queue_ticket, appointment, clinical_note, attachments, ledger } = encounter;
     const [activeTab, setActiveTab] = useState<'clinical' | 'overview' | 'timeline' | 'billing' | 'packages'>('clinical');
-    const [workspaceViewMode, setWorkspaceViewMode] = useState<'both' | 'odontogram' | 'index_card'>('both');
+    const initialChartMode = encounter.default_clinical_chart === 'digital_index_card'
+        ? 'index_card'
+        : encounter.default_clinical_chart === 'odontogram'
+        ? 'odontogram'
+        : 'both';
+    const [workspaceViewMode, setWorkspaceViewMode] = useState<'both' | 'odontogram' | 'index_card'>(initialChartMode);
     const [currentBalance, setCurrentBalance] = useState<PatientBalanceSummary | undefined>(ledger?.patient_balance_summary);
 
     // Visit Completion & Receipt State (S1-09.4, Manual pp. 89–95)

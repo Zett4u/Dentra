@@ -13,10 +13,17 @@ class NotificationDelivery extends Model
 
     protected $fillable = [
         'tenant_id',
+        'branch_id',
+        'patient_id',
         'reminder_instance_id',
         'notification_id',
         'channel',
+        'event_type',
         'recipient_reference',
+        'subject_summary',
+        'resource_type',
+        'resource_id',
+        'triggered_by_user_id',
         'idempotency_key',
         'status',
         'claim_token',

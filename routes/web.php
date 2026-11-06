@@ -3,6 +3,7 @@
 use App\Http\Controllers\Auth\XoftwareOAuthController;
 use App\Http\Controllers\Web\AppointmentCalendarController;
 use App\Http\Controllers\Web\AppointmentLifecycleController;
+use App\Http\Controllers\Web\AuditTrailController;
 use App\Http\Controllers\Web\BillingInvoiceController;
 use App\Http\Controllers\Web\CalendarStreamController;
 use App\Http\Controllers\Web\ClinicalAttachmentController;
@@ -12,6 +13,7 @@ use App\Http\Controllers\Web\ClinicalWorkspaceController;
 use App\Http\Controllers\Web\ClinicPackageController;
 use App\Http\Controllers\Web\DentistStatusController;
 use App\Http\Controllers\Web\DoctorCommandCenterController;
+use App\Http\Controllers\Web\FollowUpCenterController;
 use App\Http\Controllers\Web\FrontendFoundationController;
 use App\Http\Controllers\Web\PatientAppointmentConfirmationController;
 use App\Http\Controllers\Web\PatientDirectoryController;
@@ -26,6 +28,7 @@ use Illuminate\Support\Facades\Route;
 
 // Root Gateway: Redirects unauthenticated traffic to branded login, authenticated users to role dashboard
 Route::get('/', [FrontendFoundationController::class, 'root'])->name('home');
+Route::get('/health', \App\Http\Controllers\Api\V1\HealthCheckController::class)->name('web.health');
 
 // External Identity Provider: OIDC Authorization Code Flow with PKCE S256
 Route::get('/auth/xoftware-redirect', [XoftwareOAuthController::class, 'redirect'])->name('web.auth.xoftware.redirect');
@@ -54,6 +57,8 @@ Route::post('/dev/session-login', [FrontendFoundationController::class, 'establi
 Route::middleware(['auth', 'tenant.context', 'branch.context'])->prefix('app')->group(function () {
     Route::get('/foundation', [FrontendFoundationController::class, 'foundation'])->name('app.foundation');
     Route::post('/foundation/branches', [FrontendFoundationController::class, 'storeBranch'])->name('app.foundation.branches.store');
+    Route::post('/foundation/clinical-preferences', [FrontendFoundationController::class, 'updateClinicalPreferences'])->name('app.foundation.clinical-preferences');
+    Route::post('/foundation/procedure-templates', [FrontendFoundationController::class, 'storeProcedureTemplate'])->name('app.foundation.procedure-templates.store');
     Route::post('/foundation/dentists/{userId}/credentials', [FrontendFoundationController::class, 'updateDentistCredentials'])->name('app.foundation.dentists.credentials');
     Route::post('/foundation/dentists/{userId}/verify', [FrontendFoundationController::class, 'verifyDentist'])->name('app.foundation.dentists.verify');
     Route::post('/foundation/dentists/{userId}/revoke', [FrontendFoundationController::class, 'revokeDentist'])->name('app.foundation.dentists.revoke');
@@ -63,8 +68,16 @@ Route::middleware(['auth', 'tenant.context', 'branch.context'])->prefix('app')->
     Route::get('/patients-shell', [FrontendFoundationController::class, 'patientRegistryShell'])->name('app.patients.shell');
     Route::get('/patients', [PatientDirectoryController::class, 'index'])->name('app.patients.index');
     Route::get('/patients/{patient}', [PatientDirectoryController::class, 'show'])->name('app.patients.show');
+    Route::get('/patients/{patient}/activity', [AuditTrailController::class, 'patientActivity'])->name('app.patients.activity');
     Route::patch('/patients/{patient}', [PatientDirectoryController::class, 'update'])->name('app.patients.update');
     Route::post('/patients', [PatientRegistrationController::class, 'store'])->name('app.patients.store');
+
+    // Follow-Up Center & Transactional Email Delivery Tracking
+    Route::get('/follow-ups', [FollowUpCenterController::class, 'index'])->name('app.follow-ups.index');
+    Route::post('/follow-ups', [FollowUpCenterController::class, 'store'])->name('app.follow-ups.store');
+    Route::patch('/follow-ups/{id}/status', [FollowUpCenterController::class, 'updateStatus'])->name('app.follow-ups.update-status');
+    Route::post('/follow-ups/{id}/remind', [FollowUpCenterController::class, 'sendReminder'])->name('app.follow-ups.remind');
+    Route::post('/follow-ups/email-deliveries/{deliveryId}/retry', [FollowUpCenterController::class, 'retryEmailDelivery'])->name('app.follow-ups.email-retry');
 
     // S1-07.1 / S1-07.1A Appointment Scheduling & Calendar
     Route::get('/calendar', [AppointmentCalendarController::class, 'index'])->name('app.calendar.index');
@@ -124,10 +137,16 @@ Route::middleware(['auth', 'tenant.context', 'branch.context'])->prefix('app')->
     Route::post('/clinical/encounters/{visit}/odontogram/clear', [ClinicalOdontogramController::class, 'clear'])->name('app.clinical.odontogram.clear');
 
     // S1-11 Formal Invoicing & POS Multi-Tender Payment Recording
+    Route::get('/billing', [BillingInvoiceController::class, 'index'])->name('app.billing.index');
     Route::get('/billing/invoices/{invoice}', [BillingInvoiceController::class, 'show'])->name('app.billing.invoices.show');
     Route::post('/billing/invoices/generate-from-visit/{visit}', [BillingInvoiceController::class, 'generateFromVisit'])->name('app.billing.invoices.generate');
     Route::post('/billing/invoices/{invoice}/payments', [BillingInvoiceController::class, 'recordPayment'])->name('app.billing.invoices.record-payment');
+    Route::post('/billing/invoices/{invoice}/void', [BillingInvoiceController::class, 'voidInvoice'])->name('app.billing.invoices.void');
+    Route::post('/billing/invoices/{invoice}/email-receipt', [BillingInvoiceController::class, 'emailReceipt'])->name('app.billing.invoices.email-receipt');
     Route::get('/clinical/encounters/{visit}/billing-summary', [BillingInvoiceController::class, 'getVisitBillingSummary'])->name('app.clinical.encounters.billing-summary');
+
+    // Audit & Activity Logs
+    Route::get('/audit-logs', [AuditTrailController::class, 'index'])->name('app.audit-logs.index');
 
     // S1-11.2 Clinic Packages, Patient Enrollment & Installment Payments
     Route::get('/billing/packages', [ClinicPackageController::class, 'index'])->name('app.billing.packages.index');

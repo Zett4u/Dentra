@@ -118,11 +118,25 @@ class InitializeClinicalEncounterAction
         $lifetimePaid = (float) $allActiveLedger->sum('paid_amount');
         $runningBalance = max(0, $lifetimeNet - $lifetimePaid);
 
-        // Load 32-Tooth Odontogram Chart (S1-10.1, Manual pp. 68–79)
+        // Load 52-Tooth Odontogram Chart (32 Permanent + 20 Primary, S1-10.1, Manual pp. 68–79)
         $odontogramAction = new GetPatientOdontogramAction();
         $odontogramData = $odontogramAction->execute($visit->patient_id, $tenantId);
 
+        // Resolve clinic-selectable default chart mode ('digital_index_card', 'odontogram', 'split')
+        $tenant = \App\Models\Tenant::find($tenantId);
+        $defaultClinicalChart = $tenant?->default_clinical_chart ?? 'split';
+        if (! in_array($defaultClinicalChart, ['digital_index_card', 'odontogram', 'split'], true)) {
+            $defaultClinicalChart = 'split';
+        }
+
+        // Previous outstanding balance before this visit
+        $previousRows = $allActiveLedger->where('visit_id', '!=', $visit->id);
+        $prevNet = max(0, (float) $previousRows->sum('fee') - (float) $previousRows->sum('discount_amount'));
+        $prevPaid = (float) $previousRows->sum('paid_amount');
+        $previousBalance = max(0, $prevNet - $prevPaid);
+
         return [
+            'default_clinical_chart' => $defaultClinicalChart,
             'visit' => [
                 'id' => $visit->id,
                 'tenant_id' => $visit->tenant_id,
@@ -225,7 +239,9 @@ class InitializeClinicalEncounterAction
                     'signed_by_user_id' => $r->signed_by_user_id,
                     'signed_by_name' => $r->signer?->name,
                     'sort_order' => $r->sort_order,
-                    'remarks' => $r->visit?->clinical_summary ?? 'Routine consultation',
+                    'status' => $r->status ?? ($visit->status === 'completed' ? 'locked' : 'in_progress'),
+                    'previous_balance' => round((float) ($r->previous_balance ?? $previousBalance), 2),
+                    'remarks' => $r->remarks ?? $r->visit?->clinical_summary ?? '',
                     'source' => ($r->created_at && $r->created_at->lt('2026-10-01')) ? 'legacy_v1' : 'v2_cloud',
                     'created_at' => $r->created_at?->toIso8601String(),
                 ])->values()->all(),
@@ -252,11 +268,14 @@ class InitializeClinicalEncounterAction
                     'signed_by_user_id' => $r->signed_by_user_id,
                     'signed_by_name' => $r->signer?->name,
                     'sort_order' => $r->sort_order,
-                    'remarks' => $r->visit?->clinical_summary ?? 'Routine consultation',
+                    'status' => $r->status ?? 'completed',
+                    'previous_balance' => round((float) ($r->previous_balance ?? 0), 2),
+                    'remarks' => $r->remarks ?? $r->visit?->clinical_summary ?? 'Routine consultation',
                     'source' => ($r->created_at && $r->created_at->lt('2026-10-01')) ? 'legacy_v1' : 'v2_cloud',
                     'created_at' => $r->created_at?->toIso8601String(),
                 ])->values()->all(),
                 'patient_balance_summary' => [
+                    'previous_balance' => round($previousBalance, 2),
                     'lifetime_fee' => round($lifetimeFee, 2),
                     'lifetime_discount' => round($lifetimeDiscount, 2),
                     'lifetime_net' => round($lifetimeNet, 2),

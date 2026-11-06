@@ -540,4 +540,128 @@ class XoftwareSSOFlowTest extends TestCase
         $response->assertSessionHas('error', 'UNAUTHORIZED_TENANT');
         $this->assertFalse(Auth::check());
     }
+
+    public function test_callback_never_binds_tenant_by_matching_slug_or_name_without_verified_xoftware_org_id(): void
+    {
+        $tenant = Tenant::create([
+            'name' => 'Target Victim Clinic',
+            'slug' => 'target-victim-clinic',
+            'status' => 'active',
+            'timezone' => 'Asia/Manila',
+            'currency' => 'PHP',
+            'xoftware_org_id' => null,
+        ]);
+
+        Branch::create([
+            'tenant_id' => $tenant->id,
+            'name' => 'Victim Branch',
+            'slug' => 'victim-01',
+            'status' => 'active',
+            'timezone' => 'Asia/Manila',
+        ]);
+
+        $state = 'test-state-slug-spoof';
+        $nonce = 'test-nonce-slug-spoof';
+        $codeVerifier = 'verifier_slug_spoof_12345';
+
+        $idToken = $this->generateSignedIdToken([
+            'nonce' => $nonce,
+            'organizations' => [
+                [
+                    'uuid' => 'attacker-org-uuid-999',
+                    'slug' => 'target-victim-clinic',
+                    'name' => 'Target Victim Clinic',
+                    'role' => 'admin',
+                    'status' => 'active',
+                ],
+            ],
+        ]);
+
+        Http::fake([
+            'https://identity.xoftware.app/oauth/token' => Http::response([
+                'id_token' => $idToken,
+                'access_token' => 'xoft_at_slug_spoof',
+                'token_type' => 'Bearer',
+            ], 200),
+        ]);
+
+        $response = $this->withSession(['xoftware_oauth' => [
+            'state' => $state,
+            'nonce' => $nonce,
+            'code_verifier' => $codeVerifier,
+        ]])->get("/auth/xoftware-callback?code=auth-code-valid&state={$state}");
+
+        $response->assertRedirect('/login');
+        $response->assertSessionHas('error', 'UNAUTHORIZED_TENANT');
+        $this->assertFalse(Auth::check());
+        $this->assertNull($tenant->fresh()->xoftware_org_id);
+    }
+
+    public function test_emitted_clinical_role_alone_never_grants_local_clinical_privileges(): void
+    {
+        $tenant = Tenant::create([
+            'name' => 'Clinical Role Guard Clinic',
+            'slug' => 'clinical-role-guard',
+            'status' => 'active',
+            'timezone' => 'Asia/Manila',
+            'currency' => 'PHP',
+            'xoftware_org_id' => 'org-clinical-role-guard-1',
+        ]);
+
+        Branch::create([
+            'tenant_id' => $tenant->id,
+            'name' => 'Guard Branch',
+            'slug' => 'guard-01',
+            'status' => 'active',
+            'timezone' => 'Asia/Manila',
+        ]);
+
+        $state = 'test-state-clinical-role';
+        $nonce = 'test-nonce-clinical-role';
+        $codeVerifier = 'verifier_clinical_role_12345';
+
+        // Token emits only clinical_role without authoritative organization role
+        $idToken = $this->generateSignedIdToken([
+            'nonce' => $nonce,
+            'organizations' => [
+                [
+                    'uuid' => 'org-clinical-role-guard-1',
+                    'name' => 'Clinical Role Guard Clinic',
+                    'clinical_role' => 'doctor',
+                    'status' => 'active',
+                ],
+            ],
+        ]);
+
+        Http::fake([
+            'https://identity.xoftware.app/oauth/token' => Http::response([
+                'id_token' => $idToken,
+                'access_token' => 'xoft_at_clinical_role',
+                'token_type' => 'Bearer',
+            ], 200),
+        ]);
+
+        $response = $this->withSession(['xoftware_oauth' => [
+            'state' => $state,
+            'nonce' => $nonce,
+            'code_verifier' => $codeVerifier,
+        ]])->get("/auth/xoftware-callback?code=auth-code-valid&state={$state}");
+
+        $response->assertRedirect('/login');
+        $response->assertSessionHas('error', 'UNAUTHORIZED_TENANT');
+        $this->assertFalse(Auth::check());
+    }
+
+    public function test_public_health_endpoints_return_200_and_runtime_readiness(): void
+    {
+        $this->getJson('/api/v1/health')
+            ->assertStatus(200)
+            ->assertJsonPath('status', 'ok')
+            ->assertJsonPath('checks.database', 'ok')
+            ->assertJsonPath('checks.migrations', 'ok');
+
+        $this->getJson('/health')
+            ->assertStatus(200)
+            ->assertJsonPath('status', 'ok');
+    }
 }

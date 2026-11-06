@@ -12,6 +12,8 @@ export interface TreatmentLedgerRow {
     net_fee?: number;
     paid_amount: number;
     balance?: number;
+    previous_balance?: number;
+    status?: 'planned' | 'in_progress' | 'completed' | 'locked' | string;
     doctor_id?: number;
     doctor_name?: string;
     signed_by_name?: string;
@@ -30,6 +32,7 @@ export interface LedgerTotals {
 }
 
 export interface PatientBalanceSummary {
+    previous_balance?: number;
     lifetime_fee: number;
     lifetime_discount: number;
     lifetime_net: number;
@@ -144,6 +147,8 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
             ledger_date: todayStr,
             tooth_number: defaultTooth || null,
             finding: procedureName || '',
+            remarks: '',
+            status: 'in_progress',
             fee: baseFee,
             discount_amount: 0,
             paid_amount: 0,
@@ -153,6 +158,24 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
         };
 
         setRows(prev => [...prev, newRow]);
+        setSaveStatus('dirty');
+    };
+
+    const handleDuplicateRow = (index: number) => {
+        setRows(prev => {
+            const source = prev[index];
+            if (!source) return prev;
+            const copy: TreatmentLedgerRow = {
+                ...source,
+                id: undefined,
+                paid_amount: 0,
+                status: 'in_progress',
+                sort_order: prev.length,
+            };
+            const next = [...prev];
+            next.splice(index + 1, 0, copy);
+            return next;
+        });
         setSaveStatus('dirty');
     };
 
@@ -256,6 +279,8 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                     ledger_date: r.ledger_date || new Date().toISOString().split('T')[0],
                     tooth_number: r.tooth_number ? String(r.tooth_number).trim() : null,
                     finding: r.finding ? String(r.finding).trim() : 'Dental Procedure',
+                    remarks: r.remarks ? String(r.remarks).trim() : null,
+                    status: r.status || 'in_progress',
                     fee: Number(r.fee) || 0,
                     discount_amount: Number(r.discount_amount) || 0,
                     paid_amount: Number(r.paid_amount) || 0,
@@ -364,6 +389,17 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                         </button>
                     )}
 
+                    {/* Print Index Card Button */}
+                    <button
+                        type="button"
+                        data-testid="btn-print-index-card"
+                        onClick={() => window.print()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors shadow-2xs"
+                    >
+                        <span>🖨️</span>
+                        <span>Print Index Card</span>
+                    </button>
+
                     {/* Save Ledger Button */}
                     <button
                         type="button"
@@ -428,21 +464,23 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                     <thead>
                         <tr className="bg-slate-50/80 text-slate-600 text-[11px] font-bold uppercase tracking-wider border-b border-slate-200">
                             <th className="py-2.5 px-3 w-32">Date</th>
-                            <th className="py-2.5 px-3 w-24">Tooth #</th>
-                            <th className="py-2.5 px-3 min-w-[200px]">Procedure / Clinical Finding</th>
-                            <th className="py-2.5 px-3 w-36">Attending Doctor</th>
-                            <th className="py-2.5 px-3 w-28 text-right">Fee (₱)</th>
-                            <th className="py-2.5 px-3 w-28 text-right">Discount (₱)</th>
-                            <th className="py-2.5 px-3 w-28 text-right">Net (₱)</th>
-                            <th className="py-2.5 px-3 w-28 text-right">Paid (₱)</th>
-                            <th className="py-2.5 px-3 w-28 text-right">Balance (₱)</th>
-                            <th className="py-2.5 px-3 w-12 text-center"></th>
+                            <th className="py-2.5 px-3 w-20">Tooth #</th>
+                            <th className="py-2.5 px-3 min-w-[180px]">Procedure / Finding</th>
+                            <th className="py-2.5 px-3 min-w-[130px]">Remarks / Notes</th>
+                            <th className="py-2.5 px-3 w-28">Status</th>
+                            <th className="py-2.5 px-3 w-32">Doctor</th>
+                            <th className="py-2.5 px-3 w-24 text-right">Fee (₱)</th>
+                            <th className="py-2.5 px-3 w-24 text-right">Discount (₱)</th>
+                            <th className="py-2.5 px-3 w-24 text-right">Net (₱)</th>
+                            <th className="py-2.5 px-3 w-24 text-right">Paid (₱)</th>
+                            <th className="py-2.5 px-3 w-24 text-right">Balance (₱)</th>
+                            <th className="py-2.5 px-3 w-20 text-center">Actions</th>
                         </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 font-normal">
                         {rows.length === 0 ? (
                             <tr>
-                                <td colSpan={10} className="py-8 text-center text-slate-400 text-xs">
+                                <td colSpan={12} className="py-8 text-center text-slate-400 text-xs">
                                     No ledger procedures recorded for this visit. Click <strong>+ Add Custom Row</strong> or select a quick procedure above.
                                 </td>
                             </tr>
@@ -455,7 +493,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                                 const balance = Math.max(0, net - paid);
 
                                 return (
-                                    <tr key={index} className="hover:bg-slate-50/60 transition-colors group">
+                                    <tr key={index} className="hover:bg-slate-50/60 transition-colors group" data-testid={`ledger-active-row-${index}`}>
                                         {/* Date */}
                                         <td className="py-2 px-3">
                                             <input
@@ -535,6 +573,31 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                                             )}
                                         </td>
 
+                                        {/* Remarks / Notes */}
+                                        <td className="py-2 px-3">
+                                            <input
+                                                type="text"
+                                                value={row.remarks || ''}
+                                                onChange={(e) => handleUpdateRow(index, 'remarks', e.target.value)}
+                                                placeholder="Remarks..."
+                                                className="w-full text-xs rounded border border-slate-200 p-1 bg-white focus:border-blue-500 text-slate-700"
+                                            />
+                                        </td>
+
+                                        {/* Status */}
+                                        <td className="py-2 px-3">
+                                            <select
+                                                value={row.status || 'in_progress'}
+                                                onChange={(e) => handleUpdateRow(index, 'status', e.target.value)}
+                                                className="w-full text-[11px] font-bold uppercase rounded border border-slate-200 p-1 bg-white focus:border-blue-500"
+                                            >
+                                                <option value="planned">PLANNED</option>
+                                                <option value="in_progress">IN PROGRESS</option>
+                                                <option value="completed">COMPLETED</option>
+                                                <option value="locked">LOCKED</option>
+                                            </select>
+                                        </td>
+
                                         {/* Attending Doctor */}
                                         <td className="py-2 px-3">
                                             <span className="text-slate-700 text-xs truncate block font-medium">
@@ -593,18 +656,30 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                                             </span>
                                         </td>
 
-                                        {/* Remove Action */}
+                                        {/* Duplicate & Remove Actions */}
                                         <td className="py-2 px-3 text-center">
-                                            <button
-                                                type="button"
-                                                onClick={() => handleRemoveRow(index)}
-                                                title="Remove Row"
-                                                className="text-slate-400 hover:text-rose-600 transition-colors p-1"
-                                            >
-                                                <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                                                </svg>
-                                            </button>
+                                            <div className="inline-flex items-center gap-1">
+                                                <button
+                                                    type="button"
+                                                    data-testid={`btn-duplicate-row-${index}`}
+                                                    onClick={() => handleDuplicateRow(index)}
+                                                    title="Duplicate Draft Row"
+                                                    className="text-slate-400 hover:text-blue-600 transition-colors p-1 text-xs font-bold"
+                                                >
+                                                    ⧉
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    data-testid={`btn-remove-row-${index}`}
+                                                    onClick={() => handleRemoveRow(index)}
+                                                    title="Remove Row"
+                                                    className="text-slate-400 hover:text-rose-600 transition-colors p-1"
+                                                >
+                                                    <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                                                    </svg>
+                                                </button>
+                                            </div>
                                         </td>
                                     </tr>
                                 );
@@ -616,7 +691,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                     {rows.length > 0 && (
                         <tfoot>
                             <tr className="bg-slate-50/90 font-bold border-t border-slate-200 text-xs">
-                                <td colSpan={4} className="py-3 px-3 text-slate-700 uppercase tracking-wider text-[11px]">
+                                <td colSpan={6} className="py-3 px-3 text-slate-700 uppercase tracking-wider text-[11px]">
                                     Current Visit Totals
                                 </td>
                                 <td className="py-3 px-3 text-right font-mono text-slate-900">
@@ -653,7 +728,15 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                         </span>
                     </div>
 
-                    <div className="flex items-center gap-6 font-mono text-xs">
+                    <div className="flex items-center gap-6 font-mono text-xs flex-wrap">
+                        {balanceSummary.previous_balance !== undefined && (
+                            <div>
+                                <span className="text-slate-500">Previous Balance: </span>
+                                <strong className="text-amber-700">
+                                    ₱{balanceSummary.previous_balance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                </strong>
+                            </div>
+                        )}
                         <div>
                             <span className="text-slate-500">Total Billed: </span>
                             <strong className="text-slate-800">
@@ -708,6 +791,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                                     <th className="py-2.5 px-3 text-center">Tooth #</th>
                                     <th className="py-2.5 px-3 min-w-[180px]">Procedure / Clinical Finding</th>
                                     <th className="py-2.5 px-3">Attending Doctor / Staff</th>
+                                    <th className="py-2.5 px-3 text-center">Status</th>
                                     <th className="py-2.5 px-3 text-right">Gross Fee</th>
                                     <th className="py-2.5 px-3 text-right">Discount</th>
                                     <th className="py-2.5 px-3 text-right">Net Fee</th>
@@ -720,7 +804,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                             <tbody className="divide-y divide-slate-100 font-mono text-[11px]">
                                 {patientHistory.length === 0 ? (
                                     <tr>
-                                        <td colSpan={11} className="py-8 text-center text-slate-400 font-sans text-xs italic">
+                                        <td colSpan={12} className="py-8 text-center text-slate-400 font-sans text-xs italic">
                                             No prior historical visits found on this patient's digital index card. New treatment entries will post here upon completion.
                                         </td>
                                     </tr>
@@ -752,6 +836,11 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                                                 </td>
                                                 <td className="py-2.5 px-3 font-sans text-slate-700">
                                                     {ph.doctor_name || ph.signed_by_name || 'Dr. Attending'}
+                                                </td>
+                                                <td className="py-2.5 px-3 text-center font-sans">
+                                                    <span className="inline-flex px-2 py-0.5 rounded text-[9px] font-bold uppercase bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                                        {(ph.status || 'completed').replace(/_/g, ' ')}
+                                                    </span>
                                                 </td>
                                                 <td className="py-2.5 px-3 text-right text-slate-700">
                                                     ₱{fee.toFixed(2)}

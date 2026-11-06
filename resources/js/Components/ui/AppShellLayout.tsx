@@ -13,8 +13,11 @@ export interface AppShellLayoutProps {
     user?: AuthenticatedUser | null;
     tenant?: TenantSharedContext | null;
     branch?: BranchSharedContext | null;
+    capabilities?: Record<string, boolean> | null;
     navigation?: NavigationModel | null;
-    activeSection: 'foundation' | 'patients' | 'calendar' | 'reception' | 'dcc';
+    activeSection?: 'foundation' | 'dashboard' | 'patients' | 'calendar' | 'reception' | 'dcc' | 'follow-up' | 'packages' | 'billing' | 'audit';
+    title?: string;
+    subtitle?: string;
     children: React.ReactNode;
 }
 
@@ -23,7 +26,8 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
     tenant,
     branch,
     navigation,
-    activeSection,
+    activeSection = 'foundation',
+    title,
     children,
 }) => {
     const page = usePage<SharedInertiaProps>();
@@ -71,7 +75,20 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
     const userRole = effectiveRole.charAt(0).toUpperCase() + effectiveRole.slice(1);
 
     const pageTitle =
-        activeSection === 'patients' ? 'Patient Records' : activeSection === 'calendar' ? 'Calendar' : 'Dashboard';
+        title ??
+        (activeSection === 'patients'
+            ? 'Patient Records'
+            : activeSection === 'calendar'
+              ? 'Calendar'
+              : activeSection === 'follow-up'
+                ? 'Follow-Up Center'
+                : activeSection === 'billing'
+                  ? 'Billing & Settlements'
+                  : activeSection === 'packages'
+                    ? 'Clinic Packages'
+                    : activeSection === 'audit'
+                      ? 'Audit & Activity Logs'
+                      : 'Dashboard');
 
     interface NavItem {
         id: string;
@@ -86,11 +103,11 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
         {
             label: 'Core Operations',
             items: [
-                { id: 'dashboard', label: 'Dashboard', href: '/app/foundation', icon: 'bi-speedometer2', active: activeSection === 'foundation', implemented: true },
+                { id: 'dashboard', label: 'Dashboard', href: '/app/foundation', icon: 'bi-speedometer2', active: activeSection === 'foundation' || activeSection === 'dashboard', implemented: true },
                 { id: 'reception', label: 'Reception / Queue', href: '/app/staff/dashboard', icon: 'bi-clipboard2-pulse', active: activeSection === 'reception', implemented: true },
                 { id: 'dcc', label: 'Doctor Command Center', href: '/app/dcc', icon: 'bi-hospital', active: activeSection === 'dcc', implemented: true },
                 { id: 'calendar', label: 'Calendar', href: '/app/calendar', icon: 'bi-calendar-week', active: activeSection === 'calendar', implemented: true },
-                { id: 'follow-up', label: 'Follow-Up Center', href: '#follow-up', icon: 'bi-clock-history', active: false, implemented: false },
+                { id: 'follow-up', label: 'Follow-Up Center', href: '/app/follow-ups', icon: 'bi-clock-history', active: activeSection === 'follow-up', implemented: true },
                 { id: 'sms', label: 'SMS', href: '#sms', icon: 'bi-chat-dots', active: false, implemented: false },
             ],
         },
@@ -98,13 +115,14 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
             label: 'Patients',
             items: [
                 { id: 'patient-records', label: 'Patient Records', href: '/app/patients', icon: 'bi-person-vcard', active: activeSection === 'patients', implemented: true },
-                { id: 'clinic-packages', label: 'Clinic Packages', href: '#packages', icon: 'bi-box-seam', active: false, implemented: false },
+                { id: 'clinic-packages', label: 'Clinic Packages', href: '/app/billing/packages', icon: 'bi-box-seam', active: activeSection === 'packages', implemented: true },
             ],
         },
         {
-            label: 'Billing',
+            label: 'Billing & Governance',
             items: [
-                { id: 'billing', label: 'Billing', href: '#billing', icon: 'bi-cash-coin', active: false, implemented: false, badge: 'S1-09' },
+                { id: 'billing', label: 'Billing', href: '/app/billing', icon: 'bi-cash-coin', active: activeSection === 'billing', implemented: true },
+                { id: 'audit-logs', label: 'Audit & Activity Logs', href: '/app/audit-logs', icon: 'bi-shield-check', active: activeSection === 'audit', implemented: true },
             ],
         },
     ];

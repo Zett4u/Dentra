@@ -59,6 +59,37 @@ class SecurityAuditService
 
         Log::info('[SECURITY_AUDIT] ' . json_encode($record));
 
+        try {
+            if (\Illuminate\Support\Facades\Schema::hasTable('security_audit_events')) {
+                $patientId = null;
+                if ($resourceType === 'patient' && is_numeric($resourceId)) {
+                    $patientId = (int) $resourceId;
+                } elseif (isset($context['patient_id']) && is_numeric($context['patient_id'])) {
+                    $patientId = (int) $context['patient_id'];
+                }
+
+                $branchId = isset($context['branch_id']) && is_numeric($context['branch_id'])
+                    ? (int) $context['branch_id']
+                    : (\App\Context\BranchContext::current()?->getBranchId() ?: null);
+
+                \App\Models\SecurityAuditEvent::create([
+                    'tenant_id' => $tenantId,
+                    'branch_id' => $branchId,
+                    'actor_type' => $actorType,
+                    'actor_id' => $actorId,
+                    'action' => $action,
+                    'resource_type' => $resourceType,
+                    'resource_id' => $resourceId !== null ? (string) $resourceId : null,
+                    'patient_id' => $patientId,
+                    'ip_address' => $record['ip_address'],
+                    'context' => $sanitizedContext,
+                    'occurred_at' => now(),
+                ]);
+            }
+        } catch (\Throwable) {
+            // Fail-safe: never disrupt clinical or security flow if DB audit table is unavailable
+        }
+
         return $record;
     }
 

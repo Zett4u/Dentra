@@ -147,6 +147,56 @@ class RecordPaymentTransactionAction
                 'payment_status' => $newStatus,
             ]);
 
+            // Sync payment settlement back to linked Digital Index Card (VisitTreatmentLedger) rows
+            if ($lockedInvoice->visit_id) {
+                $remainingToApply = $amount;
+                $ledgerRows = \App\Models\VisitTreatmentLedger::where('tenant_id', $tenantId)
+                    ->where('visit_id', $lockedInvoice->visit_id)
+                    ->where('is_deleted', false)
+                    ->orderBy('sort_order')
+                    ->lockForUpdate()
+                    ->get();
+
+                foreach ($ledgerRows as $row) {
+                    if ($remainingToApply <= 0.001) {
+                        break;
+                    }
+                    $rowNet = max(0.0, round((float) $row->fee - (float) $row->discount_amount, 2));
+                    $rowPaid = (float) $row->paid_amount;
+                    $rowOutstanding = max(0.0, round($rowNet - $rowPaid, 2));
+                    if ($rowOutstanding <= 0.0) {
+                        continue;
+                    }
+
+                    $applied = min($remainingToApply, $rowOutstanding);
+                    $updatedPaid = round($rowPaid + $applied, 2);
+                    $row->update([
+                        'paid_amount' => $updatedPaid,
+                    ]);
+                    $remainingToApply = round($remainingToApply - $applied, 2);
+                }
+            }
+
+            app(\App\Services\Audit\SecurityAuditService::class)->logSecurityEvent(
+                actorType: 'user',
+                actorId: (int) $actor->id,
+                action: 'billing.payment.recorded',
+                tenantId: $tenantId,
+                resourceType: 'invoice',
+                resourceId: (int) $lockedInvoice->id,
+                context: [
+                    'branch_id' => (int) $lockedInvoice->branch_id,
+                    'patient_id' => (int) $lockedInvoice->patient_id,
+                    'payment_id' => (int) $transaction->id,
+                    'payment_number' => $paymentNumber,
+                    'amount' => $amount,
+                    'payment_method' => $method,
+                    'previous_payment_status' => $previousStatus,
+                    'new_payment_status' => $newStatus,
+                    'balance_due' => $newBalance,
+                ]
+            );
+
             return [
                 'success' => true,
                 'invoice' => $lockedInvoice->fresh(['items', 'payments', 'patient']),

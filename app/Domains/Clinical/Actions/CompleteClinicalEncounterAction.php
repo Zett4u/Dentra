@@ -142,7 +142,7 @@ class CompleteClinicalEncounterAction
                 ->whereNull('signed_by_user_id')
                 ->update(['signed_by_user_id' => $actor->id]);
 
-            // 5. Explicit Follow-Up Decision (Manual pp. 89–95)
+            // 5. Explicit Follow-Up Decision (Manual pp. 89–95) & ClinicalFollowUp persistence
             $followUpDecision = $data['follow_up_decision'] ?? 'none';
             if (!in_array($followUpDecision, ['none', 'scheduled', 'recall'], true)) {
                 $followUpDecision = 'none';
@@ -151,6 +151,9 @@ class CompleteClinicalEncounterAction
             $followUpAppointment = null;
             $followUpDate = null;
             $followUpNotes = $data['follow_up_notes'] ?? null;
+            $targetDentistId = !empty($data['follow_up_dentist_id'])
+                ? (int) $data['follow_up_dentist_id']
+                : (int) $visit->treating_doctor_id;
 
             if ($followUpDecision === 'scheduled') {
                 if (empty($data['follow_up_date'])) {
@@ -162,10 +165,6 @@ class CompleteClinicalEncounterAction
                 if (!in_array($schedulingType, ['fixed_one_hour', 'open_time'], true)) {
                     $schedulingType = 'fixed_one_hour';
                 }
-
-                $targetDentistId = !empty($data['follow_up_dentist_id'])
-                    ? (int) $data['follow_up_dentist_id']
-                    : (int) $visit->treating_doctor_id;
 
                 $startAt = null;
                 $endAt = null;
@@ -200,10 +199,64 @@ class CompleteClinicalEncounterAction
                     changeDate: $followUpDate,
                     dentistUserId: $targetDentistId
                 );
+
+                // Persist ClinicalFollowUp record linked to the appointment
+                $clinicalFollowUp = \App\Models\ClinicalFollowUp::create([
+                    'tenant_id' => $visit->tenant_id,
+                    'branch_id' => $visit->branch_id,
+                    'patient_id' => $visit->patient_id,
+                    'source_visit_id' => $visit->id,
+                    'source_appointment_id' => $visit->appointment_id,
+                    'linked_appointment_id' => $followUpAppointment->id,
+                    'responsible_user_id' => $targetDentistId,
+                    'created_by_user_id' => $actor->id,
+                    'followup_type' => $data['followup_type'] ?? 'post_treatment',
+                    'recommended_due_date' => $followUpDate,
+                    'interval_label' => $data['interval_label'] ?? 'Scheduled Follow-Up',
+                    'status' => 'confirmed',
+                    'notes' => $followUpNotes ?? 'Scheduled during encounter completion.',
+                ]);
+
+                \App\Models\ClinicalFollowupLog::create([
+                    'tenant_id' => $visit->tenant_id,
+                    'branch_id' => $visit->branch_id,
+                    'clinical_follow_up_id' => $clinicalFollowUp->id,
+                    'actor_user_id' => $actor->id,
+                    'action' => 'created',
+                    'from_status' => null,
+                    'to_status' => 'confirmed',
+                    'notes' => 'Created and linked to appointment during visit completion.',
+                ]);
             } elseif ($followUpDecision === 'recall') {
                 $followUpDate = !empty($data['follow_up_date'])
                     ? $data['follow_up_date']
                     : Carbon::today()->addMonths(6)->toDateString();
+
+                $clinicalFollowUp = \App\Models\ClinicalFollowUp::create([
+                    'tenant_id' => $visit->tenant_id,
+                    'branch_id' => $visit->branch_id,
+                    'patient_id' => $visit->patient_id,
+                    'source_visit_id' => $visit->id,
+                    'source_appointment_id' => $visit->appointment_id,
+                    'responsible_user_id' => $targetDentistId,
+                    'created_by_user_id' => $actor->id,
+                    'followup_type' => $data['followup_type'] ?? 'recall',
+                    'recommended_due_date' => $followUpDate,
+                    'interval_label' => $data['interval_label'] ?? '6 months recall',
+                    'status' => 'scheduled',
+                    'notes' => $followUpNotes ?? 'Periodic clinical recall recommended at visit completion.',
+                ]);
+
+                \App\Models\ClinicalFollowupLog::create([
+                    'tenant_id' => $visit->tenant_id,
+                    'branch_id' => $visit->branch_id,
+                    'clinical_follow_up_id' => $clinicalFollowUp->id,
+                    'actor_user_id' => $actor->id,
+                    'action' => 'created',
+                    'from_status' => null,
+                    'to_status' => 'scheduled',
+                    'notes' => 'Recall scheduled during visit completion.',
+                ]);
             }
 
             // 6. Gate C Domain Invariant & S1-11.1 Formal Invoicing Engine

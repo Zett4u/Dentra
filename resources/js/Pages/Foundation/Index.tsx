@@ -57,11 +57,28 @@ export interface FoundationExport {
     download_url: string;
 }
 
+export interface FoundationProcedureTemplate {
+    id: number;
+    trigger_keyword: string;
+    finding_text: string;
+    default_fee: number;
+    clinical_summary: string | null;
+    tooth_number_hint: string | null;
+    is_active: boolean;
+}
+
 export interface FoundationPageProps extends SharedInertiaProps {
     branches?: FoundationBranch[];
     dentists?: FoundationDentist[];
     staff?: FoundationStaff[];
     exports?: FoundationExport[];
+    clinicSettings?: {
+        name: string;
+        timezone: string;
+        currency: string;
+        default_clinical_chart: 'digital_index_card' | 'odontogram' | 'split';
+    };
+    procedureTemplates?: FoundationProcedureTemplate[];
     architecture: {
         adr: string;
         stack: {
@@ -139,11 +156,23 @@ export default function FoundationIndex({
     dentists = [],
     staff = [],
     exports = [],
+    clinicSettings,
+    procedureTemplates = [],
 }: FoundationPageProps) {
-    const [activeTab, setActiveTab] = useState<'branches' | 'dentists' | 'staff' | 'exports' | 'design'>('branches');
+    const [activeTab, setActiveTab] = useState<'branches' | 'dentists' | 'staff' | 'preferences' | 'exports' | 'design'>('branches');
     const [actionMessage, setActionMessage] = useState<string | null>(null);
     const [actionError, setActionError] = useState<string | null>(null);
     const [isSubmitting, setIsSubmitting] = useState(false);
+
+    // Clinical Preferences & Procedure Template state
+    const [defaultChartMode, setDefaultChartMode] = useState<'digital_index_card' | 'odontogram' | 'split'>(
+        clinicSettings?.default_clinical_chart ?? 'split'
+    );
+    const [clinicDisplayName, setClinicDisplayName] = useState(clinicSettings?.name ?? tenant?.name ?? '');
+    const [tplKeyword, setTplKeyword] = useState('');
+    const [tplFinding, setTplFinding] = useState('');
+    const [tplFee, setTplFee] = useState('');
+    const [tplSummary, setTplSummary] = useState('');
 
     // Branch Modal State
     const [showAddBranchModal, setShowAddBranchModal] = useState(false);
@@ -298,6 +327,56 @@ export default function FoundationIndex({
         }
     };
 
+    const handleSaveClinicalPreferences = async (e: React.FormEvent) => {
+        e.preventDefault();
+        setIsSubmitting(true);
+        setActionMessage(null);
+        setActionError(null);
+
+        try {
+            const res = await axios.post('/app/foundation/clinical-preferences', {
+                default_clinical_chart: defaultChartMode,
+                name: clinicDisplayName || undefined,
+            });
+            if (res.data?.success) {
+                setActionMessage(res.data.message || 'Clinical preferences updated.');
+                router.reload({ only: ['clinicSettings', 'tenant'] });
+            }
+        } catch (err: any) {
+            setActionError(err.response?.data?.message || 'Failed to save clinical preferences.');
+        } finally {
+            setIsSubmitting(false);
+        }
+    };
+
+    const handleSaveProcedureTemplate = async (e: React.FormEvent) => {
+        e.preventDefault();
+        setIsSubmitting(true);
+        setActionMessage(null);
+        setActionError(null);
+
+        try {
+            const res = await axios.post('/app/foundation/procedure-templates', {
+                trigger_keyword: tplKeyword,
+                finding_text: tplFinding,
+                default_fee: parseFloat(tplFee || '0'),
+                clinical_summary: tplSummary || undefined,
+            });
+            if (res.data?.success) {
+                setActionMessage(res.data.message || 'Procedure template saved.');
+                setTplKeyword('');
+                setTplFinding('');
+                setTplFee('');
+                setTplSummary('');
+                router.reload({ only: ['procedureTemplates'] });
+            }
+        } catch (err: any) {
+            setActionError(err.response?.data?.message || 'Failed to save procedure template.');
+        } finally {
+            setIsSubmitting(false);
+        }
+    };
+
     const filteredComponents = COMPONENT_CATALOG.filter(
         (item) =>
             item.component.toLowerCase().includes(searchFilter.toLowerCase()) ||
@@ -439,6 +518,19 @@ export default function FoundationIndex({
                     >
                         <i className="bi bi-people mr-2" />
                         Staff &amp; Branch Assignments ({staff.length})
+                    </button>
+                    <button
+                        type="button"
+                        data-testid="tab-preferences"
+                        onClick={() => setActiveTab('preferences')}
+                        className={`px-4 py-2.5 text-xs font-bold border-b-2 transition whitespace-nowrap ${
+                            activeTab === 'preferences'
+                                ? 'border-emerald-600 text-emerald-700'
+                                : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300'
+                        }`}
+                    >
+                        <i className="bi bi-sliders mr-2" />
+                        Clinical Preferences &amp; Fee Catalog ({procedureTemplates.length})
                     </button>
                     <button
                         type="button"
@@ -732,6 +824,192 @@ export default function FoundationIndex({
                                     )}
                                 </tbody>
                             </table>
+                        </div>
+                    </div>
+                )}
+
+                {/* Tab 4: Clinical Preferences & Service Fee Catalog */}
+                {activeTab === 'preferences' && (
+                    <div className="space-y-6" data-testid="clinical-preferences-panel">
+                        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-2xs space-y-4">
+                            <div>
+                                <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
+                                    Clinic Settings → Clinical Preferences → Default Clinical Chart
+                                </h3>
+                                <p className="text-xs text-slate-500 mt-0.5">
+                                    Configure which clinical charting interface opens by default when doctors launch a clinical encounter in the Doctor Command Center. Doctors can still switch views mid-visit.
+                                </p>
+                            </div>
+
+                            <form onSubmit={handleSaveClinicalPreferences} className="space-y-4">
+                                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                    {[
+                                        {
+                                            id: 'digital_index_card' as const,
+                                            title: 'Legacy Digital Index Card',
+                                            desc: 'Opens the chronological Philippines dental index card ledger first (procedures, fees, discounts, payments, running balance).',
+                                        },
+                                        {
+                                            id: 'odontogram' as const,
+                                            title: 'Interactive 5-Surface Odontogram',
+                                            desc: 'Opens the anatomical FDI 5-surface permanent (11–48) & primary (51–85) dental chart first.',
+                                        },
+                                        {
+                                            id: 'split' as const,
+                                            title: 'Split View (Odontogram + Index Card)',
+                                            desc: 'Displays both the interactive 5-surface Odontogram and the Digital Index Card in one unified workspace.',
+                                        },
+                                    ].map((opt) => (
+                                        <label
+                                            key={opt.id}
+                                            data-testid={`chart-pref-${opt.id}`}
+                                            className={`cursor-pointer rounded-xl border-2 p-4 transition flex flex-col justify-between ${
+                                                defaultChartMode === opt.id
+                                                    ? 'border-emerald-600 bg-emerald-50/40'
+                                                    : 'border-slate-200 hover:border-slate-300'
+                                            }`}
+                                        >
+                                            <div>
+                                                <div className="flex items-center justify-between">
+                                                    <span className="text-xs font-bold text-slate-900">{opt.title}</span>
+                                                    <input
+                                                        type="radio"
+                                                        name="default_clinical_chart"
+                                                        value={opt.id}
+                                                        checked={defaultChartMode === opt.id}
+                                                        onChange={() => setDefaultChartMode(opt.id)}
+                                                        className="text-emerald-600"
+                                                    />
+                                                </div>
+                                                <p className="text-[11px] text-slate-600 mt-1.5 leading-relaxed">
+                                                    {opt.desc}
+                                                </p>
+                                            </div>
+                                        </label>
+                                    ))}
+                                </div>
+
+                                <div className="flex items-center justify-between pt-3 border-t border-slate-100">
+                                    <div className="text-xs text-slate-500">
+                                        Active Default:{' '}
+                                        <strong className="font-mono text-slate-900" data-testid="active-default-chart-mode">
+                                            {defaultChartMode}
+                                        </strong>
+                                    </div>
+                                    <button
+                                        type="submit"
+                                        data-testid="btn-save-clinical-preferences"
+                                        disabled={isSubmitting}
+                                        className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs disabled:opacity-50"
+                                    >
+                                        {isSubmitting ? 'Saving...' : 'Save Clinical Preferences'}
+                                    </button>
+                                </div>
+                            </form>
+                        </div>
+
+                        {/* Service & Procedure Template Fee Catalog */}
+                        <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs">
+                            <div className="px-5 py-4 border-b border-slate-100">
+                                <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
+                                    Clinic Service &amp; Procedure Fee Catalog ({procedureTemplates.length})
+                                </h3>
+                                <p className="text-xs text-slate-500 mt-0.5">
+                                    Standardized procedures, trigger keywords, and default PHP fees used for rapid Digital Index Card entry.
+                                </p>
+                            </div>
+
+                            <form onSubmit={handleSaveProcedureTemplate} className="p-4 bg-slate-50 border-b border-slate-200 grid grid-cols-1 sm:grid-cols-5 gap-3 items-end">
+                                <div>
+                                    <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                                        Trigger Keyword *
+                                    </label>
+                                    <input
+                                        type="text"
+                                        required
+                                        data-testid="input-tpl-keyword"
+                                        value={tplKeyword}
+                                        onChange={(e) => setTplKeyword(e.target.value)}
+                                        placeholder="e.g. prophy"
+                                        className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-mono"
+                                    />
+                                </div>
+                                <div className="sm:col-span-2">
+                                    <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                                        Procedure / Finding Name *
+                                    </label>
+                                    <input
+                                        type="text"
+                                        required
+                                        data-testid="input-tpl-finding"
+                                        value={tplFinding}
+                                        onChange={(e) => setTplFinding(e.target.value)}
+                                        placeholder="e.g. Oral Prophylaxis (Scaling & Polishing)"
+                                        className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-xs"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                                        Default Fee (PHP) *
+                                    </label>
+                                    <input
+                                        type="number"
+                                        step="0.01"
+                                        min="0"
+                                        required
+                                        data-testid="input-tpl-fee"
+                                        value={tplFee}
+                                        onChange={(e) => setTplFee(e.target.value)}
+                                        placeholder="1500.00"
+                                        className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-mono"
+                                    />
+                                </div>
+                                <div>
+                                    <button
+                                        type="submit"
+                                        data-testid="btn-save-procedure-template"
+                                        disabled={isSubmitting}
+                                        className="w-full px-3 py-1.5 rounded-lg bg-[#122a50] text-white text-xs font-bold hover:bg-slate-800"
+                                    >
+                                        + Save Service
+                                    </button>
+                                </div>
+                            </form>
+
+                            <div className="overflow-x-auto">
+                                <table className="w-full text-left text-xs border-collapse">
+                                    <thead>
+                                        <tr className="bg-slate-50 text-slate-600 font-bold uppercase tracking-wider border-b border-slate-200 text-[11px]">
+                                            <th className="py-2.5 px-4">Keyword</th>
+                                            <th className="py-2.5 px-4">Procedure / Service Name</th>
+                                            <th className="py-2.5 px-4 text-right">Default Fee</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-100">
+                                        {procedureTemplates.length === 0 ? (
+                                            <tr>
+                                                <td colSpan={3} className="py-6 text-center text-slate-400 italic">
+                                                    No custom procedure templates added yet.
+                                                </td>
+                                            </tr>
+                                        ) : (
+                                            procedureTemplates.map((pt) => (
+                                                <tr key={pt.id}>
+                                                    <td className="py-2.5 px-4 font-mono font-bold text-indigo-700">
+                                                        {pt.trigger_keyword}
+                                                    </td>
+                                                    <td className="py-2.5 px-4 font-semibold text-slate-800">
+                                                        {pt.finding_text}
+                                                    </td>
+                                                    <td className="py-2.5 px-4 text-right font-mono font-bold text-slate-900">
+                                                        ₱{Number(pt.default_fee).toLocaleString('en-PH', { minimumFractionDigits: 2 })}
+                                                    </td>
+                                                </tr>
+                                            ))
+                                        )}
+                                    </tbody>
+                                </table>
+                            </div>
                         </div>
                     </div>
                 )}

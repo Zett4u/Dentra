@@ -8,54 +8,87 @@ use App\Models\VisitTreatmentLedger;
 class GetPatientOdontogramAction
 {
     /**
-     * Standard FDI 32-Tooth List
+     * Standard FDI 32-Tooth Permanent (Adult) Dentition
      */
     public const TEETH_UPPER_RIGHT = [18, 17, 16, 15, 14, 13, 12, 11];
-    public const TEETH_UPPER_LEFT  = [21, 22, 23, 24, 25, 26, 27, 28];
+
+    public const TEETH_UPPER_LEFT = [21, 22, 23, 24, 25, 26, 27, 28];
+
     public const TEETH_LOWER_RIGHT = [48, 47, 46, 45, 44, 43, 42, 41];
-    public const TEETH_LOWER_LEFT  = [31, 32, 33, 34, 35, 36, 37, 38];
+
+    public const TEETH_LOWER_LEFT = [31, 32, 33, 34, 35, 36, 37, 38];
+
+    /**
+     * Standard FDI 20-Tooth Primary / Deciduous (Pediatric) Dentition
+     */
+    public const PRIMARY_UPPER_RIGHT = [55, 54, 53, 52, 51];
+
+    public const PRIMARY_UPPER_LEFT = [61, 62, 63, 64, 65];
+
+    public const PRIMARY_LOWER_RIGHT = [85, 84, 83, 82, 81];
+
+    public const PRIMARY_LOWER_LEFT = [71, 72, 73, 74, 75];
 
     /**
      * Legacy V1 keyword matching rules for inferring tooth status from clinical ledger rows.
      */
     protected array $legacyKeywordRules = [
-        'missing'              => ['extract', 'cabut', 'removal', 'removed', 'abot', 'bunot'],
-        'restored'             => ['fill', 'puno', 'resto', 'composite', 'amalgam', 'sealant', 'pasta'],
-        'crown'                => ['crown', 'cap', 'veneer', 'jacket'],
-        'rct'                  => ['root canal', 'rct', 'pulp', 'endo'],
-        'implant'              => ['implant'],
+        'missing' => ['extract', 'cabut', 'removal', 'removed', 'abot', 'bunot'],
+        'restored' => ['fill', 'puno', 'resto', 'composite', 'amalgam', 'sealant', 'pasta'],
+        'crown' => ['crown', 'cap', 'veneer', 'jacket'],
+        'rct' => ['root canal', 'rct', 'pulp', 'endo'],
+        'implant' => ['implant'],
         'extraction_indicated' => ['indicated for extraction', 'for ext', 'non-restorable'],
-        'caries'               => ['caries', 'decay', 'cavity', 'carious'],
+        'caries' => ['caries', 'decay', 'cavity', 'carious'],
     ];
 
     /**
-     * Compile complete 32-tooth odontogram state for a patient.
+     * Compile complete 52-tooth (32 permanent + 20 primary/deciduous) odontogram state for a patient.
      */
     public function execute(int $patientId, int $tenantId): array
     {
-        $allTeethNumbers = array_merge(
+        $permanentTeethNumbers = array_merge(
             self::TEETH_UPPER_RIGHT,
             self::TEETH_UPPER_LEFT,
             self::TEETH_LOWER_RIGHT,
             self::TEETH_LOWER_LEFT
         );
 
+        $primaryTeethNumbers = array_merge(
+            self::PRIMARY_UPPER_RIGHT,
+            self::PRIMARY_UPPER_LEFT,
+            self::PRIMARY_LOWER_RIGHT,
+            self::PRIMARY_LOWER_LEFT
+        );
+
+        $allTeethNumbers = array_merge($permanentTeethNumbers, $primaryTeethNumbers);
+
         $teeth = [];
         foreach ($allTeethNumbers as $num) {
             $quadrant = (int) substr((string) $num, 0, 1);
+            $dentitionType = $quadrant >= 5 ? 'primary' : 'permanent';
             $teeth[(string) $num] = [
                 'tooth_number' => $num,
-                'quadrant'     => $quadrant,
-                'arch'         => in_array($quadrant, [1, 2], true) ? 'upper' : 'lower',
-                'status'       => 'sound',
-                'surfaces'     => [],
-                'findings'     => [],
-                'last_date'    => null,
-                'history'      => [],
+                'dentition_type' => $dentitionType,
+                'quadrant' => $quadrant,
+                'arch' => in_array($quadrant, [1, 2, 5, 6], true) ? 'upper' : 'lower',
+                'status' => 'sound',
+                'treatment_status' => 'existing', // existing, proposed, in_progress, completed
+                'surfaces' => [],
+                'surface_conditions' => [
+                    'M' => 'sound',
+                    'O' => 'sound',
+                    'D' => 'sound',
+                    'B' => 'sound',
+                    'L' => 'sound',
+                ],
+                'findings' => [],
+                'last_date' => null,
+                'history' => [],
             ];
         }
 
-        // 1. Ingest treatment ledger rows for historical findings (Legacy V1 parity)
+        // 1. Ingest treatment ledger rows for historical findings & bi-directional sync (Legacy V1 + V2 parity)
         $ledgers = VisitTreatmentLedger::where('patient_id', $patientId)
             ->where('tenant_id', $tenantId)
             ->where('is_deleted', false)
@@ -69,8 +102,8 @@ class GetPatientOdontogramAction
 
             $tokens = preg_split('/[\s,]+/', trim((string) $row->tooth_number));
             foreach ($tokens as $token) {
-                $toothKey = trim($token);
-                if (! isset($teeth[$toothKey])) {
+                $toothKey = preg_replace('/[^0-9]/', '', trim($token));
+                if (! $toothKey || ! isset($teeth[$toothKey])) {
                     continue;
                 }
 
@@ -82,6 +115,14 @@ class GetPatientOdontogramAction
                 if ($formattedDate && (! $teeth[$toothKey]['last_date'] || $formattedDate > $teeth[$toothKey]['last_date'])) {
                     $teeth[$toothKey]['last_date'] = $formattedDate;
                 }
+
+                // Map ledger status to treatment_status
+                $rowStatus = strtolower((string) ($row->status ?? 'in_progress'));
+                $teeth[$toothKey]['treatment_status'] = match ($rowStatus) {
+                    'planned', 'proposed' => 'proposed',
+                    'completed', 'locked' => 'completed',
+                    default => 'in_progress',
+                };
 
                 // Keyword inference
                 $findingLower = strtolower($row->finding ?? '');
@@ -96,7 +137,7 @@ class GetPatientOdontogramAction
             }
         }
 
-        // 2. Load explicit patient tooth condition records (Phase 4 Modernization)
+        // 2. Load explicit patient tooth condition records
         $records = PatientToothRecord::where('patient_id', $patientId)
             ->where('tenant_id', $tenantId)
             ->where('is_active', true)
@@ -112,14 +153,42 @@ class GetPatientOdontogramAction
 
             // Explicit record supersedes inferred status
             $teeth[$toothKey]['status'] = $rec->condition;
+            if (! empty($rec->treatment_status)) {
+                $teeth[$toothKey]['treatment_status'] = $rec->treatment_status;
+            }
 
             if ($rec->surface && $rec->surface !== 'whole') {
                 $surfaceList = array_filter(explode(',', $rec->surface));
                 foreach ($surfaceList as $s) {
                     $sTrimmed = strtoupper(trim($s));
+                    if ($sTrimmed === 'I') {
+                        $sTrimmed = 'O';
+                    }
+                    if ($sTrimmed === 'F') {
+                        $sTrimmed = 'B';
+                    }
+                    if ($sTrimmed === 'P') {
+                        $sTrimmed = 'L';
+                    }
                     if (! in_array($sTrimmed, $teeth[$toothKey]['surfaces'], true)) {
                         $teeth[$toothKey]['surfaces'][] = $sTrimmed;
                     }
+                    if (isset($teeth[$toothKey]['surface_conditions'][$sTrimmed])) {
+                        $teeth[$toothKey]['surface_conditions'][$sTrimmed] = $rec->condition;
+                    }
+                }
+            } elseif ($rec->condition === 'sound') {
+                $teeth[$toothKey]['surfaces'] = [];
+                $teeth[$toothKey]['surface_conditions'] = [
+                    'M' => 'sound',
+                    'O' => 'sound',
+                    'D' => 'sound',
+                    'B' => 'sound',
+                    'L' => 'sound',
+                ];
+            } else {
+                foreach (['M', 'O', 'D', 'B', 'L'] as $surfKey) {
+                    $teeth[$toothKey]['surface_conditions'][$surfKey] = $rec->condition;
                 }
             }
 
@@ -133,14 +202,16 @@ class GetPatientOdontogramAction
             }
 
             $teeth[$toothKey]['history'][] = [
-                'id'          => $rec->id,
-                'condition'   => $rec->condition,
-                'surface'     => $rec->surface,
-                'severity'    => $rec->severity,
-                'notes'       => $rec->notes,
+                'id' => $rec->id,
+                'condition' => $rec->condition,
+                'treatment_status' => $rec->treatment_status ?? 'existing',
+                'procedure_name' => $rec->procedure_name,
+                'surface' => $rec->surface,
+                'severity' => $rec->severity,
+                'notes' => $rec->notes,
                 'recorded_by' => $rec->recordedBy ? $rec->recordedBy->name : 'Staff/Doctor',
                 'recorded_at' => $rec->recorded_at?->toIso8601String(),
-                'visit_id'    => $rec->visit_id,
+                'visit_id' => $rec->visit_id,
             ];
         }
 
@@ -150,15 +221,18 @@ class GetPatientOdontogramAction
         }
 
         return [
-            'teeth'          => $teeth,
+            'teeth' => $teeth,
             'recent_records' => $records->take(20)->values(),
-            'quadrants'      => [
+            'quadrants' => [
                 'upper_right' => self::TEETH_UPPER_RIGHT,
-                'upper_left'  => self::TEETH_UPPER_LEFT,
+                'upper_left' => self::TEETH_UPPER_LEFT,
                 'lower_right' => self::TEETH_LOWER_RIGHT,
-                'lower_left'  => self::TEETH_LOWER_LEFT,
+                'lower_left' => self::TEETH_LOWER_LEFT,
+                'primary_upper_right' => self::PRIMARY_UPPER_RIGHT,
+                'primary_upper_left' => self::PRIMARY_UPPER_LEFT,
+                'primary_lower_right' => self::PRIMARY_LOWER_RIGHT,
+                'primary_lower_left' => self::PRIMARY_LOWER_LEFT,
             ],
         ];
     }
 }
-

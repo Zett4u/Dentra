@@ -294,28 +294,19 @@ class XoftwareOAuthController extends Controller
             }
 
             $orgUuid = (string) ($org['uuid'] ?? $org['id'] ?? '');
-            $orgSlug = (string) ($org['slug'] ?? '');
-            $orgRole = (string) ($org['role'] ?? $org['clinical_role'] ?? '');
+            // Section 2 Invariant: Central's emitted clinical_role must never independently confer local clinical privileges.
+            // Only the authoritative organization role ('role') may be evaluated here.
+            $orgRole = (string) ($org['role'] ?? '');
 
-            // Match local tenant by xoftware_org_id, slug, or name
-            $tenant = null;
-            if (! empty($orgUuid)) {
-                $tenant = Tenant::where('xoftware_org_id', $orgUuid)->where('status', '!=', 'closed')->first();
+            // Section 2 Invariant: Match local tenant strictly by verified immutable Central organization identifier (xoftware_org_id).
+            // Never authorize or bind a tenant using only a matching name or a client-provided slug.
+            if (empty($orgUuid)) {
+                continue;
             }
-            if (! $tenant && ! empty($orgSlug)) {
-                $tenant = Tenant::where('slug', $orgSlug)->where('status', '!=', 'closed')->first();
-            }
-            if (! $tenant && ! empty($org['name'])) {
-                $tenant = Tenant::where('name', $org['name'])->where('status', '!=', 'closed')->first();
-            }
+
+            $tenant = Tenant::where('xoftware_org_id', $orgUuid)->where('status', '!=', 'closed')->first();
 
             if ($tenant) {
-                // If tenant was unmapped, bind xoftware_org_id
-                if (empty($tenant->xoftware_org_id) && ! empty($orgUuid)) {
-                    $tenant->xoftware_org_id = $orgUuid;
-                    $tenant->save();
-                }
-
                 // Map central role to local role
                 $tenantRole = match ($orgRole) {
                     'owner', 'org_owner' => 'org_owner',
@@ -345,7 +336,7 @@ class XoftwareOAuthController extends Controller
                     );
                 }
 
-                // If doctor: ensure DentistProfile exists and is verified
+                // If doctor: ensure DentistProfile exists, respecting local credential governance
                 if ($tenantRole === 'doctor') {
                     $profile = DentistProfile::where('tenant_id', $tenant->id)->where('user_id', $user->id)->first();
                     if (! $profile) {
