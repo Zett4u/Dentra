@@ -218,3 +218,4 @@ docker exec dentra-web php vendor/bin/phpunit tests/Feature/Workforce/FlexibleOp
 - [x] Zero-PHI security event auditing with automatic email sanitization implemented.
 - [x] 26 feature tests passing with 183 total assertions.
 - [x] Zero hardcoded secrets in repository; environment configurations documented in `.env.example`.
+
