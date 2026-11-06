@@ -20,6 +20,7 @@ class Tenant extends Model
         'custom_domain',
         'timezone',
         'currency',
+        'reply_to_email',
         'default_clinical_chart',
         'operations_mode',
         'clinical_preferences',

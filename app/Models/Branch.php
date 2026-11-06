@@ -21,6 +21,7 @@ class Branch extends Model
         'operations_mode',
         'address',
         'phone',
+        'reply_to_email',
         'operating_hours',
     ];
 

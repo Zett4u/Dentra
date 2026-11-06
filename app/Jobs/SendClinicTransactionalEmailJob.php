@@ -34,7 +34,8 @@ class SendClinicTransactionalEmailJob implements ShouldQueue
         public readonly array $details = [],
         public readonly ?string $actionLabel = null,
         public readonly ?string $actionUrl = null,
-        public readonly ?string $footerNote = null
+        public readonly ?string $footerNote = null,
+        public readonly ?string $replyToEmail = null
     ) {}
 
     public function handle(SecurityAuditService $auditService): void
@@ -74,7 +75,8 @@ class SendClinicTransactionalEmailJob implements ShouldQueue
                 details: $this->details,
                 actionLabel: $this->actionLabel,
                 actionUrl: $this->actionUrl,
-                footerNote: $this->footerNote
+                footerNote: $this->footerNote,
+                replyToEmail: $this->replyToEmail
             ));
 
             $messageId = null;

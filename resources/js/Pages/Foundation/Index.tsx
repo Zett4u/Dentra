@@ -17,6 +17,7 @@ export interface FoundationBranch {
     status: string;
     address: string | null;
     phone: string | null;
+    reply_to_email?: string | null;
     operating_hours?: string | null;
     operations_mode?: 'inherited' | 'solo_practice' | 'team_based' | 'custom';
     memberships_count: number;
@@ -204,6 +205,7 @@ export interface FoundationPageProps extends SharedInertiaProps {
         currency: string;
         default_clinical_chart: 'digital_index_card' | 'odontogram' | 'split';
         operations_mode?: 'solo_practice' | 'team_based' | 'custom';
+        reply_to_email?: string | null;
     };
     procedureTemplates?: FoundationProcedureTemplate[];
     architecture: {
@@ -363,6 +365,7 @@ export default function FoundationIndex({
     const [branchSlug, setBranchSlug] = useState('');
     const [branchAddress, setBranchAddress] = useState('');
     const [branchPhone, setBranchPhone] = useState('');
+    const [branchReplyToEmail, setBranchReplyToEmail] = useState('');
     const [branchOperatingHours, setBranchOperatingHours] = useState('Mon–Sat • 9:00 AM – 6:00 PM');
 
     // Dentist Credentials & Leave Modal State
@@ -389,6 +392,9 @@ export default function FoundationIndex({
     );
     const [operationsMode, setOperationsMode] = useState<'solo_practice' | 'team_based' | 'custom'>(
         clinicSettings?.operations_mode ?? 'team_based'
+    );
+    const [clinicReplyToEmail, setClinicReplyToEmail] = useState(
+        clinicSettings?.reply_to_email ?? ''
     );
     const [editOperationalPreset, setEditOperationalPreset] = useState<string>('doctor_only');
     const [clinicDisplayName] = useState(clinicSettings?.name ?? tenant?.name ?? '');
@@ -614,6 +620,7 @@ export default function FoundationIndex({
                 slug: branchSlug || undefined,
                 address: branchAddress || undefined,
                 phone: branchPhone || undefined,
+                reply_to_email: branchReplyToEmail ? branchReplyToEmail.trim() : undefined,
                 operating_hours: branchOperatingHours || undefined,
             });
 
@@ -624,6 +631,8 @@ export default function FoundationIndex({
                 setBranchSlug('');
                 setBranchAddress('');
                 setBranchPhone('');
+                setBranchReplyToEmail('');
+                setBranchOperatingHours('Mon–Sat • 9:00 AM – 6:00 PM');
                 router.reload({ only: ['branches', 'seatGovernance', 'branch'] });
             }
         } catch (err: any) {
@@ -645,6 +654,7 @@ export default function FoundationIndex({
                 name: branchName,
                 address: branchAddress || null,
                 phone: branchPhone || null,
+                reply_to_email: branchReplyToEmail ? branchReplyToEmail.trim() : null,
                 operating_hours: branchOperatingHours || null,
             });
             if (res.data?.success) {
@@ -824,6 +834,7 @@ export default function FoundationIndex({
                 default_clinical_chart: defaultChartMode,
                 operations_mode: operationsMode,
                 name: clinicDisplayName || undefined,
+                reply_to_email: clinicReplyToEmail ? clinicReplyToEmail.trim() : null,
             });
             if (res.data?.success) {
                 setActionMessage(res.data.message || 'Clinical preferences and operations mode updated.');
@@ -948,6 +959,7 @@ export default function FoundationIndex({
                                 setBranchSlug('');
                                 setBranchAddress('');
                                 setBranchPhone('');
+                                setBranchReplyToEmail('');
                                 setBranchOperatingHours('Mon–Sat • 9:00 AM – 6:00 PM');
                                 setShowAddBranchModal(true);
                             }}
@@ -1786,6 +1798,7 @@ export default function FoundationIndex({
                                                                 setBranchName(b.name);
                                                                 setBranchAddress(b.address ?? '');
                                                                 setBranchPhone(b.phone ?? '');
+                                                                setBranchReplyToEmail(b.reply_to_email ?? '');
                                                                 setBranchOperatingHours(
                                                                     b.operating_hours ?? 'Mon–Sat • 9:00 AM – 6:00 PM'
                                                                 );
@@ -1993,6 +2006,35 @@ export default function FoundationIndex({
                                             </div>
                                         </label>
                                     ))}
+                                    </div>
+                                </div>
+
+                                {/* Clinic Reply-To & Inbound Inquiry Routing */}
+                                <div className="space-y-3 pt-4 border-t border-slate-100" data-testid="reply-to-email-section">
+                                    <div>
+                                        <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
+                                            <i className="bi bi-envelope-at text-teal-600" />
+                                            <span>Transactional Email &amp; Reply-To Routing</span>
+                                        </h4>
+                                        <p className="text-[11px] text-slate-500 mt-0.5">
+                                            All outbound emails are securely delivered from the authorized provider mailbox (<code className="font-mono text-teal-700 bg-teal-50 px-1 py-0.5 rounded">dentra@xoftwarex.com</code>) with your dynamic clinic sender name. Patient replies route to your verified reply-to address.
+                                        </p>
+                                    </div>
+                                    <div className="max-w-md">
+                                        <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">
+                                            Clinic Reply-To Mailbox (Optional)
+                                        </label>
+                                        <input
+                                            type="email"
+                                            value={clinicReplyToEmail}
+                                            onChange={(e) => setClinicReplyToEmail(e.target.value)}
+                                            placeholder="e.g. reception@yourdentalclinic.com"
+                                            data-testid="input-clinic-reply-to"
+                                            className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600"
+                                        />
+                                        <p className="text-[10px] text-slate-400 mt-1">
+                                            Leave blank to use the system inquiry mailbox (<code className="font-mono">inquiry@xoftwarex.com</code>). Branches can override this with their own local desk mailbox.
+                                        </p>
                                     </div>
                                 </div>
 
@@ -2828,6 +2870,23 @@ export default function FoundationIndex({
                                     placeholder="e.g. +63 32 888 1234"
                                     className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs"
                                 />
+                            </div>
+
+                            <div>
+                                <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+                                    Branch Reply-To Email (Optional)
+                                </label>
+                                <input
+                                    type="email"
+                                    data-testid="input-branch-reply-to"
+                                    value={branchReplyToEmail}
+                                    onChange={(e) => setBranchReplyToEmail(e.target.value)}
+                                    placeholder="e.g. branch.desk@yourclinic.com"
+                                    className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs"
+                                />
+                                <p className="text-[10px] text-slate-400 mt-1">
+                                    When set, appointment and billing notification replies for this branch will be sent here instead of clinic-wide.
+                                </p>
                             </div>
 
                             <div>

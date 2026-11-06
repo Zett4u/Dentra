@@ -129,6 +129,7 @@ class FrontendFoundationController extends Controller
                     'status' => $b->status,
                     'address' => $b->address,
                     'phone' => $b->phone,
+                    'reply_to_email' => $b->reply_to_email,
                     'operations_mode' => $b->operations_mode ?? 'inherited',
                     'operating_hours' => $b->operating_hours ?? 'Mon–Sat • 9:00 AM – 6:00 PM',
                     'memberships_count' => $branchMems->count(),
@@ -377,6 +378,7 @@ class FrontendFoundationController extends Controller
             'currency' => $tenantModel?->currency ?? 'PHP',
             'default_clinical_chart' => $tenantModel?->default_clinical_chart ?? 'split',
             'operations_mode' => $tenantModel?->operations_mode ?? 'team_based',
+            'reply_to_email' => $tenantModel?->reply_to_email,
         ];
 
         $procedureTemplates = \App\Models\ProcedureTemplate::where('tenant_id', $tenantId)
@@ -666,6 +668,7 @@ class FrontendFoundationController extends Controller
         $validated = $request->validate([
             'default_clinical_chart' => 'required|string|in:digital_index_card,odontogram,split',
             'operations_mode' => 'nullable|string|in:solo_practice,team_based,custom',
+            'reply_to_email' => 'nullable|email|max:150',
             'name' => 'nullable|string|max:255',
             'timezone' => 'nullable|string|max:64',
             'currency' => 'nullable|string|max:10',
@@ -675,6 +678,9 @@ class FrontendFoundationController extends Controller
         $updates = [
             'default_clinical_chart' => $validated['default_clinical_chart'],
         ];
+        if (array_key_exists('reply_to_email', $validated)) {
+            $updates['reply_to_email'] = ! empty($validated['reply_to_email']) ? trim($validated['reply_to_email']) : null;
+        }
         if (! empty($validated['operations_mode'])) {
             $updates['operations_mode'] = $validated['operations_mode'];
         }
@@ -805,6 +811,7 @@ class FrontendFoundationController extends Controller
             'slug' => 'nullable|string|max:100',
             'address' => 'nullable|string|max:500',
             'phone' => 'nullable|string|max:50',
+            'reply_to_email' => 'nullable|email|max:150',
             'operating_hours' => 'nullable|string|max:255',
             'operations_mode' => 'nullable|string|in:inherited,solo_practice,team_based,custom',
         ]);
@@ -821,6 +828,7 @@ class FrontendFoundationController extends Controller
             'status' => 'active',
             'address' => $validated['address'] ?? null,
             'phone' => $validated['phone'] ?? null,
+            'reply_to_email' => ! empty($validated['reply_to_email']) ? trim($validated['reply_to_email']) : null,
             'operating_hours' => $validated['operating_hours'] ?? 'Mon–Sat • 9:00 AM – 6:00 PM',
             'operations_mode' => $validated['operations_mode'] ?? 'inherited',
         ]);
@@ -882,6 +890,7 @@ class FrontendFoundationController extends Controller
             'name' => 'sometimes|required|string|max:255',
             'address' => 'nullable|string|max:500',
             'phone' => 'nullable|string|max:50',
+            'reply_to_email' => 'nullable|email|max:150',
             'operating_hours' => 'nullable|string|max:255',
             'operations_mode' => 'nullable|string|in:inherited,solo_practice,team_based,custom',
             'status' => 'nullable|string|in:active,inactive',
@@ -903,6 +912,7 @@ class FrontendFoundationController extends Controller
             'name' => $validated['name'] ?? $branch->name,
             'address' => array_key_exists('address', $validated) ? $validated['address'] : $branch->address,
             'phone' => array_key_exists('phone', $validated) ? $validated['phone'] : $branch->phone,
+            'reply_to_email' => array_key_exists('reply_to_email', $validated) ? (! empty($validated['reply_to_email']) ? trim($validated['reply_to_email']) : null) : $branch->reply_to_email,
             'operating_hours' => array_key_exists('operating_hours', $validated) ? $validated['operating_hours'] : $branch->operating_hours,
             'operations_mode' => array_key_exists('operations_mode', $validated) ? $validated['operations_mode'] : $branch->operations_mode,
             'status' => $validated['status'] ?? $branch->status,

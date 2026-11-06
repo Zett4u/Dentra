@@ -4,6 +4,7 @@ namespace App\Mail;
 
 use Illuminate\Bus\Queueable;
 use Illuminate\Mail\Mailable;
+use Illuminate\Mail\Mailables\Address;
 use Illuminate\Mail\Mailables\Content;
 use Illuminate\Mail\Mailables\Envelope;
 use Illuminate\Queue\SerializesModels;
@@ -25,12 +26,34 @@ class ClinicTransactionalMail extends Mailable
         public readonly array $details = [],
         public readonly ?string $actionLabel = null,
         public readonly ?string $actionUrl = null,
-        public readonly ?string $footerNote = null
+        public readonly ?string $footerNote = null,
+        public readonly ?string $replyToEmail = null,
+        public readonly ?string $replyToName = null
     ) {}
 
     public function envelope(): Envelope
     {
+        $senderAddress = config('mail.from.address', 'dentra@xoftwarex.com');
+        $senderName = ! empty($this->branchName)
+            ? "{$this->clinicName} — {$this->branchName}"
+            : $this->clinicName;
+
+        $replyTo = [];
+        if (! empty($this->replyToEmail) && filter_var($this->replyToEmail, FILTER_VALIDATE_EMAIL)) {
+            $replyTo[] = new Address(
+                $this->replyToEmail,
+                $this->replyToName ?? $senderName
+            );
+        } elseif ($globalReplyTo = config('mail.reply_to.address')) {
+            $replyTo[] = new Address(
+                $globalReplyTo,
+                config('mail.reply_to.name', $senderName)
+            );
+        }
+
         return new Envelope(
+            from: new Address($senderAddress, $senderName),
+            replyTo: $replyTo,
             subject: $this->emailSubject,
         );
     }

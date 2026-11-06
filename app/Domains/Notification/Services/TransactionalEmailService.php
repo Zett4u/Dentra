@@ -30,6 +30,31 @@ class TransactionalEmailService
     }
 
     /**
+     * Resolve the verified clinic / branch reply-to email address.
+     * Checks branch reply-to first, then tenant reply-to.
+     * Prevents cross-tenant routing and unverified arbitrary addresses.
+     */
+    public function resolveReplyToEmail(?\App\Models\Branch $branch, ?\App\Models\Tenant $tenant): ?string
+    {
+        // Enforce strict tenant isolation: branch must belong to tenant
+        if ($branch && $tenant && (int) $branch->tenant_id !== (int) $tenant->id) {
+            $branch = null;
+        }
+
+        $branchReply = $branch ? trim((string) ($branch->reply_to_email ?? '')) : '';
+        if ($branchReply !== '' && filter_var($branchReply, FILTER_VALIDATE_EMAIL)) {
+            return $branchReply;
+        }
+
+        $tenantReply = $tenant ? trim((string) ($tenant->reply_to_email ?? '')) : '';
+        if ($tenantReply !== '' && filter_var($tenantReply, FILTER_VALIDATE_EMAIL)) {
+            return $tenantReply;
+        }
+
+        return null;
+    }
+
+    /**
      * Mask email address for PHI-safe audit and non-privileged display while keeping reference identifiable.
      */
     public static function maskEmail(?string $email): string
@@ -149,6 +174,7 @@ class TransactionalEmailService
         ];
 
         $patientFirstName = $patient?->first_name ?: 'Valued Patient';
+        $replyToEmail = $this->resolveReplyToEmail($appointment->branch, $appointment->tenant);
 
         DB::afterCommit(function () use (
             $delivery,
@@ -161,7 +187,8 @@ class TransactionalEmailService
             $patientFirstName,
             $intro,
             $details,
-            $confirmationUrl
+            $confirmationUrl,
+            $replyToEmail
         ) {
             SendClinicTransactionalEmailJob::dispatch(
                 deliveryId: (int) $delivery->id,
@@ -175,7 +202,9 @@ class TransactionalEmailService
                 introMessage: $intro,
                 details: $details,
                 actionLabel: $confirmationUrl ? 'Confirm My Appointment' : null,
-                actionUrl: $confirmationUrl
+                actionUrl: $confirmationUrl,
+                footerNote: null,
+                replyToEmail: $replyToEmail
             );
         });
 
@@ -244,6 +273,7 @@ class TransactionalEmailService
         ];
 
         $patientFirstName = $patient?->first_name ?: 'Valued Patient';
+        $replyToEmail = $this->resolveReplyToEmail($followUp->branch, $followUp->tenant);
 
         DB::afterCommit(function () use (
             $delivery,
@@ -255,7 +285,8 @@ class TransactionalEmailService
             $heading,
             $patientFirstName,
             $intro,
-            $details
+            $details,
+            $replyToEmail
         ) {
             SendClinicTransactionalEmailJob::dispatch(
                 deliveryId: (int) $delivery->id,
@@ -267,7 +298,8 @@ class TransactionalEmailService
                 heading: $heading,
                 patientFirstName: $patientFirstName,
                 introMessage: $intro,
-                details: $details
+                details: $details,
+                replyToEmail: $replyToEmail
             );
         });
 
@@ -335,6 +367,7 @@ class TransactionalEmailService
         ];
 
         $patientFirstName = $patient?->first_name ?: 'Valued Patient';
+        $replyToEmail = $this->resolveReplyToEmail($invoice->branch, $invoice->tenant);
 
         DB::afterCommit(function () use (
             $delivery,
@@ -346,7 +379,8 @@ class TransactionalEmailService
             $heading,
             $patientFirstName,
             $intro,
-            $details
+            $details,
+            $replyToEmail
         ) {
             SendClinicTransactionalEmailJob::dispatch(
                 deliveryId: (int) $delivery->id,
@@ -358,7 +392,8 @@ class TransactionalEmailService
                 heading: $heading,
                 patientFirstName: $patientFirstName,
                 introMessage: $intro,
-                details: $details
+                details: $details,
+                replyToEmail: $replyToEmail
             );
         });
 
@@ -433,6 +468,7 @@ class TransactionalEmailService
         ];
 
         $recipientFirstName = $invitation->first_name ?: 'Team Member';
+        $replyToEmail = $this->resolveReplyToEmail($invitation->primaryBranch, $invitation->tenant);
 
         DB::afterCommit(function () use (
             $delivery,
@@ -445,7 +481,8 @@ class TransactionalEmailService
             $recipientFirstName,
             $intro,
             $details,
-            $acceptUrl
+            $acceptUrl,
+            $replyToEmail
         ) {
             SendClinicTransactionalEmailJob::dispatch(
                 deliveryId: (int) $delivery->id,
@@ -459,7 +496,8 @@ class TransactionalEmailService
                 introMessage: $intro,
                 details: $details,
                 actionLabel: 'Accept Workforce Invitation',
-                actionUrl: $acceptUrl
+                actionUrl: $acceptUrl,
+                replyToEmail: $replyToEmail
             );
         });
 
