@@ -398,6 +398,8 @@ class FollowUpCenterController extends Controller
             return response()->json($payload);
         }
 
+        unset($payload['tenant'], $payload['branch']);
+
         return Inertia::render('FollowUp/Index', $payload);
     }
 
@@ -654,6 +656,10 @@ class FollowUpCenterController extends Controller
         $branchId = (int) $branchCtx->getBranchId();
         $user = $request->user();
 
+        if ($this->entitlementResolver->resolveForTenant($tenantId)->getSubscriptionState()->isReadOnlyMode()) {
+            return response()->json(['message' => 'Subscription is in read-only mode.', 'error' => 'SUBSCRIPTION_EXPIRED_READ_ONLY'], 403);
+        }
+
         $followUp = ClinicalFollowUp::where('tenant_id', $tenantId)
             ->where('branch_id', $branchId)
             ->with(['patient', 'responsibleUser', 'tenant', 'branch'])
@@ -703,6 +709,10 @@ class FollowUpCenterController extends Controller
         $tenantCtx = TenantContext::require();
         $tenantId = (int) $tenantCtx->getTenantId();
         $user = $request->user();
+
+        if ($this->entitlementResolver->resolveForTenant($tenantId)->getSubscriptionState()->isReadOnlyMode()) {
+            return response()->json(['message' => 'Subscription is in read-only mode.', 'error' => 'SUBSCRIPTION_EXPIRED_READ_ONLY'], 403);
+        }
 
         if (! in_array($user->role, ['admin', 'org_owner', 'staff', 'doctor'], true)) {
             abort(403, 'UNAUTHORIZED_ROLE');

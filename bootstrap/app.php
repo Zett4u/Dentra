@@ -45,4 +45,39 @@ return Application::configure(basePath: dirname(__DIR__))
                 'message' => 'An internal security invariant was violated.',
             ], 500);
         });
+
+        $exceptions->render(function (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e, Request $request) {
+            if (
+                $e->getStatusCode() === 403
+                && $request->isMethod('GET')
+                && $request->is('app', 'app/*')
+                && (! $request->expectsJson() || $request->header('X-Inertia'))
+            ) {
+                $user = $request->user();
+                $tenantContext = \App\Context\TenantContext::current();
+                if ($user !== null && $tenantContext !== null && $tenantContext->getUserId() > 0 && $tenantContext->getRole() !== 'guest') {
+                    $rawMessage = $e->getMessage() ?: 'Insufficient capability to access this module.';
+                    $isPlanUpgrade = str_starts_with($rawMessage, 'PLAN_UPGRADE_REQUIRED');
+                    $reasonCode = $isPlanUpgrade
+                        ? 'PLAN_UPGRADE_REQUIRED'
+                        : (str_contains($rawMessage, ':') ? trim(explode(':', $rawMessage, 2)[0]) : 'INSUFFICIENT_CAPABILITY');
+
+                    $effectiveAccess = app(\App\Domains\Subscription\Contracts\EntitlementResolver::class)
+                        ->resolveForTenant($tenantContext->getTenantId());
+
+                    return \Inertia\Inertia::render('Errors/RestrictedAccess', [
+                        'status' => 403,
+                        'title' => $isPlanUpgrade ? 'Clinic Pro Plan Required' : 'Restricted Module Access',
+                        'message' => $rawMessage,
+                        'reasonCode' => $reasonCode,
+                        'isPlanUpgradeRequired' => $isPlanUpgrade,
+                        'planCode' => $effectiveAccess->getPlanCode(),
+                        'subscriptionState' => $effectiveAccess->getSubscriptionState()->value,
+                        'requestedPath' => '/'.$request->path(),
+                    ])->toResponse($request)->setStatusCode(403);
+                }
+            }
+
+            return null;
+        });
     })->create();

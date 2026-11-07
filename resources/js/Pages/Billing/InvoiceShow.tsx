@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { Head } from '@inertiajs/react';
+import { Head, usePage } from '@inertiajs/react';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { PageHeader } from '@/Components/ui/PageHeader';
 import { AlertBanner } from '@/Components/ui/StateFeedback';
+import type { SharedInertiaProps } from '@/types/inertia';
 import axios from 'axios';
 
 export interface InvoiceItem {
@@ -56,6 +57,8 @@ interface InvoiceShowProps {
     tenant?: any;
     branch?: any;
     navigation?: any;
+    isReadOnly?: boolean;
+    canRecordPayment?: boolean;
 }
 
 export default function InvoiceShow({
@@ -64,7 +67,18 @@ export default function InvoiceShow({
     tenant,
     branch,
     navigation,
+    isReadOnly,
+    canRecordPayment,
 }: InvoiceShowProps) {
+    const { props: sharedProps } = usePage<SharedInertiaProps>();
+    const effectiveAccess = sharedProps.effectiveAccess ?? navigation?.effective_access ?? null;
+    const resolvedReadOnly = Boolean(
+        isReadOnly ??
+            effectiveAccess?.is_read_only ??
+            navigation?.is_read_only ??
+            false
+    );
+    const allowRecordPayment = !resolvedReadOnly && (canRecordPayment ?? effectiveAccess?.actions?.canRecordPayment ?? true);
     const [invoice, setInvoice] = useState<InvoiceData>(initialInvoice);
     const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
     const [amount, setAmount] = useState<string>(String(initialInvoice.balance_due || 0));
@@ -115,7 +129,7 @@ export default function InvoiceShow({
             tenant={tenant}
             branch={branch}
             navigation={navigation}
-            activeSection="reception"
+            activeSection="billing"
         >
             <Head title={`Invoice #${invoice.invoice_number}`} />
 
@@ -139,7 +153,7 @@ export default function InvoiceShow({
                 }
                 actions={
                     <div className="flex items-center gap-2">
-                        {!isFullyPaid && (
+                        {!isFullyPaid && allowRecordPayment && (
                             <button
                                 type="button"
                                 data-testid="open-payment-modal-btn"

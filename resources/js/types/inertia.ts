@@ -45,11 +45,71 @@ export interface NavigationItem {
     can_write?: boolean;
 }
 
+export interface EffectiveAccessProjection {
+    subscription_state: string;
+    plan_code: string;
+    entitlements: string[];
+    role: string;
+    branch_role: string;
+    is_workforce: boolean;
+    is_admin: boolean;
+    is_verified_dentist: boolean;
+    is_operational: boolean;
+    is_read_only: boolean;
+    can_export: boolean;
+    can_renew: boolean;
+    canRead: boolean;
+    canCreate: boolean;
+    canUpdate: boolean;
+    canSend: boolean;
+    canVoid: boolean;
+    actions: {
+        patients_view: boolean;
+        patients_create: boolean;
+        patients_edit: boolean;
+        patients_archive: boolean;
+        appointments_view: boolean;
+        appointments_create: boolean;
+        appointments_reschedule: boolean;
+        appointments_cancel: boolean;
+        appointments_manage_status: boolean;
+        queue_view: boolean;
+        queue_manage: boolean;
+        clinical_read: boolean;
+        clinical_write: boolean;
+        followup_view: boolean;
+        followup_manage: boolean;
+        followup_send: boolean;
+        packages_view: boolean;
+        packages_manage: boolean;
+        billing_view: boolean;
+        billing_create: boolean;
+        billing_payment: boolean;
+        billing_send_receipt: boolean;
+        billing_void: boolean;
+        team_manage: boolean;
+        data_export: boolean;
+    };
+    modules: {
+        dashboard: boolean;
+        reception: boolean;
+        dcc: boolean;
+        calendar: boolean;
+        follow_up: boolean;
+        patients: boolean;
+        packages: boolean;
+        billing: boolean;
+        admin: boolean;
+        audit: boolean;
+    };
+}
+
 export interface NavigationModel {
     banner: NavigationBanner | null;
     is_read_only: boolean;
     subscription_state: string;
     items: NavigationItem[];
+    effective_access?: EffectiveAccessProjection;
 }
 
 export interface RegisteredPatientConfirmation {
@@ -72,6 +132,7 @@ export interface SharedInertiaProps {
     branch: BranchSharedContext | null;
     capabilities: Record<string, boolean>;
     navigation: NavigationModel | null;
+    effectiveAccess?: EffectiveAccessProjection | null;
     flash?: {
         success?: string | null;
         error?: string | null;

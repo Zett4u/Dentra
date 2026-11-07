@@ -16,6 +16,10 @@ class EnforceOperationalAccess
     protected array $except = [
         'api/exports',
         'api/exports/*',
+        'app/foundation/exports',
+        'app/foundation/exports/*',
+        'app/context/switch-branch',
+        'app/context/switch-tenant',
         'api/subscription/renew',
         'subscription/renew',
         'logout',

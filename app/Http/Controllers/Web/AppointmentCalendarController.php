@@ -192,15 +192,6 @@ class AppointmentCalendarController extends Controller
             ->count();
 
         return Inertia::render('Appointments/Calendar', [
-            'tenant' => [
-                'id' => $tenantId,
-                'name' => $tenantContext->getTenantName(),
-            ],
-            'branch' => [
-                'id' => $branchId,
-                'name' => $branchContext->getBranchName(),
-                'timezone' => $timezone,
-            ],
             'dentists' => $dentists,
             'patients' => $patients,
             'selectedDentistId' => $selectedDentistId,

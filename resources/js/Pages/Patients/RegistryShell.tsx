@@ -1398,7 +1398,7 @@ export default function RegistryShell({
                                                     <p className="font-bold text-[#122a50]">Clinic Scheduling & Walk-In Queue</p>
                                                     <p className="text-[11px] text-slate-500">Schedule a fixed/open-time appointment or admit the patient to today&apos;s walk-in queue.</p>
                                                 </div>
-                                                {selectedLiveProfile && (
+                                                {selectedLiveProfile && !isReadOnly && (
                                                     <div className="flex items-center gap-2">
                                                         <a
                                                             href={`/app/calendar?patient_id=${selectedLiveProfile.id}`}
@@ -1618,7 +1618,7 @@ export default function RegistryShell({
                                                                             href={inv.invoice_url}
                                                                             className="rounded-full border border-[#354a78] px-2.5 py-0.5 text-[10px] font-bold text-[#354a78] hover:bg-slate-100"
                                                                         >
-                                                                            View / Pay
+                                                                            {isReadOnly ? 'View Receipt' : 'View / Pay'}
                                                                         </a>
                                                                     </td>
                                                                 </tr>
@@ -1640,7 +1640,7 @@ export default function RegistryShell({
                         {/* Profile Footer */}
                         <div className="border-t border-slate-100 px-5 py-3.5 bg-slate-50 flex items-center justify-between">
                             <div>
-                                {permissions.canEditPatient && isLiveMode && selectedLiveProfile && (
+                                {permissions.canEditPatient && !isReadOnly && isLiveMode && selectedLiveProfile && (
                                     <button
                                         type="button"
                                         onClick={() => handleOpenEditModal(selectedLiveProfile)}

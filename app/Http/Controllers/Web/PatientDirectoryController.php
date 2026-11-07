@@ -40,8 +40,8 @@ class PatientDirectoryController extends Controller
             abort(403, 'TENANT_CONTEXT_REQUIRED');
         }
 
-        // Authoritative server-side policy check: requires 'patients.list' capability
-        if (! $this->capabilityResolver->can($user, 'patients.list', $tenantContext, $branchContext)) {
+        // Authoritative server-side policy check: requires 'patients.list' or historical read-only continuity
+        if (! $this->directoryService->canAccessDirectory($user, $tenantContext, $branchContext)) {
             abort(403, 'Insufficient capability to view the Patient Directory.');
         }
 
@@ -99,7 +99,7 @@ class PatientDirectoryController extends Controller
      * Enforces strict tenant boundary (404 on cross-tenant), branch authorization,
      * decrypts contact PII, and logs an ISO 27001 audit event.
      */
-    public function show(Request $request, int|string $patient): JsonResponse
+    public function show(Request $request, int|string $patient): SymfonyResponse
     {
         $user = $request->user();
         $tenantContext = TenantContext::current();
@@ -122,6 +122,10 @@ class PatientDirectoryController extends Controller
             $profile = $this->profileService->getProfile($patientRecord, $user, $tenantContext, $branchContext);
         } catch (AuthorizationException $e) {
             abort(403, $e->getMessage());
+        }
+
+        if (! $request->wantsJson() || $request->header('X-Inertia')) {
+            return redirect()->to('/app/patients?search='.urlencode((string) $patientRecord->chart_number));
         }
 
         return response()->json([

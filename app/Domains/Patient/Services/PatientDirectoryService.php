@@ -23,8 +23,57 @@ class PatientDirectoryService
     ) {}
 
     /**
+     * Determine whether an actor can access the tenant/branch patient directory.
+     *
+     * Active clinics require `patients.list`.
+     * Read-only (expired/suspended) clinics permit historical read-only continuity
+     * for non-patient clinic workforce members who hold `patients.view` capability
+     * (and have not had `patients.list` explicitly revoked via capability overrides).
+     */
+    public function canAccessDirectory(
+        User $actor,
+        TenantContext $tenantCtx,
+        ?BranchContext $branchCtx = null
+    ): bool {
+        if ($this->capabilityResolver->can($actor, 'patients.list', $tenantCtx, $branchCtx)) {
+            return true;
+        }
+
+        $tenantId = $tenantCtx->getTenantId();
+        $membership = $actor->getActiveTenantMembership($tenantId);
+        $role = $membership?->role ?? $tenantCtx->getRole();
+        $isWorkforce = in_array($role, ['org_owner', 'admin', 'branch_admin', 'doctor', 'staff'], true)
+            && $actor->role !== 'patient';
+
+        if (! $isWorkforce) {
+            return false;
+        }
+
+        // Respect explicit revocation of patients.list in capability overrides
+        $tenantOverrides = is_array($membership?->capability_overrides) ? $membership->capability_overrides : [];
+        $branchMembership = ($branchCtx !== null)
+            ? $actor->getActiveBranchMembership($tenantId, $branchCtx->getBranchId())
+            : null;
+        $branchOverrides = is_array($branchMembership?->capability_overrides) ? $branchMembership->capability_overrides : [];
+        $effectiveOverrides = array_merge($tenantOverrides, $branchOverrides);
+
+        if (array_key_exists('patients.list', $effectiveOverrides) && $effectiveOverrides['patients.list'] === false) {
+            return false;
+        }
+
+        $effectiveAccess = app(\App\Domains\Subscription\Contracts\EntitlementResolver::class)
+            ->resolveForTenant($tenantId);
+
+        if ($effectiveAccess->isReadOnly()) {
+            return $this->capabilityResolver->can($actor, 'patients.view', $tenantCtx, $branchCtx);
+        }
+
+        return false;
+    }
+
+    /**
      * Retrieve paginated, tenant-and-branch scoped patient records with field-level contact masking.
-     * Enforces fail-closed authorization (patients.list), deterministic ordering, and bounded pagination.
+     * Enforces fail-closed authorization (patients.list or historical read-only continuity), deterministic ordering, and bounded pagination.
      *
      * @param  array{search?: ?string, per_page?: ?int, page?: ?int}  $filters
      *
@@ -36,8 +85,8 @@ class PatientDirectoryService
         ?BranchContext $branchCtx = null,
         array $filters = []
     ): LengthAwarePaginator {
-        // 1. Authorize patients.list capability
-        if (! $this->capabilityResolver->can($actor, 'patients.list', $tenantCtx, $branchCtx)) {
+        // 1. Authorize directory read access
+        if (! $this->canAccessDirectory($actor, $tenantCtx, $branchCtx)) {
             throw new AuthorizationException('User does not have capability to view the patient directory.');
         }
 

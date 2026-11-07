@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { Head, router } from '@inertiajs/react';
+import { Head, router, usePage } from '@inertiajs/react';
 import axios from 'axios';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { AlertBanner } from '@/Components/ui/StateFeedback';
+import type { SharedInertiaProps } from '@/types/inertia';
 
 interface DentistOption {
     id: number;
@@ -99,6 +100,8 @@ interface DashboardProps {
         name: string;
     };
     currentDate?: string;
+    isReadOnly?: boolean;
+    canManageQueue?: boolean;
 }
 
 type AppointmentFilter = 'all' | 'in_consultation' | 'waiting' | 'walkin' | 'completed' | 'scheduled' | 'no_show';
@@ -110,7 +113,18 @@ export default function StaffDashboard({
     dentists = [],
     patientOptions = [],
     branch,
+    isReadOnly,
+    canManageQueue,
 }: DashboardProps) {
+    const { props: sharedProps } = usePage<SharedInertiaProps>();
+    const effectiveAccess = sharedProps.effectiveAccess ?? sharedProps.navigation?.effective_access ?? null;
+    const resolvedReadOnly = Boolean(
+        isReadOnly ??
+            effectiveAccess?.is_read_only ??
+            sharedProps.navigation?.is_read_only ??
+            false
+    );
+    const allowQueueWrites = !resolvedReadOnly && (canManageQueue ?? effectiveAccess?.actions?.canCheckIn ?? true);
     const [apptFilter, setApptFilter] = useState<AppointmentFilter>('all');
     const [actionMessage, setActionMessage] = useState<string | null>(null);
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -667,7 +681,9 @@ export default function StaffDashboard({
                                                             )}
                                                         </td>
                                                         <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                                                            {(!appt.has_active_ticket && appt.status === 'confirmed') ? (
+                                                            {!allowQueueWrites ? (
+                                                                <span className="text-slate-400 text-[11px] font-semibold">Read-Only</span>
+                                                            ) : (!appt.has_active_ticket && appt.status === 'confirmed') ? (
                                                                 <button
                                                                     type="button"
                                                                     disabled={isSubmitting}
@@ -732,6 +748,14 @@ export default function StaffDashboard({
                                 </h3>
                             </div>
 
+                            {!allowQueueWrites ? (
+                                <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-1">
+                                    <p className="font-bold">Read-Only Queue History</p>
+                                    <p className="text-amber-800 leading-relaxed">
+                                        Walk-in admittance and queue check-in controls are disabled while the clinic subscription is in read-only mode.
+                                    </p>
+                                </div>
+                            ) : (
                             <form onSubmit={handleAddWalkIn} className="space-y-4">
                                 <div>
                                     <div className="flex items-center justify-between mb-1.5">
@@ -819,6 +843,7 @@ export default function StaffDashboard({
                                     Unassigned walk-ins appear in the queue for any doctor to claim.
                                 </p>
                             </form>
+                            )}
                         </div>
 
                         {/* 2. Dentist Duty & Availability Status Card */}

@@ -58,7 +58,7 @@ Route::get('/invitations/workforce/{token}', [FrontendFoundationController::clas
 Route::post('/invitations/workforce/{token}/accept', [FrontendFoundationController::class, 'acceptWorkforceInvitation'])->middleware('auth')->name('web.invitations.workforce.accept');
 
 // Authenticated Clinic Frontend Shell & Clinical Operations
-Route::middleware(['auth', 'tenant.context', 'branch.context'])->prefix('app')->group(function () {
+Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.access'])->prefix('app')->group(function () {
     // Active Branch & Clinic Organization Switching (Non-Logout Context Switchers)
     Route::post('/context/switch-branch', [FrontendFoundationController::class, 'switchBranch'])->name('app.context.switch-branch');
     Route::post('/context/switch-tenant', [FrontendFoundationController::class, 'switchTenant'])->name('app.context.switch-tenant');

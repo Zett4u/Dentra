@@ -11,6 +11,16 @@ vi.mock('@inertiajs/react', () => ({
             {children}
         </a>
     ),
+    usePage: () => ({
+        props: {
+            auth: null,
+            tenant: null,
+            branch: null,
+            capabilities: {},
+            navigation: null,
+            effectiveAccess: null,
+        },
+    }),
     router: {
         get: vi.fn(),
         post: vi.fn(),
@@ -63,7 +73,7 @@ describe('Milestone S1-11.2: Clinic Packages & Installments Parity (Feature G3)'
         );
 
         // Header and titles
-        expect(screen.getByText('Clinic Packages & Installment Plans')).toBeInTheDocument();
+        expect(screen.getAllByText('Clinic Packages & Installment Plans').length).toBeGreaterThanOrEqual(1);
         expect(screen.getByText('+ Create Clinic Package')).toBeInTheDocument();
 
         // Package Rows
@@ -94,8 +104,8 @@ describe('Milestone S1-11.2: Clinic Packages & Installments Parity (Feature G3)'
         expect(editButtons[0]).toBeDefined();
         fireEvent.click(editButtons[0]!);
 
-        // Expect Page 119 Alert
-        expect(screen.getByText(/Manual Page 119 Contractual Edit-Lock Active/i)).toBeInTheDocument();
+        // Expect Active Patient Contract Protection Alert
+        expect(screen.getByText(/Active Patient Contract Protection \(Edit-Lock Active\)/i)).toBeInTheDocument();
         expect(screen.getByText(/applied to 3 patient\(s\)/i)).toBeInTheDocument();
 
         // Contract amount input must be disabled

@@ -56,6 +56,12 @@ class PatientPackageController extends Controller
      */
     public function enroll(Request $request, int $patientId, EnrollPatientPackageAction $action): JsonResponse
     {
+        $tenantId = (int) TenantContext::require()->getTenantId();
+        $effectiveAccess = app(\App\Domains\Subscription\Contracts\EntitlementResolver::class)->resolveForTenant($tenantId);
+        if ($effectiveAccess->isReadOnly()) {
+            abort(403, 'READ_ONLY_MODE: Patient package enrollment is disabled while the subscription is in read-only mode.');
+        }
+
         $validated = $request->validate([
             'package_id' => ['required', 'integer'],
             'notes' => ['nullable', 'string', 'max:500'],
@@ -81,6 +87,12 @@ class PatientPackageController extends Controller
      */
     public function recordPayment(Request $request, int $patientPackageId, RecordPackagePaymentAction $action): JsonResponse
     {
+        $tenantId = (int) TenantContext::require()->getTenantId();
+        $effectiveAccess = app(\App\Domains\Subscription\Contracts\EntitlementResolver::class)->resolveForTenant($tenantId);
+        if ($effectiveAccess->isReadOnly()) {
+            abort(403, 'READ_ONLY_MODE: Recording package installment payments is disabled while the subscription is in read-only mode.');
+        }
+
         $validated = $request->validate([
             'amount' => ['required', 'numeric', 'min:0.01'],
             'remarks' => ['required', 'string', 'max:255'],

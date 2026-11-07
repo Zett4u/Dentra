@@ -854,7 +854,7 @@ export default function FollowUpCenterIndex({
                                 onClick={() => setSelectedFollowUp(cf)}
                                 className="px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-semibold inline-flex items-center gap-1"
                               >
-                                <History className="w-3.5 h-3.5" /> Manage / Audit
+                                <History className="w-3.5 h-3.5" /> {isReadOnly ? 'View Audit' : 'Manage / Audit'}
                               </button>
                             </div>
                           </td>

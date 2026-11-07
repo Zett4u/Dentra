@@ -50,6 +50,7 @@ class ClinicalWorkspaceController extends Controller
     public function saveNotes(Request $request, int $visit): JsonResponse
     {
         $tenantId = (int) TenantContext::current()->getTenantId();
+        $this->assertClinicalWriteAllowed($tenantId);
         $actor = $request->user();
         $validated = $request->validate([
             'subjective' => ['nullable', 'string'],
@@ -105,6 +106,7 @@ class ClinicalWorkspaceController extends Controller
     public function addAmendment(Request $request, int $visit): JsonResponse
     {
         $tenantId = (int) TenantContext::current()->getTenantId();
+        $this->assertClinicalWriteAllowed($tenantId);
         $actor = $request->user();
         $validated = $request->validate([
             'amendment_text' => ['required', 'string', 'min:3', 'max:5000'],
@@ -149,6 +151,7 @@ class ClinicalWorkspaceController extends Controller
         CompleteClinicalEncounterAction $action
     ): JsonResponse {
         $tenantId = (int) TenantContext::current()->getTenantId();
+        $this->assertClinicalWriteAllowed($tenantId);
         $actor = $request->user();
 
         $patientVisit = PatientVisit::where('id', $visit)
@@ -179,6 +182,7 @@ class ClinicalWorkspaceController extends Controller
     public function sendReceipt(Request $request, int $visit): JsonResponse
     {
         $tenantId = (int) TenantContext::current()->getTenantId();
+        $this->assertClinicalWriteAllowed($tenantId);
         $patientVisit = PatientVisit::where('id', $visit)
             ->where('tenant_id', $tenantId)
             ->with(['patient', 'treatingDoctor', 'tenant'])
@@ -204,5 +208,13 @@ class ClinicalWorkspaceController extends Controller
             'success' => true,
             'message' => "Official receipt successfully emailed to {$email}.",
         ]);
+    }
+
+    private function assertClinicalWriteAllowed(int $tenantId): void
+    {
+        $effectiveAccess = app(\App\Domains\Subscription\Contracts\EntitlementResolver::class)->resolveForTenant($tenantId);
+        if ($effectiveAccess->isReadOnly()) {
+            abort(403, 'READ_ONLY_MODE: Clinical record modifications and email dispatches are disabled while the subscription is in read-only mode.');
+        }
     }
 }

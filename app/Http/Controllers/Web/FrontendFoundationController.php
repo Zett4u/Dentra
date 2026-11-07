@@ -2291,8 +2291,11 @@ class FrontendFoundationController extends Controller
             abort(403, 'TENANT_CONTEXT_REQUIRED');
         }
 
+        $canAccessDirectory = app(\App\Domains\Patient\Services\PatientDirectoryService::class)
+            ->canAccessDirectory($user, $tenantContext, $branchContext);
+
         if (
-            ! $this->capabilityResolver->can($user, 'patients.list', $tenantContext, $branchContext)
+            ! $canAccessDirectory
             || ! $this->capabilityResolver->can($user, 'patients.view', $tenantContext, $branchContext)
         ) {
             abort(403, 'Insufficient capability to view the Patient Registry.');

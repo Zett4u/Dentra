@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, router, usePage } from '@inertiajs/react';
 import type {
     AuthenticatedUser,
     BranchSharedContext,
+    EffectiveAccessProjection,
     NavigationModel,
     SharedInertiaProps,
     TenantSharedContext,
@@ -15,7 +16,8 @@ export interface AppShellLayoutProps {
     branch?: BranchSharedContext | null;
     capabilities?: Record<string, boolean> | null;
     navigation?: NavigationModel | null;
-    activeSection?: 'foundation' | 'dashboard' | 'patients' | 'calendar' | 'reception' | 'dcc' | 'follow-up' | 'packages' | 'billing' | 'audit';
+    effectiveAccess?: EffectiveAccessProjection | null;
+    activeSection?: 'foundation' | 'dashboard' | 'overview' | 'patients' | 'calendar' | 'reception' | 'dcc' | 'follow-up' | 'packages' | 'billing' | 'audit' | 'admin-team';
     title?: string;
     subtitle?: string;
     children: React.ReactNode;
@@ -27,6 +29,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
     branch,
     capabilities,
     navigation,
+    effectiveAccess,
     activeSection = 'foundation',
     title,
     children,
@@ -37,16 +40,25 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
     const resolvedBranch = branch !== undefined ? branch : (page.props.branch ?? null);
     const resolvedNavigation = navigation !== undefined ? navigation : (page.props.navigation ?? null);
     const resolvedCapabilities = capabilities !== undefined ? capabilities : (page.props.capabilities ?? null);
+    const resolvedEffectiveAccess =
+        effectiveAccess !== undefined
+            ? effectiveAccess
+            : (page.props.effectiveAccess ?? resolvedNavigation?.effective_access ?? null);
+
     const readSidebarCookie = (): boolean => {
-        if (typeof document === 'undefined') return false;
-        return document.cookie.split('; ').some((c) => c === 'saas_sidebar_open=true');
+        if (typeof document === 'undefined') return true;
+        if (document.cookie.split('; ').some((c) => c === 'saas_sidebar_open=false')) {
+            return false;
+        }
+        return true;
     };
     const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
-    // Legacy V1: sidebar is a collapsed icon rail by default, remembered via cookie.
+    // Sidebar defaults to expanded on desktop, persisted via cookie across page transitions.
     const [desktopSidebarOpen, setDesktopSidebarOpen] = useState<boolean>(readSidebarCookie);
     const [userMenuOpen, setUserMenuOpen] = useState(false);
     const [isLoggingOut, setIsLoggingOut] = useState(false);
     const [isSwitchingContext, setIsSwitchingContext] = useState(false);
+    const sidebarNavRef = useRef<HTMLElement | null>(null);
 
     const handleLogout = () => {
         if (isLoggingOut) return;
@@ -87,6 +99,27 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
         document.cookie = `saas_sidebar_open=${desktopSidebarOpen ? 'true' : 'false'}; path=/; max-age=31536000; SameSite=Lax`;
     }, [desktopSidebarOpen]);
 
+    // Preserve sidebar scroll position across Inertia page transitions
+    useEffect(() => {
+        if (typeof window === 'undefined' || !sidebarNavRef.current) return;
+        try {
+            const savedScroll = sessionStorage.getItem('dentra_sidebar_scroll_top');
+            if (savedScroll !== null) {
+                sidebarNavRef.current.scrollTop = Number(savedScroll) || 0;
+            }
+        } catch {
+            // Ignore sessionStorage restrictions
+        }
+    }, []);
+
+    const handleSidebarScroll = (e: React.UIEvent<HTMLElement>) => {
+        try {
+            sessionStorage.setItem('dentra_sidebar_scroll_top', String(e.currentTarget.scrollTop));
+        } catch {
+            // Ignore sessionStorage restrictions
+        }
+    };
+
     useEffect(() => {
         if (!mobileSidebarOpen && !userMenuOpen) return;
         const onKeyDown = (e: KeyboardEvent) => {
@@ -106,7 +139,11 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
     const brandName = resolvedTenant?.name ?? 'Dominguez Dental Aesthetics';
     const userName = resolvedUser?.name ?? 'Signed-in user';
     const shortName = userName.split(/\s+/)[0] || userName;
-    const effectiveRole = resolvedTenant?.role ?? resolvedBranch?.role ?? 'staff';
+    const effectiveRole =
+        resolvedEffectiveAccess?.role ??
+        resolvedTenant?.role ??
+        resolvedBranch?.role ??
+        'staff';
     const userRole = effectiveRole.charAt(0).toUpperCase() + effectiveRole.slice(1);
 
     const pageTitle =
@@ -136,22 +173,50 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
     }
 
     const userCaps = resolvedCapabilities || {};
-    const isAdmin = ['org_owner', 'admin', 'branch_admin'].includes(effectiveRole);
+    const isAdmin = resolvedEffectiveAccess
+        ? resolvedEffectiveAccess.is_admin
+        : ['org_owner', 'admin', 'branch_admin'].includes(effectiveRole);
     const isDoctor = effectiveRole === 'doctor';
+    const serverModules = resolvedEffectiveAccess?.modules;
 
-    // Capability-based dynamic navigation filtering
-    const canSeeReception = isAdmin || !!userCaps['queue.view'] || !!userCaps['queue.manage'];
-    const canSeeDcc = (isDoctor && !!userCaps['visits.open']) || !!userCaps['clinical_records.read'];
-    const canSeeCalendar = isAdmin || !!userCaps['appointments.view'] || !!userCaps['appointments.create'];
-    const canSeeFollowUp = isAdmin || !!userCaps['appointments.view'] || !!userCaps['patients.view'];
-    const canSeePatients = isAdmin || !!userCaps['patients.view'] || !!userCaps['patients.list'];
-    const canSeePackages = isAdmin || !!userCaps['billing.view'];
-    const canSeeBilling = isAdmin || !!userCaps['billing.view'] || !!userCaps['billing.process_payment'] || !!userCaps['billing.write'];
-    const canSeeAudit = isAdmin || !!userCaps['settings.manage'] || !!userCaps['users.manage'];
-    const canSeeAdmin = isAdmin || !!userCaps['users.manage'] || !!userCaps['branches.manage'] || !!userCaps['settings.manage'];
+    // Server-authoritative effective-access module visibility (with deterministic fallback for isolated unit tests)
+    const canSeeReception = serverModules
+        ? serverModules.reception
+        : Boolean(userCaps['queue.view'] || userCaps['queue.manage']);
+    const canSeeDcc = serverModules
+        ? serverModules.dcc
+        : Boolean((isDoctor && userCaps['visits.open']) || userCaps['clinical_records.read']);
+    const canSeeCalendar = serverModules
+        ? serverModules.calendar
+        : Boolean(userCaps['appointments.view'] || userCaps['appointments.create']);
+    const canSeeFollowUp = serverModules
+        ? serverModules.follow_up
+        : Boolean(userCaps['appointments.view'] || userCaps['reminders.manage'] || userCaps['patients.view']);
+    const canSeePatients = serverModules
+        ? serverModules.patients
+        : Boolean(userCaps['patients.list'] || userCaps['patients.view']);
+    const canSeePackages = serverModules
+        ? serverModules.packages
+        : Boolean(userCaps['billing.view'] || userCaps['billing.write']);
+    const canSeeBilling = serverModules
+        ? serverModules.billing
+        : Boolean(userCaps['billing.view'] || userCaps['billing.process_payment'] || userCaps['billing.write']);
+    const canSeeAdmin = serverModules
+        ? serverModules.admin
+        : Boolean(isAdmin || userCaps['users.manage'] || userCaps['branches.manage'] || userCaps['settings.manage'] || userCaps['data.export']);
+    const canSeeAudit = serverModules
+        ? serverModules.audit
+        : Boolean(isAdmin || userCaps['settings.manage']);
+
+    const isTeamHashActive =
+        activeSection === 'admin-team' ||
+        (typeof window !== 'undefined' && window.location.hash === '#team-section');
+    const isDashboardActive =
+        (activeSection === 'foundation' || activeSection === 'dashboard' || activeSection === 'overview') &&
+        !isTeamHashActive;
 
     const coreItems: NavItem[] = [
-        { id: 'dashboard', label: 'Dashboard', href: '/app/foundation', icon: 'bi-speedometer2', active: activeSection === 'foundation' || activeSection === 'dashboard', implemented: true },
+        { id: 'dashboard', label: 'Dashboard', href: '/app/foundation', icon: 'bi-speedometer2', active: isDashboardActive, implemented: true },
         ...(canSeeReception ? [{ id: 'reception', label: 'Reception / Queue', href: '/app/staff/dashboard', icon: 'bi-clipboard2-pulse', active: activeSection === 'reception', implemented: true }] : []),
         ...(canSeeDcc ? [{ id: 'dcc', label: 'Doctor Command Center', href: '/app/dcc', icon: 'bi-hospital', active: activeSection === 'dcc', implemented: true }] : []),
         ...(canSeeCalendar ? [{ id: 'calendar', label: 'Calendar', href: '/app/calendar', icon: 'bi-calendar-week', active: activeSection === 'calendar', implemented: true }] : []),
@@ -168,7 +233,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
     ];
 
     const adminItems: NavItem[] = [
-        ...(canSeeAdmin ? [{ id: 'admin-team', label: 'Team & Branches', href: '/app/foundation', icon: 'bi-people', active: activeSection === 'foundation', implemented: true }] : []),
+        ...(canSeeAdmin ? [{ id: 'admin-team', label: 'Team & Branches', href: '/app/foundation#team-section', icon: 'bi-people', active: isTeamHashActive, implemented: true }] : []),
         ...(canSeeAudit ? [{ id: 'audit-logs', label: 'Audit & Activity Logs', href: '/app/audit-logs', icon: 'bi-shield-check', active: activeSection === 'audit', implemented: true }] : []),
     ];
 
@@ -258,7 +323,11 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                         </button>
                     </div>
 
-                    <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto overflow-x-hidden p-2 [scrollbar-width:none]">
+                    <nav
+                        ref={sidebarNavRef}
+                        onScroll={handleSidebarScroll}
+                        className="flex flex-1 flex-col gap-0.5 overflow-y-auto overflow-x-hidden p-2 [scrollbar-width:none]"
+                    >
                         {sections.map((section, idx) => (
                             <div key={section.label}>
                                 {idx > 0 && <div className="mx-1 my-1.5 h-px bg-[#cbd5e1]" />}

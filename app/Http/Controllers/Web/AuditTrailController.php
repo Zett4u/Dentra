@@ -254,15 +254,6 @@ class AuditTrailController extends Controller
         }
 
         return Inertia::render('Admin/AuditLogs', [
-            'tenant' => [
-                'id' => $tenant->id,
-                'name' => $tenant->name,
-                'slug' => $tenant->slug,
-            ],
-            'branch' => [
-                'id' => (int) ($branch?->id ?? 1),
-                'name' => $branch?->name ?? 'Main Branch',
-            ],
             'events' => $sortedEvents,
             'workforceUsers' => $workforceUsers,
             'filters' => [

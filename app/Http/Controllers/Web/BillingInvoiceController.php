@@ -102,30 +102,34 @@ class BillingInvoiceController extends Controller
         $membership = $user?->getActiveTenantMembership($tenantId);
         $role = $membership?->role ?? $user?->role ?? 'staff';
         $isAdmin = in_array($role, ['org_owner', 'admin', 'branch_admin'], true);
+        $isReadOnly = $effectiveAccess->isReadOnly();
+        $capabilityResolver = app(\App\Domains\Subscription\Contracts\CapabilityResolver::class);
+        $canRecordPayment = ! $isReadOnly && ($user ? $capabilityResolver->can($user, 'billing.process_payment', TenantContext::current(), BranchContext::current()) : false);
+        $canSendReceipt = ! $isReadOnly && ($canRecordPayment || ($user ? $capabilityResolver->can($user, 'billing.write', TenantContext::current(), BranchContext::current()) : false));
+        $canVoidInvoice = ! $isReadOnly && $isAdmin;
 
         if ($request->wantsJson()) {
             return response()->json([
                 'success' => true,
                 'summary' => $summary,
                 'invoices' => $invoices,
+                'isReadOnly' => $isReadOnly,
+                'canRecordPayment' => $canRecordPayment,
+                'canSendReceipt' => $canSendReceipt,
+                'canVoidInvoice' => $canVoidInvoice,
             ]);
         }
 
         return Inertia::render('Billing/Index', [
-            'tenant' => [
-                'id' => $tenant->id,
-                'name' => $tenant->name,
-                'slug' => $tenant->slug,
-            ],
-            'branch' => [
-                'id' => $resolvedBranchId,
-                'name' => $branch?->name ?? 'Main Branch',
-            ],
             'summary' => $summary,
             'invoices' => $invoices,
             'statusFilter' => $statusFilter,
             'searchQuery' => $searchQuery,
             'isAdmin' => $isAdmin,
+            'isReadOnly' => $isReadOnly,
+            'canRecordPayment' => $canRecordPayment,
+            'canSendReceipt' => $canSendReceipt,
+            'canVoidInvoice' => $canVoidInvoice,
         ]);
     }
 
@@ -135,6 +139,11 @@ class BillingInvoiceController extends Controller
     public function show(Request $request, int $invoiceId): JsonResponse|InertiaResponse
     {
         $tenantId = (int) TenantContext::current()->getTenantId();
+        $effectiveAccess = app(\App\Domains\Subscription\Contracts\EntitlementResolver::class)->resolveForTenant($tenantId);
+        $entitlements = $effectiveAccess->getEntitlements();
+        if ($effectiveAccess->getPlanCode() === 'clinic-starter' || (is_array($entitlements) && isset($entitlements[0]) && ! in_array('clinic_billing', $entitlements, true) && ! in_array('billing', $entitlements, true))) {
+            abort(403, 'PLAN_UPGRADE_REQUIRED: Clinic billing and invoicing require a Pro subscription.');
+        }
 
         $invoice = Invoice::where('tenant_id', $tenantId)
             ->where('id', $invoiceId)
@@ -146,16 +155,19 @@ class BillingInvoiceController extends Controller
         }
 
         $transformed = $this->transformInvoice($invoice);
+        $isReadOnly = $effectiveAccess->isReadOnly();
 
         if ($request->wantsJson()) {
             return response()->json([
                 'success' => true,
                 'invoice' => $transformed,
+                'isReadOnly' => $isReadOnly,
             ]);
         }
 
         return Inertia::render('Billing/InvoiceShow', [
             'invoice' => $transformed,
+            'isReadOnly' => $isReadOnly,
         ]);
     }
 
@@ -165,6 +177,7 @@ class BillingInvoiceController extends Controller
     public function generateFromVisit(Request $request, int $visitId): JsonResponse
     {
         $tenantId = (int) TenantContext::current()->getTenantId();
+        $this->assertBillingWriteAllowed($tenantId);
 
         $visit = PatientVisit::where('tenant_id', $tenantId)
             ->where('id', $visitId)
@@ -198,6 +211,7 @@ class BillingInvoiceController extends Controller
     public function recordPayment(Request $request, int $invoiceId): JsonResponse
     {
         $tenantId = (int) TenantContext::current()->getTenantId();
+        $this->assertBillingWriteAllowed($tenantId);
 
         $invoice = Invoice::where('tenant_id', $tenantId)
             ->where('id', $invoiceId)
@@ -267,6 +281,7 @@ class BillingInvoiceController extends Controller
     public function voidInvoice(Request $request, int $invoiceId): JsonResponse
     {
         $tenantId = (int) TenantContext::current()->getTenantId();
+        $this->assertBillingWriteAllowed($tenantId);
         $user = $request->user();
 
         if (! $user) {
@@ -369,6 +384,7 @@ class BillingInvoiceController extends Controller
     public function emailReceipt(Request $request, int $invoiceId): JsonResponse
     {
         $tenantId = (int) TenantContext::current()->getTenantId();
+        $this->assertBillingWriteAllowed($tenantId);
         $user = $request->user();
 
         $invoice = Invoice::where('tenant_id', $tenantId)
@@ -427,6 +443,22 @@ class BillingInvoiceController extends Controller
             'visit_id' => $visit->id,
             'invoice' => $invoice ? $this->transformInvoice($invoice) : null,
         ]);
+    }
+
+    private function assertBillingWriteAllowed(int $tenantId): void
+    {
+        $effectiveAccess = app(\App\Domains\Subscription\Contracts\EntitlementResolver::class)->resolveForTenant($tenantId);
+        if ($effectiveAccess->isReadOnly()) {
+            abort(403, 'READ_ONLY_MODE: Billing mutations and transactional emails are disabled while the subscription is in read-only mode.');
+        }
+
+        $entitlements = $effectiveAccess->getEntitlements();
+        if (
+            $effectiveAccess->getPlanCode() === 'clinic-starter'
+            || (is_array($entitlements) && isset($entitlements[0]) && ! in_array('clinic_billing', $entitlements, true) && ! in_array('billing', $entitlements, true))
+        ) {
+            abort(403, 'PLAN_UPGRADE_REQUIRED: Clinic billing and invoicing require a Pro subscription.');
+        }
     }
 
     private function transformInvoice(Invoice $inv): array

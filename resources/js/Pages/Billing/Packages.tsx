@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
+import * as InertiaReact from '@inertiajs/react';
 import { Head, router } from '@inertiajs/react';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
+import type { SharedInertiaProps } from '@/types/inertia';
 
 export interface ClinicPackageItem {
     id: number;
@@ -27,9 +29,24 @@ interface PackagesProps {
         status?: string;
         payment_type?: string;
     };
+    isReadOnly?: boolean;
+    canManagePackages?: boolean;
 }
 
-export default function Packages({ packages, filters }: PackagesProps) {
+export default function Packages({ packages, filters, isReadOnly, canManagePackages }: PackagesProps) {
+    const pageProps = (typeof InertiaReact.usePage === 'function' ? InertiaReact.usePage<SharedInertiaProps>()?.props : null) ?? ({} as Partial<SharedInertiaProps>);
+    const effectiveAccess = pageProps.effectiveAccess ?? pageProps.navigation?.effective_access ?? null;
+    const resolvedReadOnly =
+        isReadOnly !== undefined
+            ? isReadOnly
+            : Boolean(effectiveAccess?.is_read_only ?? pageProps.navigation?.is_read_only ?? false);
+    const canMutate =
+        !resolvedReadOnly &&
+        (canManagePackages !== undefined
+            ? canManagePackages
+            : effectiveAccess
+              ? Boolean(effectiveAccess.actions?.packages_manage)
+              : true);
     const [search, setSearch] = useState(filters?.search || '');
     const [statusFilter, setStatusFilter] = useState(filters?.status || 'ALL');
     const [paymentTypeFilter, setPaymentTypeFilter] = useState(filters?.payment_type || 'ALL');
@@ -201,27 +218,37 @@ export default function Packages({ packages, filters }: PackagesProps) {
                         <div className="flex items-center gap-2">
                             <span className="text-amber-400 font-bold tracking-widest text-xs uppercase">Billing & Financial Operations</span>
                             <span className="text-slate-500">•</span>
-                            <span className="text-slate-400 text-xs">Milestone S1-11.2 (Feature G3)</span>
+                            <span className="text-slate-400 text-xs">Multi-Visit Treatment Contracts</span>
                         </div>
                         <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white mt-1">
                             Clinic Packages & Installment Plans
                         </h1>
                         <p className="text-slate-400 text-xs mt-0.5">
-                            Reusable aesthetic & orthodontic contract packages with amortization installments and Page 119 contractual edit-locks.
+                            Reusable orthodontic, cosmetic, and multi-visit treatment packages with structured installment plans.
                         </p>
                     </div>
 
                     <div className="flex items-center gap-3">
-                        <button
-                            type="button"
-                            onClick={openCreateModal}
-                            className="inline-flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 font-bold text-xs rounded-xl shadow-md transition-all active:scale-95"
-                        >
-                            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-                            </svg>
-                            <span>+ Create Clinic Package</span>
-                        </button>
+                        {canMutate ? (
+                            <button
+                                type="button"
+                                data-testid="btn-create-clinic-package"
+                                onClick={openCreateModal}
+                                className="inline-flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 font-bold text-xs rounded-xl shadow-md transition-all active:scale-95"
+                            >
+                                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+                                </svg>
+                                <span>+ Create Clinic Package</span>
+                            </button>
+                        ) : (
+                            <span
+                                data-testid="packages-readonly-badge"
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 border border-slate-700 text-slate-300 text-xs font-semibold"
+                            >
+                                Historical Read-Only View
+                            </span>
+                        )}
                     </div>
                 </div>
             </div>
@@ -308,13 +335,15 @@ export default function Packages({ packages, filters }: PackagesProps) {
                                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
                                             </svg>
                                             <p className="font-medium">No clinic packages found matching the selected filters.</p>
-                                            <button
-                                                type="button"
-                                                onClick={openCreateModal}
-                                                className="mt-3 text-blue-600 hover:text-blue-700 font-bold underline"
-                                            >
-                                                Create your first clinic package
-                                            </button>
+                                            {canMutate && (
+                                                <button
+                                                    type="button"
+                                                    onClick={openCreateModal}
+                                                    className="mt-3 text-blue-600 hover:text-blue-700 font-bold underline"
+                                                >
+                                                    Create your first clinic package
+                                                </button>
+                                            )}
                                         </td>
                                     </tr>
                                 ) : (
@@ -359,7 +388,7 @@ export default function Packages({ packages, filters }: PackagesProps) {
                                                                 ? 'bg-purple-50 text-purple-700 border border-purple-200'
                                                                 : 'bg-slate-100 text-slate-500'
                                                         }`}
-                                                        title={isApplied ? 'Page 119 Edit-Lock: Package has active patient contracts' : undefined}
+                                                        title={isApplied ? 'Active patient contracts lock pricing and payment structure' : undefined}
                                                     >
                                                         {isApplied && (
                                                             <svg className="w-3 h-3 text-purple-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -381,31 +410,35 @@ export default function Packages({ packages, filters }: PackagesProps) {
                                                     </span>
                                                 </td>
                                                 <td className="py-3.5 px-4 text-right">
-                                                    <div className="inline-flex items-center gap-1.5">
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => openEditModal(pkg)}
-                                                            className="p-1.5 text-slate-600 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
-                                                            title="Edit Package"
-                                                        >
-                                                            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
-                                                            </svg>
-                                                        </button>
-
-                                                        {!isArchived && (
+                                                    {canMutate ? (
+                                                        <div className="inline-flex items-center gap-1.5">
                                                             <button
                                                                 type="button"
-                                                                onClick={() => setArchivingPackage(pkg)}
-                                                                className="p-1.5 text-slate-600 hover:text-amber-700 hover:bg-amber-50 rounded-lg transition-colors"
-                                                                title="Archive Package"
+                                                                onClick={() => openEditModal(pkg)}
+                                                                className="p-1.5 text-slate-600 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                                                                title="Edit Package"
                                                             >
                                                                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4" />
+                                                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
                                                                 </svg>
                                                             </button>
-                                                        )}
-                                                    </div>
+
+                                                            {!isArchived && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => setArchivingPackage(pkg)}
+                                                                    className="p-1.5 text-slate-600 hover:text-amber-700 hover:bg-amber-50 rounded-lg transition-colors"
+                                                                    title="Archive Package"
+                                                                >
+                                                                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4" />
+                                                                    </svg>
+                                                                </button>
+                                                            )}
+                                                        </div>
+                                                    ) : (
+                                                        <span className="text-[11px] font-semibold text-slate-400">Read-Only</span>
+                                                    )}
                                                 </td>
                                             </tr>
                                         );
@@ -575,7 +608,7 @@ export default function Packages({ packages, filters }: PackagesProps) {
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
                                 </svg>
                                 <div>
-                                    <div className="font-bold">Manual Page 119 Contractual Edit-Lock Active</div>
+                                    <div className="font-bold">Active Patient Contract Protection (Edit-Lock Active)</div>
                                     <div className="text-amber-800 mt-0.5">
                                         This package is applied to {editingPackage.patient_packages_count} patient(s). Its pricing, discount, and payment structure are locked to protect existing installment schedules.
                                     </div>

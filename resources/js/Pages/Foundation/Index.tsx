@@ -312,8 +312,15 @@ export default function FoundationIndex({
     exports = [],
     clinicSettings,
     procedureTemplates = [],
+    effectiveAccess,
 }: FoundationPageProps) {
     const teamMembers: FoundationMember[] = members ?? staff;
+    const isReadOnly = Boolean(
+        effectiveAccess?.is_read_only ??
+            navigation?.effective_access?.is_read_only ??
+            navigation?.is_read_only ??
+            false
+    );
 
     const [activeTab, setActiveTab] = useState<
         'team' | 'invitations' | 'dentists' | 'staff' | 'branches' | 'roles' | 'preferences' | 'exports' | 'design'
@@ -941,33 +948,37 @@ export default function FoundationIndex({
                 }
                 actions={
                     <div className="flex flex-wrap items-center gap-2">
-                        <button
-                            type="button"
-                            data-testid="btn-invite-team-member"
-                            onClick={() => setShowInviteModal(true)}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#122a50] hover:bg-slate-800 text-white font-bold text-xs rounded-xl shadow-xs transition"
-                        >
-                            <i className="bi bi-person-plus-fill" />
-                            <span>Invite Team Member</span>
-                        </button>
-                        <button
-                            type="button"
-                            data-testid="btn-add-branch"
-                            onClick={() => {
-                                setEditingBranch(null);
-                                setBranchName('');
-                                setBranchSlug('');
-                                setBranchAddress('');
-                                setBranchPhone('');
-                                setBranchReplyToEmail('');
-                                setBranchOperatingHours('Mon–Sat • 9:00 AM – 6:00 PM');
-                                setShowAddBranchModal(true);
-                            }}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-xs transition"
-                        >
-                            <i className="bi bi-plus-lg" />
-                            <span>Add Operational Branch</span>
-                        </button>
+                        {!isReadOnly && (
+                            <>
+                                <button
+                                    type="button"
+                                    data-testid="btn-invite-team-member"
+                                    onClick={() => setShowInviteModal(true)}
+                                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#122a50] hover:bg-slate-800 text-white font-bold text-xs rounded-xl shadow-xs transition"
+                                >
+                                    <i className="bi bi-person-plus-fill" />
+                                    <span>Invite Team Member</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    data-testid="btn-add-branch"
+                                    onClick={() => {
+                                        setEditingBranch(null);
+                                        setBranchName('');
+                                        setBranchSlug('');
+                                        setBranchAddress('');
+                                        setBranchPhone('');
+                                        setBranchReplyToEmail('');
+                                        setBranchOperatingHours('Mon–Sat • 9:00 AM – 6:00 PM');
+                                        setShowAddBranchModal(true);
+                                    }}
+                                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-xs transition"
+                                >
+                                    <i className="bi bi-plus-lg" />
+                                    <span>Add Operational Branch</span>
+                                </button>
+                            </>
+                        )}
                         {activeTab === 'exports' && (
                             <button
                                 type="button"

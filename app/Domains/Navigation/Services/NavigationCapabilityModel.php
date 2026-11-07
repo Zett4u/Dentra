@@ -185,6 +185,157 @@ class NavigationCapabilityModel
             'is_read_only' => $isReadOnly,
             'subscription_state' => $subState->value,
             'items' => $items,
+            'effective_access' => $this->buildEffectiveAccess($user, $tenantContext, $branchContext),
+        ];
+    }
+
+    /**
+     * Build one authoritative server-side effective-access projection for the frontend.
+     *
+     * Combines:
+     * - Verified Central subscription state & plan entitlements
+     * - Local clinic (tenant) membership & role
+     * - Active branch membership & role
+     * - Operational capability grants & overrides
+     * - Historical read-only continuity permissions
+     * - Verified professional clinical authority (DentistProfile)
+     *
+     * @return array<string, mixed>
+     */
+    public function buildEffectiveAccess(
+        User $user,
+        TenantContext $tenantContext,
+        ?BranchContext $branchContext = null
+    ): array {
+        $tenantId = $tenantContext->getTenantId();
+        $effectiveAccess = $this->entitlementResolver->resolveForTenant($tenantId);
+        $subState = $effectiveAccess->getSubscriptionState();
+        $planCode = $effectiveAccess->getPlanCode();
+        $entitlements = $effectiveAccess->getEntitlements();
+
+        $isReadOnly = $subState->isReadOnlyMode();
+        $isOperational = $subState->allowsOperationalWrites();
+        $canExport = $subState->allowsDataExport();
+
+        $membership = $user->getActiveTenantMembership($tenantId);
+        $tenantRole = $membership?->role ?? $tenantContext->getRole();
+        $branchRole = $branchContext?->getRole() ?? $tenantRole;
+        $effectiveRole = $tenantRole ?: ($branchRole ?: 'staff');
+
+        $isWorkforce = in_array($effectiveRole, ['org_owner', 'admin', 'branch_admin', 'doctor', 'staff'], true);
+        $isAdminRole = in_array($effectiveRole, ['org_owner', 'admin', 'branch_admin'], true);
+        $isVerifiedDentist = ($effectiveRole === 'doctor')
+            && $user->isVerifiedDentist($tenantId)
+            && ($branchContext === null || ! $branchContext->isOrgAdminBypass());
+
+        $can = fn (string $cap): bool => $this->capabilityResolver->can($user, $cap, $tenantContext, $branchContext);
+
+        // Historical read-only continuity for Patient Directory:
+        // Active clinics require patients.list; read-only expired/suspended clinics allow workforce with patients.view.
+        $canReadPatients = $can('patients.list') || ($isReadOnly && $isWorkforce && $can('patients.view'));
+        $canReadAppointments = $can('appointments.view') || $can('appointments.create');
+        $canManageQueue = $isOperational && $can('queue.manage');
+        $branchMembership = ($branchContext !== null)
+            ? $user->getActiveBranchMembership($tenantId, $branchContext->getBranchId())
+            : null;
+        $effectivePreset = $branchMembership?->operational_preset ?: $membership?->operational_preset;
+        $isReceptionEligible = in_array($effectiveRole, ['staff', 'admin', 'org_owner', 'branch_admin'], true)
+            || ($effectiveRole === 'doctor' && $effectivePreset === 'all_in_one');
+        $canReadQueue = $canManageQueue || ($isReadOnly && $can('queue.view') && $isReceptionEligible);
+        $canReadClinical = $can('clinical_records.read') || $can('visits.open');
+        $canReadBilling = $can('billing.view') || $can('billing.write') || $can('billing.process_payment');
+        $canReadFollowUp = $canReadAppointments || $can('reminders.manage') || ($isReadOnly && $isWorkforce && $can('patients.view'));
+        $canReadAdmin = $isAdminRole || $can('settings.manage') || $can('users.manage') || $can('branches.manage') || $can('data.export');
+        $canReadAudit = $isAdminRole || $can('settings.manage');
+
+        $normalizedEntitlements = [];
+        if (is_array($entitlements)) {
+            if (array_is_list($entitlements)) {
+                $normalizedEntitlements = array_values(array_filter($entitlements, 'is_string'));
+            } else {
+                $normalizedEntitlements = array_keys(array_filter($entitlements));
+            }
+        }
+
+        return [
+            'subscription_state' => $subState->value,
+            'plan_code' => $planCode,
+            'entitlements' => $normalizedEntitlements,
+            'role' => $effectiveRole,
+            'branch_role' => $branchRole,
+            'is_workforce' => $isWorkforce,
+            'is_admin' => $isAdminRole,
+            'is_verified_dentist' => $isVerifiedDentist,
+            'is_operational' => $isOperational,
+            'is_read_only' => $isReadOnly,
+            'can_export' => $canExport && $can('data.export'),
+            'can_renew' => in_array($effectiveRole, ['org_owner', 'admin'], true),
+            'canRead' => $isWorkforce,
+            'canCreate' => $isOperational && ($can('patients.create') || $can('appointments.create') || $can('billing.write')),
+            'canUpdate' => $isOperational && ($can('patients.edit') || $can('appointments.reschedule') || $can('billing.write')),
+            'canSend' => $isOperational && ($can('reminders.email') || $can('reminders.manage') || $can('billing.write') || $can('billing.process_payment')),
+            'canVoid' => $isOperational && $can('billing.void_invoice'),
+            'actions' => [
+                'canRead' => $isWorkforce,
+                'canCreate' => $isOperational && ($can('patients.create') || $can('appointments.create') || $can('billing.write')),
+                'canUpdate' => $isOperational && ($can('patients.edit') || $can('appointments.reschedule') || $can('billing.write')),
+                'canSend' => $isOperational && ($can('reminders.email') || $can('reminders.manage') || $can('billing.write') || $can('billing.process_payment')),
+                'canVoid' => $isOperational && $can('billing.void_invoice'),
+                'canCreatePackage' => $isOperational && $can('billing.write'),
+                'canEditPackage' => $isOperational && $can('billing.write'),
+                'canArchivePackage' => $isOperational && $can('billing.write'),
+                'canCreatePatient' => $isOperational && $can('patients.create'),
+                'canEditPatient' => $isOperational && $can('patients.edit'),
+                'canCreateAppointment' => $isOperational && $can('appointments.create'),
+                'canRescheduleAppointment' => $isOperational && $can('appointments.reschedule'),
+                'canCancelAppointment' => $isOperational && $can('appointments.cancel'),
+                'canCheckIn' => $isOperational && $can('queue.manage'),
+                'canCallNext' => $isOperational && $can('queue.manage'),
+                'canWriteClinical' => $isOperational && $can('clinical_records.write'),
+                'canSendFollowUp' => $isOperational && ($can('reminders.email') || $can('reminders.manage')),
+                'canSendTransactionalEmail' => $isOperational && ($can('billing.process_payment') || $can('billing.write') || $can('reminders.email')),
+                'canCreateInvoice' => $isOperational && $can('billing.write'),
+                'canRecordPayment' => $isOperational && $can('billing.process_payment'),
+                'canInviteStaff' => $isOperational && $can('users.manage'),
+                'canManageSettings' => $isOperational && ($can('settings.manage') || $can('branches.manage')),
+                'patients_view' => $canReadPatients,
+                'patients_create' => $isOperational && $can('patients.create'),
+                'patients_edit' => $isOperational && $can('patients.edit'),
+                'patients_archive' => $isOperational && $can('patients.archive'),
+                'appointments_view' => $canReadAppointments,
+                'appointments_create' => $isOperational && $can('appointments.create'),
+                'appointments_reschedule' => $isOperational && $can('appointments.reschedule'),
+                'appointments_cancel' => $isOperational && $can('appointments.cancel'),
+                'appointments_manage_status' => $isOperational && $can('appointments.manage_status'),
+                'queue_view' => $canReadQueue,
+                'queue_manage' => $isOperational && $can('queue.manage'),
+                'clinical_read' => $canReadClinical,
+                'clinical_write' => $isOperational && $can('clinical_records.write'),
+                'followup_view' => $canReadFollowUp,
+                'followup_manage' => $isOperational && ($can('reminders.manage') || $can('appointments.manage_status') || $can('clinical_records.write')),
+                'followup_send' => $isOperational && ($can('reminders.email') || $can('reminders.manage')),
+                'packages_view' => $canReadBilling,
+                'packages_manage' => $isOperational && $can('billing.write'),
+                'billing_view' => $canReadBilling,
+                'billing_create' => $isOperational && $can('billing.write'),
+                'billing_payment' => $isOperational && $can('billing.process_payment'),
+                'billing_send_receipt' => $isOperational && ($can('billing.process_payment') || $can('billing.write') || $can('reminders.email')),
+                'billing_void' => $isOperational && $can('billing.void_invoice'),
+                'team_manage' => $isOperational && ($can('users.manage') || $can('branches.manage') || $can('settings.manage')),
+                'data_export' => $canExport && $can('data.export'),
+            ],
+            'modules' => [
+                'dashboard' => $isWorkforce,
+                'reception' => $canReadQueue,
+                'dcc' => $canReadClinical,
+                'calendar' => $canReadAppointments,
+                'follow_up' => $canReadFollowUp,
+                'patients' => $canReadPatients,
+                'packages' => $canReadBilling,
+                'billing' => $canReadBilling,
+                'admin' => $canReadAdmin,
+                'audit' => $canReadAudit,
+            ],
         ];
     }
 }

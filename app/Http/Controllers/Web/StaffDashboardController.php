@@ -38,10 +38,21 @@ class StaffDashboardController extends Controller
         $tenantId = (int) $tenantContext->getTenantId();
         $branchId = (int) $branchContext->getBranchId();
 
-        if (
-            ! $this->capabilityResolver->can($request->user(), 'queue.manage', $tenantContext, $branchContext)
-            && ! in_array($tenantContext->getRole(), ['org_owner', 'admin'], true)
-        ) {
+        $user = $request->user();
+        $effectiveAccess = app(\App\Domains\Subscription\Contracts\EntitlementResolver::class)
+            ->resolveForTenant($tenantId);
+        $isReadOnly = $effectiveAccess->isReadOnly();
+        $canManageQueue = ! $isReadOnly && $this->capabilityResolver->can($user, 'queue.manage', $tenantContext, $branchContext);
+        $canViewQueue = $this->capabilityResolver->can($user, 'queue.view', $tenantContext, $branchContext);
+
+        $membership = $user->getActiveTenantMembership($tenantId);
+        $branchMembership = $user->getActiveBranchMembership($tenantId, $branchId);
+        $effectiveRole = $membership?->role ?? $tenantContext->getRole();
+        $effectivePreset = $branchMembership?->operational_preset ?: $membership?->operational_preset;
+        $isReceptionEligible = in_array($effectiveRole, ['staff', 'admin', 'org_owner', 'branch_admin'], true)
+            || ($effectiveRole === 'doctor' && $effectivePreset === 'all_in_one');
+
+        if (! $canManageQueue && ! ($isReadOnly && $canViewQueue && $isReceptionEligible)) {
             abort(403, 'UNAUTHORIZED_RECEPTION: Reception & Queue access required.');
         }
 
@@ -216,11 +227,15 @@ class StaffDashboardController extends Controller
                 'name' => $branch?->name ?? 'Primary Branch',
             ],
             'currentDate' => $today,
+            'isReadOnly' => $isReadOnly,
+            'canManageQueue' => $canManageQueue,
         ];
 
         if ($request->wantsJson()) {
             return response()->json(array_merge(['success' => true], $payload));
         }
+
+        unset($payload['branch']);
 
         return Inertia::render('Staff/Dashboard', $payload);
     }

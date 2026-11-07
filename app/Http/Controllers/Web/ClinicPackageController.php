@@ -2,10 +2,13 @@
 
 namespace App\Http\Controllers\Web;
 
+use App\Context\BranchContext;
 use App\Context\TenantContext;
 use App\Domains\Billing\Actions\ArchiveClinicPackageAction;
 use App\Domains\Billing\Actions\CreateClinicPackageAction;
 use App\Domains\Billing\Actions\UpdateClinicPackageAction;
+use App\Domains\Subscription\Contracts\CapabilityResolver;
+use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Http\Controllers\Controller;
 use App\Models\ClinicPackage;
 use Illuminate\Http\JsonResponse;
@@ -15,17 +18,41 @@ use Inertia\Response;
 
 class ClinicPackageController extends Controller
 {
+    public function __construct(
+        private readonly CapabilityResolver $capabilityResolver,
+        private readonly EntitlementResolver $entitlementResolver,
+    ) {}
+
     /**
      * List clinic packages with search, status filter, and pagination.
      */
     public function index(Request $request): JsonResponse|Response
     {
-        $tenantId = (int) TenantContext::require()->getTenantId();
+        $tenantContext = TenantContext::require();
+        $branchContext = BranchContext::current();
+        $tenantId = (int) $tenantContext->getTenantId();
+        $user = $request->user();
 
-        $search = trim((string)$request->query('search', ''));
-        $status = strtoupper(trim((string)$request->query('status', 'ALL')));
-        $paymentType = trim((string)$request->query('payment_type', 'ALL'));
-        $perPage = (int)$request->query('per_page', 15);
+        $effectiveAccess = $this->entitlementResolver->resolveForTenant($tenantId);
+        $entitlements = $effectiveAccess->getEntitlements();
+        if (
+            $effectiveAccess->getPlanCode() === 'clinic-starter'
+            || (is_array($entitlements) && isset($entitlements[0]) && ! in_array('clinic_billing', $entitlements, true) && ! in_array('billing', $entitlements, true))
+        ) {
+            abort(403, 'PLAN_UPGRADE_REQUIRED: Clinic packages and installment plans require a Pro subscription.');
+        }
+
+        if (! $user || ! $this->capabilityResolver->can($user, 'billing.view', $tenantContext, $branchContext)) {
+            abort(403, 'Insufficient capability to view clinic packages.');
+        }
+
+        $isReadOnly = $effectiveAccess->isReadOnly();
+        $canManagePackages = ! $isReadOnly && $this->capabilityResolver->can($user, 'billing.view', $tenantContext, $branchContext);
+
+        $search = trim((string) $request->query('search', ''));
+        $status = strtoupper(trim((string) $request->query('status', 'ALL')));
+        $paymentType = trim((string) $request->query('payment_type', 'ALL'));
+        $perPage = (int) $request->query('per_page', 15);
 
         $query = ClinicPackage::where('tenant_id', $tenantId)
             ->withCount('patientPackages');
@@ -47,6 +74,8 @@ class ClinicPackageController extends Controller
         if ($request->wantsJson()) {
             return response()->json([
                 'packages' => $packages,
+                'isReadOnly' => $isReadOnly,
+                'canManagePackages' => $canManagePackages,
             ]);
         }
 
@@ -57,6 +86,8 @@ class ClinicPackageController extends Controller
                 'status' => $status,
                 'payment_type' => $paymentType,
             ],
+            'isReadOnly' => $isReadOnly,
+            'canManagePackages' => $canManagePackages,
         ]);
     }
 
@@ -65,6 +96,8 @@ class ClinicPackageController extends Controller
      */
     public function store(Request $request, CreateClinicPackageAction $action): JsonResponse
     {
+        $this->authorizePackageWrite($request);
+
         $validated = $request->validate([
             'package_name' => ['required', 'string', 'max:150'],
             'payment_type' => ['required', 'string', 'in:Installment,Full Payment'],
@@ -72,7 +105,7 @@ class ClinicPackageController extends Controller
             'contract_amount' => ['required', 'numeric', 'min:0.01'],
         ]);
 
-        $package = $action->execute($validated, (int)$request->user()->id);
+        $package = $action->execute($validated, (int) $request->user()->id);
 
         return response()->json([
             'message' => 'New clinic package created successfully.',
@@ -82,11 +115,11 @@ class ClinicPackageController extends Controller
 
     /**
      * Update an existing clinic package.
-     * Enforces Page 119 edit-lock rule if package has active patient enrollments.
+     * Enforces contractual edit-lock rule if package has active patient enrollments.
      */
     public function update(Request $request, int $packageId, UpdateClinicPackageAction $action): JsonResponse
     {
-        $tenantId = (int) TenantContext::require()->getTenantId();
+        $tenantId = $this->authorizePackageWrite($request);
         $package = ClinicPackage::where('tenant_id', $tenantId)->findOrFail($packageId);
 
         $validated = $request->validate([
@@ -107,9 +140,9 @@ class ClinicPackageController extends Controller
     /**
      * Archive a clinic package.
      */
-    public function archive(int $packageId, ArchiveClinicPackageAction $action): JsonResponse
+    public function archive(Request $request, int $packageId, ArchiveClinicPackageAction $action): JsonResponse
     {
-        $tenantId = (int) TenantContext::require()->getTenantId();
+        $tenantId = $this->authorizePackageWrite($request);
         $package = ClinicPackage::where('tenant_id', $tenantId)->findOrFail($packageId);
 
         $archived = $action->execute($package);
@@ -118,6 +151,25 @@ class ClinicPackageController extends Controller
             'message' => 'Clinic package archived successfully.',
             'package' => $archived,
         ]);
+    }
+
+    private function authorizePackageWrite(Request $request): int
+    {
+        $tenantContext = TenantContext::require();
+        $branchContext = BranchContext::current();
+        $tenantId = (int) $tenantContext->getTenantId();
+        $user = $request->user();
+
+        $effectiveAccess = $this->entitlementResolver->resolveForTenant($tenantId);
+        if ($effectiveAccess->isReadOnly()) {
+            abort(403, 'READ_ONLY_MODE: Clinic package modifications are disabled while the subscription is in read-only mode.');
+        }
+
+        if (! $user || ! $this->capabilityResolver->can($user, 'billing.view', $tenantContext, $branchContext)) {
+            abort(403, 'Insufficient capability to manage clinic packages.');
+        }
+
+        return $tenantId;
     }
 }
 

@@ -64,6 +64,7 @@ interface PatientPackageTabProps {
     patientId: number;
     patientName: string;
     visitId?: number;
+    isReadOnly?: boolean;
     onPaymentRecorded?: () => void;
 }
 
@@ -77,6 +78,7 @@ export default function PatientPackageTab({
     patientId,
     patientName,
     visitId,
+    isReadOnly = false,
     onPaymentRecorded,
 }: PatientPackageTabProps) {
     const [isLoading, setIsLoading] = useState(true);
@@ -230,35 +232,37 @@ export default function PatientPackageTab({
                     </p>
                 </div>
 
-                <div className="flex items-center gap-2">
-                    <button
-                        type="button"
-                        onClick={() => {
-                            setEnrollError(null);
-                            setIsEnrollModalOpen(true);
-                        }}
-                        className="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-xl shadow-xs transition-colors inline-flex items-center gap-1.5"
-                    >
-                        <span>+ Enroll in Package</span>
-                    </button>
-
-                    {activePackage && activePackage.status === 'ACTIVE' && (
+                {!isReadOnly && (
+                    <div className="flex items-center gap-2">
                         <button
                             type="button"
                             onClick={() => {
-                                setPayError(null);
-                                setPayAmount('');
-                                setIsPaymentModalOpen(true);
+                                setEnrollError(null);
+                                setIsEnrollModalOpen(true);
                             }}
-                            className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-xs transition-colors inline-flex items-center gap-1.5"
+                            className="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-xl shadow-xs transition-colors inline-flex items-center gap-1.5"
                         >
-                            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" />
-                            </svg>
-                            <span>Enter Package Payment</span>
+                            <span>+ Enroll in Package</span>
                         </button>
-                    )}
-                </div>
+
+                        {activePackage && activePackage.status === 'ACTIVE' && (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setPayError(null);
+                                    setPayAmount('');
+                                    setIsPaymentModalOpen(true);
+                                }}
+                                className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-xs transition-colors inline-flex items-center gap-1.5"
+                            >
+                                <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" />
+                                </svg>
+                                <span>Enter Package Payment</span>
+                            </button>
+                        )}
+                    </div>
+                )}
             </div>
 
             {/* Active Package Display */}

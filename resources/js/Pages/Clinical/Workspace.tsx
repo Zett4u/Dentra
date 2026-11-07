@@ -1,6 +1,7 @@
 import { useState, useCallback, useRef } from 'react';
-import { Head } from '@inertiajs/react';
+import { Head, usePage } from '@inertiajs/react';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
+import type { SharedInertiaProps } from '@/types/inertia';
 import { WorkspaceHeader, EncounterPatient, EncounterVisit } from '@/Components/Clinical/WorkspaceHeader';
 import { SoapNotesEditor, ClinicalNoteData } from '@/Components/Clinical/SoapNotesEditor';
 import { VisitAttachments, EncounterAttachment } from '@/Components/Clinical/VisitAttachments';
@@ -84,7 +85,13 @@ export default function Workspace({ encounter }: WorkspaceProps) {
         }
     }, []);
 
-    const isEncounterLocked = clinical_note.is_locked || currentVisit.status === 'completed';
+    const { props: sharedProps } = usePage<SharedInertiaProps>();
+    const isReadOnly = Boolean(
+        sharedProps.effectiveAccess?.is_read_only ??
+            sharedProps.navigation?.is_read_only ??
+            false
+    );
+    const isEncounterLocked = isReadOnly || clinical_note.is_locked || currentVisit.status === 'completed';
 
     return (
         <AppShellLayout activeSection="dcc">
@@ -98,7 +105,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                     treatingDoctor={treating_doctor}
                     scheduledDoctor={scheduled_doctor}
                     queueTicket={queue_ticket}
-                    onOpenCompleteModal={() => setIsCompleteModalOpen(true)}
+                    onOpenCompleteModal={isReadOnly ? undefined : () => setIsCompleteModalOpen(true)}
                     onViewReceipt={completedReceipt ? () => setIsReceiptModalOpen(true) : undefined}
                 />
 
@@ -456,6 +463,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                             patientId={patient.id}
                             patientName={patient.name}
                             visitId={currentVisit.id}
+                            isReadOnly={isReadOnly}
                             onPaymentRecorded={() => {
                                 // Balance updated on patient package
                             }}

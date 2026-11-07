@@ -132,14 +132,33 @@ class HandleInertiaRequests extends Middleware
                     }
                 }
 
-                return $branchContext ? [
-                    'id' => $branchContext->getBranchId(),
-                    'name' => $branchContext->getBranchName(),
-                    'status' => $branchContext->getStatus(),
-                    'role' => $branchContext->getRole(),
-                    'is_org_admin_bypass' => $branchContext->isOrgAdminBypass(),
-                    'available_branches' => $availableBranches,
-                ] : null;
+                if ($branchContext) {
+                    return [
+                        'id' => $branchContext->getBranchId(),
+                        'name' => $branchContext->getBranchName(),
+                        'status' => $branchContext->getStatus(),
+                        'role' => $branchContext->getRole(),
+                        'timezone' => $tenantContext->getTimezone(),
+                        'is_org_admin_bypass' => $branchContext->isOrgAdminBypass(),
+                        'available_branches' => $availableBranches,
+                    ];
+                }
+
+                if (! empty($availableBranches)) {
+                    $fallbackBranch = $availableBranches[0];
+
+                    return [
+                        'id' => $fallbackBranch['id'],
+                        'name' => $fallbackBranch['name'],
+                        'status' => 'active',
+                        'role' => $tenantContext->getRole(),
+                        'timezone' => $tenantContext->getTimezone(),
+                        'is_org_admin_bypass' => $tenantContext->isAdmin(),
+                        'available_branches' => $availableBranches,
+                    ];
+                }
+
+                return null;
             },
             'capabilities' => function () use ($request) {
                 if (! $this->resolveAuthenticatedTenantSession($request)) {
@@ -158,6 +177,17 @@ class HandleInertiaRequests extends Middleware
                 }
 
                 return $this->navigationCapabilityModel->buildNavigation(
+                    $request->user(),
+                    TenantContext::current(),
+                    BranchContext::current()
+                );
+            },
+            'effectiveAccess' => function () use ($request) {
+                if (! $this->resolveAuthenticatedTenantSession($request)) {
+                    return null;
+                }
+
+                return $this->navigationCapabilityModel->buildEffectiveAccess(
                     $request->user(),
                     TenantContext::current(),
                     BranchContext::current()

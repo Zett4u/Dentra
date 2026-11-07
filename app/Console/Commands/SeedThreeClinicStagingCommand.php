@@ -9,6 +9,7 @@ use App\Domains\Subscription\Enums\SubscriptionState;
 use App\Models\Appointment;
 use App\Models\Branch;
 use App\Models\BranchMembership;
+use App\Models\ClinicPackage;
 use App\Models\ClinicalNote;
 use App\Models\DentistProfile;
 use App\Models\DentistSchedule;
@@ -786,6 +787,28 @@ class SeedThreeClinicStagingCommand extends Command
                 );
             }
         }
+
+        ClinicPackage::withoutGlobalScopes()->updateOrCreate(
+            ['tenant_id' => $tenant->id, 'package_name' => 'Comprehensive Orthodontic Metal Braces (Upper & Lower)'],
+            [
+                'payment_type' => 'Installment',
+                'discount_percent' => 0.00,
+                'contract_amount' => 45000.00,
+                'status' => 'ACTIVE',
+                'created_by_user_id' => $users['owner']->id,
+            ]
+        );
+
+        ClinicPackage::withoutGlobalScopes()->updateOrCreate(
+            ['tenant_id' => $tenant->id, 'package_name' => 'Porcelain Veneers Smile Makeover (6 Anterior Units)'],
+            [
+                'payment_type' => 'Full Payment',
+                'discount_percent' => 10.00,
+                'contract_amount' => 90000.00,
+                'status' => 'ACTIVE',
+                'created_by_user_id' => $users['owner']->id,
+            ]
+        );
     }
 
     private function seedClinicBData(Tenant $tenant, Branch $branch, array $users, array $patients): void
@@ -966,6 +989,17 @@ class SeedThreeClinicStagingCommand extends Command
                 ]
             );
         }
+
+        ClinicPackage::withoutGlobalScopes()->updateOrCreate(
+            ['tenant_id' => $tenant->id, 'package_name' => 'Comprehensive Orthodontic Metal Braces (Upper & Lower)'],
+            [
+                'payment_type' => 'Installment',
+                'discount_percent' => 0.00,
+                'contract_amount' => 45000.00,
+                'status' => 'ACTIVE',
+                'created_by_user_id' => $users['owner']->id,
+            ]
+        );
     }
 
     private function seedClinicCData(Tenant $tenant, Branch $branch, array $users, array $patients): void

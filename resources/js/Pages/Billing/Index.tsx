@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Head, Link, router } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
+import type { SharedInertiaProps } from '@/types/inertia';
 
 interface InvoiceItem {
   id: number;
@@ -67,6 +68,10 @@ interface Props {
   statusFilter: string;
   searchQuery: string;
   isAdmin: boolean;
+  isReadOnly?: boolean;
+  canRecordPayment?: boolean;
+  canSendReceipt?: boolean;
+  canVoidInvoice?: boolean;
 }
 
 export default function BillingIndex({
@@ -77,7 +82,22 @@ export default function BillingIndex({
   statusFilter: initialStatus,
   searchQuery: initialSearch,
   isAdmin,
+  isReadOnly,
+  canRecordPayment,
+  canSendReceipt,
+  canVoidInvoice,
 }: Props) {
+  const { props: sharedProps } = usePage<SharedInertiaProps>();
+  const effectiveAccess = sharedProps.effectiveAccess ?? sharedProps.navigation?.effective_access ?? null;
+  const resolvedReadOnly = Boolean(
+    isReadOnly ??
+      effectiveAccess?.is_read_only ??
+      sharedProps.navigation?.is_read_only ??
+      false
+  );
+  const allowRecordPayment = !resolvedReadOnly && (canRecordPayment ?? effectiveAccess?.actions?.canRecordPayment ?? true);
+  const allowSendReceipt = !resolvedReadOnly && (canSendReceipt ?? effectiveAccess?.actions?.canSendTransactionalEmail ?? true);
+  const allowVoidInvoice = !resolvedReadOnly && (canVoidInvoice ?? effectiveAccess?.actions?.canVoid ?? isAdmin);
   const [statusFilter, setStatusFilter] = useState(initialStatus || 'all');
   const [search, setSearch] = useState(initialSearch || '');
   const [selectedInvoice, setSelectedInvoice] = useState<InvoiceRecord | null>(null);
@@ -299,7 +319,7 @@ export default function BillingIndex({
                 href="/app/billing/packages"
                 className="px-3 py-1.5 rounded-lg bg-[#122a50] text-white text-xs font-bold hover:bg-slate-800 transition"
               >
-                Manage Packages →
+                {resolvedReadOnly ? 'View Packages →' : 'Manage Packages →'}
               </Link>
             </div>
           </div>
@@ -428,7 +448,7 @@ export default function BillingIndex({
                       </td>
                       <td className="py-3.5 px-4 text-right">
                         <div className="flex items-center justify-end gap-1.5 flex-wrap">
-                          {inv.invoice_status !== 'void' && inv.balance_due > 0 && (
+                          {allowRecordPayment && inv.invoice_status !== 'void' && inv.balance_due > 0 && (
                             <button
                               type="button"
                               data-testid={`btn-record-payment-${inv.id}`}
@@ -455,7 +475,7 @@ export default function BillingIndex({
                             Print View
                           </Link>
 
-                          {inv.patient_email && inv.invoice_status !== 'void' && (
+                          {allowSendReceipt && inv.patient_email && inv.invoice_status !== 'void' && (
                             <button
                               type="button"
                               data-testid={`btn-email-receipt-${inv.id}`}
@@ -467,7 +487,7 @@ export default function BillingIndex({
                             </button>
                           )}
 
-                          {isAdmin && inv.invoice_status !== 'void' && (
+                          {allowVoidInvoice && isAdmin && inv.invoice_status !== 'void' && (
                             <button
                               type="button"
                               data-testid={`btn-void-invoice-${inv.id}`}

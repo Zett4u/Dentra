@@ -57,6 +57,9 @@ class CapabilityResolverService implements CapabilityResolver
         'users.manage',
         'branches.manage',
         'reminders.manage',
+        'reminders.email',
+        'reminders.sms',
+        'reminders.messenger',
     ];
 
     /**
@@ -438,7 +441,7 @@ class CapabilityResolverService implements CapabilityResolver
         $entitlements = $effectiveAccess->getEntitlements();
         if ($effectiveAccess->getPlanCode() === 'clinic-starter' || (is_array($entitlements) && isset($entitlements[0]))) {
             $hasFeature = function (string $feature) use ($entitlements, $effectiveAccess): bool {
-                if ($effectiveAccess->getPlanCode() === 'clinic-starter' && in_array($feature, ['emr', 'clinic_billing', 'queue'], true)) {
+                if ($effectiveAccess->getPlanCode() === 'clinic-starter' && in_array($feature, ['emr', 'clinic_billing', 'billing', 'queue'], true)) {
                     return false;
                 }
                 if (is_array($entitlements) && isset($entitlements[0])) {
