@@ -233,6 +233,7 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                             <button
                                 type="button"
                                 data-testid="btn-create-clinic-package"
+                                data-sidebar-action="create-package-btn"
                                 onClick={openCreateModal}
                                 className="inline-flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 font-bold text-xs rounded-xl shadow-md transition-all active:scale-95"
                             >

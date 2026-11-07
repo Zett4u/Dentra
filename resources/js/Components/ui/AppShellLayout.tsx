@@ -373,6 +373,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                                         <Link
                                             key={item.id}
                                             href={item.href}
+                                            data-sidebar-id={item.id}
                                             title={item.label}
                                             aria-label={item.label}
                                             aria-current={item.active ? 'page' : undefined}
