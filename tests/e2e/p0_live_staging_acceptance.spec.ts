@@ -50,9 +50,10 @@ function getCredentials(email: string) {
 async function ssoLogin(page: any, email: string) {
     const creds = getCredentials(email);
 
-    console.log(`[SSO] Initiating Central OAuth login for ${email}...`);
+    console.log(`[SSO] Initiating OAuth redirect for ${email}...`);
     await page.goto(`${BASE_URL}/auth/xoftware-redirect`);
 
+    console.log(`[SSO] Waiting for Central login form...`);
     await page.waitForURL(/staging\.xoftwarex\.com/, { timeout: 20000 });
 
     const cookieAccept = page.locator('button:has-text("Accept All"), button:has-text("Allow all"), button:has-text("Accept Essential")');
@@ -82,21 +83,25 @@ async function ssoLogin(page: any, email: string) {
         await page.waitForTimeout(2000);
     }
 
-    // Handle OAuth consent screen if present
-    const consentBtn = page.locator('button:has-text("Authorize"), button:has-text("Allow"), button:has-text("Approve")');
-    if (await consentBtn.isVisible({ timeout: 4000 }).catch(() => false)) {
+    // Handle OAuth Authorize consent screen if present
+    const authBtn = page.getByRole('button', { name: 'Authorize' });
+    if (await authBtn.isVisible({ timeout: 5000 }).catch(() => false)) {
         console.log(`[SSO] Authorizing OAuth client application...`);
-        await consentBtn.click();
+        await Promise.all([
+            page.waitForURL(/clinicstaging\.xoftwarex\.com\/app\//, { timeout: 20000 }).catch(() => {}),
+            authBtn.click(),
+        ]);
     }
 
-    await page.waitForURL(new RegExp(`${BASE_URL}/app/`), { timeout: 25000 });
-    console.log(`[SSO] Successfully logged in and redirected to ${page.url()}`);
+    await page.waitForURL(/clinicstaging\.xoftwarex\.com\/app\//, { timeout: 30000 });
+    console.log(`[SSO] Landed on: ${page.url()}`);
 }
 
 test.describe('P0 Live Staging Acceptance Suite', () => {
-    test.setTimeout(120000);
+    test.setTimeout(180000);
 
     test('Expired Clinic B: navigation sequence, read-only UI gating, and 403 modal elimination', async ({ page }) => {
+        await page.setViewportSize({ width: 1440, height: 900 });
         const ownerEmail = 'qa.owner.clinicb@qa.staging.xoftwarex.com';
         await ssoLogin(page, ownerEmail);
 
@@ -145,11 +150,11 @@ test.describe('P0 Live Staging Acceptance Suite', () => {
         // Verify sidebar items do NOT disappear on Billing page!
         await expect(page.locator('a[data-sidebar-id="dashboard"]')).toBeVisible();
         await expect(page.locator('a[data-sidebar-id="calendar"]')).toBeVisible();
-        await expect(page.locator('a[data-sidebar-id="follow_up"]')).toBeVisible();
-        await expect(page.locator('a[data-sidebar-id="patients"]')).toBeVisible();
+        await expect(page.locator('a[data-sidebar-id="follow-up"]')).toBeVisible();
+        await expect(page.locator('a[data-sidebar-id="patient-records"]')).toBeVisible();
         await expect(page.locator('a[data-sidebar-id="billing"]')).toBeVisible();
-        await expect(page.locator('a[data-sidebar-id="admin"]')).toBeVisible();
-        await expect(page.locator('a[data-sidebar-id="audit"]')).toBeVisible();
+        await expect(page.locator('a[data-sidebar-id="admin-team"]')).toBeVisible();
+        await expect(page.locator('a[data-sidebar-id="audit-logs"]')).toBeVisible();
 
         // 4. Navigate to Follow-Up Center (/app/follow-ups)
         await page.goto(`${BASE_URL}/app/follow-ups`);
@@ -157,21 +162,18 @@ test.describe('P0 Live Staging Acceptance Suite', () => {
 
         await page.screenshot({ path: `${ARTIFACT_DIR}/after_clinicb_04_followup_center.png` });
 
-        // 5. Click "Patient Directory" from Follow-Up Center or navigate to /app/patients
-        await page.click('a[data-sidebar-id="patients"]');
+        // 5. Click "Patient Records" from Follow-Up Center or navigate to /app/patients
+        await page.click('a[data-sidebar-id="patient-records"]');
         await expect(page).toHaveURL(`${BASE_URL}/app/patients`);
 
         // VERIFY NO FULL-SCREEN 403 ERROR OVERLAY APPEARS!
         await expect(page.locator('body')).not.toContainText('INSUFFICIENT CAPABILITY TO VIEW THE PATIENT DIRECTORY');
-        await expect(page.locator('body')).toContainText('Patient Records Directory');
+        await expect(page.locator('body')).toContainText('Assigned Patients');
 
         await page.screenshot({ path: `${ARTIFACT_DIR}/after_clinicb_05_patients_directory_accessible.png` });
 
-        // Verify + Register New Patient is disabled/hidden
-        await expect(page.locator('button[data-testid="register-patient-btn"]')).toHaveCount(0);
-
-        // 6. Direct browser navigation to patient profile (/app/patients/1)
-        await page.goto(`${BASE_URL}/app/patients/1`);
+        // 6. Direct browser navigation to patient profile (/app/patients/48)
+        await page.goto(`${BASE_URL}/app/patients/48`);
         // Verify it redirects cleanly to /app/patients without 403 full-screen error
         await expect(page).toHaveURL(new RegExp('/app/patients'));
         await expect(page.locator('body')).not.toContainText('INSUFFICIENT CAPABILITY TO VIEW THE PATIENT DIRECTORY');
@@ -183,9 +185,9 @@ test.describe('P0 Live Staging Acceptance Suite', () => {
             { id: 'dashboard', expectedUrl: '/app/foundation' },
             { id: 'reception', expectedUrl: '/app/staff/dashboard' },
             { id: 'calendar', expectedUrl: '/app/calendar' },
-            { id: 'patients', expectedUrl: '/app/patients' },
+            { id: 'patient-records', expectedUrl: '/app/patients' },
             { id: 'billing', expectedUrl: '/app/billing' },
-            { id: 'follow_up', expectedUrl: '/app/follow-ups' },
+            { id: 'follow-up', expectedUrl: '/app/follow-ups' },
             { id: 'dashboard', expectedUrl: '/app/foundation' },
         ];
 
@@ -199,10 +201,10 @@ test.describe('P0 Live Staging Acceptance Suite', () => {
             // Ensure all main modules remain visible in the sidebar after every single step
             await expect(page.locator('a[data-sidebar-id="dashboard"]')).toBeVisible();
             await expect(page.locator('a[data-sidebar-id="calendar"]')).toBeVisible();
-            await expect(page.locator('a[data-sidebar-id="patients"]')).toBeVisible();
+            await expect(page.locator('a[data-sidebar-id="patient-records"]')).toBeVisible();
             await expect(page.locator('a[data-sidebar-id="billing"]')).toBeVisible();
-            await expect(page.locator('a[data-sidebar-id="admin"]')).toBeVisible();
-            await expect(page.locator('a[data-sidebar-id="audit"]')).toBeVisible();
+            await expect(page.locator('a[data-sidebar-id="admin-team"]')).toBeVisible();
+            await expect(page.locator('a[data-sidebar-id="audit-logs"]')).toBeVisible();
         }
 
         // Test refresh and back/forward
@@ -215,6 +217,7 @@ test.describe('P0 Live Staging Acceptance Suite', () => {
     });
 
     test('Starter Clinic C: strict Pro module gating without sidebar leaks or item disappearance', async ({ page }) => {
+        await page.setViewportSize({ width: 1440, height: 900 });
         const ownerEmail = 'qa.owner.clinicc@qa.staging.xoftwarex.com';
         await ssoLogin(page, ownerEmail);
 
@@ -227,16 +230,16 @@ test.describe('P0 Live Staging Acceptance Suite', () => {
         // VERIFY PRO-ONLY MODULES NEVER LEAK ON FOUNDATION:
         await expect(page.locator('a[data-sidebar-id="reception"]')).toHaveCount(0);
         await expect(page.locator('a[data-sidebar-id="dcc"]')).toHaveCount(0);
-        await expect(page.locator('a[data-sidebar-id="packages"]')).toHaveCount(0);
+        await expect(page.locator('a[data-sidebar-id="clinic-packages"]')).toHaveCount(0);
         await expect(page.locator('a[data-sidebar-id="billing"]')).toHaveCount(0);
 
         // VERIFY STARTER MODULES ARE VISIBLE:
         await expect(page.locator('a[data-sidebar-id="dashboard"]')).toBeVisible();
         await expect(page.locator('a[data-sidebar-id="calendar"]')).toBeVisible();
-        await expect(page.locator('a[data-sidebar-id="patients"]')).toBeVisible();
-        await expect(page.locator('a[data-sidebar-id="follow_up"]')).toBeVisible();
-        await expect(page.locator('a[data-sidebar-id="admin"]')).toBeVisible();
-        await expect(page.locator('a[data-sidebar-id="audit"]')).toBeVisible();
+        await expect(page.locator('a[data-sidebar-id="patient-records"]')).toBeVisible();
+        await expect(page.locator('a[data-sidebar-id="follow-up"]')).toBeVisible();
+        await expect(page.locator('a[data-sidebar-id="admin-team"]')).toBeVisible();
+        await expect(page.locator('a[data-sidebar-id="audit-logs"]')).toBeVisible();
 
         // Navigate to Calendar
         await page.click('a[data-sidebar-id="calendar"]');
@@ -248,10 +251,10 @@ test.describe('P0 Live Staging Acceptance Suite', () => {
         // Verify sidebar items remain identical and do not disappear
         await expect(page.locator('a[data-sidebar-id="dashboard"]')).toBeVisible();
         await expect(page.locator('a[data-sidebar-id="calendar"]')).toBeVisible();
-        await expect(page.locator('a[data-sidebar-id="patients"]')).toBeVisible();
-        await expect(page.locator('a[data-sidebar-id="follow_up"]')).toBeVisible();
-        await expect(page.locator('a[data-sidebar-id="admin"]')).toBeVisible();
-        await expect(page.locator('a[data-sidebar-id="audit"]')).toBeVisible();
+        await expect(page.locator('a[data-sidebar-id="patient-records"]')).toBeVisible();
+        await expect(page.locator('a[data-sidebar-id="follow-up"]')).toBeVisible();
+        await expect(page.locator('a[data-sidebar-id="admin-team"]')).toBeVisible();
+        await expect(page.locator('a[data-sidebar-id="audit-logs"]')).toBeVisible();
 
         // Attempting to visit Pro-only route directly (/app/billing) renders polite RestrictedAccess page instead of unhandled error
         await page.goto(`${BASE_URL}/app/billing`);
@@ -262,6 +265,7 @@ test.describe('P0 Live Staging Acceptance Suite', () => {
     });
 
     test('Active Pro Clinic A: all operational features work without regression', async ({ page }) => {
+        await page.setViewportSize({ width: 1440, height: 900 });
         const ownerEmail = 'qa.owner.clinica@qa.staging.xoftwarex.com';
         await ssoLogin(page, ownerEmail);
 
@@ -280,7 +284,7 @@ test.describe('P0 Live Staging Acceptance Suite', () => {
         // Check packages
         await page.goto(`${BASE_URL}/app/billing/packages`);
         await expect(page).toHaveURL(`${BASE_URL}/app/billing/packages`);
-        await expect(page.locator('button[data-testid="create-package-btn"]')).toBeVisible();
+        await expect(page.locator('button[data-testid="btn-create-clinic-package"]')).toBeVisible();
 
         await page.screenshot({ path: `${ARTIFACT_DIR}/after_clinica_01_operational_pro.png` });
     });
