@@ -185,3 +185,58 @@
   - `s4-08-clinicb-readonly-workspace.png`: Expired Clinic B read-only banner and write-gated controls.
 - **Clean Database Restoration:**
   - Executed `php artisan migrate --force && php artisan db:seed --class=DevHarnessSeeder`.
+
+---
+
+### Slice 5 — Clinic Packages, Enrollments, Installments, Authoritative Financial Ledger, Billing Center & Receipts (`LEGACY-BIL-01..03`) *(Local Docker + MySQL Verified — Staging Deploy & Owner UAT Pending)*
+- **Environment & Date:** Local Docker stack (`dentra-web` @ `http://127.0.0.1:8000` + `dentra-s0-mysql` `clinic_v2_testing`), observed `2026-11-09T18:32+08:00` on `staging` working tree.
+- **Defects Resolved:**
+  - `DEF-S5-01` (`PatientPackageTab.tsx`): Fixed empty-state enrollment CTA. When `isReadOnly` is true, replaced `+ Enroll Patient in Clinic Package` button with `<span data-testid="package-enroll-readonly-badge">Enrollment Disabled (Read-Only Mode)</span>`. Guarded `handleEnrollSubmit` and `handlePaymentSubmit` against read-only execution.
+- **Backend Implementations & Security Protections Added:**
+  - **Clinic Package Catalog (`LEGACY-BIL-01`):** Eager-loaded package creator on `ClinicPackageController@index`. Added case-insensitive package name uniqueness validation per tenant. Enforced contractual price locking rule (`applied_cannot_edit`): packages with active patient enrollments cannot alter `contract_amount` or `payment_type`. Added Pro-tier plan check: Starter-tier (`clinic-starter`) receives 403 `PLAN_UPGRADE_REQUIRED`.
+  - **Patient Package Enrollment & Amortization (`LEGACY-BIL-02`):** Implemented independent contractual price snapshotting (`total_payable` = `contract_amount - discount_amount`). Enforced single active package rule per patient (canceling previous active package on re-enrollment). Guarded installment payments against overpayment (payment amount cannot exceed `remaining_balance`). Automatically transitioned package to `COMPLETED` when remaining balance reaches zero.
+  - **Authoritative Financial Ledger & Billing Center (`LEGACY-BIL-03`):** Updated `BillingInvoiceController` with segmented `source` filter (`all`, `clinical`, `package`) to distinguish visit-based clinical invoices from package installment invoices. Added date range filtering (`from_date`, `to_date`) and streaming CSV export (`export=csv`). Added admin-only invoice voiding (`voidInvoice`) with reason logging to `security_audit_events`. Linked void transactions to package payments: voiding an invoice linked to a `PackagePayment` marks the payment status as `voided` and restores the patient's package `amount_paid` and `remaining_balance`, reverting `COMPLETED` packages to `ACTIVE`.
+- **Frontend Workspace & Billing Parity:**
+  - `Packages.tsx`: Added `Created Date & Creator` column displaying package creator's name and created timestamp. Added test IDs (`btn-create-clinic-package`, `input-package-name`, `input-contract-amount`, `input-discount-percent`, `btn-submit-create-package`).
+  - `PatientPackageTab.tsx`: Fixed `DEF-S5-01` read-only empty state. Added comprehensive test IDs for package enrollment, notes, and installment payment modal.
+  - `Workspace.tsx`: Initialized `activeTab` from URL query parameter (`?tab=packages`) and added navigation test IDs (`cw-tab-clinical`, `cw-tab-overview`, `cw-tab-timeline`, `cw-tab-billing`, `cw-tab-packages`).
+  - `Billing/Index.tsx`: Added segmented source filter buttons (`All Sources`, `Clinical`, `Package`), date range pickers, CSV export button, and package source badges.
+- **Vitest Unit Suite (`resources/js/__tests__/ClinicPackagesAndInstallmentsParity.test.tsx`):**
+  - **5 passed (5 tests)** in `1.49s`:
+    1. `renders Clinic Packages management page with contract terms and Page 119 lock indicators`: PASSED.
+    2. `enforces Manual Page 119 edit-lock notice and field disabling when editing an enrolled package`: PASSED.
+    3. `renders PatientPackageTab with active package, remaining balance, and payment ledger`: PASSED.
+    4. `renders empty state when patient has no active package`: PASSED.
+    5. `enforces read-only mode by disabling package enrollment in empty state (DEF-S5-01)`: PASSED.
+- **PHPUnit Feature Acceptance:**
+  - `tests/Feature/Billing/Slice5PackagesAndBillingParityTest.php`: **8 passed (86 assertions)** in `27.57s`:
+    1. `test_admin_can_create_edit_and_archive_clinic_package_with_creator_and_uniqueness`: PASSED.
+    2. `test_package_applied_cannot_edit_invariant_locks_contract_terms_when_enrolled`: PASSED.
+    3. `test_patient_package_enrollment_snapshots_contract_price_independently`: PASSED.
+    4. `test_package_installment_payments_update_balances_and_generate_invoices`: PASSED.
+    5. `test_expired_subscription_blocks_package_mutations_and_payments_with_read_only_mode`: PASSED.
+    6. `test_starter_plan_blocks_billing_hub_and_packages_catalog`: PASSED.
+    7. `test_billing_source_filter_reconciliation_between_clinical_and_package_invoices`: PASSED.
+    8. `test_admin_only_invoice_void_reconciles_package_payment_and_balances_with_audit_log`: PASSED.
+  - `tests/Feature/Billing/ClinicPackageAndEnrollmentTest.php`: **11 passed (56 assertions)** in `25.37s`.
+  - `tests/Feature/Clinical/Slice4ClinicalWorkspaceParityTest.php`: **9 passed (61 assertions)** in `24.40s`.
+- **Browser Acceptance (`tests/e2e/slice5_billing_packages_local.spec.ts`):** **1 passed (13.4s)** in headless Chromium (`1440x900` + `390x844`), zero uncaught page errors, zero HTTP 500s:
+  1. Org owner logged in, navigated to `/app/billing/packages`, verified creator column and existing catalog.
+  2. Opened Create Package modal, entered details for `Invisalign Comprehensive Teen`, and created package.
+  3. Navigated to Clinical Workspace Packages tab for patient Antonio Luna, verified empty state and enrolled in package.
+  4. Recorded installment payment of ₱15,000.00 via modal, verified running balance reduced to ₱25,500.00.
+  5. Navigated to `/app/billing`, filtered by `Package` source, verified package installment row with badge.
+  6. Opened Official Receipt / Invoice Ledger modal, verified payment details and line items.
+  7. Verified mobile responsive layout on 390x844 viewport.
+  8. Switched tenant to Expired Clinic B, verified empty-state `+ Enroll` is hidden and `Enrollment Disabled (Read-Only Mode)` badge is displayed (`DEF-S5-01`).
+- **Visual Evidence Artifacts Saved to Artifact Directory:**
+  - `s5-01-clinic-packages-catalog.png`: Clinic packages catalog with Date Created & Creator column and active locks.
+  - `s5-02-create-package-modal.png`: Create clinic package modal with contract terms and discount settings.
+  - `s5-03-patient-package-tab.png`: Patient package tab with active contract, running balance, and installment ledger.
+  - `s5-04-record-installment-modal.png`: Record installment payment modal with payment method and remarks.
+  - `s5-05-billing-hub-source-filter.png`: Billing Hub with segmented source filter (`Package`) and CSV export.
+  - `s5-06-official-receipt-drawer.png`: Official invoice & payment ledger modal displaying transaction receipt.
+  - `s5-07-billing-mobile-390.png`: Mobile 390x844 responsive layout of Billing Center.
+  - `s5-08-clinicb-readonly-billing.png`: Expired Clinic B read-only package tab with `DEF-S5-01` enrollment disabled badge.
+- **Clean Database Restoration:**
+  - Executed `php artisan migrate --force && php artisan db:seed --class=DevHarnessSeeder`.

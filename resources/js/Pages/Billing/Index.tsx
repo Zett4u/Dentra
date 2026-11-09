@@ -28,6 +28,8 @@ interface PaymentEntry {
 interface InvoiceRecord {
   id: number;
   invoice_number: string;
+  source?: 'clinical' | 'package';
+  source_type?: 'clinical' | 'package';
   patient_id: number;
   patient_chart_number: string;
   patient_name: string;
@@ -66,7 +68,10 @@ interface Props {
   summary: BillingSummary;
   invoices: InvoiceRecord[];
   statusFilter: string;
+  sourceFilter?: string;
   searchQuery: string;
+  fromDate?: string;
+  toDate?: string;
   isAdmin: boolean;
   isReadOnly?: boolean;
   canRecordPayment?: boolean;
@@ -80,7 +85,10 @@ export default function BillingIndex({
   summary,
   invoices,
   statusFilter: initialStatus,
+  sourceFilter: initialSource,
   searchQuery: initialSearch,
+  fromDate: initialFromDate,
+  toDate: initialToDate,
   isAdmin,
   isReadOnly,
   canRecordPayment,
@@ -99,7 +107,10 @@ export default function BillingIndex({
   const allowSendReceipt = !resolvedReadOnly && (canSendReceipt ?? effectiveAccess?.actions?.canSendTransactionalEmail ?? true);
   const allowVoidInvoice = !resolvedReadOnly && (canVoidInvoice ?? effectiveAccess?.actions?.canVoid ?? isAdmin);
   const [statusFilter, setStatusFilter] = useState(initialStatus || 'all');
+  const [sourceFilter, setSourceFilter] = useState(initialSource || 'all');
   const [search, setSearch] = useState(initialSearch || '');
+  const [fromDate, setFromDate] = useState(initialFromDate || '');
+  const [toDate, setToDate] = useState(initialToDate || '');
   const [selectedInvoice, setSelectedInvoice] = useState<InvoiceRecord | null>(null);
   const [payModalInvoice, setPayModalInvoice] = useState<InvoiceRecord | null>(null);
   const [voidModalInvoice, setVoidModalInvoice] = useState<InvoiceRecord | null>(null);
@@ -121,17 +132,40 @@ export default function BillingIndex({
   const getCsrfToken = () =>
     document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
 
-  const applyFilters = (nextStatus?: string, nextSearch?: string) => {
+  const applyFilters = (
+    nextStatus?: string,
+    nextSource?: string,
+    nextSearch?: string,
+    nextFrom?: string,
+    nextTo?: string
+  ) => {
     const s = nextStatus !== undefined ? nextStatus : statusFilter;
+    const src = nextSource !== undefined ? nextSource : sourceFilter;
     const q = nextSearch !== undefined ? nextSearch : search;
+    const from = nextFrom !== undefined ? nextFrom : fromDate;
+    const to = nextTo !== undefined ? nextTo : toDate;
     router.get(
       '/app/billing',
       {
-        status: s,
+        status: s !== 'all' ? s : undefined,
+        source: src !== 'all' ? src : undefined,
         search: q || undefined,
+        from_date: from || undefined,
+        to_date: to || undefined,
       },
       { preserveState: true, preserveScroll: true }
     );
+  };
+
+  const handleExportCsv = () => {
+    const params = new URLSearchParams();
+    params.set('export', 'csv');
+    if (statusFilter && statusFilter !== 'all') params.set('status', statusFilter);
+    if (sourceFilter && sourceFilter !== 'all') params.set('source', sourceFilter);
+    if (search) params.set('search', search);
+    if (fromDate) params.set('from_date', fromDate);
+    if (toDate) params.set('to_date', toDate);
+    window.location.href = `/app/billing?${params.toString()}`;
   };
 
   const openPaymentModal = (inv: InvoiceRecord) => {
@@ -326,50 +360,131 @@ export default function BillingIndex({
         </div>
 
         {/* Filter & Search Bar */}
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {[
-              { id: 'all', label: 'All Invoices' },
-              { id: 'unpaid', label: `Unpaid / Partial (${summary.unpaid_count})` },
-              { id: 'paid', label: `Paid (${summary.paid_count})` },
-              { id: 'void', label: `Void / Refunded (${summary.void_count})` },
-            ].map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                data-testid={`billing-filter-${tab.id}`}
-                onClick={() => {
-                  setStatusFilter(tab.id);
-                  applyFilters(tab.id, search);
-                }}
-                className={`px-3.5 py-2 rounded-xl text-xs font-bold transition ${
-                  statusFilter === tab.id
-                    ? 'bg-[#122a50] text-white'
-                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            {/* Status Tabs */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                { id: 'all', label: 'All Invoices' },
+                { id: 'unpaid', label: `Unpaid / Partial (${summary.unpaid_count})` },
+                { id: 'paid', label: `Paid (${summary.paid_count})` },
+                { id: 'void', label: `Void / Refunded (${summary.void_count})` },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  data-testid={`billing-filter-${tab.id}`}
+                  onClick={() => {
+                    setStatusFilter(tab.id);
+                    applyFilters(tab.id, sourceFilter, search, fromDate, toDate);
+                  }}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+                    statusFilter === tab.id
+                      ? 'bg-[#122a50] text-white'
+                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Billing Source Segmented Control */}
+            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-2">
+                Source:
+              </span>
+              {[
+                { id: 'all', label: 'All Sources', testId: 'filter-source-all' },
+                { id: 'clinical', label: 'Clinical', testId: 'filter-source-clinical' },
+                { id: 'package', label: 'Package', testId: 'filter-source-package' },
+              ].map((src) => (
+                <button
+                  key={src.id}
+                  type="button"
+                  data-testid={src.testId}
+                  onClick={() => {
+                    setSourceFilter(src.id);
+                    applyFilters(statusFilter, src.id, search, fromDate, toDate);
+                  }}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                    sourceFilter === src.id
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {src.label}
+                </button>
+              ))}
+            </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <input
-              type="text"
-              data-testid="billing-search-input"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && applyFilters(statusFilter, search)}
-              placeholder="Search invoice #, patient, doctor..."
-              className="px-3.5 py-2 rounded-xl border border-slate-300 text-xs w-64"
-            />
-            <button
-              type="button"
-              onClick={() => applyFilters(statusFilter, search)}
-              className="px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800"
-            >
-              Filter
-            </button>
+          {/* Date Range, Search & Export Actions */}
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="text-slate-500 font-medium">Dates:</span>
+              <input
+                type="date"
+                data-testid="input-from-date"
+                value={fromDate}
+                onChange={(e) => setFromDate(e.target.value)}
+                className="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs text-slate-700"
+                placeholder="From Date"
+              />
+              <span className="text-slate-400">—</span>
+              <input
+                type="date"
+                data-testid="input-to-date"
+                value={toDate}
+                onChange={(e) => setToDate(e.target.value)}
+                className="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs text-slate-700"
+                placeholder="To Date"
+              />
+              {(fromDate || toDate) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFromDate('');
+                    setToDate('');
+                    applyFilters(statusFilter, sourceFilter, search, '', '');
+                  }}
+                  className="text-xs text-rose-600 hover:underline font-semibold cursor-pointer"
+                >
+                  Clear Dates
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                data-testid="billing-search-input"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && applyFilters(statusFilter, sourceFilter, search, fromDate, toDate)}
+                placeholder="Search invoice #, patient, doctor..."
+                className="px-3.5 py-2 rounded-xl border border-slate-300 text-xs w-60"
+              />
+              <button
+                type="button"
+                onClick={() => applyFilters(statusFilter, sourceFilter, search, fromDate, toDate)}
+                className="px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 cursor-pointer"
+              >
+                Filter
+              </button>
+              <button
+                type="button"
+                data-testid="btn-export-billing-csv"
+                onClick={handleExportCsv}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 border border-slate-300 text-slate-700 text-xs font-bold hover:bg-slate-200 cursor-pointer transition"
+                title="Export filtered invoices to CSV"
+              >
+                <svg className="w-3.5 h-3.5 text-slate-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                </svg>
+                <span>Export CSV</span>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -380,6 +495,7 @@ export default function BillingIndex({
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                   <th className="py-3.5 px-4">Invoice #</th>
+                  <th className="py-3.5 px-4 text-center">Source</th>
                   <th className="py-3.5 px-4">Patient</th>
                   <th className="py-3.5 px-4">Attending Dentist</th>
                   <th className="py-3.5 px-4 text-right">Total</th>
@@ -392,7 +508,7 @@ export default function BillingIndex({
               <tbody className="divide-y divide-slate-100">
                 {invoices.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="py-12 text-center text-slate-400">
+                    <td colSpan={9} className="py-12 text-center text-slate-400">
                       No invoices match the current filter.
                     </td>
                   </tr>
@@ -408,6 +524,18 @@ export default function BillingIndex({
                         <div className="text-[10px] text-slate-400 font-normal">
                           {inv.issued_at ? new Date(inv.issued_at).toLocaleString() : '—'}
                         </div>
+                      </td>
+                      <td className="py-3.5 px-4 text-center">
+                        <span
+                          data-testid={`invoice-source-badge-${inv.id}`}
+                          className={`inline-flex px-2 py-0.5 rounded-full font-bold text-[10px] uppercase tracking-wide ${
+                            inv.source === 'package'
+                              ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                              : 'bg-blue-100 text-blue-800 border border-blue-200'
+                          }`}
+                        >
+                          {inv.source === 'package' ? 'Package' : 'Clinical'}
+                        </span>
                       </td>
                       <td className="py-3.5 px-4">
                         <div className="font-bold text-slate-900">{inv.patient_name}</div>

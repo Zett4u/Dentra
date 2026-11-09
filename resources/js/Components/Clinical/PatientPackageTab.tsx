@@ -132,7 +132,7 @@ export default function PatientPackageTab({
 
     const handleEnrollSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (!selectedPackageId) return;
+        if (isReadOnly || !selectedPackageId) return;
         setEnrollError(null);
         setIsEnrolling(true);
 
@@ -171,7 +171,7 @@ export default function PatientPackageTab({
 
     const handlePaymentSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (!activePackage) return;
+        if (isReadOnly || !activePackage) return;
         setPayError(null);
         setIsPaying(true);
 
@@ -236,6 +236,7 @@ export default function PatientPackageTab({
                     <div className="flex items-center gap-2">
                         <button
                             type="button"
+                            data-testid="btn-top-enroll-package"
                             onClick={() => {
                                 setEnrollError(null);
                                 setIsEnrollModalOpen(true);
@@ -248,6 +249,7 @@ export default function PatientPackageTab({
                         {activePackage && activePackage.status === 'ACTIVE' && (
                             <button
                                 type="button"
+                                data-testid="btn-enter-package-payment"
                                 onClick={() => {
                                     setPayError(null);
                                     setPayAmount('');
@@ -402,16 +404,26 @@ export default function PatientPackageTab({
                     <p className="text-xs text-slate-500 max-w-md mx-auto mt-1 mb-5">
                         This patient is not currently enrolled in any clinic treatment package or amortization schedule.
                     </p>
-                    <button
-                        type="button"
-                        onClick={() => {
-                            setEnrollError(null);
-                            setIsEnrollModalOpen(true);
-                        }}
-                        className="px-4 py-2 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 font-bold text-xs rounded-xl shadow-xs transition-all"
-                    >
-                        + Enroll Patient in Clinic Package
-                    </button>
+                    {!isReadOnly ? (
+                        <button
+                            type="button"
+                            data-testid="btn-enroll-patient-package"
+                            onClick={() => {
+                                setEnrollError(null);
+                                setIsEnrollModalOpen(true);
+                            }}
+                            className="px-4 py-2 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 font-bold text-xs rounded-xl shadow-xs transition-all cursor-pointer"
+                        >
+                            + Enroll Patient in Clinic Package
+                        </button>
+                    ) : (
+                        <span
+                            data-testid="package-enroll-readonly-badge"
+                            className="inline-flex items-center px-3.5 py-1.5 rounded-xl bg-slate-100 border border-slate-300 text-slate-600 text-xs font-semibold"
+                        >
+                            Enrollment Disabled (Read-Only Mode)
+                        </span>
+                    )}
                 </div>
             )}
 
@@ -444,7 +456,7 @@ export default function PatientPackageTab({
 
             {/* Enroll Package Modal */}
             {isEnrollModalOpen && (
-                <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+                <div data-testid="modal-enroll-package" className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
                     <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
                         <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-4">
                             <h3 className="text-base font-bold text-slate-900">
@@ -478,6 +490,7 @@ export default function PatientPackageTab({
                                 </label>
                                 <select
                                     required
+                                    data-testid="select-package"
                                     value={selectedPackageId}
                                     onChange={(e) => setSelectedPackageId(e.target.value ? Number(e.target.value) : '')}
                                     className="w-full border border-slate-300 rounded-xl p-2.5 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -497,6 +510,7 @@ export default function PatientPackageTab({
                                 </label>
                                 <textarea
                                     rows={3}
+                                    data-testid="input-package-notes"
                                     value={enrollNotes}
                                     onChange={(e) => setEnrollNotes(e.target.value)}
                                     placeholder="e.g. 12-month installment contract, 1st installment due upon bracket bonding."
@@ -514,8 +528,9 @@ export default function PatientPackageTab({
                                 </button>
                                 <button
                                     type="submit"
+                                    data-testid="btn-confirm-enroll-package"
                                     disabled={isEnrolling || !selectedPackageId}
-                                    className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow-xs disabled:opacity-50"
+                                    className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow-xs disabled:opacity-50 cursor-pointer"
                                 >
                                     {isEnrolling ? 'Enrolling...' : 'Confirm Enrollment'}
                                 </button>
@@ -527,7 +542,7 @@ export default function PatientPackageTab({
 
             {/* Enter Payment Modal */}
             {isPaymentModalOpen && activePackage && (
-                <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+                <div data-testid="modal-package-payment" className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
                     <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
                         <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-4">
                             <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
@@ -556,6 +571,7 @@ export default function PatientPackageTab({
                                 <input
                                     type="number"
                                     required
+                                    data-testid="input-package-pay-amount"
                                     min="0.01"
                                     max={Number(activePackage.remaining_balance)}
                                     step="0.01"
@@ -576,6 +592,7 @@ export default function PatientPackageTab({
                                     </label>
                                     <select
                                         required
+                                        data-testid="select-package-pay-remarks"
                                         value={payRemarks}
                                         onChange={(e) => setPayRemarks(e.target.value)}
                                         className="w-full border border-slate-300 rounded-xl p-2.5 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -591,6 +608,7 @@ export default function PatientPackageTab({
                                         Payment Method <span className="text-red-500">*</span>
                                     </label>
                                     <select
+                                        data-testid="select-package-pay-method"
                                         value={payMethod}
                                         onChange={(e) => setPayMethod(e.target.value)}
                                         className="w-full border border-slate-300 rounded-xl p-2.5 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -614,8 +632,9 @@ export default function PatientPackageTab({
                                 </button>
                                 <button
                                     type="submit"
+                                    data-testid="btn-confirm-package-payment"
                                     disabled={isPaying || !payAmount || Number(payAmount) <= 0}
-                                    className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl shadow-xs disabled:opacity-50"
+                                    className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl shadow-xs disabled:opacity-50 cursor-pointer"
                                 >
                                     {isPaying ? 'Recording...' : 'Post Payment'}
                                 </button>

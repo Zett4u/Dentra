@@ -11,6 +11,8 @@ use App\Domains\Notification\Services\TransactionalEmailService;
 use App\Http\Controllers\Controller;
 use App\Models\Branch;
 use App\Models\Invoice;
+use App\Models\PackagePayment;
+use App\Models\PatientPackage;
 use App\Models\PatientVisit;
 use App\Models\PaymentTransaction;
 use App\Models\Tenant;
@@ -20,6 +22,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response as InertiaResponse;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
@@ -36,7 +39,7 @@ class BillingInvoiceController extends Controller
     /**
      * Render the Clinic Billing, Payments & Receipts Hub (/app/billing).
      */
-    public function index(Request $request): InertiaResponse|JsonResponse
+    public function index(Request $request): InertiaResponse|JsonResponse|StreamedResponse
     {
         $tenantId = (int) TenantContext::current()->getTenantId();
 
@@ -57,7 +60,10 @@ class BillingInvoiceController extends Controller
         $resolvedBranchId = (int) ($branch?->id ?? 1);
 
         $statusFilter = (string) $request->query('status', 'all');
+        $sourceFilter = (string) $request->query('source', 'all');
         $searchQuery = trim((string) $request->query('search', ''));
+        $fromDate = $request->query('from_date');
+        $toDate = $request->query('to_date');
 
         $invoicesQuery = Invoice::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
@@ -71,6 +77,49 @@ class BillingInvoiceController extends Controller
             $invoicesQuery->where('invoice_status', '!=', 'void')->where('payment_status', 'paid');
         } elseif ($statusFilter === 'void') {
             $invoicesQuery->where('invoice_status', 'void');
+        }
+
+        if ($sourceFilter === 'clinical') {
+            $invoicesQuery->where(function ($q) {
+                $q->whereNotNull('visit_id')
+                  ->orWhereHas('items', fn ($iq) => $iq->where('source_type', '!=', 'package'));
+            });
+        } elseif ($sourceFilter === 'package') {
+            $invoicesQuery->whereHas('items', fn ($iq) => $iq->where('source_type', 'package'));
+        }
+
+        if (!empty($fromDate)) {
+            $invoicesQuery->whereDate('created_at', '>=', $fromDate);
+        }
+        if (!empty($toDate)) {
+            $invoicesQuery->whereDate('created_at', '<=', $toDate);
+        }
+
+        if ($request->query('export') === 'csv') {
+            $exportInvoices = $invoicesQuery->get()->map(fn (Invoice $inv) => $this->transformInvoice($inv));
+            $headers = [
+                'Content-Type' => 'text/csv',
+                'Content-Disposition' => 'attachment; filename="billing-invoices-export-' . now()->format('Y-m-d') . '.csv"',
+            ];
+            $callback = function () use ($exportInvoices) {
+                $file = fopen('php://output', 'w');
+                fputcsv($file, ['Invoice Number', 'Patient', 'Chart #', 'Date', 'Total', 'Paid', 'Balance', 'Status', 'Source']);
+                foreach ($exportInvoices as $inv) {
+                    fputcsv($file, [
+                        $inv['invoice_number'],
+                        $inv['patient_name'],
+                        $inv['patient_chart_number'],
+                        $inv['issued_at'] ?? '',
+                        number_format($inv['total'], 2, '.', ''),
+                        number_format($inv['total_paid'], 2, '.', ''),
+                        number_format($inv['balance_due'], 2, '.', ''),
+                        $inv['invoice_status'] === 'void' ? 'VOID' : strtoupper($inv['payment_status']),
+                        strtoupper($inv['source'] ?? 'CLINICAL'),
+                    ]);
+                }
+                fclose($file);
+            };
+            return response()->stream($callback, 200, $headers);
         }
 
         $invoices = $invoicesQuery->limit(150)->get()->map(fn (Invoice $inv) => $this->transformInvoice($inv))->values();
@@ -113,6 +162,10 @@ class BillingInvoiceController extends Controller
                 'success' => true,
                 'summary' => $summary,
                 'invoices' => $invoices,
+                'statusFilter' => $statusFilter,
+                'sourceFilter' => $sourceFilter,
+                'fromDate' => $fromDate,
+                'toDate' => $toDate,
                 'isReadOnly' => $isReadOnly,
                 'canRecordPayment' => $canRecordPayment,
                 'canSendReceipt' => $canSendReceipt,
@@ -124,7 +177,10 @@ class BillingInvoiceController extends Controller
             'summary' => $summary,
             'invoices' => $invoices,
             'statusFilter' => $statusFilter,
+            'sourceFilter' => $sourceFilter,
             'searchQuery' => $searchQuery,
+            'fromDate' => $fromDate,
+            'toDate' => $toDate,
             'isAdmin' => $isAdmin,
             'isReadOnly' => $isReadOnly,
             'canRecordPayment' => $canRecordPayment,
@@ -351,6 +407,32 @@ class BillingInvoiceController extends Controller
                 'notes' => trim(($lockedInvoice->notes ? $lockedInvoice->notes . "\n" : '') . "[VOIDED by {$user->name}: {$validated['reason']}]"),
             ]);
 
+            // If this invoice was linked to a package payment, void the package payment and restore the package balance
+            $packagePayment = PackagePayment::where('tenant_id', $tenantId)
+                ->where('invoice_id', $lockedInvoice->id)
+                ->first();
+            if ($packagePayment && $packagePayment->status !== 'voided') {
+                $packagePayment->update([
+                    'status' => 'voided',
+                    'voided_by_user_id' => $user->id,
+                    'void_reason' => $validated['reason'],
+                    'voided_at' => now(),
+                ]);
+                $patientPackage = PatientPackage::where('tenant_id', $tenantId)
+                    ->where('id', $packagePayment->patient_package_id)
+                    ->lockForUpdate()
+                    ->first();
+                if ($patientPackage) {
+                    $patientPackage->amount_paid = max(0.00, round((float) $patientPackage->amount_paid - (float) $packagePayment->amount_paid, 2));
+                    $patientPackage->remaining_balance = min((float) $patientPackage->total_payable, round((float) $patientPackage->remaining_balance + (float) $packagePayment->amount_paid, 2));
+                    if ($patientPackage->status === 'COMPLETED' && $patientPackage->remaining_balance > 0) {
+                        $patientPackage->status = 'ACTIVE';
+                        $patientPackage->completed_at = null;
+                    }
+                    $patientPackage->save();
+                }
+            }
+
             $this->auditService->logSecurityEvent(
                 actorType: 'user',
                 actorId: (int) $user->id,
@@ -463,9 +545,14 @@ class BillingInvoiceController extends Controller
 
     private function transformInvoice(Invoice $inv): array
     {
+        $isPackage = $inv->items->contains(fn ($item) => $item->source_type === 'package');
+        $source = $isPackage ? 'package' : 'clinical';
+
         return [
             'id' => (int) $inv->id,
             'invoice_number' => $inv->invoice_number,
+            'source' => $source,
+            'source_type' => $source,
             'patient_id' => (int) $inv->patient_id,
             'patient_chart_number' => $inv->patient?->chart_number ?? 'N/A',
             'patient_name' => $inv->patient ? "{$inv->patient->first_name} {$inv->patient->last_name}" : 'Patient',
@@ -493,6 +580,8 @@ class BillingInvoiceController extends Controller
             'voided_at' => $inv->voided_at?->toIso8601String(),
             'items' => $inv->items->map(fn ($item) => [
                 'id' => (int) $item->id,
+                'source_type' => $item->source_type ?? 'service',
+                'source_id' => $item->source_id ? (int) $item->source_id : null,
                 'description' => $item->service_name_snapshot,
                 'service_name' => $item->service_name_snapshot,
                 'tooth_number' => $item->tooth_number_snapshot,

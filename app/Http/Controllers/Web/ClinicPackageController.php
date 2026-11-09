@@ -55,6 +55,7 @@ class ClinicPackageController extends Controller
         $perPage = (int) $request->query('per_page', 15);
 
         $query = ClinicPackage::where('tenant_id', $tenantId)
+            ->with('creator')
             ->withCount('patientPackages');
 
         if ($search !== '') {

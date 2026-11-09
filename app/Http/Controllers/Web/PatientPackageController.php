@@ -20,6 +20,10 @@ class PatientPackageController extends Controller
     public function index(int $patientId): JsonResponse
     {
         $tenantId = (int) TenantContext::require()->getTenantId();
+        $effectiveAccess = app(\App\Domains\Subscription\Contracts\EntitlementResolver::class)->resolveForTenant($tenantId);
+        if ($effectiveAccess->getPlanCode() === 'clinic-starter') {
+            abort(403, 'PLAN_UPGRADE_REQUIRED: Clinic packages and installment plans require a Pro subscription.');
+        }
 
         $patient = Patient::where('tenant_id', $tenantId)->findOrFail($patientId);
 
@@ -58,6 +62,9 @@ class PatientPackageController extends Controller
     {
         $tenantId = (int) TenantContext::require()->getTenantId();
         $effectiveAccess = app(\App\Domains\Subscription\Contracts\EntitlementResolver::class)->resolveForTenant($tenantId);
+        if ($effectiveAccess->getPlanCode() === 'clinic-starter') {
+            abort(403, 'PLAN_UPGRADE_REQUIRED: Clinic packages and installment plans require a Pro subscription.');
+        }
         if ($effectiveAccess->isReadOnly()) {
             abort(403, 'READ_ONLY_MODE: Patient package enrollment is disabled while the subscription is in read-only mode.');
         }
@@ -89,6 +96,9 @@ class PatientPackageController extends Controller
     {
         $tenantId = (int) TenantContext::require()->getTenantId();
         $effectiveAccess = app(\App\Domains\Subscription\Contracts\EntitlementResolver::class)->resolveForTenant($tenantId);
+        if ($effectiveAccess->getPlanCode() === 'clinic-starter') {
+            abort(403, 'PLAN_UPGRADE_REQUIRED: Clinic packages and installment plans require a Pro subscription.');
+        }
         if ($effectiveAccess->isReadOnly()) {
             abort(403, 'READ_ONLY_MODE: Recording package installment payments is disabled while the subscription is in read-only mode.');
         }

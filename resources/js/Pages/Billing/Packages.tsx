@@ -14,6 +14,13 @@ export interface ClinicPackageItem {
     status: 'ACTIVE' | 'ARCHIVED';
     patient_packages_count?: number;
     created_at: string;
+    created_by?: number;
+    creator?: {
+        id: number;
+        name?: string;
+        first_name?: string;
+        last_name?: string;
+    };
 }
 
 interface PackagesProps {
@@ -320,6 +327,7 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                             <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold uppercase tracking-wider text-[11px]">
                                 <tr>
                                     <th className="py-3.5 px-4">Package Name</th>
+                                    <th className="py-3.5 px-4 text-left">Created Date & Creator</th>
                                     <th className="py-3.5 px-4">Payment Structure</th>
                                     <th className="py-3.5 px-4 text-right">Contract Amount</th>
                                     <th className="py-3.5 px-4 text-center">Discount</th>
@@ -331,7 +339,7 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                             <tbody className="divide-y divide-slate-100">
                                 {packages.data.length === 0 ? (
                                     <tr>
-                                        <td colSpan={7} className="py-12 text-center text-slate-400">
+                                        <td colSpan={8} className="py-12 text-center text-slate-400">
                                             <svg className="w-10 h-10 mx-auto text-slate-300 mb-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
                                             </svg>
@@ -357,6 +365,14 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                                                 <td className="py-3.5 px-4">
                                                     <div className="font-bold text-slate-900 text-sm">{pkg.package_name}</div>
                                                     <div className="text-[11px] text-slate-400 font-mono">ID: #{pkg.id}</div>
+                                                </td>
+                                                <td className="py-3.5 px-4 text-left">
+                                                    <span className="block font-medium text-slate-900">
+                                                        {pkg.creator?.name || (pkg.creator?.first_name ? `${pkg.creator.first_name} ${pkg.creator.last_name}` : 'Clinic Admin')}
+                                                    </span>
+                                                    <span className="block text-[10px] text-slate-400 font-mono">
+                                                        {pkg.created_at ? new Date(pkg.created_at).toLocaleDateString() : '—'}
+                                                    </span>
                                                 </td>
                                                 <td className="py-3.5 px-4">
                                                     <span
@@ -415,8 +431,9 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                                                         <div className="inline-flex items-center gap-1.5">
                                                             <button
                                                                 type="button"
+                                                                data-testid={`btn-edit-package-${pkg.id}`}
                                                                 onClick={() => openEditModal(pkg)}
-                                                                className="p-1.5 text-slate-600 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                                                                className="p-1.5 text-slate-600 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
                                                                 title="Edit Package"
                                                             >
                                                                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -427,8 +444,9 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                                                             {!isArchived && (
                                                                 <button
                                                                     type="button"
+                                                                    data-testid={`btn-archive-package-${pkg.id}`}
                                                                     onClick={() => setArchivingPackage(pkg)}
-                                                                    className="p-1.5 text-slate-600 hover:text-amber-700 hover:bg-amber-50 rounded-lg transition-colors"
+                                                                    className="p-1.5 text-slate-600 hover:text-amber-700 hover:bg-amber-50 rounded-lg transition-colors cursor-pointer"
                                                                     title="Archive Package"
                                                                 >
                                                                     <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -512,6 +530,8 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                                 <input
                                     type="text"
                                     required
+                                    data-testid="input-package-name"
+                                    id="packageName"
                                     value={formName}
                                     onChange={(e) => setFormName(e.target.value)}
                                     placeholder="e.g. Orthodontic Metal Braces Comprehensive"
@@ -525,6 +545,7 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                                         Payment Structure <span className="text-red-500">*</span>
                                     </label>
                                     <select
+                                        data-testid="select-payment-type"
                                         value={formPaymentType}
                                         onChange={(e) => setFormPaymentType(e.target.value as any)}
                                         className="w-full border border-slate-300 rounded-xl p-2.5 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -541,6 +562,8 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                                         min="0"
                                         max="100"
                                         step="0.01"
+                                        data-testid="input-discount-percent"
+                                        id="discountPercent"
                                         value={formDiscount}
                                         onChange={(e) => setFormDiscount(e.target.value)}
                                         className="w-full border border-slate-300 rounded-xl p-2.5 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -557,6 +580,8 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                                     required
                                     min="0.01"
                                     step="0.01"
+                                    data-testid="input-contract-amount"
+                                    id="contractAmount"
                                     value={formAmount}
                                     onChange={(e) => setFormAmount(e.target.value)}
                                     placeholder="e.g. 50000.00"
@@ -568,14 +593,15 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                                 <button
                                     type="button"
                                     onClick={() => setIsCreateModalOpen(false)}
-                                    className="px-4 py-2 border border-slate-300 rounded-xl text-slate-700 hover:bg-slate-50 font-medium"
+                                    className="px-4 py-2 border border-slate-300 rounded-xl text-slate-700 hover:bg-slate-50 font-medium cursor-pointer"
                                 >
                                     Cancel
                                 </button>
                                 <button
                                     type="submit"
+                                    data-testid="btn-submit-create-package"
                                     disabled={isSubmitting}
-                                    className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow-xs disabled:opacity-50"
+                                    className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow-xs disabled:opacity-50 cursor-pointer"
                                 >
                                     {isSubmitting ? 'Creating...' : 'Create Package'}
                                 </button>

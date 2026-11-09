@@ -215,4 +215,34 @@ describe('Milestone S1-11.2: Clinic Packages & Installments Parity (Feature G3)'
 
         expect(screen.getByText('+ Enroll Patient in Clinic Package')).toBeInTheDocument();
     });
+
+    it('enforces read-only mode by disabling package enrollment in empty state (DEF-S5-01)', async () => {
+        const mockFetch = vi.fn().mockResolvedValue({
+            ok: true,
+            json: async () => ({
+                patient_id: 13,
+                active_package: null,
+                package_history: [],
+                available_packages: mockPackages,
+            }),
+        });
+        global.fetch = mockFetch;
+
+        render(
+            <PatientPackageTab
+                patientId={13}
+                patientName="Apolinario Mabini"
+                isReadOnly={true}
+            />
+        );
+
+        await waitFor(() => {
+            expect(screen.getByText('No Active Treatment Package')).toBeInTheDocument();
+        });
+
+        // + Enroll button must NOT be rendered
+        expect(screen.queryByText('+ Enroll Patient in Clinic Package')).not.toBeInTheDocument();
+        // Read-only indicator badge must be displayed
+        expect(screen.getByText('Enrollment Disabled (Read-Only Mode)')).toBeInTheDocument();
+    });
 });

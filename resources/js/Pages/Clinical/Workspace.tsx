@@ -49,7 +49,11 @@ interface WorkspaceProps {
 
 export default function Workspace({ encounter }: WorkspaceProps) {
     const { visit, patient, treating_doctor, scheduled_doctor, queue_ticket, appointment, clinical_note, attachments, ledger } = encounter;
-    const [activeTab, setActiveTab] = useState<'clinical' | 'overview' | 'timeline' | 'billing' | 'packages'>('clinical');
+    const initialUrlTab = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('tab') : null;
+    const resolvedInitialTab = initialUrlTab && ['clinical', 'overview', 'timeline', 'billing', 'packages'].includes(initialUrlTab)
+        ? (initialUrlTab as 'clinical' | 'overview' | 'timeline' | 'billing' | 'packages')
+        : 'clinical';
+    const [activeTab, setActiveTab] = useState<'clinical' | 'overview' | 'timeline' | 'billing' | 'packages'>(resolvedInitialTab);
     const initialChartMode = encounter.default_clinical_chart === 'digital_index_card'
         ? 'index_card'
         : encounter.default_clinical_chart === 'odontogram'
@@ -182,6 +186,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                         <nav className="flex space-x-6 overflow-x-auto" aria-label="Tabs">
                             <button
                                 type="button"
+                                data-testid="cw-tab-clinical"
                                 onClick={() => setActiveTab('clinical')}
                                 className={`py-3 px-1 border-b-2 font-bold text-xs inline-flex items-center gap-2 whitespace-nowrap transition-colors ${
                                     activeTab === 'clinical'
@@ -197,6 +202,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
 
                             <button
                                 type="button"
+                                data-testid="cw-tab-overview"
                                 onClick={() => setActiveTab('overview')}
                                 className={`py-3 px-1 border-b-2 font-bold text-xs inline-flex items-center gap-2 whitespace-nowrap transition-colors ${
                                     activeTab === 'overview'
@@ -212,6 +218,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
 
                             <button
                                 type="button"
+                                data-testid="cw-tab-timeline"
                                 onClick={() => setActiveTab('timeline')}
                                 className={`py-3 px-1 border-b-2 font-bold text-xs inline-flex items-center gap-2 whitespace-nowrap transition-colors ${
                                     activeTab === 'timeline'
@@ -227,6 +234,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
 
                             <button
                                 type="button"
+                                data-testid="cw-tab-billing"
                                 onClick={() => setActiveTab('billing')}
                                 className={`py-3 px-1 border-b-2 font-bold text-xs inline-flex items-center gap-2 whitespace-nowrap transition-colors ${
                                     activeTab === 'billing'
@@ -242,6 +250,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
 
                             <button
                                 type="button"
+                                data-testid="cw-tab-packages"
                                 onClick={() => setActiveTab('packages')}
                                 className={`py-3 px-1 border-b-2 font-bold text-xs inline-flex items-center gap-2 whitespace-nowrap transition-colors ${
                                     activeTab === 'packages'
