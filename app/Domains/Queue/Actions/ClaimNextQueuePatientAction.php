@@ -3,6 +3,7 @@
 namespace App\Domains\Queue\Actions;
 
 use App\Domains\Appointment\Services\CalendarChangePublisher;
+use App\Models\Appointment;
 use App\Models\DentistChairSession;
 use App\Models\DentistProfile;
 use App\Models\PatientVisit;
@@ -157,6 +158,12 @@ class ClaimNextQueuePatientAction
 
             // 6. Create Patient Visit record
             $scheduledDoctorId = $candidate->scheduled_dentist_user_id ?: ($candidate->dentist_user_id ?: $dentistUserId);
+            $appointmentPurpose = null;
+            if ($candidate->appointment_id) {
+                $linkedAppt = Appointment::find($candidate->appointment_id);
+                $appointmentPurpose = $linkedAppt?->purpose;
+            }
+
             $visit = PatientVisit::create([
                 'tenant_id' => $tenantId,
                 'branch_id' => $branchId,
@@ -167,6 +174,7 @@ class ClaimNextQueuePatientAction
                 'queue_ticket_id' => $candidate->id,
                 'status' => 'open',
                 'visit_type' => $candidate->is_walk_in ? 'walk_in' : ($candidate->queue_type === 'open_time' ? 'open_time' : 'consultation'),
+                'chief_complaint' => $appointmentPurpose ?: null,
                 'started_at' => now(),
             ]);
 

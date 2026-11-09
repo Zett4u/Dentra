@@ -48,7 +48,7 @@ class AppointmentConfirmationMail extends Mailable
         }
         $clinicName = $tenant?->name ?? 'Dental Aesthetics Clinic';
         $branchName = $branch?->name ?? 'Main Branch';
-        $purpose = $this->appointment->notes ?? 'Dental Consultation & Assessment';
+        $purpose = $this->appointment->purpose ?: ($this->appointment->notes ?? 'Dental Consultation & Assessment');
 
         // Format date and time
         if ($this->appointment->scheduling_type === 'open_time') {

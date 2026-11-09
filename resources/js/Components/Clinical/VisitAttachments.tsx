@@ -238,6 +238,7 @@ export const VisitAttachments: React.FC<VisitAttachmentsProps> = ({
                             <div className="flex-1 w-full">
                                 <input
                                     id="cwAttachmentFileInput"
+                                    data-testid="cw-attachment-file-input"
                                     type="file"
                                     accept="image/jpeg,image/png,image/webp,image/gif"
                                     onChange={(e) => setSelectedFile(e.target.files?.[0] || null)}
@@ -248,6 +249,7 @@ export const VisitAttachments: React.FC<VisitAttachmentsProps> = ({
 
                             <button
                                 id="cwUploadAttachmentBtn"
+                                data-testid="cw-upload-attachment-btn"
                                 type="submit"
                                 disabled={isUploading || !selectedFile}
                                 className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors shadow-xs disabled:opacity-50 text-nowrap"
@@ -300,6 +302,7 @@ export const VisitAttachments: React.FC<VisitAttachmentsProps> = ({
                         {attachments.map((att, idx) => (
                             <div
                                 key={att.id}
+                                data-testid={`cw-attachment-thumb-${idx}`}
                                 onClick={() => { setActiveLightboxIndex(idx); setRotation(0); }}
                                 className="group relative bg-white border border-slate-200 rounded-xl overflow-hidden hover:shadow-md hover:border-blue-300 transition-all cursor-pointer flex flex-col"
                             >
@@ -320,6 +323,7 @@ export const VisitAttachments: React.FC<VisitAttachmentsProps> = ({
                                     {!isLocked && (
                                         <button
                                             type="button"
+                                            data-testid={`cw-delete-attachment-${att.id}`}
                                             onClick={(e) => { void handleDelete(att.id, e); }}
                                             title="Delete Attachment"
                                             className="absolute top-2 right-2 w-6 h-6 rounded-full bg-slate-900/70 hover:bg-rose-600 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"

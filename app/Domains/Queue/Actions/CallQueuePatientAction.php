@@ -85,6 +85,12 @@ class CallQueuePatientAction
             }
 
             // 3. Create Patient Visit record
+            $appointmentPurpose = $ticket->appointment_id
+                ? \App\Models\Appointment::withoutGlobalScopes()
+                    ->where('tenant_id', $ticket->tenant_id)
+                    ->where('id', $ticket->appointment_id)
+                    ->value('purpose')
+                : null;
             $scheduledDoctorId = $ticket->scheduled_dentist_user_id ?: ($ticket->dentist_user_id ?: $dentistUserId);
             $visit = PatientVisit::create([
                 'tenant_id' => $ticket->tenant_id,
@@ -96,6 +102,7 @@ class CallQueuePatientAction
                 'queue_ticket_id' => $ticket->id,
                 'status' => 'open',
                 'visit_type' => $ticket->is_walk_in ? 'walk_in' : ($ticket->queue_type === 'open_time' ? 'open_time' : 'consultation'),
+                'chief_complaint' => $appointmentPurpose ?: null,
                 'started_at' => now(),
             ]);
 

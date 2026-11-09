@@ -20,6 +20,7 @@ class Appointment extends Model
         'patient_id',
         'dentist_user_id',
         'scheduling_type',
+        'purpose',
         'appointment_day',
         'scheduled_start_at',
         'scheduled_end_at',
@@ -75,6 +76,11 @@ class Appointment extends Model
     public function walkInIntakes(): HasMany
     {
         return $this->hasMany(WalkInIntake::class);
+    }
+
+    public function visits(): HasMany
+    {
+        return $this->hasMany(PatientVisit::class, 'appointment_id');
     }
 
     public function statusHistories(): HasMany

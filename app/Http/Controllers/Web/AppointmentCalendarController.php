@@ -6,21 +6,33 @@ use App\Context\BranchContext;
 use App\Context\TenantContext;
 use App\Domains\Appointment\Actions\CreateAppointmentAction;
 use App\Domains\Appointment\Actions\RescheduleAppointmentAction;
+use App\Domains\Appointment\Services\CalendarChangePublisher;
 use App\Domains\Appointment\Services\DentistAvailabilityService;
+use App\Domains\Queue\Actions\CallQueuePatientAction;
+use App\Domains\Queue\Actions\CheckInQueueTicketAction;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\RescheduleAppointmentRequest;
 use App\Http\Requests\StoreAppointmentRequest;
 use App\Models\Appointment;
+use App\Models\AppointmentStatusHistory;
 use App\Models\Branch;
+use App\Models\DentistProfile;
+use App\Models\Invoice;
 use App\Models\Patient;
+use App\Models\PatientVisit;
+use App\Models\ProcedureTemplate;
+use App\Models\QueueTicket;
 use App\Models\User;
+use App\Models\VisitTreatmentLedger;
 use App\Models\WalkInIntake;
+use App\Services\Audit\SecurityAuditService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -75,6 +87,7 @@ class AppointmentCalendarController extends Controller
                 'users.last_name',
                 'dentist_profiles.specialization',
                 'dentist_profiles.license_number',
+                'dentist_profiles.queue_status',
             ])
             ->get()
             ->map(fn ($d) => [
@@ -82,20 +95,29 @@ class AppointmentCalendarController extends Controller
                 'name' => 'Dr. '.$d->first_name.' '.$d->last_name,
                 'specialization' => $d->specialization ?? 'General Dentistry',
                 'license_number' => $d->license_number,
+                'queue_status' => $d->queue_status ?? 'available',
             ])
             ->values()
             ->all();
 
+        $dentistMetaById = collect($dentists)->keyBy('id');
+
         // Selected dentist filter (0 = All Doctors by default, matching Legacy V1)
         $selectedDentistId = (int) $request->input('dentist_id', 0);
 
-        // 2. Fetch accessible patients for booking modal (strictly scoped to tenant and active branch unless org admin)
-        $patientsQuery = Patient::where('tenant_id', $tenantId);
+        // 2. Fetch accessible patients for booking modal (strictly scoped to tenant and active branch when branch-assigned)
+        $patientsQuery = Patient::where('tenant_id', $tenantId)
+            ->where('status', 'active');
         if (! $branchContext->isOrgAdminBypass() && $branchId > 0) {
-            $patientsQuery->whereHas('branchAssignments', function ($sub) use ($tenantId, $branchId) {
-                $sub->withoutGlobalScopes()
-                    ->where('tenant_id', $tenantId)
-                    ->where('branch_id', $branchId);
+            $patientsQuery->where(function ($sub) use ($tenantId, $branchId) {
+                $sub->whereHas('branchAssignments', function ($ba) use ($tenantId, $branchId) {
+                    $ba->withoutGlobalScopes()
+                        ->where('tenant_id', $tenantId)
+                        ->where('branch_id', $branchId);
+                })->orWhereDoesntHave('branchAssignments', function ($ba) use ($tenantId) {
+                    $ba->withoutGlobalScopes()
+                        ->where('tenant_id', $tenantId);
+                });
             });
         }
 
@@ -151,9 +173,10 @@ class AppointmentCalendarController extends Controller
             $appointmentsQuery->where('dentist_user_id', $selectedDentistId);
         }
 
-        $appointments = $appointmentsQuery->orderByRaw('COALESCE(scheduled_start_at, CONCAT(appointment_day, " 00:00:00")) ASC')->get()->map(function ($appt) {
+        $appointments = $appointmentsQuery->orderByRaw('COALESCE(scheduled_start_at, CONCAT(appointment_day, " 00:00:00")) ASC')->get()->map(function ($appt) use ($dentistMetaById) {
             $patient = $appt->patient;
             $dentist = $appt->dentist;
+            $dentistMeta = $dentistMetaById->get((int) $appt->dentist_user_id);
 
             $patientName = $patient
                 ? trim("{$patient->last_name}, {$patient->first_name}")
@@ -172,7 +195,10 @@ class AppointmentCalendarController extends Controller
                 'patient_chart_number' => $patient?->chart_number,
                 'dentist_user_id' => (int) $appt->dentist_user_id,
                 'dentist_name' => $dentistName,
+                'dentist_specialization' => $dentistMeta['specialization'] ?? 'General Dentistry',
+                'dentist_queue_status' => $dentistMeta['queue_status'] ?? 'available',
                 'scheduling_type' => $appt->scheduling_type,
+                'purpose' => $appt->purpose,
                 'appointment_day' => $appt->appointment_day?->format('Y-m-d') ?? substr((string) $appt->scheduled_start_at, 0, 10),
                 'scheduled_start_at' => $appt->scheduled_start_at?->format('Y-m-d H:i:s'),
                 'scheduled_end_at' => $appt->scheduled_end_at?->format('Y-m-d H:i:s'),
@@ -182,6 +208,35 @@ class AppointmentCalendarController extends Controller
                 'notes' => $appt->notes,
             ];
         })->values()->all();
+
+        $templateSuggestions = ProcedureTemplate::where('tenant_id', $tenantId)
+            ->where('is_active', true)
+            ->where(function ($q) use ($branchId) {
+                $q->whereNull('branch_id')->orWhere('branch_id', $branchId);
+            })
+            ->orderBy('sort_order')
+            ->orderBy('finding_text')
+            ->get(['finding_text', 'trigger_keyword'])
+            ->flatMap(fn ($t) => array_filter([trim((string) $t->finding_text), trim((string) $t->trigger_keyword)]))
+            ->all();
+
+        $procedureSuggestions = collect(array_merge([
+            'Consultation',
+            'Dental Prophylaxis',
+            'Tooth Extraction',
+            'Composite Restoration',
+            'Root Canal Therapy',
+            'Orthodontic Adjustment',
+            'Follow-Up Checkup',
+            'Periapical X-Ray',
+            'Dental Crown',
+            'Scaling & Polishing',
+        ], $templateSuggestions))
+            ->map(fn ($s) => trim((string) $s))
+            ->filter()
+            ->unique(fn ($s) => mb_strtolower($s))
+            ->values()
+            ->all();
 
         // 5. Walk-in intake count for today
         $todayDate = now($timezone)->format('Y-m-d');
@@ -201,6 +256,7 @@ class AppointmentCalendarController extends Controller
             'walkInsTodayCount' => $walkInsTodayCount,
             'canCreate' => $canCreate && ! $isReadOnly,
             'isReadOnly' => $isReadOnly,
+            'procedureSuggestions' => $procedureSuggestions,
         ]);
     }
 
@@ -254,9 +310,14 @@ class AppointmentCalendarController extends Controller
             $query->where('dentist_user_id', $selectedDentistId);
         }
 
-        $events = $query->orderByRaw('COALESCE(scheduled_start_at, CONCAT(appointment_day, " 00:00:00")) ASC')->get()->map(function ($appt) {
+        $dentistProfiles = DentistProfile::where('tenant_id', $tenantId)
+            ->get(['user_id', 'specialization', 'queue_status'])
+            ->keyBy('user_id');
+
+        $events = $query->orderByRaw('COALESCE(scheduled_start_at, CONCAT(appointment_day, " 00:00:00")) ASC')->get()->map(function ($appt) use ($dentistProfiles) {
             $patient = $appt->patient;
             $dentist = $appt->dentist;
+            $dentistProfile = $dentistProfiles->get((int) $appt->dentist_user_id);
 
             $patientName = $patient
                 ? trim("{$patient->last_name}, {$patient->first_name}")
@@ -268,7 +329,7 @@ class AppointmentCalendarController extends Controller
 
             $colorPalette = match ($appt->status) {
                 'confirmed' => ['bg' => '#e7f5f9', 'border' => '#2897b3', 'text' => '#0e4b5c'],
-                'in_progress' => ['bg' => '#fef9c3', 'border' => '#c5a059', 'text' => '#785312'],
+                'checked_in', 'seated', 'in_progress' => ['bg' => '#fef9c3', 'border' => '#c5a059', 'text' => '#785312'],
                 'completed' => ['bg' => '#d1fae5', 'border' => '#10b981', 'text' => '#065f46'],
                 'cancelled' => ['bg' => '#f3f4f6', 'border' => '#9ca3af', 'text' => '#6b7280'],
                 'no_show' => ['bg' => '#fee2e2', 'border' => '#f43f5e', 'text' => '#9f1239'],
@@ -296,7 +357,10 @@ class AppointmentCalendarController extends Controller
                     'patient_chart_number' => $patient?->chart_number,
                     'dentist_user_id' => (int) $appt->dentist_user_id,
                     'dentist_name' => $dentistName,
+                    'dentist_specialization' => $dentistProfile?->specialization ?? 'General Dentistry',
+                    'dentist_queue_status' => $dentistProfile?->queue_status ?? 'available',
                     'scheduling_type' => $appt->scheduling_type,
+                    'purpose' => $appt->purpose,
                     'appointment_day' => $dayStr,
                     'scheduled_start_at' => $appt->scheduled_start_at?->format('Y-m-d H:i:s'),
                     'scheduled_end_at' => $appt->scheduled_end_at?->format('Y-m-d H:i:s'),
@@ -372,6 +436,9 @@ class AppointmentCalendarController extends Controller
             $appointment->loadMissing(['patient', 'dentist']);
             $patient = $appointment->patient;
             $dentist = $appointment->dentist;
+            $dentistProfile = DentistProfile::where('tenant_id', (int) $tenantContext->getTenantId())
+                ->where('user_id', (int) $appointment->dentist_user_id)
+                ->first(['specialization', 'queue_status']);
 
             $patientName = $patient
                 ? trim("{$patient->last_name}, {$patient->first_name}")
@@ -380,6 +447,8 @@ class AppointmentCalendarController extends Controller
             $dentistName = $dentist
                 ? trim("Dr. {$dentist->first_name} {$dentist->last_name}")
                 : 'Assigned Dentist';
+
+            $isOpenTime = $appointment->scheduling_type === 'open_time';
 
             return response()->json([
                 'success' => true,
@@ -391,11 +460,14 @@ class AppointmentCalendarController extends Controller
                     'patient_chart_number' => $patient?->chart_number,
                     'dentist_user_id' => (int) $appointment->dentist_user_id,
                     'dentist_name' => $dentistName,
+                    'dentist_specialization' => $dentistProfile?->specialization ?? 'General Dentistry',
+                    'dentist_queue_status' => $dentistProfile?->queue_status ?? 'available',
                     'scheduling_type' => $appointment->scheduling_type,
+                    'purpose' => $appointment->purpose,
                     'appointment_day' => $appointment->appointment_day?->format('Y-m-d'),
                     'scheduled_start_at' => $appointment->scheduled_start_at?->format('Y-m-d H:i:s'),
                     'scheduled_end_at' => $appointment->scheduled_end_at?->format('Y-m-d H:i:s'),
-                    'time_label' => $appointment->scheduled_start_at ? $appointment->scheduled_start_at->format('h:i A') : 'Queue',
+                    'time_label' => $isOpenTime ? 'Open' : ($appointment->scheduled_start_at ? $appointment->scheduled_start_at->format('h:i A') : 'Queue'),
                     'status' => $appointment->status,
                     'revision' => (int) $appointment->revision,
                     'notes' => $appointment->notes,
@@ -451,6 +523,9 @@ class AppointmentCalendarController extends Controller
         $updated->loadMissing(['patient', 'dentist']);
         $patient = $updated->patient;
         $dentist = $updated->dentist;
+        $dentistProfile = DentistProfile::where('tenant_id', (int) $tenantContext->getTenantId())
+            ->where('user_id', (int) $updated->dentist_user_id)
+            ->first(['specialization', 'queue_status']);
 
         $patientName = $patient
             ? trim("{$patient->last_name}, {$patient->first_name}")
@@ -459,6 +534,8 @@ class AppointmentCalendarController extends Controller
         $dentistName = $dentist
             ? trim("Dr. {$dentist->first_name} {$dentist->last_name}")
             : 'Assigned Dentist';
+
+        $isOpenTime = $updated->scheduling_type === 'open_time';
 
         return response()->json([
             'success' => true,
@@ -471,14 +548,533 @@ class AppointmentCalendarController extends Controller
                 'patient_chart_number' => $patient?->chart_number,
                 'dentist_user_id' => (int) $updated->dentist_user_id,
                 'dentist_name' => $dentistName,
+                'dentist_specialization' => $dentistProfile?->specialization ?? 'General Dentistry',
+                'dentist_queue_status' => $dentistProfile?->queue_status ?? 'available',
                 'scheduling_type' => $updated->scheduling_type,
+                'purpose' => $updated->purpose,
                 'appointment_day' => $updated->appointment_day?->format('Y-m-d'),
                 'scheduled_start_at' => $updated->scheduled_start_at?->format('Y-m-d H:i:s'),
                 'scheduled_end_at' => $updated->scheduled_end_at?->format('Y-m-d H:i:s'),
-                'time_label' => $updated->scheduled_start_at ? $updated->scheduled_start_at->format('h:i A') : 'Queue',
+                'time_label' => $isOpenTime ? 'Open' : ($updated->scheduled_start_at ? $updated->scheduled_start_at->format('h:i A') : 'Queue'),
                 'status' => $updated->status,
                 'revision' => (int) $updated->revision,
                 'notes' => $updated->notes,
+            ],
+        ]);
+    }
+
+    /**
+     * Async patient search for the Calendar appointment booking modal.
+     */
+    public function patients(Request $request): JsonResponse
+    {
+        $tenantContext = TenantContext::current();
+        $branchContext = BranchContext::current();
+
+        if (! $tenantContext || ! $branchContext) {
+            return response()->json(['success' => false, 'message' => 'Context missing.'], 403);
+        }
+
+        $tenantId = (int) $tenantContext->getTenantId();
+        $branchId = (int) $branchContext->getBranchId();
+        $user = $request->user();
+
+        $canSearch = $this->capabilityResolver->can($user, 'appointments.create', $tenantContext, $branchContext)
+            || $this->capabilityResolver->can($user, 'appointments.view', $tenantContext, $branchContext)
+            || $this->capabilityResolver->can($user, 'patients.view', $tenantContext, $branchContext);
+
+        if (! $canSearch) {
+            return response()->json(['success' => false, 'message' => 'Unauthorized.'], 403);
+        }
+
+        $query = Patient::where('tenant_id', $tenantId)
+            ->where('status', 'active');
+
+        if (! $branchContext->isOrgAdminBypass() && $branchId > 0) {
+            $query->where(function ($sub) use ($tenantId, $branchId) {
+                $sub->whereHas('branchAssignments', function ($ba) use ($tenantId, $branchId) {
+                    $ba->withoutGlobalScopes()
+                        ->where('tenant_id', $tenantId)
+                        ->where('branch_id', $branchId);
+                })->orWhereDoesntHave('branchAssignments', function ($ba) use ($tenantId) {
+                    $ba->withoutGlobalScopes()
+                        ->where('tenant_id', $tenantId);
+                });
+            });
+        }
+
+        $term = trim((string) $request->input('q', ''));
+        if ($term !== '') {
+            $escaped = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $term);
+            $like = "%{$escaped}%";
+            $query->where(function ($sub) use ($like) {
+                $sub->where('chart_number', 'LIKE', $like)
+                    ->orWhere('first_name', 'LIKE', $like)
+                    ->orWhere('middle_name', 'LIKE', $like)
+                    ->orWhere('last_name', 'LIKE', $like)
+                    ->orWhereRaw("CONCAT(first_name, ' ', last_name) LIKE ?", [$like])
+                    ->orWhereRaw("CONCAT(last_name, ', ', first_name) LIKE ?", [$like]);
+            });
+        }
+
+        $patients = $query
+            ->orderBy('last_name')
+            ->orderBy('first_name')
+            ->limit(50)
+            ->get()
+            ->map(fn ($p) => [
+                'id' => (int) $p->id,
+                'chart_number' => $p->chart_number,
+                'name' => trim("{$p->last_name}, {$p->first_name} {$p->middle_name}"),
+                'dob' => $p->dob?->format('Y-m-d'),
+                'gender' => $p->gender,
+            ])
+            ->values()
+            ->all();
+
+        return response()->json([
+            'success' => true,
+            'patients' => $patients,
+        ]);
+    }
+
+    /**
+     * Live booked patient count badge and duplicate-booking signal for a chosen day.
+     */
+    public function dayCount(Request $request): JsonResponse
+    {
+        $tenantContext = TenantContext::current();
+        $branchContext = BranchContext::current();
+
+        if (! $tenantContext || ! $branchContext) {
+            return response()->json(['success' => false, 'message' => 'Context missing.'], 403);
+        }
+
+        $user = $request->user();
+        $canView = $this->capabilityResolver->can($user, 'appointments.view', $tenantContext, $branchContext)
+            || $this->capabilityResolver->can($user, 'appointments.create', $tenantContext, $branchContext);
+
+        if (! $canView) {
+            return response()->json(['success' => false, 'message' => 'Unauthorized.'], 403);
+        }
+
+        $date = trim((string) $request->input('date', ''));
+        if (! preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
+            return response()->json(['success' => false, 'message' => 'Invalid date parameter.'], 422);
+        }
+
+        $tenantId = (int) $tenantContext->getTenantId();
+        $branchId = (int) $branchContext->getBranchId();
+        $dentistUserId = (int) $request->input('dentist_user_id', 0);
+        $patientId = (int) $request->input('patient_id', 0);
+        $excludeAppointmentId = (int) $request->input('exclude_appointment_id', 0);
+
+        $baseQuery = Appointment::where('tenant_id', $tenantId)
+            ->where('branch_id', $branchId)
+            ->active()
+            ->whereDate('appointment_day', $date);
+
+        if ($excludeAppointmentId > 0) {
+            $baseQuery->where('id', '!=', $excludeAppointmentId);
+        }
+
+        $totalDayCount = (clone $baseQuery)->count();
+        $dentistDayCount = $dentistUserId > 0
+            ? (clone $baseQuery)->where('dentist_user_id', $dentistUserId)->count()
+            : $totalDayCount;
+        $patientSameDayCount = $patientId > 0
+            ? (clone $baseQuery)->where('patient_id', $patientId)->count()
+            : 0;
+
+        return response()->json([
+            'success' => true,
+            'date' => $date,
+            'total_day_count' => $totalDayCount,
+            'dentist_day_count' => $dentistDayCount,
+            'patient_same_day_count' => $patientSameDayCount,
+            'has_patient_same_day' => $patientSameDayCount > 0,
+        ]);
+    }
+
+    /**
+     * Appointment-scoped billing summary for Quick View (returns graceful 200 notice when plan lacks billing).
+     */
+    public function billingSummary(Request $request, string $appointment): JsonResponse
+    {
+        $tenantContext = TenantContext::current();
+        $branchContext = BranchContext::current();
+
+        if (! $tenantContext || ! $branchContext) {
+            return response()->json(['success' => false, 'message' => 'Context missing.'], 403);
+        }
+
+        $tenantId = (int) $tenantContext->getTenantId();
+        $branchId = (int) $branchContext->getBranchId();
+        $user = $request->user();
+
+        $canViewAppt = $this->capabilityResolver->can($user, 'appointments.view', $tenantContext, $branchContext)
+            || $this->capabilityResolver->can($user, 'appointments.create', $tenantContext, $branchContext);
+
+        if (! $canViewAppt) {
+            return response()->json(['success' => false, 'message' => 'Unauthorized.'], 403);
+        }
+
+        $appt = Appointment::where('tenant_id', $tenantId)
+            ->where('branch_id', $branchId)
+            ->find((int) $appointment);
+
+        if (! $appt) {
+            return response()->json(['success' => false, 'error' => 'APPOINTMENT_NOT_FOUND', 'message' => 'Appointment not found.'], 404);
+        }
+
+        $effectiveAccess = $this->entitlementResolver->resolveForTenant($tenantId);
+        $entitlements = $effectiveAccess->getEntitlements();
+        $hasBillingPlan = $effectiveAccess->getPlanCode() !== 'clinic-starter'
+            && (
+                ! is_array($entitlements)
+                || ! isset($entitlements[0])
+                || in_array('clinic_billing', $entitlements, true)
+                || in_array('billing', $entitlements, true)
+            );
+
+        $hasBillingCap = $this->capabilityResolver->can($user, 'billing.view', $tenantContext, $branchContext)
+            || $this->capabilityResolver->can($user, 'billing.write', $tenantContext, $branchContext)
+            || $this->capabilityResolver->can($user, 'billing.process_payment', $tenantContext, $branchContext);
+
+        if (! $hasBillingPlan || ! $hasBillingCap) {
+            return response()->json([
+                'success' => true,
+                'can_view_billing' => false,
+                'restriction_reason' => ! $hasBillingPlan ? 'PLAN_UPGRADE_REQUIRED' : 'UNAUTHORIZED_BILLING_VIEW',
+                'message' => ! $hasBillingPlan
+                    ? 'Clinical invoicing and billing ledger summaries require a Pro subscription plan.'
+                    : 'Your role does not include permission to inspect clinic billing ledgers.',
+            ]);
+        }
+
+        $visit = PatientVisit::where('tenant_id', $tenantId)
+            ->where('appointment_id', $appt->id)
+            ->orderByDesc('id')
+            ->first();
+
+        $invoices = Invoice::where('tenant_id', $tenantId)
+            ->where(function ($q) use ($appt, $visit) {
+                $q->where('appointment_id', $appt->id);
+                if ($visit) {
+                    $q->orWhere('visit_id', $visit->id);
+                }
+            })
+            ->orderByDesc('id')
+            ->get();
+
+        $activeInvoices = $invoices->filter(fn (Invoice $inv) => ! in_array((string) $inv->invoice_status, ['void', 'voided'], true));
+
+        $ledgerRows = $visit
+            ? VisitTreatmentLedger::where('tenant_id', $tenantId)
+                ->where('visit_id', $visit->id)
+                ->where('is_deleted', false)
+                ->get(['fee', 'discount_amount', 'paid_amount'])
+            : collect();
+
+        $ledgerTotal = (float) $ledgerRows->sum(fn ($r) => max(0.0, (float) $r->fee - (float) $r->discount_amount));
+        $ledgerPaid = (float) $ledgerRows->sum('paid_amount');
+
+        if ($activeInvoices->isNotEmpty()) {
+            $treatmentTotal = round((float) $activeInvoices->sum('total_amount'), 2);
+            $paidAmount = round((float) $activeInvoices->sum('amount_paid'), 2);
+            $balanceDue = round((float) $activeInvoices->sum('balance_due'), 2);
+        } else {
+            $treatmentTotal = round($ledgerTotal, 2);
+            $paidAmount = round($ledgerPaid, 2);
+            $balanceDue = round(max(0.0, $ledgerTotal - $ledgerPaid), 2);
+        }
+
+        $patientNonVoidedInvoices = Invoice::where('tenant_id', $tenantId)
+            ->where('patient_id', $appt->patient_id)
+            ->whereNotIn('invoice_status', ['void', 'voided'])
+            ->get(['id', 'visit_id', 'balance_due']);
+
+        $invoicedVisitIds = $patientNonVoidedInvoices->pluck('visit_id')->filter()->unique()->all();
+
+        $uninvoicedLedgerRows = VisitTreatmentLedger::where('tenant_id', $tenantId)
+            ->where('patient_id', $appt->patient_id)
+            ->where('is_deleted', false)
+            ->when(! empty($invoicedVisitIds), fn ($q) => $q->where(function ($sub) use ($invoicedVisitIds) {
+                $sub->whereNull('visit_id')->orWhereNotIn('visit_id', $invoicedVisitIds);
+            }))
+            ->get(['fee', 'discount_amount', 'paid_amount']);
+
+        $uninvoicedBalance = (float) $uninvoicedLedgerRows->sum(fn ($r) => max(0.0, (float) $r->fee - (float) $r->discount_amount - (float) $r->paid_amount));
+        $patientRunningBalance = round((float) $patientNonVoidedInvoices->sum('balance_due') + $uninvoicedBalance, 2);
+
+        return response()->json([
+            'success' => true,
+            'can_view_billing' => true,
+            'visit_id' => $visit?->id,
+            'summary' => [
+                'treatment_total' => $treatmentTotal,
+                'paid_amount' => $paidAmount,
+                'balance_due' => $balanceDue,
+            ],
+            'patient_running_balance' => $patientRunningBalance,
+            'invoices' => $activeInvoices->values()->map(fn (Invoice $inv) => [
+                'id' => (int) $inv->id,
+                'invoice_number' => $inv->invoice_number,
+                'invoice_status' => $inv->invoice_status,
+                'payment_status' => $inv->payment_status,
+                'total_amount' => round((float) $inv->total_amount, 2),
+                'amount_paid' => round((float) $inv->amount_paid, 2),
+                'balance_due' => round((float) $inv->balance_due, 2),
+                'issued_at' => ($inv->finalized_at ?? $inv->created_at)?->format('Y-m-d'),
+            ])->values()->all(),
+        ]);
+    }
+
+    /**
+     * Direct doctor-initiated encounter start from an appointment in Calendar Quick View.
+     */
+    public function startVisit(
+        Request $request,
+        string $appointment,
+        CheckInQueueTicketAction $checkInAction,
+        CallQueuePatientAction $callAction,
+        SecurityAuditService $auditService,
+        CalendarChangePublisher $changePublisher
+    ): JsonResponse {
+        $tenantContext = TenantContext::current();
+        $branchContext = BranchContext::current();
+
+        if (! $tenantContext || ! $branchContext) {
+            return response()->json(['success' => false, 'message' => 'Context missing.'], 403);
+        }
+
+        $tenantId = (int) $tenantContext->getTenantId();
+        $branchId = (int) $branchContext->getBranchId();
+        $user = $request->user();
+
+        $effectiveAccess = $this->entitlementResolver->resolveForTenant($tenantId);
+        if ($effectiveAccess->getSubscriptionState()->isReadOnlyMode()) {
+            return response()->json([
+                'success' => false,
+                'error' => 'SUBSCRIPTION_EXPIRED_READ_ONLY',
+                'message' => 'Your subscription is in Read-Only mode. Clinical encounters cannot be started.',
+            ], 403);
+        }
+
+        $actorRole = $tenantContext->getRole() ?: $user->role;
+        if ($actorRole !== 'doctor' || ! $this->capabilityResolver->can($user, 'visits.open', $tenantContext, $branchContext)) {
+            return response()->json([
+                'success' => false,
+                'error' => 'UNAUTHORIZED_CLINICAL_ENCOUNTER',
+                'message' => 'Only verified treating doctors can start clinical encounters.',
+            ], 403);
+        }
+
+        $dentistProfile = DentistProfile::where('tenant_id', $tenantId)
+            ->where('user_id', $user->id)
+            ->first();
+
+        if (! $dentistProfile || ! $dentistProfile->isVerified()) {
+            return response()->json([
+                'success' => false,
+                'error' => 'UNVERIFIED_DENTIST',
+                'message' => 'Your clinical credentials must be verified to start a clinical encounter.',
+            ], 403);
+        }
+
+        $appt = Appointment::with(['patient', 'dentist'])
+            ->where('tenant_id', $tenantId)
+            ->where('branch_id', $branchId)
+            ->find((int) $appointment);
+
+        if (! $appt) {
+            return response()->json(['success' => false, 'error' => 'APPOINTMENT_NOT_FOUND', 'message' => 'Appointment not found in active branch.'], 404);
+        }
+
+        if ((int) $appt->dentist_user_id !== (int) $user->id) {
+            return response()->json([
+                'success' => false,
+                'error' => 'DENTIST_ASSIGNMENT_MISMATCH',
+                'message' => 'Only the dentist assigned to this appointment can start its clinical visit.',
+            ], 403);
+        }
+
+        if (in_array($appt->status, ['cancelled', 'no_show', 'completed'], true)) {
+            return response()->json([
+                'success' => false,
+                'error' => 'APPOINTMENT_NOT_STARTABLE',
+                'message' => 'Cancelled, no-show, or completed appointments cannot start a new clinical visit.',
+            ], 422);
+        }
+
+        try {
+            $visit = DB::transaction(function () use (
+                $appt,
+                $tenantId,
+                $branchId,
+                $user,
+                $checkInAction,
+                $callAction,
+                $auditService,
+                $changePublisher
+            ): PatientVisit {
+                $lockedAppt = Appointment::where('tenant_id', $tenantId)
+                    ->where('branch_id', $branchId)
+                    ->whereKey($appt->id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+                $existingOpenVisit = PatientVisit::where('tenant_id', $tenantId)
+                    ->where('branch_id', $branchId)
+                    ->where('appointment_id', $lockedAppt->id)
+                    ->where('status', 'open')
+                    ->orderByDesc('id')
+                    ->first();
+
+                if (! $existingOpenVisit) {
+                    $ticket = QueueTicket::where('tenant_id', $tenantId)
+                        ->where('branch_id', $branchId)
+                        ->where('appointment_id', $lockedAppt->id)
+                        ->whereIn('status', ['pending', 'waiting', 'current'])
+                        ->orderByDesc('id')
+                        ->lockForUpdate()
+                        ->first();
+
+                    if (! $ticket) {
+                        $checkInResult = $checkInAction->execute([
+                            'tenant_id' => $tenantId,
+                            'branch_id' => $branchId,
+                            'patient_id' => (int) $lockedAppt->patient_id,
+                            'dentist_user_id' => (int) $lockedAppt->dentist_user_id,
+                            'appointment_id' => (int) $lockedAppt->id,
+                            'is_walk_in' => false,
+                            'queue_type' => $lockedAppt->scheduling_type === 'open_time' ? 'open_time' : 'fixed_one_hour',
+                        ], $user);
+                        $ticket = $checkInResult['ticket'];
+                    }
+
+                    if ($ticket->status === 'current' && ! empty($ticket->visit_id)) {
+                        if ((int) $ticket->dentist_user_id !== (int) $user->id) {
+                            throw new \DomainException('Patient is currently seated with another dentist.');
+                        }
+                        $existingOpenVisit = PatientVisit::where('tenant_id', $tenantId)
+                            ->where('id', (int) $ticket->visit_id)
+                            ->first();
+                    }
+
+                    if (! $existingOpenVisit) {
+                        if ($ticket->status === 'current' && (int) $ticket->appointment_id !== (int) $lockedAppt->id) {
+                            throw new \DomainException('Patient currently has another active in-chair queue session.');
+                        }
+
+                        if (in_array($ticket->status, ['pending', 'waiting'], true)) {
+                            $ticket = $callAction->execute($ticket, (int) $user->id, $user);
+                        }
+
+                        if (! empty($ticket->visit_id)) {
+                            $existingOpenVisit = PatientVisit::where('tenant_id', $tenantId)
+                                ->where('id', (int) $ticket->visit_id)
+                                ->first();
+                        }
+                    }
+                }
+
+                if (! $existingOpenVisit) {
+                    throw new \DomainException('Unable to open clinical encounter for this appointment.');
+                }
+
+                $lockedAppt->refresh();
+                $fromStatus = (string) $lockedAppt->status;
+                if ($fromStatus !== 'seated') {
+                    $newRevision = (int) $lockedAppt->revision + 1;
+                    $lockedAppt->update([
+                        'status' => 'seated',
+                        'revision' => $newRevision,
+                    ]);
+
+                    AppointmentStatusHistory::create([
+                        'tenant_id' => $tenantId,
+                        'branch_id' => $branchId,
+                        'appointment_id' => $lockedAppt->id,
+                        'from_status' => $fromStatus,
+                        'to_status' => 'seated',
+                        'actor_user_id' => $user->id,
+                        'revision' => $newRevision,
+                        'reason_code' => 'VISIT_STARTED',
+                        'notes' => 'Doctor initiated clinical encounter #'.$existingOpenVisit->id.' directly from calendar.',
+                        'created_at' => now(),
+                    ]);
+
+                    $auditService->logSecurityEvent(
+                        actorType: 'user',
+                        actorId: $user->id,
+                        action: 'appointment.visit_started',
+                        tenantId: $tenantId,
+                        resourceType: 'appointment',
+                        resourceId: $lockedAppt->id,
+                        context: [
+                            'appointment_id' => $lockedAppt->id,
+                            'visit_id' => $existingOpenVisit->id,
+                            'tenant_id' => $tenantId,
+                            'branch_id' => $branchId,
+                            'from_status' => $fromStatus,
+                            'to_status' => 'seated',
+                            'revision' => $newRevision,
+                        ]
+                    );
+
+                    $changePublisher->record(
+                        tenantId: $tenantId,
+                        branchId: $branchId,
+                        changeType: CalendarChangePublisher::QUEUE_TICKET_CALLED,
+                        appointmentId: (int) $lockedAppt->id,
+                        revision: $newRevision,
+                        changeDate: $lockedAppt->appointment_day instanceof \DateTimeInterface
+                            ? $lockedAppt->appointment_day->format('Y-m-d')
+                            : (string) $lockedAppt->appointment_day,
+                        dentistUserId: (int) $lockedAppt->dentist_user_id,
+                        queueTicketId: $existingOpenVisit->queue_ticket_id ? (int) $existingOpenVisit->queue_ticket_id : null
+                    );
+                }
+
+                return $existingOpenVisit;
+            });
+        } catch (\DomainException $e) {
+            return response()->json([
+                'success' => false,
+                'error' => 'VISIT_START_REJECTED',
+                'message' => $e->getMessage(),
+            ], 422);
+        }
+
+        $appt->refresh()->loadMissing(['patient', 'dentist']);
+        $patient = $appt->patient;
+        $dentist = $appt->dentist;
+        $isOpenTime = $appt->scheduling_type === 'open_time';
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Clinical encounter started successfully.',
+            'visit_id' => (int) $visit->id,
+            'redirect_url' => "/app/clinical/encounters/{$visit->id}",
+            'appointment' => [
+                'id' => (int) $appt->id,
+                'patient_id' => (int) $appt->patient_id,
+                'patient_name' => $patient ? trim("{$patient->last_name}, {$patient->first_name}") : 'Unknown Patient',
+                'patient_chart_number' => $patient?->chart_number,
+                'dentist_user_id' => (int) $appt->dentist_user_id,
+                'dentist_name' => $dentist ? trim("Dr. {$dentist->first_name} {$dentist->last_name}") : 'Assigned Dentist',
+                'dentist_specialization' => $dentistProfile->specialization ?? 'General Dentistry',
+                'dentist_queue_status' => $dentistProfile->queue_status ?? 'available',
+                'scheduling_type' => $appt->scheduling_type,
+                'purpose' => $appt->purpose,
+                'appointment_day' => $appt->appointment_day?->format('Y-m-d'),
+                'scheduled_start_at' => $appt->scheduled_start_at?->format('Y-m-d H:i:s'),
+                'scheduled_end_at' => $appt->scheduled_end_at?->format('Y-m-d H:i:s'),
+                'time_label' => $isOpenTime ? 'Open' : ($appt->scheduled_start_at ? $appt->scheduled_start_at->format('h:i A') : 'Queue'),
+                'status' => $appt->status,
+                'revision' => (int) $appt->revision,
+                'notes' => $appt->notes,
             ],
         ]);
     }

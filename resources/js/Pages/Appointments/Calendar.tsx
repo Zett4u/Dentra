@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Head, router } from '@inertiajs/react';
+import { Head, router, usePage } from '@inertiajs/react';
+import type { SharedInertiaProps } from '@/types/inertia';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import {
     CreateAppointmentModal,
@@ -46,6 +47,7 @@ export interface CalendarPageProps {
     };
     dentists: DentistOption[];
     patients: PatientOption[];
+    procedureSuggestions?: string[];
     selectedDentistId: number;
     currentMonth: string; // "YYYY-MM"
     currentDate: string; // "YYYY-MM-DD"
@@ -65,6 +67,7 @@ export default function CalendarPage({
     branch,
     dentists,
     patients,
+    procedureSuggestions,
     selectedDentistId,
     currentDate,
     appointments,
@@ -73,9 +76,63 @@ export default function CalendarPage({
     walkInsTodayCount,
     flash,
 }: CalendarPageProps) {
+    const sharedProps = usePage<SharedInertiaProps>().props;
+    const effectiveAccess = sharedProps.effectiveAccess;
+    const effectiveReadOnly =
+        isReadOnly ||
+        Boolean(effectiveAccess?.is_read_only ?? sharedProps.navigation?.is_read_only ?? false);
+    const effectiveCanCreate =
+        !effectiveReadOnly &&
+        Boolean(effectiveAccess ? effectiveAccess.actions?.appointments_create : canCreate);
+    const effectiveCanReschedule =
+        !effectiveReadOnly &&
+        Boolean(
+            effectiveAccess
+                ? (effectiveAccess.actions?.canRescheduleAppointment ??
+                    effectiveAccess.actions?.appointments_reschedule)
+                : canCreate
+        );
+    const effectiveCanCancel =
+        !effectiveReadOnly &&
+        Boolean(
+            effectiveAccess
+                ? (effectiveAccess.actions?.canCancelAppointment ??
+                    effectiveAccess.actions?.appointments_cancel)
+                : canCreate
+        );
+    const effectiveCanManageStatus =
+        !effectiveReadOnly &&
+        Boolean(effectiveAccess ? effectiveAccess.actions?.appointments_manage_status : canCreate);
+    const effectiveCanSendReminder =
+        !effectiveReadOnly &&
+        Boolean(
+            effectiveAccess
+                ? (effectiveAccess.actions?.canSendFollowUp ||
+                    effectiveAccess.actions?.followup_send ||
+                    effectiveAccess.actions?.canSendTransactionalEmail ||
+                    effectiveAccess.actions?.appointments_manage_status)
+                : canCreate
+        );
+    const effectiveCanCheckIn =
+        !effectiveReadOnly &&
+        Boolean(
+            effectiveAccess
+                ? (effectiveAccess.actions?.canCheckIn ?? effectiveAccess.actions?.queue_manage)
+                : false
+        );
+    const effectiveRole =
+        effectiveAccess?.role ?? sharedProps.tenant?.role ?? sharedProps.auth?.user?.role;
+    const effectiveIsDoctor = effectiveRole === 'doctor';
+    const effectiveCanStartVisit =
+        !effectiveReadOnly &&
+        effectiveIsDoctor &&
+        Boolean(effectiveAccess?.is_verified_dentist ?? false);
+    const currentUserId = sharedProps.auth?.user?.id;
+
     const calendarRef = useRef<CalendarHandle>(null);
     const activeRangeRef = useRef<{ start: string; end: string }>({ start: '', end: '' });
     const shouldFetchRangeRef = useRef<boolean>(false);
+    const deepLinkedIdRef = useRef<number | null>(null);
 
     const [currentView, setCurrentView] = useState<CalendarViewType>('dayGridMonth');
     const [title, setTitle] = useState<string>('Calendar');
@@ -97,8 +154,9 @@ export default function CalendarPage({
     const [calendarAppointments, setCalendarAppointments] = useState<CalendarAppointment[]>(appointments);
     const [selectedAppointment, setSelectedAppointment] = useState<CalendarEventProps | null>(null);
     const [reschedulingAppointment, setReschedulingAppointment] = useState<CalendarEventProps | null>(null);
+    const [duplicatingAppointment, setDuplicatingAppointment] = useState<CalendarEventProps | null>(null);
     const [isCreateModalOpen, setIsCreateModalOpen] = useState<boolean>(() => {
-        if (typeof window !== 'undefined' && canCreate && !isReadOnly) {
+        if (typeof window !== 'undefined' && effectiveCanCreate) {
             const params = new URLSearchParams(window.location.search);
             return Boolean(params.get('patient_id'));
         }
@@ -131,6 +189,26 @@ export default function CalendarPage({
     useEffect(() => {
         setCalendarAppointments(appointments);
     }, [appointments]);
+
+    useEffect(() => {
+        if (typeof window === 'undefined') return;
+        const params = new URLSearchParams(window.location.search);
+        const rawApptId = params.get('appointment_id');
+        if (!rawApptId) return;
+        const parsedId = Number(rawApptId);
+        if (!Number.isFinite(parsedId) || parsedId <= 0 || deepLinkedIdRef.current === parsedId) {
+            return;
+        }
+        const match = calendarAppointments.find((a) => a.id === parsedId);
+        if (match) {
+            deepLinkedIdRef.current = parsedId;
+            if (match.appointment_day) {
+                setActiveDate(match.appointment_day);
+                calendarRef.current?.gotoDate(match.appointment_day);
+            }
+            setSelectedAppointment(match);
+        }
+    }, [calendarAppointments]);
 
     useEffect(() => {
         if (typeof window === 'undefined') return;
@@ -593,11 +671,12 @@ export default function CalendarPage({
             return;
         }
 
-        if (!canCreate || isReadOnly) {
+        if (!effectiveCanCreate) {
             return;
         }
 
         setReschedulingAppointment(null);
+        setDuplicatingAppointment(null);
 
         // If dateStr has ISO time (e.g., 2026-11-05T10:00:00), extract YYYY-MM-DD and HH:mm:ss
         if (dateStr.includes('T')) {
@@ -624,7 +703,21 @@ export default function CalendarPage({
     // Click "Reschedule" inside the Appointment Details Drawer -> opens Editor Drawer in Reschedule mode
     const handleOpenRescheduleDrawer = (appointment: CalendarEventProps) => {
         setSelectedAppointment(null);
+        setDuplicatingAppointment(null);
         setReschedulingAppointment(appointment);
+        setIsCreateModalOpen(true);
+    };
+
+    // Click "Duplicate / Follow-Up" inside Quick View More menu -> opens Create Drawer prefilled
+    const handleDuplicateAppointment = (appointment: CalendarEventProps) => {
+        setSelectedAppointment(null);
+        setReschedulingAppointment(null);
+        setDuplicatingAppointment(appointment);
+        if (appointment.dentist_user_id) {
+            setModalDefaultDentistId(appointment.dentist_user_id);
+        }
+        setModalDefaultDate(currentDate);
+        setModalDefaultSlot('');
         setIsCreateModalOpen(true);
     };
 
@@ -658,6 +751,7 @@ export default function CalendarPage({
                     appointment_day: newDateStr,
                     scheduling_type: 'fixed_one_hour',
                     selected_slot: newSlotStr,
+                    purpose: appointment.purpose || null,
                     notes: appointment.notes || null,
                     expected_revision: appointment.revision || 1,
                 }),
@@ -712,6 +806,7 @@ export default function CalendarPage({
     const handleAppointmentCreated = (newAppt: Record<string, unknown>, isReschedule = false) => {
         setIsCreateModalOpen(false);
         setReschedulingAppointment(null);
+        setDuplicatingAppointment(null);
         const patientName = String(newAppt.patient_name || 'Patient');
         const apptDate = String(newAppt.appointment_day || '');
         const timeLabel = String(newAppt.time_label || '');
@@ -723,7 +818,10 @@ export default function CalendarPage({
         );
 
         // Optimistically append/update if full event payload returned
-        if (typeof newAppt.id === 'number' && typeof newAppt.scheduled_start_at === 'string') {
+        if (
+            typeof newAppt.id === 'number' &&
+            (typeof newAppt.scheduled_start_at === 'string' || newAppt.scheduling_type === 'open_time')
+        ) {
             const createdEvent: CalendarAppointment = {
                 id: Number(newAppt.id),
                 patient_id: Number(newAppt.patient_id || 0),
@@ -731,9 +829,15 @@ export default function CalendarPage({
                 patient_chart_number: typeof newAppt.patient_chart_number === 'string' ? newAppt.patient_chart_number : undefined,
                 dentist_user_id: Number(newAppt.dentist_user_id || modalDefaultDentistId),
                 dentist_name: String(newAppt.dentist_name || 'Assigned Dentist'),
+                dentist_specialization: typeof newAppt.dentist_specialization === 'string' ? newAppt.dentist_specialization : undefined,
+                dentist_queue_status: typeof newAppt.dentist_queue_status === 'string' ? newAppt.dentist_queue_status : undefined,
                 scheduling_type: String(newAppt.scheduling_type || 'fixed_one_hour'),
+                purpose: typeof newAppt.purpose === 'string' ? newAppt.purpose : undefined,
                 appointment_day: apptDate,
-                scheduled_start_at: String(newAppt.scheduled_start_at),
+                scheduled_start_at:
+                    typeof newAppt.scheduled_start_at === 'string'
+                        ? String(newAppt.scheduled_start_at)
+                        : undefined,
                 scheduled_end_at: typeof newAppt.scheduled_end_at === 'string' ? newAppt.scheduled_end_at : undefined,
                 time_label: timeLabel,
                 status: String(newAppt.status || 'confirmed'),
@@ -769,7 +873,7 @@ export default function CalendarPage({
             return false;
         }
         if (normalizedSearch !== '') {
-            const haystack = [a.patient_name, a.patient_chart_number, a.dentist_name, a.notes, a.status]
+            const haystack = [a.patient_name, a.patient_chart_number, a.dentist_name, a.purpose, a.notes, a.status]
                 .filter(Boolean)
                 .join(' ')
                 .toLowerCase();
@@ -811,7 +915,7 @@ export default function CalendarPage({
 
             <div className="flex min-h-0 flex-1 flex-col bg-white">
                 {/* Read-Only Subscription Warning Banner */}
-                {isReadOnly && (
+                {effectiveReadOnly && (
                     <div
                         data-testid="calendarReadOnlyBanner"
                         className="flex items-center justify-between bg-amber-600 px-4 py-2.5 text-xs font-semibold text-white shadow-xs"
@@ -883,9 +987,10 @@ export default function CalendarPage({
                         searchQuery={searchQuery}
                         onSearchChange={setSearchQuery}
                         timezone={branch.timezone}
-                        canCreate={canCreate && !isReadOnly}
+                        canCreate={effectiveCanCreate}
                         onNewAppointment={() => {
                             setReschedulingAppointment(null);
+                            setDuplicatingAppointment(null);
                             setModalDefaultSlot('');
                             setIsCreateModalOpen(true);
                         }}
@@ -907,9 +1012,10 @@ export default function CalendarPage({
                             }}
                             currentView={currentView}
                             onViewChange={handleViewChange}
-                            canCreate={canCreate && !isReadOnly}
+                            canCreate={effectiveCanCreate}
                             onCreate={() => {
                                 setReschedulingAppointment(null);
+                                setDuplicatingAppointment(null);
                                 setModalDefaultSlot('');
                                 setIsCreateModalOpen(true);
                             }}
@@ -987,11 +1093,12 @@ export default function CalendarPage({
                                                 <i className="bi bi-arrow-left-right text-[#c5a059]" aria-hidden="true" />
                                                 <span>Swipe to change day</span>
                                             </div>
-                                            {canCreate && !isReadOnly && (
+                                            {effectiveCanCreate && (
                                                 <button
                                                     type="button"
                                                     onClick={() => {
                                                         setReschedulingAppointment(null);
+                                                        setDuplicatingAppointment(null);
                                                         setModalDefaultSlot(`${activeDate}T09:00:00`);
                                                         setIsCreateModalOpen(true);
                                                     }}
@@ -1032,11 +1139,12 @@ export default function CalendarPage({
                                                                 <i className="bi bi-arrow-left-right text-[#c5a059]" />
                                                                 <span>Swipe to change day</span>
                                                             </div>
-                                                            {canCreate && !isReadOnly && (
+                                                            {effectiveCanCreate && (
                                                                 <button
                                                                     type="button"
                                                                     onClick={() => {
                                                                         setReschedulingAppointment(null);
+                                                                        setDuplicatingAppointment(null);
                                                                         setModalDefaultSlot(`${activeDate}T09:00:00`);
                                                                         setIsCreateModalOpen(true);
                                                                     }}
@@ -1066,7 +1174,10 @@ export default function CalendarPage({
                                                                 patient_chart_number: appt.patient_chart_number,
                                                                 dentist_user_id: appt.dentist_user_id,
                                                                 dentist_name: appt.dentist_name,
+                                                                dentist_specialization: appt.dentist_specialization,
+                                                                dentist_queue_status: appt.dentist_queue_status,
                                                                 scheduling_type: appt.scheduling_type,
+                                                                purpose: appt.purpose,
                                                                 time_label: appt.time_label,
                                                                 status: appt.status,
                                                                 revision: appt.revision,
@@ -1080,11 +1191,16 @@ export default function CalendarPage({
                                                             role="button"
                                                             tabIndex={0}
                                                         >
-                                                            {/* Col 1 (Left): Patient Name (LastName, FirstName) truncated with ellipsis */}
+                                                            {/* Col 1 (Left): Patient Name (LastName, FirstName) + Purpose */}
                                                             <div className="flex-1 min-w-0 pr-1 text-left">
                                                                 <span className="block truncate text-[11px] min-[360px]:text-xs sm:text-[13px] font-bold text-slate-900 leading-tight">
                                                                     {appt.patient_name}
                                                                 </span>
+                                                                {(appt.purpose || appt.notes) && (
+                                                                    <span className="mt-0.5 block truncate text-[10px] font-medium text-slate-500">
+                                                                        {appt.purpose || appt.notes}
+                                                                    </span>
+                                                                )}
                                                             </div>
 
                                                             {/* Col 2 (Right-aligned in middle): Time / Open Time */}
@@ -1117,7 +1233,7 @@ export default function CalendarPage({
                                             initialDate={currentDate}
                                             initialView={currentView}
                                             events={visibleAppointments}
-                                            canEdit={canCreate && !isReadOnly}
+                                            canEdit={effectiveCanReschedule}
                                             branchName={branch.name}
                                             onDateSelect={handleDateSelect}
                                             onDrillToDay={handleDrillToDay}
@@ -1135,7 +1251,7 @@ export default function CalendarPage({
                                         initialDate={currentDate}
                                         initialView={currentView}
                                         events={visibleAppointments}
-                                        canEdit={canCreate && !isReadOnly}
+                                        canEdit={effectiveCanReschedule}
                                         branchName={branch.name}
                                         onDateSelect={handleDateSelect}
                                         onDrillToDay={handleDrillToDay}
@@ -1149,13 +1265,14 @@ export default function CalendarPage({
                     </div>
 
                     {/* Mobile floating create button (Legacy V1 navy + gold FAB) */}
-                    {canCreate && !isReadOnly && !isCreateModalOpen && selectedAppointment === null && (
+                    {effectiveCanCreate && !isCreateModalOpen && selectedAppointment === null && (
                         <button
                             type="button"
                             data-testid="btnNewAppointmentFab"
                             aria-label="Quick add"
                             onClick={() => {
                                 setReschedulingAppointment(null);
+                                setDuplicatingAppointment(null);
                                 setModalDefaultSlot('');
                                 setIsCreateModalOpen(true);
                             }}
@@ -1175,10 +1292,34 @@ export default function CalendarPage({
                     isOpen={selectedAppointment !== null}
                     appointment={selectedAppointment}
                     branchName={branch.name}
-                    canReschedule={canCreate && !isReadOnly}
+                    isReadOnly={effectiveReadOnly}
+                    canReschedule={effectiveCanReschedule}
+                    canCancel={effectiveCanCancel}
+                    canManageStatus={effectiveCanManageStatus}
+                    canSendReminder={effectiveCanSendReminder}
+                    canCheckIn={effectiveCanCheckIn}
+                    canCreateDuplicate={effectiveCanCreate}
+                    canStartVisit={effectiveCanStartVisit}
+                    currentUserId={currentUserId}
+                    isDoctor={effectiveIsDoctor}
                     onReschedule={handleOpenRescheduleDrawer}
+                    onDuplicate={handleDuplicateAppointment}
                     onStatusChanged={(updatedAppt) => {
-                        setSelectedAppointment(updatedAppt);
+                        setSelectedAppointment((prev) =>
+                            prev ? { ...prev, ...updatedAppt } : updatedAppt
+                        );
+                        setCalendarAppointments((prev) =>
+                            prev.map((item) =>
+                                item.id === updatedAppt.id ? { ...item, ...updatedAppt } : item
+                            )
+                        );
+                        if (activeRangeRef.current.start && activeRangeRef.current.end) {
+                            fetchRangeEvents(activeRangeRef.current.start, activeRangeRef.current.end, dentistFilter);
+                        } else {
+                            router.reload({ only: ['appointments'] });
+                        }
+                    }}
+                    onCheckedIn={() => {
                         if (activeRangeRef.current.start && activeRangeRef.current.end) {
                             fetchRangeEvents(activeRangeRef.current.start, activeRangeRef.current.end, dentistFilter);
                         } else {
@@ -1189,20 +1330,23 @@ export default function CalendarPage({
                 />
 
                 {/* Right-Hand Create / Reschedule Appointment Slide-Over Drawer */}
-                {canCreate && !isReadOnly && (
+                {(effectiveCanCreate || reschedulingAppointment !== null) && !effectiveReadOnly && (
                     <CreateAppointmentModal
                         isOpen={isCreateModalOpen}
                         onClose={() => {
                             setIsCreateModalOpen(false);
                             setReschedulingAppointment(null);
+                            setDuplicatingAppointment(null);
                         }}
                         dentists={dentists}
                         patients={patients}
+                        procedureSuggestions={procedureSuggestions}
                         defaultDentistId={modalDefaultDentistId}
                         defaultDate={modalDefaultDate}
                         defaultSlot={modalDefaultSlot}
                         branchName={branch.name}
                         rescheduleAppointment={reschedulingAppointment}
+                        duplicateFrom={duplicatingAppointment}
                         onAppointmentCreated={handleAppointmentCreated}
                     />
                 )}

@@ -200,6 +200,11 @@ class ClinicPackageAndEnrollmentTest extends TestCase
             isOrgAdminBypass: false,
             branch: $branch
         ));
+
+        session([
+            'active_tenant_id' => $tenant->id,
+            'active_branch_id' => $branch->id,
+        ]);
     }
 
     public function test_can_create_clinic_package_with_unique_name(): void

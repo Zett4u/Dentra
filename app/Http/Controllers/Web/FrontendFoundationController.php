@@ -2576,6 +2576,7 @@ class FrontendFoundationController extends Controller
         Auth::guard('web')->login($user);
         $request->session()->regenerate();
         $request->session()->put('active_tenant_id', $tenant->id);
+        $request->session()->put('active_branch_id', (int) $branch->id);
 
         $redirectTo = (string) $request->input('redirect_to', '/app/foundation');
         if (! str_starts_with($redirectTo, '/app/')) {

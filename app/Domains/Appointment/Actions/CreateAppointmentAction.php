@@ -43,6 +43,7 @@ class CreateAppointmentAction
      *     dentist_user_id: int,
      *     appointment_day: string,
      *     scheduling_type?: string,
+     *     purpose?: ?string,
      *     selected_slot?: ?string,
      *     notes?: ?string
      * }  $data
@@ -126,7 +127,8 @@ class CreateAppointmentAction
         $dentistUserId = (int) $data['dentist_user_id'];
 
         // Gate B Parity Rule (Manual p. 28): Doctor can only book for themselves
-        if ($actor->role === 'doctor' && $dentistUserId !== (int) $actor->id) {
+        $actorRole = $tenantContext->getRole() ?: $actor->role;
+        if ($actorRole === 'doctor' && $dentistUserId !== (int) $actor->id) {
             throw new HttpResponseException(response()->json([
                 'message' => 'Doctors may only book appointments assigned to themselves.',
                 'error' => 'DOCTOR_BOOKING_ROLE_LOCKED',
@@ -301,6 +303,11 @@ class CreateAppointmentAction
             }
 
             // 8. Persist Appointment
+            $purpose = isset($data['purpose']) ? trim((string) $data['purpose']) : null;
+            if ($purpose === '') {
+                $purpose = null;
+            }
+
             $notes = isset($data['notes']) ? trim((string) $data['notes']) : null;
             if ($notes === '') {
                 $notes = null;
@@ -317,6 +324,7 @@ class CreateAppointmentAction
                 'patient_id' => $patientId,
                 'dentist_user_id' => $dentistUserId,
                 'scheduling_type' => $schedulingType,
+                'purpose' => $purpose,
                 'appointment_day' => $appointmentDay,
                 'scheduled_start_at' => $scheduledStartAt,
                 'scheduled_end_at' => $scheduledEndAt,

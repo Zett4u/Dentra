@@ -41,6 +41,7 @@ class RescheduleAppointmentRequest extends FormRequest
             'expected_revision' => ['required', 'integer', 'min:1'],
             'idempotency_key' => ['nullable', 'string', 'regex:/^[A-Za-z0-9_-]{8,64}$/'],
             'scheduling_type' => ['nullable', 'string', 'in:fixed_one_hour,open_time'],
+            'purpose' => ['nullable', 'string', 'max:255'],
             'selected_slot' => ['nullable', 'string', 'max:10'],
             'notes' => ['nullable', 'string', 'max:1000'],
         ];

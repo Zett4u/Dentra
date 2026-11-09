@@ -64,6 +64,11 @@ export interface EffectiveAccessProjection {
     canSend: boolean;
     canVoid: boolean;
     actions: {
+        canRescheduleAppointment?: boolean;
+        canCancelAppointment?: boolean;
+        canCheckIn?: boolean;
+        canSendFollowUp?: boolean;
+        canSendTransactionalEmail?: boolean;
         patients_view: boolean;
         patients_create: boolean;
         patients_edit: boolean;
@@ -146,6 +151,7 @@ export interface PatientRegistryPermissions {
     canCreatePatient: boolean;
     canEditPatient: boolean;
     canViewMedicalAlerts: boolean;
+    canEditMedicalAlerts?: boolean;
 }
 
 export interface SyntheticPatientRecord {
@@ -189,7 +195,27 @@ export interface DirectoryPatientRecord {
     status: string;
     is_pediatric: boolean;
     latest_visit_id?: number | null;
+    assigned_doctor_id?: number | null;
+    assigned_doctor_name?: string | null;
+    assigned_at?: string | null;
+    visits_count?: number;
+    last_visit_at?: string | null;
     created_at: string | null;
+}
+
+export interface EligibleDoctorOption {
+    id: number;
+    name: string;
+    full_name: string;
+    specialization: string;
+    license_number?: string | null;
+}
+
+export interface DirectoryTabCounts {
+    all: number;
+    assigned: number;
+    unassigned: number;
+    my_patients: number;
 }
 
 export interface PaginationLink {
@@ -286,6 +312,82 @@ export interface PatientProfileBillingRow {
     invoice_url: string;
 }
 
+export interface PatientProfilePackagePayment {
+    id: number;
+    amount_paid: number;
+    payment_date: string | null;
+    remarks: string;
+    payment_method: string;
+    status: string;
+    previous_balance: number;
+    new_balance: number;
+    recorded_by_name: string;
+}
+
+export interface PatientProfilePackageRecord {
+    id: number;
+    package_id: number;
+    package_name: string;
+    payment_type: string;
+    contract_amount: number;
+    discount_percent: number;
+    discount_amount: number;
+    total_payable: number;
+    amount_paid: number;
+    remaining_balance: number;
+    status: string;
+    enrolled_at: string | null;
+    enrolled_by_name: string;
+    notes: string | null;
+    payments: PatientProfilePackagePayment[];
+}
+
+export interface ClinicPackageOption {
+    id: number;
+    package_name: string;
+    payment_type: string;
+    discount_percent: number;
+    contract_amount: number;
+}
+
+export interface PatientProfileDocumentRow {
+    id: number;
+    visit_id: number;
+    visit_date: string;
+    attachment_type: string;
+    caption: string | null;
+    description: string | null;
+    file_name: string;
+    file_size: number;
+    mime_type: string;
+    uploader_name: string;
+    uploaded_at: string | null;
+    view_url: string;
+}
+
+export interface PatientActivityTimelineEvent {
+    id: string;
+    category: string;
+    filter_group?: string;
+    title: string;
+    description: string;
+    actor_name: string;
+    occurred_at: string | null;
+}
+
+export interface MasterActivityFeedEvent {
+    id: string;
+    type: 'services' | 'transfers' | 'visits';
+    category: string;
+    patient_id: number;
+    patient_name: string;
+    chart_number: string;
+    title: string;
+    description: string;
+    actor_name: string;
+    occurred_at: string | null;
+}
+
 export interface PatientProfileRecord {
     id: number;
     chart_number: string;
@@ -313,6 +415,15 @@ export interface PatientProfileRecord {
         slug: string;
     } | null;
     branches: PatientProfileBranch[];
+    assigned_doctor?: {
+        id: number;
+        name: string;
+        email?: string | null;
+        assigned_at: string | null;
+        transfer_type?: string;
+    } | null;
+    visit_count?: number;
+    last_visit_at?: string | null;
     latest_visit_id?: number | null;
     appointments?: PatientProfileAppointment[];
     encounters?: PatientProfileEncounter[];
@@ -333,8 +444,18 @@ export interface PatientProfileRecord {
         paid: number;
         balance_due: number;
     };
+    active_package?: PatientProfilePackageRecord | null;
+    package_history?: PatientProfilePackageRecord[];
+    available_packages?: ClinicPackageOption[];
+    documents?: PatientProfileDocumentRow[];
+    treatment_balance_due?: number;
+    billing_balance_due?: number;
+    package_remaining_balance?: number;
+    total_outstanding?: number;
     allergies_summary: string | null;
     medical_alerts_summary: string | null;
+    medical_alerts_updated_at?: string | null;
+    medical_alerts_updated_by_name?: string | null;
 }
 
 

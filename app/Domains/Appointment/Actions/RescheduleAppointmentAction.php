@@ -47,6 +47,7 @@ class RescheduleAppointmentAction
      *     appointment_day: string,
      *     expected_revision: int,
      *     scheduling_type?: ?string,
+     *     purpose?: ?string,
      *     selected_slot?: ?string,
      *     notes?: ?string,
      *     idempotency_key?: ?string
@@ -274,6 +275,9 @@ class RescheduleAppointmentAction
             ];
             if (array_key_exists('notes', $data)) {
                 $updates['notes'] = trim((string) $data['notes']) ?: null;
+            }
+            if (array_key_exists('purpose', $data)) {
+                $updates['purpose'] = trim((string) $data['purpose']) ?: null;
             }
 
             // S1-07.4: Invalidate older confirmation/reschedule links so stale links cannot confirm obsolete schedules

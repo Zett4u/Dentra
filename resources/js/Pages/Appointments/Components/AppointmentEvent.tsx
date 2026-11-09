@@ -7,7 +7,10 @@ export interface CalendarEventProps {
     patient_chart_number?: string;
     dentist_user_id: number;
     dentist_name: string;
+    dentist_specialization?: string;
+    dentist_queue_status?: string;
     scheduling_type: string;
+    purpose?: string | null;
     time_label: string;
     status: string;
     revision?: number;
@@ -221,6 +224,7 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
         return (
             <div
                 data-testid="calendar-event-chip"
+            data-appointment-id={ext?.id}
                 data-view-type="dayGridMonth"
                 className="flex w-full cursor-pointer items-center overflow-hidden py-0.5 select-none"
                 title={`${patientName} (${dentistName}) - ${styling.label}`}
@@ -243,12 +247,14 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
     if (viewType === 'listWeek') {
         const isOpenTime = ext?.scheduling_type === 'open_time';
         const statusColor = getStatusHexColor(status);
-        const procedureIcon = getProcedureIconClass(ext?.notes || dentistName);
-        const purposeText = ext?.notes || (dentistName ? `Dr. ${dentistName.replace(/^Dr\.\s*/i, '')}` : 'Dental Visit');
+        const procedureLabel = ext?.purpose || ext?.notes || '';
+        const procedureIcon = getProcedureIconClass(procedureLabel || dentistName);
+        const purposeText = procedureLabel || (dentistName ? `Dr. ${dentistName.replace(/^Dr\.\s*/i, '')}` : 'Dental Visit');
 
         return (
             <div
                 data-testid="calendar-event-chip"
+            data-appointment-id={ext?.id}
                 data-view-type="listWeek"
                 className="flex w-full cursor-pointer items-center gap-3 bg-white px-3.5 py-3 transition-colors hover:bg-slate-50 md:px-4"
                 title={`${patientName} - ${dentistName} (${styling.label})`}
@@ -301,7 +307,7 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
                         <span className="truncate max-w-[260px] sm:max-w-[400px]">
                             {purposeText}
                         </span>
-                        {dentistName && ext?.notes && (
+                        {dentistName && procedureLabel && (
                             <span className="hidden text-[11px] text-slate-400 sm:inline">
                                 • {dentistName}
                             </span>
@@ -324,6 +330,7 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
         return (
             <div
                 data-testid="calendar-open-time-chip"
+                data-appointment-id={ext?.id}
                 data-view-type={viewType || 'timeGrid'}
                 className="flex h-full w-full items-center overflow-hidden select-none"
                 title={`${patientName} (${dentistName}) - Open Time`}
@@ -376,6 +383,7 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
     return (
         <div
             data-testid="calendar-event-chip"
+            data-appointment-id={ext?.id}
             data-view-type={viewType || 'timeGrid'}
             className="flex h-full w-full flex-col justify-between gap-0.5 overflow-hidden select-none"
             title={`${patientName} (${dentistName}) - ${styling.label}${remainingCount > 0 ? ` (+${remainingCount} more at this slot)` : ''}`}
@@ -438,7 +446,7 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
                         {/* Google Calendar Time & Procedure Subtitle */}
                         <div className="flex items-center gap-1 text-[10.5px] text-slate-600 font-medium truncate mt-0.5 leading-tight">
                             <span>{timeLabel || 'Scheduled'}</span>
-                            {ext?.notes && <span className="truncate text-slate-400">• {ext.notes}</span>}
+                            {(ext?.purpose || ext?.notes) && <span className="truncate text-slate-400">• {ext?.purpose || ext?.notes}</span>}
                         </div>
                     </div>
 

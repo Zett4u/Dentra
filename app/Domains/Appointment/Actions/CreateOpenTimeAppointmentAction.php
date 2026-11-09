@@ -40,6 +40,7 @@ class CreateOpenTimeAppointmentAction
      *     patient_id: int,
      *     dentist_user_id: int,
      *     appointment_day: string,
+     *     purpose?: ?string,
      *     notes?: ?string
      * }  $data
      */
@@ -122,7 +123,8 @@ class CreateOpenTimeAppointmentAction
         $dentistUserId = (int) $data['dentist_user_id'];
 
         // Gate B Parity Rule (Manual p. 28): Doctor can only book for themselves
-        if ($actor->role === 'doctor' && $dentistUserId !== (int) $actor->id) {
+        $actorRole = $tenantContext->getRole() ?: $actor->role;
+        if ($actorRole === 'doctor' && $dentistUserId !== (int) $actor->id) {
             throw new HttpResponseException(response()->json([
                 'message' => 'Doctors may only book appointments assigned to themselves.',
                 'error' => 'DOCTOR_BOOKING_ROLE_LOCKED',
@@ -216,6 +218,11 @@ class CreateOpenTimeAppointmentAction
 
             // 8. Persist Open-Time Appointment
             // Notice: scheduled_start_at and scheduled_end_at remain NULL because no exact hour is reserved.
+            $purpose = isset($data['purpose']) ? trim((string) $data['purpose']) : null;
+            if ($purpose === '') {
+                $purpose = null;
+            }
+
             $notes = isset($data['notes']) ? trim((string) $data['notes']) : null;
             if ($notes === '') {
                 $notes = null;
@@ -232,6 +239,7 @@ class CreateOpenTimeAppointmentAction
                 'patient_id' => $patientId,
                 'dentist_user_id' => $dentistUserId,
                 'scheduling_type' => 'open_time',
+                'purpose' => $purpose,
                 'appointment_day' => $appointmentDay,
                 'scheduled_start_at' => null,
                 'scheduled_end_at' => null,

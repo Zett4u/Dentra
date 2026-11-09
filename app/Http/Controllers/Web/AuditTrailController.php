@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Web;
 
 use App\Context\BranchContext;
 use App\Context\TenantContext;
+use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Http\Controllers\Controller;
 use App\Models\Appointment;
 use App\Models\AppointmentStatusHistory;
@@ -13,7 +14,9 @@ use App\Models\Invoice;
 use App\Models\LedgerEditLog;
 use App\Models\NotificationDelivery;
 use App\Models\Patient;
+use App\Models\PatientDoctorAssignment;
 use App\Models\PatientPackage;
+use App\Models\PatientReleaseLog;
 use App\Models\PatientToothRecord;
 use App\Models\PatientVisit;
 use App\Models\PaymentTransaction;
@@ -268,14 +271,16 @@ class AuditTrailController extends Controller
 
     /**
      * Unified Patient All Activity Feed (/app/patients/{patient}/activity).
-     * Covers all 16 clinical, operational, scheduling, queue, follow-up, and financial event categories.
+     * Covers all clinical, operational, assignment/transfer/release, scheduling, queue, follow-up, and financial events.
      */
     public function patientActivity(Request $request, int $patientId): JsonResponse
     {
-        $tenantId = (int) TenantContext::current()->getTenantId();
+        $tenantCtx = TenantContext::current();
+        $branchCtx = BranchContext::current();
+        $tenantId = (int) ($tenantCtx?->getTenantId() ?? 0);
         $user = $request->user();
 
-        if (! $user || $tenantId <= 0) {
+        if (! $user || ! $tenantCtx || $tenantId <= 0) {
             abort(403, 'TENANT_CONTEXT_REQUIRED');
         }
 
@@ -288,42 +293,93 @@ class AuditTrailController extends Controller
             abort(404, 'Patient not found.');
         }
 
+        if (! app(CapabilityResolver::class)->can($user, 'patients.view', $tenantCtx, $branchCtx, $patient)) {
+            abort(403, 'Unauthorized to view activity for this patient.');
+        }
+
         $timeline = collect();
 
-        // 1. Patient Registration & Profile Updates
+        // 1. Patient Registration
         $timeline->push([
             'id' => 'pat-reg-' . $patient->id,
             'category' => 'patient_registration',
+            'filter_group' => 'visits',
             'title' => "Patient Registered ({$patient->chart_number})",
             'description' => "Clinic chart {$patient->chart_number} created.",
             'actor_name' => 'Clinic Registration',
             'occurred_at' => $patient->created_at?->toIso8601String(),
         ]);
 
+        // 1b. Doctor Assignments & Transfers
+        $assignments = PatientDoctorAssignment::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('patient_id', $patient->id)
+            ->with(['doctor', 'assignedBy'])
+            ->orderByDesc('id')
+            ->get();
+
+        foreach ($assignments as $asg) {
+            $docName = $asg->doctor ? 'Dr. '.trim("{$asg->doctor->first_name} {$asg->doctor->last_name}") : 'Doctor';
+            $isTransfer = $asg->transfer_type === 'direct_transfer';
+            $timeline->push([
+                'id' => 'asg-' . $asg->id,
+                'category' => $isTransfer ? 'doctor_transfer' : 'doctor_assignment',
+                'filter_group' => 'transfers',
+                'title' => $isTransfer ? "Transferred to {$docName}" : "Assigned to {$docName}",
+                'description' => ($asg->transfer_reason ?: 'Direct patient doctor assignment').($asg->is_active ? ' • Currently Active' : ' • Closed'),
+                'actor_name' => $asg->assignedBy?->name ?? 'Clinic Staff',
+                'occurred_at' => $asg->assigned_at?->toIso8601String() ?? $asg->created_at?->toIso8601String(),
+            ]);
+        }
+
+        // 1c. Doctor Release Logs
+        $releases = PatientReleaseLog::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('patient_id', $patient->id)
+            ->with(['fromDoctor', 'releasedBy'])
+            ->orderByDesc('id')
+            ->get();
+
+        foreach ($releases as $rel) {
+            $fromDocName = $rel->fromDoctor ? 'Dr. '.trim("{$rel->fromDoctor->first_name} {$rel->fromDoctor->last_name}") : 'Doctor';
+            $timeline->push([
+                'id' => 'rel-' . $rel->id,
+                'category' => 'doctor_release',
+                'filter_group' => 'transfers',
+                'title' => "Released from {$fromDocName} to Unassigned",
+                'description' => $rel->reason,
+                'actor_name' => $rel->releasedBy?->name ?? 'Clinic Staff',
+                'occurred_at' => $rel->released_at?->toIso8601String() ?? $rel->created_at?->toIso8601String(),
+            ]);
+        }
+
         // 2. Appointments & Confirmations / Reschedules / Cancellations
         $appointments = Appointment::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->where('patient_id', $patient->id)
-            ->with(['dentist', 'statusHistories.changedBy'])
+            ->with(['dentist', 'statusHistories.actor'])
             ->get();
 
         foreach ($appointments as $appt) {
             $timeline->push([
                 'id' => 'appt-' . $appt->id,
                 'category' => 'appointment',
+                'filter_group' => 'visits',
                 'title' => "Appointment Scheduled (" . strtoupper($appt->status) . ")",
-                'description' => ($appt->notes ?: 'Dental Appointment') . " with " . ($appt->dentist?->name ?? 'Any Dentist') . " on {$appt->appointment_day?->format('Y-m-d')} at " . ($appt->scheduled_start_at?->format('H:i') ?? 'Open Time'),
+                'description' => ($appt->notes ?: 'Dental Appointment') . " with " . ($appt->dentist ? 'Dr. '.trim("{$appt->dentist->first_name} {$appt->dentist->last_name}") : 'Any Dentist') . " on {$appt->appointment_day?->format('Y-m-d')} at " . ($appt->scheduled_start_at?->format('H:i') ?? 'Open Time'),
                 'actor_name' => $appt->dentist?->name ?? 'Scheduling',
                 'occurred_at' => $appt->created_at?->toIso8601String(),
             ]);
 
             foreach ($appt->statusHistories as $hist) {
+                $reasonPart = $hist->notes ?: $hist->reason_code;
                 $timeline->push([
                     'id' => 'appt-hist-' . $hist->id,
                     'category' => 'appointment_lifecycle',
+                    'filter_group' => $hist->reason_code === 'doctor_transfer' ? 'transfers' : 'visits',
                     'title' => "Appointment Status: " . strtoupper((string) $hist->to_status),
-                    'description' => "Changed from {$hist->from_status} to {$hist->to_status}" . ($hist->reason ? " — {$hist->reason}" : ''),
-                    'actor_name' => $hist->changedBy?->name ?? ($hist->actor_type ?: 'System'),
+                    'description' => "Status {$hist->from_status} → {$hist->to_status}" . ($reasonPart ? " — {$reasonPart}" : ''),
+                    'actor_name' => $hist->actor?->name ?? 'Clinic Staff',
                     'occurred_at' => $hist->created_at?->toIso8601String(),
                 ]);
             }
@@ -333,17 +389,19 @@ class AuditTrailController extends Controller
         $tickets = QueueTicket::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->where('patient_id', $patient->id)
-            ->with('assignedDoctor')
+            ->with('dentist')
             ->get();
 
         foreach ($tickets as $ticket) {
+            $docLabel = $ticket->dentist ? 'Dr. '.trim("{$ticket->dentist->first_name} {$ticket->dentist->last_name}") : 'Unassigned';
             $timeline->push([
                 'id' => 'queue-' . $ticket->id,
                 'category' => 'queue',
-                'title' => "Queue Ticket {$ticket->ticket_number} (" . strtoupper($ticket->status) . ")",
-                'description' => "Source: {$ticket->source} • Assigned: " . ($ticket->assignedDoctor?->name ?? 'Unassigned'),
-                'actor_name' => $ticket->assignedDoctor?->name ?? 'Reception Queue',
-                'occurred_at' => $ticket->checked_in_at?->toIso8601String() ?? $ticket->created_at?->toIso8601String(),
+                'filter_group' => 'visits',
+                'title' => "Queue Ticket {$ticket->queue_code} (" . strtoupper($ticket->status) . ")",
+                'description' => "Type: {$ticket->queue_type} • Assigned: {$docLabel}",
+                'actor_name' => $docLabel !== 'Unassigned' ? $docLabel : 'Reception Queue',
+                'occurred_at' => $ticket->check_in_time?->toIso8601String() ?? $ticket->created_at?->toIso8601String(),
             ]);
         }
 
@@ -358,6 +416,7 @@ class AuditTrailController extends Controller
             $timeline->push([
                 'id' => 'visit-' . $visit->id,
                 'category' => 'clinical_encounter',
+                'filter_group' => 'visits',
                 'title' => "Clinical Encounter #{$visit->id} (" . strtoupper($visit->status) . ")",
                 'description' => $visit->clinical_summary ?: "Attending: " . ($visit->treatingDoctor?->name ?? 'Dentist'),
                 'actor_name' => $visit->treatingDoctor?->name ?? 'Attending Dentist',
@@ -374,6 +433,7 @@ class AuditTrailController extends Controller
                 $timeline->push([
                     'id' => 'ledger-' . $row->id,
                     'category' => 'digital_index_card',
+                    'filter_group' => 'services',
                     'title' => "Digital Index Card: {$row->finding}",
                     'description' => "Tooth: " . ($row->tooth_number ?: 'General') . " • Fee: ₱" . number_format((float) $row->fee, 2) . " • Status: " . ($row->status ?? 'COMPLETED'),
                     'actor_name' => $row->doctor?->name ?? ($visit->treatingDoctor?->name ?? 'Dentist'),
@@ -392,6 +452,7 @@ class AuditTrailController extends Controller
             $timeline->push([
                 'id' => 'tooth-' . $tr->id,
                 'category' => 'odontogram',
+                'filter_group' => 'services',
                 'title' => "Odontogram Tooth #{$tr->tooth_number}: {$tr->condition}",
                 'description' => "Dentition: " . ($tr->dentition_type ?? 'permanent') . " • Status: " . ($tr->treatment_status ?? 'existing') . ($tr->notes ? " • {$tr->notes}" : ''),
                 'actor_name' => $tr->recordedBy?->name ?? 'Dentist',
@@ -410,6 +471,7 @@ class AuditTrailController extends Controller
             $timeline->push([
                 'id' => 'fu-' . $fu->id,
                 'category' => 'follow_up',
+                'filter_group' => 'visits',
                 'title' => "Clinical Follow-Up (" . strtoupper($fu->status) . ")",
                 'description' => ($fu->notes ?: 'Follow-Up') . " • Due: {$fu->recommended_due_date?->format('Y-m-d')}",
                 'actor_name' => $fu->responsibleUser?->name ?? 'Follow-Up Center',
@@ -428,6 +490,7 @@ class AuditTrailController extends Controller
             $timeline->push([
                 'id' => 'inv-' . $inv->id,
                 'category' => 'invoice',
+                'filter_group' => 'services',
                 'title' => "Official Invoice {$inv->invoice_number} (" . strtoupper($inv->payment_status) . ")",
                 'description' => "Total: ₱" . number_format((float) $inv->total_amount, 2) . " • Balance: ₱" . number_format((float) $inv->balance_due, 2),
                 'actor_name' => $inv->doctor?->name ?? 'Billing',
@@ -439,6 +502,7 @@ class AuditTrailController extends Controller
                 $timeline->push([
                     'id' => 'pay-' . $pay->id,
                     'category' => $cat,
+                    'filter_group' => 'services',
                     'title' => strtoupper($pay->action ?? 'PAYMENT') . " Receipt {$pay->payment_number}",
                     'description' => "Amount: ₱" . number_format((float) $pay->amount, 2) . " via " . strtoupper($pay->payment_method) . ($pay->reason ? " — {$pay->reason}" : ''),
                     'actor_name' => $pay->recordedBy?->name ?? 'Cashier',
@@ -457,6 +521,7 @@ class AuditTrailController extends Controller
             $timeline->push([
                 'id' => 'pkg-' . $pkg->id,
                 'category' => 'package_enrollment',
+                'filter_group' => 'services',
                 'title' => "Enrolled in Package: " . ($pkg->package?->package_name ?? 'Treatment Package'),
                 'description' => "Contract Total: ₱" . number_format((float) $pkg->total_payable, 2) . " • Paid: ₱" . number_format((float) $pkg->amount_paid, 2),
                 'actor_name' => 'Clinic Packages',
@@ -473,11 +538,17 @@ class AuditTrailController extends Controller
             $timeline->push([
                 'id' => 'email-' . $del->id,
                 'category' => 'email_delivery',
+                'filter_group' => 'visits',
                 'title' => "Email Notification: " . ($del->subject_summary ?: $del->event_type),
-                'description' => "Status: " . strtoupper((string) $del->status) . " • Recipient: " . ($del->recipient_address ?: 'Masked'),
+                'description' => "Status: " . strtoupper((string) $del->status) . " • Recipient: " . ($del->recipient_reference ?: 'Masked'),
                 'actor_name' => 'Transactional Mailer',
-                'occurred_at' => $del->sent_at?->toIso8601String() ?? $del->created_at?->toIso8601String(),
+                'occurred_at' => $del->created_at?->toIso8601String(),
             ]);
+        }
+
+        $filter = (string) $request->query('filter', 'all');
+        if (in_array($filter, ['services', 'transfers', 'visits'], true)) {
+            $timeline = $timeline->where('filter_group', $filter)->values();
         }
 
         $sorted = $timeline->sortByDesc('occurred_at')->values();

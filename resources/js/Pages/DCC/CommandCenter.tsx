@@ -230,6 +230,60 @@ export default function DoctorCommandCenter({
         }
     };
 
+    // Revert Ticket back to Waiting (Legacy V1 doctor_revert_visit.php parity)
+    const handleRevertTicket = async (ticketId: number) => {
+        setIsActionLoading(true);
+        setActionMessage(null);
+        setErrorMessage(null);
+
+        try {
+            const res = await axios.post(`/app/queue/tickets/${ticketId}/revert`);
+
+            if (res.data && res.data.success) {
+                setActionMessage(res.data.message || 'Patient returned to waiting queue.');
+                setIsWorkspaceOpen(false);
+                router.reload({ only: ['currentPatient', 'waitingQueue', 'appointments', 'stats', 'doctor'] });
+            } else {
+                setErrorMessage(res.data?.error || 'Failed to revert patient.');
+            }
+        } catch (err: unknown) {
+            if (axios.isAxiosError(err) && err.response?.data?.error) {
+                setErrorMessage(err.response.data.error);
+            } else {
+                setErrorMessage(err instanceof Error ? err.message : 'Error reverting patient.');
+            }
+        } finally {
+            setIsActionLoading(false);
+        }
+    };
+
+    // Mark Ticket as No Show (Legacy V1 doctor_revert_visit.php parity)
+    const handleNoShowTicket = async (ticketId: number) => {
+        setIsActionLoading(true);
+        setActionMessage(null);
+        setErrorMessage(null);
+
+        try {
+            const res = await axios.post(`/app/queue/tickets/${ticketId}/no-show`);
+
+            if (res.data && res.data.success) {
+                setActionMessage(res.data.message || 'Patient marked as no-show.');
+                setIsWorkspaceOpen(false);
+                router.reload({ only: ['currentPatient', 'waitingQueue', 'appointments', 'stats', 'doctor'] });
+            } else {
+                setErrorMessage(res.data?.error || 'Failed to mark as no-show.');
+            }
+        } catch (err: unknown) {
+            if (axios.isAxiosError(err) && err.response?.data?.error) {
+                setErrorMessage(err.response.data.error);
+            } else {
+                setErrorMessage(err instanceof Error ? err.message : 'Error marking no-show.');
+            }
+        } finally {
+            setIsActionLoading(false);
+        }
+    };
+
     // Accept / Claim Unassigned Walk-In
     const handleAcceptWalkIn = async (walkInId: number) => {
         setIsActionLoading(true);
@@ -504,14 +558,45 @@ export default function DoctorCommandCenter({
                                             <span>Started: {currentPatient.started_at || currentPatient.check_in_time || 'Just now'}</span>
                                         </div>
 
-                                        {/* Action Buttons: Workspace, Refresh */}
+                                        {/* Action Buttons: Workspace, Revert, No Show, Refresh */}
                                         <div className="flex items-center gap-2.5 flex-wrap">
+                                            {currentPatient.visit_id ? (
+                                                <Link
+                                                    href={`/app/clinical/encounters/${currentPatient.visit_id}`}
+                                                    data-testid="btnDccWorkspace"
+                                                    className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-xs transition-all flex items-center justify-center hover:shadow-sm"
+                                                >
+                                                    Workspace
+                                                </Link>
+                                            ) : (
+                                                <button
+                                                    type="button"
+                                                    data-testid="btnDccWorkspace"
+                                                    onClick={() => setIsWorkspaceOpen(true)}
+                                                    className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-xs transition-all flex items-center justify-center hover:shadow-sm"
+                                                >
+                                                    Workspace
+                                                </button>
+                                            )}
+
                                             <button
                                                 type="button"
-                                                onClick={() => setIsWorkspaceOpen(true)}
-                                                className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-xs transition-all flex items-center justify-center hover:shadow-sm"
+                                                data-testid="btnDccRevert"
+                                                disabled={isActionLoading}
+                                                onClick={() => handleRevertTicket(currentPatient.id)}
+                                                className="px-3.5 py-2.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-semibold rounded-xl text-xs transition-colors flex items-center justify-center disabled:opacity-50"
                                             >
-                                                Workspace
+                                                Revert
+                                            </button>
+
+                                            <button
+                                                type="button"
+                                                data-testid="btnDccNoShow"
+                                                disabled={isActionLoading}
+                                                onClick={() => handleNoShowTicket(currentPatient.id)}
+                                                className="px-3.5 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 font-semibold rounded-xl text-xs transition-colors flex items-center justify-center disabled:opacity-50"
+                                            >
+                                                No Show
                                             </button>
 
                                             <button
@@ -536,6 +621,7 @@ export default function DoctorCommandCenter({
                                             type="button"
                                             disabled={isActionLoading || waitingQueue.length === 0}
                                             onClick={handleCallNext}
+                                            data-testid="btnDccCallNext"
                                             className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-xs transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center hover:shadow-sm"
                                         >
                                             Call Next ({waitingQueue.length})
@@ -1084,10 +1170,10 @@ export default function DoctorCommandCenter({
                                 </div>
                             </div>
 
-                            <div className="p-3.5 rounded-xl bg-blue-50 border border-blue-100 text-xs text-blue-800">
-                                <span className="font-bold block mb-1">Clinical Documentation Handoff</span>
-                                <p className="text-[11px] leading-relaxed text-blue-700">
-                                    Patient is actively seated in the clinical operatory. Comprehensive electronic dental record (EDR), odontogram, procedure charting, and billing will be activated in Sprint S1-09.
+                            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-800">
+                                <span className="font-bold block mb-1">Chairside Clinical Summary</span>
+                                <p className="text-[11px] leading-relaxed text-slate-600">
+                                    Patient is actively seated in the operatory chair. Open the full clinical workspace to record SOAP notes, odontogram charting, treatment plans, prescriptions, and completed procedures.
                                 </p>
                             </div>
 
@@ -1262,12 +1348,25 @@ export default function DoctorCommandCenter({
                                             {/* Action Buttons Row */}
                                             <div className="pt-1 flex flex-col sm:flex-row items-center gap-2">
                                                 {isCurrent ? (
-                                                    <Link
-                                                        href={`/app/clinical/encounters/${currentPatient?.visit_id || 1}`}
-                                                        className="w-full sm:flex-1 py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-colors"
-                                                    >
-                                                        <span>📁</span> Open Workspace
-                                                    </Link>
+                                                    currentPatient?.visit_id ? (
+                                                        <Link
+                                                            href={`/app/clinical/encounters/${currentPatient.visit_id}`}
+                                                            className="w-full sm:flex-1 py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-colors"
+                                                        >
+                                                            <span>📁</span> Open Workspace
+                                                        </Link>
+                                                    ) : (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                setIsTodaysAppointmentsModalOpen(false);
+                                                                setIsWorkspaceOpen(true);
+                                                            }}
+                                                            className="w-full sm:flex-1 py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-colors"
+                                                        >
+                                                            <span>📁</span> View Active Visit
+                                                        </button>
+                                                    )
                                                 ) : isScheduled ? (
                                                     <button
                                                         type="button"

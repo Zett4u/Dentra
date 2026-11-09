@@ -5,6 +5,7 @@ export interface TreatmentLedgerRow {
     id?: number;
     visit_id?: number;
     ledger_date: string;
+    tdy?: boolean;
     tooth_number: string | null;
     finding: string;
     fee: number;
@@ -66,6 +67,7 @@ export interface ProcedureTemplateItem {
 
 export interface TreatmentLedgerHandle {
     addRowWithTooth: (toothStr: string, procedureName?: string, baseFee?: number) => void;
+    saveLedger: (reason?: string) => Promise<boolean>;
 }
 
 export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedgerProps>(({
@@ -145,6 +147,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
         const todayStr = new Date().toISOString().split('T')[0] || '';
         const newRow: TreatmentLedgerRow = {
             ledger_date: todayStr,
+            tdy: true,
             tooth_number: defaultTooth || null,
             finding: procedureName || '',
             remarks: '',
@@ -168,6 +171,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
             const copy: TreatmentLedgerRow = {
                 ...source,
                 id: undefined,
+                tdy: Boolean(source.tdy),
                 paid_amount: 0,
                 status: 'in_progress',
                 sort_order: prev.length,
@@ -182,6 +186,10 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
     useImperativeHandle(ref, () => ({
         addRowWithTooth: (toothStr: string, procedureName = '', baseFee = 0) => {
             handleAddRow(procedureName, baseFee, toothStr);
+        },
+        saveLedger: async (reason = '') => {
+            await persistLedger(reason);
+            return true;
         },
     }));
 
@@ -276,7 +284,9 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
             const payload = {
                 edit_reason: reason || undefined,
                 rows: rows.map((r, i) => ({
+                    id: r.id,
                     ledger_date: r.ledger_date || new Date().toISOString().split('T')[0],
+                    tdy: Boolean(r.tdy),
                     tooth_number: r.tooth_number ? String(r.tooth_number).trim() : null,
                     finding: r.finding ? String(r.finding).trim() : 'Dental Procedure',
                     remarks: r.remarks ? String(r.remarks).trim() : null,
@@ -463,6 +473,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                 <table className="w-full text-left text-xs border-collapse">
                     <thead>
                         <tr className="bg-slate-50/80 text-slate-600 text-[11px] font-bold uppercase tracking-wider border-b border-slate-200">
+                            <th className="py-2.5 px-3 w-12 text-center" data-testid="col-header-tdy">Tdy</th>
                             <th className="py-2.5 px-3 w-32">Date</th>
                             <th className="py-2.5 px-3 w-20">Tooth #</th>
                             <th className="py-2.5 px-3 min-w-[180px]">Procedure / Finding</th>
@@ -480,7 +491,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                     <tbody className="divide-y divide-slate-100 font-normal">
                         {rows.length === 0 ? (
                             <tr>
-                                <td colSpan={12} className="py-8 text-center text-slate-400 text-xs">
+                                <td colSpan={13} className="py-8 text-center text-slate-400 text-xs">
                                     No ledger procedures recorded for this visit. Click <strong>+ Add Custom Row</strong> or select a quick procedure above.
                                 </td>
                             </tr>
@@ -491,16 +502,31 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                                 const net = Math.max(0, fee - discount);
                                 const paid = Number(row.paid_amount) || 0;
                                 const balance = Math.max(0, net - paid);
+                                const isRowLocked = isLocked || row.status === 'completed' || row.status === 'locked';
 
                                 return (
                                     <tr key={index} className="hover:bg-slate-50/60 transition-colors group" data-testid={`ledger-active-row-${index}`}>
+                                        {/* Tdy Checkbox (Legacy Parity) */}
+                                        <td className="py-2 px-3 text-center">
+                                            <input
+                                                type="checkbox"
+                                                data-testid={`row-tdy-${index}`}
+                                                checked={Boolean(row.tdy)}
+                                                disabled={isRowLocked}
+                                                onChange={(e) => handleUpdateRow(index, 'tdy', e.target.checked)}
+                                                className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer disabled:cursor-not-allowed"
+                                                title="Today's Visit Procedure"
+                                            />
+                                        </td>
+
                                         {/* Date */}
                                         <td className="py-2 px-3">
                                             <input
                                                 type="date"
                                                 value={row.ledger_date}
+                                                disabled={isRowLocked}
                                                 onChange={(e) => handleUpdateRow(index, 'ledger_date', e.target.value)}
-                                                className="w-full text-xs rounded border border-slate-200 p-1 bg-white focus:border-blue-500 font-mono"
+                                                className="w-full text-xs rounded border border-slate-200 p-1 bg-white focus:border-blue-500 font-mono disabled:bg-slate-100 disabled:text-slate-500"
                                             />
                                         </td>
 
@@ -509,30 +535,39 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                                             <input
                                                 type="text"
                                                 value={row.tooth_number || ''}
+                                                disabled={isRowLocked}
                                                 onChange={(e) => handleUpdateRow(index, 'tooth_number', e.target.value)}
                                                 placeholder="e.g. 11, 48"
-                                                className="w-full text-xs rounded border border-slate-200 p-1 bg-white focus:border-blue-500 font-mono text-center"
+                                                className="w-full text-xs rounded border border-slate-200 p-1 bg-white focus:border-blue-500 font-mono text-center disabled:bg-slate-100 disabled:text-slate-500"
                                             />
                                         </td>
 
                                         {/* Finding / Procedure (with S1-10.3 Template Autocomplete) */}
                                         <td className="py-2 px-3 relative">
-                                            <input
-                                                type="text"
-                                                value={row.finding || ''}
-                                                onChange={(e) => {
-                                                    handleUpdateRow(index, 'finding', e.target.value);
-                                                    handleFindingInputChange(index, e.target.value);
-                                                }}
-                                                onFocus={() => {
-                                                    if (row.finding && row.finding.length >= 2) {
-                                                        handleFindingInputChange(index, row.finding);
-                                                    }
-                                                }}
-                                                placeholder="Procedure description (type :keyword for catalog)..."
-                                                className="w-full text-xs rounded border border-slate-200 p-1 bg-white focus:border-blue-500 font-medium text-slate-900"
-                                            />
-                                            {autocompleteRowIndex === index && templateSuggestions.length > 0 && (
+                                            <div className="flex items-center gap-1.5">
+                                                {isRowLocked && (
+                                                    <span className="text-[11px] text-slate-400 select-none" title="Row locked against ordinary edits">
+                                                        🔒
+                                                    </span>
+                                                )}
+                                                <input
+                                                    type="text"
+                                                    value={row.finding || ''}
+                                                    disabled={isRowLocked}
+                                                    onChange={(e) => {
+                                                        handleUpdateRow(index, 'finding', e.target.value);
+                                                        handleFindingInputChange(index, e.target.value);
+                                                    }}
+                                                    onFocus={() => {
+                                                        if (row.finding && row.finding.length >= 2 && !isRowLocked) {
+                                                            handleFindingInputChange(index, row.finding);
+                                                        }
+                                                    }}
+                                                    placeholder="Procedure description (type :keyword for catalog)..."
+                                                    className="w-full text-xs rounded border border-slate-200 p-1 bg-white focus:border-blue-500 font-medium text-slate-900 disabled:bg-slate-100 disabled:text-slate-500"
+                                                />
+                                            </div>
+                                            {autocompleteRowIndex === index && templateSuggestions.length > 0 && !isRowLocked && (
                                                 <div className="absolute left-3 top-full mt-1 z-30 w-80 bg-white rounded-xl shadow-xl border border-slate-200 p-1.5 space-y-1 animate-in fade-in zoom-in-95 duration-100">
                                                     <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider px-2 py-0.5 border-b border-slate-100 flex items-center justify-between">
                                                         <span>Matching Templates</span>
@@ -578,9 +613,10 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                                             <input
                                                 type="text"
                                                 value={row.remarks || ''}
+                                                disabled={isRowLocked}
                                                 onChange={(e) => handleUpdateRow(index, 'remarks', e.target.value)}
                                                 placeholder="Remarks..."
-                                                className="w-full text-xs rounded border border-slate-200 p-1 bg-white focus:border-blue-500 text-slate-700"
+                                                className="w-full text-xs rounded border border-slate-200 p-1 bg-white focus:border-blue-500 text-slate-700 disabled:bg-slate-100 disabled:text-slate-500"
                                             />
                                         </td>
 
@@ -588,8 +624,9 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                                         <td className="py-2 px-3">
                                             <select
                                                 value={row.status || 'in_progress'}
+                                                disabled={isRowLocked}
                                                 onChange={(e) => handleUpdateRow(index, 'status', e.target.value)}
-                                                className="w-full text-[11px] font-bold uppercase rounded border border-slate-200 p-1 bg-white focus:border-blue-500"
+                                                className="w-full text-[11px] font-bold uppercase rounded border border-slate-200 p-1 bg-white focus:border-blue-500 disabled:bg-slate-100 disabled:text-slate-500"
                                             >
                                                 <option value="planned">PLANNED</option>
                                                 <option value="in_progress">IN PROGRESS</option>
@@ -612,9 +649,10 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                                                 step="0.01"
                                                 min="0"
                                                 value={row.fee === 0 ? '' : row.fee}
+                                                disabled={isRowLocked}
                                                 onChange={(e) => handleUpdateRow(index, 'fee', parseFloat(e.target.value) || 0)}
                                                 placeholder="0.00"
-                                                className="w-full text-xs rounded border border-slate-200 p-1 bg-white focus:border-blue-500 text-right font-mono"
+                                                className="w-full text-xs rounded border border-slate-200 p-1 bg-white focus:border-blue-500 text-right font-mono disabled:bg-slate-100 disabled:text-slate-500"
                                             />
                                         </td>
 
@@ -625,9 +663,10 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                                                 step="0.01"
                                                 min="0"
                                                 value={row.discount_amount === 0 ? '' : row.discount_amount}
+                                                disabled={isRowLocked}
                                                 onChange={(e) => handleUpdateRow(index, 'discount_amount', parseFloat(e.target.value) || 0)}
                                                 placeholder="0.00"
-                                                className="w-full text-xs rounded border border-slate-200 p-1 bg-white focus:border-blue-500 text-right font-mono text-amber-700"
+                                                className="w-full text-xs rounded border border-slate-200 p-1 bg-white focus:border-blue-500 text-right font-mono text-amber-700 disabled:bg-slate-100 disabled:text-slate-500"
                                             />
                                         </td>
 
@@ -643,9 +682,10 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                                                 step="0.01"
                                                 min="0"
                                                 value={row.paid_amount === 0 ? '' : row.paid_amount}
+                                                disabled={isLocked}
                                                 onChange={(e) => handleUpdateRow(index, 'paid_amount', parseFloat(e.target.value) || 0)}
                                                 placeholder="0.00"
-                                                className="w-full text-xs rounded border border-slate-200 p-1 bg-white focus:border-blue-500 text-right font-mono font-semibold text-emerald-700"
+                                                className="w-full text-xs rounded border border-slate-200 p-1 bg-white focus:border-blue-500 text-right font-mono font-semibold text-emerald-700 disabled:bg-slate-100 disabled:text-slate-500"
                                             />
                                         </td>
 
@@ -658,28 +698,34 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
 
                                         {/* Duplicate & Remove Actions */}
                                         <td className="py-2 px-3 text-center">
-                                            <div className="inline-flex items-center gap-1">
-                                                <button
-                                                    type="button"
-                                                    data-testid={`btn-duplicate-row-${index}`}
-                                                    onClick={() => handleDuplicateRow(index)}
-                                                    title="Duplicate Draft Row"
-                                                    className="text-slate-400 hover:text-blue-600 transition-colors p-1 text-xs font-bold"
-                                                >
-                                                    ⧉
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    data-testid={`btn-remove-row-${index}`}
-                                                    onClick={() => handleRemoveRow(index)}
-                                                    title="Remove Row"
-                                                    className="text-slate-400 hover:text-rose-600 transition-colors p-1"
-                                                >
-                                                    <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                                                    </svg>
-                                                </button>
-                                            </div>
+                                            {isRowLocked ? (
+                                                <span className="text-slate-300 text-xs select-none" title="Completed row locked">
+                                                    🔒
+                                                </span>
+                                            ) : (
+                                                <div className="inline-flex items-center gap-1">
+                                                    <button
+                                                        type="button"
+                                                        data-testid={`btn-duplicate-row-${index}`}
+                                                        onClick={() => handleDuplicateRow(index)}
+                                                        title="Duplicate Draft Row"
+                                                        className="text-slate-400 hover:text-blue-600 transition-colors p-1 text-xs font-bold"
+                                                    >
+                                                        ⧉
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        data-testid={`btn-remove-row-${index}`}
+                                                        onClick={() => handleRemoveRow(index)}
+                                                        title="Remove Row"
+                                                        className="text-slate-400 hover:text-rose-600 transition-colors p-1"
+                                                    >
+                                                        <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                                                        </svg>
+                                                    </button>
+                                                </div>
+                                            )}
                                         </td>
                                     </tr>
                                 );
@@ -691,7 +737,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                     {rows.length > 0 && (
                         <tfoot>
                             <tr className="bg-slate-50/90 font-bold border-t border-slate-200 text-xs">
-                                <td colSpan={6} className="py-3 px-3 text-slate-700 uppercase tracking-wider text-[11px]">
+                                <td colSpan={7} className="py-3 px-3 text-slate-700 uppercase tracking-wider text-[11px]">
                                     Current Visit Totals
                                 </td>
                                 <td className="py-3 px-3 text-right font-mono text-slate-900">

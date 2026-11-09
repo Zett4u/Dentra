@@ -37,6 +37,10 @@ class Patient extends Model
         'emergency_contact_name',
         'emergency_contact_phone_ciphertext',
         'intake_source',
+        'allergies_ciphertext',
+        'medical_alerts_ciphertext',
+        'medical_alerts_updated_by_user_id',
+        'medical_alerts_updated_at',
         'status',
     ];
 
@@ -44,12 +48,15 @@ class Patient extends Model
         'email_ciphertext',
         'phone_ciphertext',
         'emergency_contact_phone_ciphertext',
+        'allergies_ciphertext',
+        'medical_alerts_ciphertext',
         'email_lookup_hmac',
         'phone_lookup_hmac',
     ];
 
     protected $casts = [
         'dob' => 'date',
+        'medical_alerts_updated_at' => 'datetime',
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
         'deleted_at' => 'datetime',
@@ -189,6 +196,45 @@ class Patient extends Model
     public function invoices(): HasMany
     {
         return $this->hasMany(Invoice::class, 'patient_id');
+    }
+
+    public function doctorAssignments(): HasMany
+    {
+        return $this->hasMany(PatientDoctorAssignment::class, 'patient_id')->orderByDesc('id');
+    }
+
+    public function activeDoctorAssignment(): HasOne
+    {
+        return $this->hasOne(PatientDoctorAssignment::class, 'patient_id')
+            ->where('is_active', true)
+            ->latestOfMany('id');
+    }
+
+    public function releaseLogs(): HasMany
+    {
+        return $this->hasMany(PatientReleaseLog::class, 'patient_id')->orderByDesc('id');
+    }
+
+    public function packages(): HasMany
+    {
+        return $this->hasMany(PatientPackage::class, 'patient_id')->orderByDesc('id');
+    }
+
+    public function activePackage(): HasOne
+    {
+        return $this->hasOne(PatientPackage::class, 'patient_id')
+            ->where('status', 'ACTIVE')
+            ->latestOfMany('id');
+    }
+
+    public function attachments(): HasMany
+    {
+        return $this->hasMany(VisitAttachment::class, 'patient_id')->orderByDesc('id');
+    }
+
+    public function medicalAlertsUpdatedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'medical_alerts_updated_by_user_id');
     }
 
     public function isActive(): bool

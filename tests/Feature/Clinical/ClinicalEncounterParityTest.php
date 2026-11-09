@@ -324,11 +324,19 @@ class ClinicalEncounterParityTest extends TestCase
 
         // Attempt viewing
         $viewRes = $this->actingAs($this->dentistB)
+            ->withSession([
+                'active_tenant_id' => $this->tenantB->id,
+                'active_branch_id' => $this->branchB->id,
+            ])
             ->get("/app/clinical/encounters/{$this->visitA->id}/attachments/{$attachmentId}");
         $viewRes->assertNotFound();
 
         // Attempt deleting
         $delRes = $this->actingAs($this->dentistB)
+            ->withSession([
+                'active_tenant_id' => $this->tenantB->id,
+                'active_branch_id' => $this->branchB->id,
+            ])
             ->deleteJson("/app/clinical/encounters/{$this->visitA->id}/attachments/{$attachmentId}");
         $delRes->assertNotFound();
     }

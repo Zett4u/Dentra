@@ -605,7 +605,7 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                 {/* Legacy V1 Concurrent Slot Overflow: Desktop Popover / Mobile Bottom Sheet */}
                 {concurrentPopover && (
                     <div
-                        className="fixed inset-0 z-[1040] bg-slate-900/40 backdrop-blur-xs md:bg-transparent md:backdrop-blur-none"
+                        className="fixed inset-0 z-[1090] bg-slate-900/40 backdrop-blur-xs md:bg-transparent md:backdrop-blur-none"
                         onClick={() => setConcurrentPopover(null)}
                         aria-hidden="true"
                     >
@@ -624,7 +624,7 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                                     : undefined
                             }
                             onClick={(e) => e.stopPropagation()}
-                            className="fixed z-[1050] max-md:inset-x-0 max-md:bottom-0 max-md:max-h-[85vh] max-md:rounded-t-2xl max-md:border-t md:w-[290px] md:max-w-[calc(100vw-24px)] md:rounded-xl md:border overflow-hidden border-slate-200 bg-white shadow-[0_16px_36px_rgba(18,42,80,0.22),0_2px_6px_rgba(0,0,0,0.08)] animate-in max-md:slide-in-from-bottom md:fade-in duration-200 flex flex-col"
+                            className="fixed z-[1095] max-md:inset-x-0 max-md:bottom-0 max-md:max-h-[85vh] max-md:rounded-t-2xl max-md:border-t md:w-[290px] md:max-w-[calc(100vw-24px)] md:rounded-xl md:border overflow-hidden border-slate-200 bg-white shadow-[0_16px_36px_rgba(18,42,80,0.22),0_2px_6px_rgba(0,0,0,0.08)] animate-in max-md:slide-in-from-bottom md:fade-in duration-200 flex flex-col"
                         >
                             {/* Mobile Grab handle */}
                             <div className="flex justify-center pt-2.5 pb-1 md:hidden">
@@ -685,9 +685,9 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                                                     {appt.scheduling_type === 'open_time' ? 'Open Time' : (appt.time_label || 'Scheduled')}
                                                 </span>
                                             </div>
-                                            {appt.notes && (
+                                            {(appt.purpose || appt.notes) && (
                                                 <div className="mt-0.5 truncate text-[10px] text-slate-500">
-                                                    {appt.notes}
+                                                    {appt.purpose || appt.notes}
                                                 </div>
                                             )}
                                         </button>
@@ -706,7 +706,7 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                         role="dialog"
                         aria-modal="true"
                         aria-labelledby="confirmRescheduleTitle"
-                        className="fixed inset-0 z-[1050] flex items-center justify-center bg-slate-900/65 p-4 backdrop-blur-xs"
+                        className="fixed inset-0 z-[1100] flex items-center justify-center bg-slate-900/65 p-4 backdrop-blur-xs"
                         onClick={() => {
                             pendingDrop.revert();
                             setPendingDrop(null);

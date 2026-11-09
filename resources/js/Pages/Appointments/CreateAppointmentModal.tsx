@@ -32,12 +32,21 @@ interface CreateAppointmentModalProps {
     onClose: () => void;
     dentists: DentistOption[];
     patients: PatientOption[];
+    procedureSuggestions?: string[];
     defaultDentistId?: number;
     defaultDate?: string;
     defaultSlot?: string;
     branchName?: string;
     rescheduleAppointment?: CalendarEventProps | null;
+    duplicateFrom?: CalendarEventProps | null;
     onAppointmentCreated?: (appointment: Record<string, unknown>, isReschedule?: boolean) => void;
+}
+
+interface DayCountInfo {
+    total_day_count: number;
+    dentist_day_count: number;
+    patient_same_day_count: number;
+    has_patient_same_day: boolean;
 }
 
 export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
@@ -45,11 +54,22 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
     onClose,
     dentists,
     patients,
+    procedureSuggestions = [
+        'Consultation',
+        'Dental Prophylaxis',
+        'Tooth Extraction',
+        'Composite Restoration',
+        'Root Canal Therapy',
+        'Orthodontic Adjustment',
+        'Follow-Up Checkup',
+        'Periapical X-Ray',
+    ],
     defaultDentistId,
     defaultDate,
     defaultSlot,
     branchName,
     rescheduleAppointment,
+    duplicateFrom,
     onAppointmentCreated,
 }) => {
     const today = new Date().toISOString().split('T')[0] ?? '';
@@ -57,7 +77,8 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
 
     const page = usePage<SharedInertiaProps>();
     const currentUser = page.props.auth?.user;
-    const isDoctor = currentUser?.role === 'doctor';
+    const effectiveRole = page.props.effectiveAccess?.role ?? page.props.tenant?.role ?? currentUser?.role;
+    const isDoctor = effectiveRole === 'doctor';
 
     const resolvedInitialDentistId = isDoctor && currentUser?.id
         ? currentUser.id
@@ -77,8 +98,13 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
     const [appointmentDay, setAppointmentDay] = useState<string>(defaultDate ?? today);
     const [schedulingType, setSchedulingType] = useState<'fixed_one_hour' | 'open_time' | 'walk_in'>('fixed_one_hour');
     const [patientSearch, setPatientSearch] = useState<string>('');
+    const [remotePatients, setRemotePatients] = useState<PatientOption[] | null>(null);
+    const [isSearchingPatients, setIsSearchingPatients] = useState<boolean>(false);
     const [selectedSlot, setSelectedSlot] = useState<string>('');
+    const [purpose, setPurpose] = useState<string>('');
+    const [requiresConfirmation, setRequiresConfirmation] = useState<boolean>(false);
     const [notes, setNotes] = useState<string>('');
+    const [dayCountInfo, setDayCountInfo] = useState<DayCountInfo | null>(null);
 
     const [slots, setSlots] = useState<TimeSlot[]>([]);
     const [isLoadingSlots, setIsLoadingSlots] = useState<boolean>(false);
@@ -86,15 +112,40 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
     const [conflictWarning, setConflictWarning] = useState<string | null>(null);
 
+    const allKnownPatients = React.useMemo(() => {
+        const merged = new Map<number, PatientOption>();
+        for (const p of patients) {
+            merged.set(p.id, p);
+        }
+        if (remotePatients) {
+            for (const rp of remotePatients) {
+                if (!merged.has(rp.id)) {
+                    merged.set(rp.id, rp);
+                }
+            }
+        }
+        return Array.from(merged.values());
+    }, [patients, remotePatients]);
+
     const filteredPatients = React.useMemo(() => {
-        if (!patientSearch.trim()) return patients;
+        const selectedMatch = allKnownPatients.find((p) => p.id === Number(patientId));
+        if (!patientSearch.trim()) {
+            if (selectedMatch && !patients.some((p) => p.id === selectedMatch.id)) {
+                return [selectedMatch, ...patients];
+            }
+            return patients;
+        }
         const q = patientSearch.toLowerCase();
-        return patients.filter(
+        const matches = allKnownPatients.filter(
             (p) =>
                 p.name.toLowerCase().includes(q) ||
                 p.chart_number.toLowerCase().includes(q)
         );
-    }, [patients, patientSearch]);
+        if (selectedMatch && !matches.some((m) => m.id === selectedMatch.id)) {
+            return [selectedMatch, ...matches];
+        }
+        return matches;
+    }, [allKnownPatients, patients, patientSearch, patientId]);
 
     const previousFocusRef = useRef<HTMLElement | null>(null);
     const patientSelectRef = useRef<HTMLSelectElement | null>(null);
@@ -109,7 +160,11 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
             return;
         }
 
-        const apptKey = rescheduleAppointment ? `resched-${rescheduleAppointment.id}` : 'create';
+        const apptKey = rescheduleAppointment
+            ? `resched-${rescheduleAppointment.id}`
+            : duplicateFrom
+            ? `dup-${duplicateFrom.id}`
+            : 'create';
         if (lastInitializedApptRef.current === apptKey) {
             return; // Already initialized for this modal session
         }
@@ -118,17 +173,30 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
         previousFocusRef.current = document.activeElement as HTMLElement | null;
         setErrorMessage(null);
         setConflictWarning(null);
+        setPatientSearch('');
+        setRemotePatients(null);
 
         if (rescheduleAppointment) {
             setPatientId(rescheduleAppointment.patient_id);
             setDentistId(rescheduleAppointment.dentist_user_id);
+            setSchedulingType(rescheduleAppointment.scheduling_type === 'open_time' ? 'open_time' : 'fixed_one_hour');
             const apptDate =
                 rescheduleAppointment.appointment_day ||
                 (rescheduleAppointment.scheduled_start_at
                     ? rescheduleAppointment.scheduled_start_at.substring(0, 10)
                     : defaultDate || today);
             setAppointmentDay(apptDate);
+            setPurpose(rescheduleAppointment.purpose || '');
+            setRequiresConfirmation(false);
             setNotes(rescheduleAppointment.notes || '');
+        } else if (duplicateFrom) {
+            setPatientId(duplicateFrom.patient_id);
+            setDentistId(isDoctor && currentUser?.id ? currentUser.id : duplicateFrom.dentist_user_id);
+            setSchedulingType(duplicateFrom.scheduling_type === 'open_time' ? 'open_time' : 'fixed_one_hour');
+            setAppointmentDay(defaultDate || today);
+            setPurpose(duplicateFrom.purpose || '');
+            setRequiresConfirmation(false);
+            setNotes(duplicateFrom.notes || '');
         } else {
             if (isDoctor && currentUser?.id) {
                 setDentistId(currentUser.id);
@@ -137,6 +205,9 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
             }
             if (defaultDate) setAppointmentDay(defaultDate);
             if (patients.length > 0 && !patientId && patients[0]) setPatientId(patients[0].id);
+            setSchedulingType('fixed_one_hour');
+            setPurpose('');
+            setRequiresConfirmation(false);
             setNotes('');
         }
 
@@ -163,7 +234,103 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                 previousFocusRef.current.focus();
             }
         };
-    }, [isOpen, defaultDentistId, defaultDate, patients, patientId, rescheduleAppointment, today, onClose]);
+    }, [isOpen, defaultDentistId, defaultDate, patients, patientId, rescheduleAppointment, duplicateFrom, isDoctor, currentUser?.id, today, onClose]);
+
+    // Debounced async patient search against /app/calendar/patients?q=...
+    useEffect(() => {
+        if (!isOpen || isReschedule) return;
+        const trimmed = patientSearch.trim();
+        if (!trimmed) {
+            setIsSearchingPatients(false);
+            return;
+        }
+
+        let isMounted = true;
+        setIsSearchingPatients(true);
+
+        const timer = window.setTimeout(() => {
+            fetch(`/app/calendar/patients?q=${encodeURIComponent(trimmed)}`, {
+                headers: {
+                    Accept: 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
+            })
+                .then(async (res) => {
+                    if (!res?.ok) return null;
+                    try {
+                        return (await res.json()) as { success?: boolean; patients?: PatientOption[] };
+                    } catch {
+                        return null;
+                    }
+                })
+                .then((json) => {
+                    if (!isMounted) return;
+                    setIsSearchingPatients(false);
+                    if (json && json.success && Array.isArray(json.patients)) {
+                        setRemotePatients(json.patients);
+                    }
+                })
+                .catch(() => {
+                    if (isMounted) setIsSearchingPatients(false);
+                });
+        }, 220);
+
+        return () => {
+            isMounted = false;
+            window.clearTimeout(timer);
+        };
+    }, [isOpen, isReschedule, patientSearch]);
+
+    // Fetch live day booking count and same-day patient duplicate warning
+    useEffect(() => {
+        if (!isOpen || !appointmentDay || schedulingType === 'walk_in') {
+            setDayCountInfo(null);
+            return;
+        }
+
+        let isMounted = true;
+        const params = new URLSearchParams({
+            date: appointmentDay,
+            dentist_user_id: String(dentistId || 0),
+            patient_id: String(patientId || 0),
+        });
+        if (rescheduleAppointment?.id) {
+            params.set('exclude_appointment_id', String(rescheduleAppointment.id));
+        }
+
+        fetch(`/app/calendar/day-count?${params.toString()}`, {
+            headers: {
+                Accept: 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+            },
+        })
+            .then(async (res) => {
+                if (!res?.ok) return null;
+                try {
+                    return (await res.json()) as { success?: boolean } & Partial<DayCountInfo>;
+                } catch {
+                    return null;
+                }
+            })
+            .then((json) => {
+                if (!isMounted) return;
+                if (json && json.success && typeof json.total_day_count === 'number') {
+                    setDayCountInfo({
+                        total_day_count: json.total_day_count,
+                        dentist_day_count: typeof json.dentist_day_count === 'number' ? json.dentist_day_count : json.total_day_count,
+                        patient_same_day_count: typeof json.patient_same_day_count === 'number' ? json.patient_same_day_count : 0,
+                        has_patient_same_day: Boolean(json.has_patient_same_day),
+                    });
+                }
+            })
+            .catch(() => {
+                // Non-blocking UI badge
+            });
+
+        return () => {
+            isMounted = false;
+        };
+    }, [isOpen, appointmentDay, dentistId, patientId, schedulingType, rescheduleAppointment?.id]);
 
     // Fetch available slots whenever dentist or date changes
     useEffect(() => {
@@ -388,7 +555,9 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                     appointment_day: appointmentDay,
                     scheduling_type: schedulingType,
                     selected_slot: schedulingType === 'fixed_one_hour' ? selectedSlot : null,
+                    purpose: purpose.trim() || null,
                     notes: notes || null,
+                    requires_confirmation: !isReschedule ? requiresConfirmation : undefined,
                     expected_revision: isReschedule ? (rescheduleAppointment?.revision || 1) : undefined,
                 }),
             });
@@ -428,7 +597,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
 
             setIsSubmitting(false);
             if (onAppointmentCreated) {
-                const selectedPatientObj = patients.find((p) => p.id === Number(patientId));
+                const selectedPatientObj = allKnownPatients.find((p) => p.id === Number(patientId));
                 const selectedDentistObj = dentists.find((d) => d.id === Number(dentistId));
                 const selectedSlotObj = slots.find((s) => s.time === selectedSlot);
                 const serverAppt = (data.appointment as Record<string, unknown>) || {};
@@ -446,10 +615,15 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                             rescheduleAppointment?.dentist_name ||
                             selectedDentistObj?.name ||
                             'Assigned Dentist',
+                        purpose:
+                            serverAppt.purpose ??
+                            (purpose.trim() || null),
                         appointment_day: serverAppt.appointment_day || appointmentDay,
                         time_label:
                             serverAppt.time_label ||
-                            (selectedSlotObj ? selectedSlotObj.label.split(' - ')[0] : selectedSlot),
+                            (schedulingType === 'open_time'
+                                ? 'Open'
+                                : (selectedSlotObj ? selectedSlotObj.label.split(' - ')[0] : selectedSlot)),
                     },
                     isReschedule
                 );
@@ -468,7 +642,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
 
     const selectedPatientDisplay =
         rescheduleAppointment?.patient_name ||
-        patients.find((p) => p.id === Number(patientId))?.name ||
+        allKnownPatients.find((p) => p.id === Number(patientId))?.name ||
         '—';
     const selectedDentistDisplay =
         rescheduleAppointment?.dentist_name ||
@@ -477,7 +651,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
 
     return (
         <div
-            className="fixed inset-0 z-[1050] flex justify-end bg-slate-900/50 backdrop-blur-[2px] transition-opacity"
+            className="fixed inset-0 z-[1100] flex justify-end bg-slate-900/50 backdrop-blur-[2px] transition-opacity"
             id="staffCreateAppointmentModal"
             data-testid="appointment-editor-drawer"
             role="dialog"
@@ -574,6 +748,20 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                         </div>
                     )}
 
+                    {/* Live Same-Day Patient Duplicate Notice */}
+                    {!isReschedule && schedulingType !== 'walk_in' && dayCountInfo?.has_patient_same_day && (
+                        <div
+                            data-testid="sameDayPatientWarning"
+                            className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50/90 px-3 py-2 text-xs text-amber-900"
+                            role="status"
+                        >
+                            <i className="bi bi-exclamation-diamond-fill mt-0.5 shrink-0 text-amber-600" aria-hidden="true" />
+                            <span>
+                                This patient already has <strong>{dayCountInfo.patient_same_day_count}</strong> active appointment on {appointmentDay} in this branch.
+                            </span>
+                        </div>
+                    )}
+
                     <div className="grid grid-cols-1 gap-4 md:grid-cols-2 sm:gap-5">
                         {/* LEFT COLUMN: Patient Details, Visit Info, Clinical Notes */}
                         <div className="flex min-w-0 flex-col gap-3">
@@ -595,14 +783,21 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                         Patient <span className="text-red-600">*</span>
                                     </label>
                                     {!isReschedule && (
-                                        <input
-                                            type="text"
-                                            placeholder="Quick search patient by name or chart #..."
-                                            value={patientSearch}
-                                            onChange={(e) => setPatientSearch(e.target.value)}
-                                            className="mb-1.5 w-full rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs text-[#1c1c1e] placeholder-slate-400 focus:border-[#122a50] focus:outline-none"
-                                            data-testid="patient-quick-filter-input"
-                                        />
+                                        <div className="relative mb-1.5">
+                                            <input
+                                                type="text"
+                                                placeholder="Quick search patient by name or chart #..."
+                                                value={patientSearch}
+                                                onChange={(e) => setPatientSearch(e.target.value)}
+                                                className="w-full rounded-md border border-slate-200 bg-white px-2.5 py-1 pr-14 text-xs text-[#1c1c1e] placeholder-slate-400 focus:border-[#122a50] focus:outline-none"
+                                                data-testid="patient-quick-filter-input"
+                                            />
+                                            {isSearchingPatients && (
+                                                <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-medium text-slate-400">
+                                                    Searching...
+                                                </span>
+                                            )}
+                                        </div>
                                     )}
                                     <select
                                         ref={patientSelectRef}
@@ -687,6 +882,35 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                             Per clinic manual (p. 28), doctor bookings are assigned to the authenticated dentist.
                                         </p>
                                     )}
+
+                                    {/* Purpose of Visit */}
+                                    {schedulingType !== 'walk_in' && (
+                                        <div className="mt-2.5 border-t border-slate-100 pt-2.5">
+                                            <label
+                                                htmlFor="staffCreateAppointmentPurpose"
+                                                className="mb-1 block text-xs font-semibold text-[#1c1c1e]"
+                                            >
+                                                Purpose of Visit
+                                            </label>
+                                            <input
+                                                id="staffCreateAppointmentPurpose"
+                                                name="purpose"
+                                                type="text"
+                                                list="calendarProcedureSuggestions"
+                                                data-testid="appointment-purpose-input"
+                                                value={purpose}
+                                                onChange={(e) => setPurpose(e.target.value)}
+                                                maxLength={255}
+                                                placeholder="e.g., Consultation, Dental Prophylaxis, Extraction..."
+                                                className="min-h-9 w-full rounded-lg border border-slate-200 bg-[#f8fafc] px-3 py-1.5 text-sm font-medium text-[#1c1c1e] placeholder-slate-400 focus:border-[#122a50] focus:outline-none focus:ring-2 focus:ring-[#122a50]"
+                                            />
+                                            <datalist id="calendarProcedureSuggestions">
+                                                {procedureSuggestions.map((suggestion) => (
+                                                    <option key={suggestion} value={suggestion} />
+                                                ))}
+                                            </datalist>
+                                        </div>
+                                    )}
                                 </div>
                             </div>
 
@@ -755,15 +979,34 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                         </span>
                                     </div>
                                     <div className="flex items-center justify-between gap-2 px-3 py-1.5">
+                                        <span className="font-medium text-slate-500">Purpose</span>
+                                        <span className="truncate text-right font-semibold text-slate-900">
+                                            {purpose.trim() || '—'}
+                                        </span>
+                                    </div>
+                                    <div className="flex items-center justify-between gap-2 px-3 py-1.5">
                                         <span className="font-medium text-slate-500">Status</span>
                                         <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
                                             {isReschedule
                                                 ? 'Rescheduled'
                                                 : schedulingType === 'walk_in'
                                                 ? 'Pending Intake'
+                                                : requiresConfirmation
+                                                ? 'Pending Confirmation'
                                                 : 'Confirmed'}
                                         </span>
                                     </div>
+                                    {dayCountInfo && schedulingType !== 'walk_in' && (
+                                        <div className="flex items-center justify-between gap-2 px-3 py-1.5">
+                                            <span className="font-medium text-slate-500">Day Volume</span>
+                                            <span
+                                                data-testid="dayBookedCountBadge"
+                                                className="inline-flex items-center rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-[#122a50]"
+                                            >
+                                                {dayCountInfo.dentist_day_count} doctor • {dayCountInfo.total_day_count} branch total
+                                            </span>
+                                        </div>
+                                    )}
                                 </div>
                             </div>
 
@@ -938,6 +1181,26 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                             </>
                                         )}
                                     </div>
+
+                                    {/* Optional Patient Confirmation Toggle */}
+                                    {!isReschedule && schedulingType !== 'walk_in' && (
+                                        <div className="bg-[#f8fafc] px-3 py-2">
+                                            <label
+                                                htmlFor="staffCreateRequiresConfirmation"
+                                                className="flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-700"
+                                            >
+                                                <input
+                                                    id="staffCreateRequiresConfirmation"
+                                                    data-testid="requires-confirmation-toggle"
+                                                    type="checkbox"
+                                                    checked={requiresConfirmation}
+                                                    onChange={(e) => setRequiresConfirmation(e.target.checked)}
+                                                    className="h-3.5 w-3.5 rounded border-slate-300 text-[#122a50] focus:ring-[#122a50]"
+                                                />
+                                                <span>Require patient email confirmation link</span>
+                                            </label>
+                                        </div>
+                                    )}
                                 </div>
                             </div>
                         </div>

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Web;
 
+use App\Context\TenantContext;
 use App\Domains\Appointment\Services\AppointmentLifecycleService;
 use App\Domains\Appointment\Services\AppointmentTokenService;
 use App\Domains\Appointment\Services\CalendarChangePublisher;
@@ -9,6 +10,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Appointment;
 use App\Models\AppointmentStatusHistory;
 use App\Models\AppointmentToken;
+use App\Models\Tenant;
 use App\Services\Audit\SecurityAuditService;
 use Carbon\Carbon;
 use Carbon\CarbonImmutable;
@@ -81,7 +83,7 @@ class PatientAppointmentConfirmationController extends Controller
                 'branchName' => $branchName,
                 'branchAddress' => $branchAddress,
                 'dateLabel' => $dateLabel,
-                'purpose' => $appointment->notes ?? 'Dental Consultation & Assessment',
+                'purpose' => $appointment->purpose ?: ($appointment->notes ?: 'Dental Consultation & Assessment'),
                 'schedulingType' => $appointment->scheduling_type,
                 'rawToken' => $rawToken,
                 'expiresAt' => $token->expires_at?->toIso8601String(),
@@ -130,154 +132,187 @@ class PatientAppointmentConfirmationController extends Controller
                 ], 404);
             }
 
-            // Replay-safe idempotency: if token is already used, return success
-            if ($token->isUsed()) {
-                $appointment = Appointment::with(['dentist', 'branch', 'tenant'])->find($token->appointment_id);
-
-                return response()->json([
-                    'success' => true,
-                    'already_confirmed' => true,
-                    'message' => 'Your appointment has already been confirmed.',
-                    'appointment' => [
-                        'id' => $appointment?->id,
-                        'status' => 'confirmed',
-                    ],
-                    'google_calendar_url' => $appointment ? $this->buildGoogleCalendarUrl($appointment) : null,
-                ]);
-            }
-
-            if ($token->isRevoked()) {
-                return response()->json([
-                    'success' => false,
-                    'error' => 'TOKEN_REVOKED',
-                    'message' => 'This confirmation link is no longer available as the appointment was rescheduled.',
-                ], 410);
-            }
-
-            if ($token->isExpired()) {
-                return response()->json([
-                    'success' => false,
-                    'error' => 'TOKEN_EXPIRED',
-                    'message' => 'This confirmation link has expired. Please contact the clinic front desk.',
-                ], 410);
-            }
-
-            // Lock appointment row
-            /** @var Appointment $appointment */
-            $appointment = Appointment::with(['dentist', 'branch', 'tenant'])
-                ->where('id', $token->appointment_id)
-                ->lockForUpdate()
-                ->first();
-
-            if (! $appointment) {
+            $tenant = Tenant::find($token->tenant_id);
+            if (! $tenant) {
                 return response()->json([
                     'success' => false,
                     'error' => 'APPOINTMENT_NOT_FOUND',
-                    'message' => 'The associated appointment could not be located.',
+                    'message' => 'The associated clinic tenant could not be located.',
                 ], 404);
             }
 
-            if ($appointment->status === 'cancelled') {
-                return response()->json([
-                    'success' => false,
-                    'error' => 'APPOINTMENT_CANCELLED',
-                    'message' => 'This appointment has been cancelled.',
-                ], 422);
-            }
+            $prevContext = TenantContext::current();
+            TenantContext::set(new TenantContext(
+                tenantId: (int) $tenant->id,
+                tenantSlug: (string) $tenant->slug,
+                tenantName: (string) $tenant->name,
+                status: (string) $tenant->status,
+                userId: 0,
+                role: 'guest',
+                timezone: $tenant->timezone ?? 'Asia/Manila',
+                currency: $tenant->currency ?? 'PHP',
+                tenant: $tenant,
+            ));
 
-            if ($appointment->scheduled_start_at && CarbonImmutable::parse($appointment->scheduled_start_at)->isPast()) {
-                return response()->json([
-                    'success' => false,
-                    'error' => 'APPOINTMENT_ALREADY_STARTED',
-                    'message' => 'This appointment has already passed its scheduled start time and can no longer be confirmed online.',
-                ], 410);
-            }
+            try {
+                // Replay-safe idempotency: if token is already used, return success
+                if ($token->isUsed()) {
+                    $appointment = Appointment::with(['dentist', 'branch', 'tenant'])
+                        ->where('tenant_id', $token->tenant_id)
+                        ->find($token->appointment_id);
 
-            $fromRevision = (int) $appointment->revision;
-            $fromStatus = (string) $appointment->status;
-            $newRevision = $fromRevision + 1;
+                    return response()->json([
+                        'success' => true,
+                        'already_confirmed' => true,
+                        'message' => 'Your appointment has already been confirmed.',
+                        'appointment' => [
+                            'id' => $appointment?->id,
+                            'status' => 'confirmed',
+                        ],
+                        'google_calendar_url' => $appointment ? $this->buildGoogleCalendarUrl($appointment) : null,
+                    ]);
+                }
 
-            // Mark token as used
-            $token->update(['used_at' => CarbonImmutable::now()]);
+                if ($token->isRevoked()) {
+                    return response()->json([
+                        'success' => false,
+                        'error' => 'TOKEN_REVOKED',
+                        'message' => 'This confirmation link is no longer available as the appointment was rescheduled.',
+                    ], 410);
+                }
 
-            // Transition appointment to confirmed
-            $appointment->update([
-                'status' => AppointmentLifecycleService::STATUS_CONFIRMED,
-                'revision' => $newRevision,
-            ]);
+                if ($token->isExpired()) {
+                    return response()->json([
+                        'success' => false,
+                        'error' => 'TOKEN_EXPIRED',
+                        'message' => 'This confirmation link has expired. Please contact the clinic front desk.',
+                    ], 410);
+                }
 
-            $actorUserId = $token->created_by
-                ?? $appointment->booked_by_user_id
-                ?? $appointment->dentist_user_id
-                ?? DB::table('appointments')->where('id', $token->appointment_id)->value('dentist_user_id')
-                ?? DB::table('appointments')->where('id', $token->appointment_id)->value('booked_by_user_id')
-                ?? DB::table('users')->where('status', 'active')->value('id');
+                // Lock appointment row
+                /** @var Appointment $appointment */
+                $appointment = Appointment::with(['dentist', 'branch', 'tenant'])
+                    ->where('tenant_id', $token->tenant_id)
+                    ->where('id', $token->appointment_id)
+                    ->lockForUpdate()
+                    ->first();
 
-            // Record status history
-            AppointmentStatusHistory::create([
-                'tenant_id' => $appointment->tenant_id,
-                'branch_id' => $appointment->branch_id,
-                'appointment_id' => $appointment->id,
-                'from_status' => $fromStatus,
-                'to_status' => AppointmentLifecycleService::STATUS_CONFIRMED,
-                'actor_user_id' => $actorUserId,
-                'revision' => $newRevision,
-                'reason_code' => 'patient_confirmed',
-                'notes' => 'Confirmed by patient via secure token link',
-            ]);
+                if (! $appointment) {
+                    return response()->json([
+                        'success' => false,
+                        'error' => 'APPOINTMENT_NOT_FOUND',
+                        'message' => 'The associated appointment could not be located.',
+                    ], 404);
+                }
 
-            // Record security audit event
-            $auditService->logSecurityEvent(
-                actorType: 'patient',
-                actorId: $appointment->patient_id,
-                action: 'appointment.confirmed_by_patient',
-                tenantId: $appointment->tenant_id,
-                resourceType: 'appointment',
-                resourceId: $appointment->id,
-                context: [
-                    'appointment_id' => $appointment->id,
-                    'token_id' => $token->id,
-                    'from_status' => $fromStatus,
-                    'to_status' => 'confirmed',
+                if ($appointment->status === 'cancelled') {
+                    return response()->json([
+                        'success' => false,
+                        'error' => 'APPOINTMENT_CANCELLED',
+                        'message' => 'This appointment has been cancelled.',
+                    ], 422);
+                }
+
+                if ($appointment->scheduled_start_at && CarbonImmutable::parse($appointment->scheduled_start_at)->isPast()) {
+                    return response()->json([
+                        'success' => false,
+                        'error' => 'APPOINTMENT_ALREADY_STARTED',
+                        'message' => 'This appointment has already passed its scheduled start time and can no longer be confirmed online.',
+                    ], 410);
+                }
+
+                $fromRevision = (int) $appointment->revision;
+                $fromStatus = (string) $appointment->status;
+                $newRevision = $fromRevision + 1;
+
+                // Mark token as used
+                $token->update(['used_at' => CarbonImmutable::now()]);
+
+                // Transition appointment to confirmed
+                $appointment->update([
+                    'status' => AppointmentLifecycleService::STATUS_CONFIRMED,
                     'revision' => $newRevision,
-                ]
-            );
+                ]);
 
-            // Record calendar outbox change event
-            $dayStr = $appointment->appointment_day?->format('Y-m-d')
-                ?? substr((string) $appointment->scheduled_start_at, 0, 10);
+                $actorUserId = $token->created_by
+                    ?? $appointment->booked_by_user_id
+                    ?? $appointment->dentist_user_id
+                    ?? DB::table('appointments')->where('id', $token->appointment_id)->value('dentist_user_id')
+                    ?? DB::table('appointments')->where('id', $token->appointment_id)->value('booked_by_user_id')
+                    ?? DB::table('users')->where('status', 'active')->value('id');
 
-            $changePublisher->record(
-                (int) $appointment->tenant_id,
-                (int) $appointment->branch_id,
-                CalendarChangePublisher::CONFIRMED,
-                (int) $appointment->id,
-                $newRevision,
-                $dayStr,
-                $dayStr,
-                (int) $appointment->dentist_user_id
-            );
+                // Record status history
+                AppointmentStatusHistory::create([
+                    'tenant_id' => $appointment->tenant_id,
+                    'branch_id' => $appointment->branch_id,
+                    'appointment_id' => $appointment->id,
+                    'from_status' => $fromStatus,
+                    'to_status' => AppointmentLifecycleService::STATUS_CONFIRMED,
+                    'actor_user_id' => $actorUserId,
+                    'revision' => $newRevision,
+                    'reason_code' => 'patient_confirmed',
+                    'notes' => 'Confirmed by patient via secure token link',
+                ]);
 
-            $dentist = $appointment->dentist;
-            if ($dentist) {
-                $rawName = trim("{$dentist->first_name} {$dentist->last_name}");
-                $cleanName = trim((string) preg_replace('/^Dr\.\s*/i', '', $rawName));
-                $doctorName = "Dr. {$cleanName}";
-            } else {
-                $doctorName = 'Attending Dentist';
+                // Record security audit event
+                $auditService->logSecurityEvent(
+                    actorType: 'patient',
+                    actorId: $appointment->patient_id,
+                    action: 'appointment.confirmed_by_patient',
+                    tenantId: $appointment->tenant_id,
+                    resourceType: 'appointment',
+                    resourceId: $appointment->id,
+                    context: [
+                        'appointment_id' => $appointment->id,
+                        'token_id' => $token->id,
+                        'from_status' => $fromStatus,
+                        'to_status' => 'confirmed',
+                        'revision' => $newRevision,
+                    ]
+                );
+
+                // Record calendar outbox change event
+                $dayStr = $appointment->appointment_day?->format('Y-m-d')
+                    ?? substr((string) $appointment->scheduled_start_at, 0, 10);
+
+                $changePublisher->record(
+                    (int) $appointment->tenant_id,
+                    (int) $appointment->branch_id,
+                    CalendarChangePublisher::CONFIRMED,
+                    (int) $appointment->id,
+                    $newRevision,
+                    $dayStr,
+                    $dayStr,
+                    (int) $appointment->dentist_user_id
+                );
+
+                $dentist = $appointment->dentist;
+                if ($dentist) {
+                    $rawName = trim("{$dentist->first_name} {$dentist->last_name}");
+                    $cleanName = trim((string) preg_replace('/^Dr\.\s*/i', '', $rawName));
+                    $doctorName = "Dr. {$cleanName}";
+                } else {
+                    $doctorName = 'Attending Dentist';
+                }
+
+                return response()->json([
+                    'success' => true,
+                    'already_confirmed' => false,
+                    'message' => 'Your appointment has been successfully confirmed.',
+                    'appointment' => [
+                        'id' => $appointment->id,
+                        'status' => 'confirmed',
+                        'doctor_name' => $doctorName,
+                    ],
+                    'google_calendar_url' => $this->buildGoogleCalendarUrl($appointment),
+                ]);
+            } finally {
+                if ($prevContext !== null) {
+                    TenantContext::set($prevContext);
+                } else {
+                    TenantContext::clear();
+                }
             }
-
-            return response()->json([
-                'success' => true,
-                'already_confirmed' => false,
-                'message' => 'Your appointment has been successfully confirmed.',
-                'appointment' => [
-                    'id' => $appointment->id,
-                    'status' => 'confirmed',
-                    'doctor_name' => $doctorName,
-                ],
-                'google_calendar_url' => $this->buildGoogleCalendarUrl($appointment),
-            ]);
         });
     }
 
@@ -286,7 +321,7 @@ class PatientAppointmentConfirmationController extends Controller
         $clinicName = $appointment->tenant?->name ?? 'Dominguez Dental Aesthetics';
         $branchName = $appointment->branch?->name ?? 'Main Clinic';
         $title = rawurlencode("Dental Appointment - {$clinicName}");
-        $details = rawurlencode("Dental visit at {$clinicName} ({$branchName}).\n\nAttending: Dr. " . ($appointment->dentist?->last_name ?? 'Dentist') . "\nNotes: " . ($appointment->notes ?? 'Dental Consultation'));
+        $details = rawurlencode("Dental visit at {$clinicName} ({$branchName}).\n\nAttending: Dr. " . ($appointment->dentist?->last_name ?? 'Dentist') . "\nPurpose: " . ($appointment->purpose ?: ($appointment->notes ?? 'Dental Consultation')));
         $location = rawurlencode($branchName . ', ' . ($appointment->branch?->address ?? 'Dental Clinic'));
 
         if ($appointment->scheduled_start_at && $appointment->scheduled_end_at) {

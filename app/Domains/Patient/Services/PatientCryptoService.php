@@ -123,4 +123,28 @@ class PatientCryptoService
 
         return $this->cryptoService->decryptEnvelope($ciphertext);
     }
+
+    /**
+     * Encrypt chairside allergies or medical alert text using the Clinical SPI envelope key.
+     */
+    public function encryptClinicalText(?string $plaintext): ?string
+    {
+        if ($plaintext === null || trim($plaintext) === '') {
+            return null;
+        }
+
+        return $this->cryptoService->encryptEnvelope(trim($plaintext), 'CLINICAL_ENC_KEY_V1');
+    }
+
+    /**
+     * Decrypt chairside allergies or medical alert text.
+     */
+    public function decryptClinicalText(?string $ciphertext): ?string
+    {
+        if ($ciphertext === null || trim($ciphertext) === '') {
+            return null;
+        }
+
+        return $this->cryptoService->decryptEnvelope($ciphertext);
+    }
 }

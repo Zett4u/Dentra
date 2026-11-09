@@ -220,8 +220,8 @@ class OdontogramTest extends TestCase
         
         $data = $response->json('odontogram');
         $this->assertIsArray($data['teeth']);
-        // Verify all 32 FDI teeth exist
-        $this->assertCount(32, $data['teeth']);
+        // Verify all 52 FDI teeth exist (32 permanent + 20 primary)
+        $this->assertCount(52, $data['teeth']);
         $this->assertArrayHasKey('11', $data['teeth']);
         $this->assertArrayHasKey('18', $data['teeth']);
         $this->assertArrayHasKey('21', $data['teeth']);

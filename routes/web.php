@@ -87,9 +87,14 @@ Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.acce
     Route::get('/foundation/exports/{export}/download', [FrontendFoundationController::class, 'downloadExport'])->name('app.foundation.exports.download');
     Route::get('/patients-shell', [FrontendFoundationController::class, 'patientRegistryShell'])->name('app.patients.shell');
     Route::get('/patients', [PatientDirectoryController::class, 'index'])->name('app.patients.index');
+    Route::get('/patients/activity-feed', [PatientDirectoryController::class, 'activityFeed'])->name('app.patients.activity-feed');
     Route::get('/patients/{patient}', [PatientDirectoryController::class, 'show'])->name('app.patients.show');
     Route::get('/patients/{patient}/activity', [AuditTrailController::class, 'patientActivity'])->name('app.patients.activity');
     Route::patch('/patients/{patient}', [PatientDirectoryController::class, 'update'])->name('app.patients.update');
+    Route::post('/patients/{patient}/assign-doctor', [PatientDirectoryController::class, 'assignDoctor'])->name('app.patients.assign-doctor');
+    Route::post('/patients/{patient}/transfer-doctor', [PatientDirectoryController::class, 'transferDoctor'])->name('app.patients.transfer-doctor');
+    Route::post('/patients/{patient}/release-doctor', [PatientDirectoryController::class, 'releaseDoctor'])->name('app.patients.release-doctor');
+    Route::patch('/patients/{patient}/medical-alerts', [PatientDirectoryController::class, 'updateMedicalAlerts'])->name('app.patients.medical-alerts.update');
     Route::post('/patients', [PatientRegistrationController::class, 'store'])->name('app.patients.store');
 
     // Follow-Up Center & Transactional Email Delivery Tracking
@@ -102,16 +107,21 @@ Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.acce
     // S1-07.1 / S1-07.1A Appointment Scheduling & Calendar
     Route::get('/calendar', [AppointmentCalendarController::class, 'index'])->name('app.calendar.index');
     Route::get('/calendar/events', [AppointmentCalendarController::class, 'events'])->name('app.calendar.events');
+    Route::get('/calendar/patients', [AppointmentCalendarController::class, 'patients'])->name('app.calendar.patients');
+    Route::get('/calendar/day-count', [AppointmentCalendarController::class, 'dayCount'])->name('app.calendar.day-count');
     Route::get('/calendar/stream', [CalendarStreamController::class, 'stream'])->name('app.calendar.stream');
     Route::get('/calendar/stream/status', [CalendarStreamController::class, 'status'])->name('app.calendar.stream.status');
     Route::get('/calendar/slots', [AppointmentCalendarController::class, 'slots'])->name('app.calendar.slots');
     Route::post('/appointments', [AppointmentCalendarController::class, 'store'])->name('app.appointments.store');
     Route::patch('/appointments/{appointment}/reschedule', [AppointmentCalendarController::class, 'reschedule'])->name('app.appointments.reschedule');
+    Route::get('/appointments/{appointment}/billing-summary', [AppointmentCalendarController::class, 'billingSummary'])->name('app.appointments.billing-summary');
+    Route::post('/appointments/{appointment}/start-visit', [AppointmentCalendarController::class, 'startVisit'])->name('app.appointments.start-visit');
 
     // S1-07.3 Appointment Lifecycle Management
     Route::post('/appointments/{appointment}/confirm', [AppointmentLifecycleController::class, 'confirm'])->name('app.appointments.confirm');
     Route::post('/appointments/{appointment}/cancel', [AppointmentLifecycleController::class, 'cancel'])->name('app.appointments.cancel');
     Route::post('/appointments/{appointment}/no-show', [AppointmentLifecycleController::class, 'markNoShow'])->name('app.appointments.no-show');
+    Route::post('/appointments/{id}/remind', [AppointmentLifecycleController::class, 'sendReminder'])->name('app.appointments.remind');
     Route::post('/appointments/{id}/resend-confirmation', [AppointmentLifecycleController::class, 'resendConfirmation'])->name('app.appointments.resend_confirmation');
 
     // S1-07.2 Walk-In Intake
@@ -132,6 +142,8 @@ Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.acce
     Route::post('/queue/tickets/{ticket}/cancel', [QueueTicketController::class, 'cancel'])->name('app.queue.tickets.cancel');
     Route::post('/queue/tickets/{ticket}/call', [QueueTicketController::class, 'callPatient'])->name('app.queue.tickets.call');
     Route::post('/queue/tickets/{ticket}/accept-walkin', [QueueTicketController::class, 'acceptWalkIn'])->name('app.queue.tickets.accept-walkin');
+    Route::post('/queue/tickets/{ticket}/revert', [QueueTicketController::class, 'revert'])->name('app.queue.tickets.revert');
+    Route::post('/queue/tickets/{ticket}/no-show', [QueueTicketController::class, 'noShow'])->name('app.queue.tickets.no-show');
     Route::get('/queue/public-display', [PublicQueueDisplayController::class, 'index'])->name('app.queue.public-display');
     Route::get('/queue/public-display/state', [PublicQueueDisplayController::class, 'state'])->name('app.queue.public-display.state');
 

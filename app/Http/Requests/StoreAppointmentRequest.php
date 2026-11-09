@@ -38,6 +38,7 @@ class StoreAppointmentRequest extends FormRequest
             'dentist_user_id' => ['required', 'integer', 'min:1'],
             'appointment_day' => ['required', 'date_format:Y-m-d'],
             'scheduling_type' => ['nullable', 'string', 'in:fixed_one_hour,open_time'],
+            'purpose' => ['nullable', 'string', 'max:255'],
             'selected_slot' => ['nullable', 'string', 'max:10'],
             'notes' => ['nullable', 'string', 'max:1000'],
             'requires_confirmation' => ['nullable', 'boolean'],

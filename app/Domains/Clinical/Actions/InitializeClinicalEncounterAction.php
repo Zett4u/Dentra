@@ -4,6 +4,7 @@ namespace App\Domains\Clinical\Actions;
 
 use App\Context\BranchContext;
 use App\Context\TenantContext;
+use App\Domains\Patient\Services\PatientCryptoService;
 use App\Models\ClinicalNote;
 use App\Models\PatientVisit;
 use App\Models\User;
@@ -39,14 +40,20 @@ class InitializeClinicalEncounterAction
             throw new NotFoundHttpException('Encounter visit not found.');
         }
 
+        $tenantCtx = TenantContext::current();
+        $branchCtx = BranchContext::current();
+        $actorRole = $tenantCtx?->getRole() ?: $actor->role;
+        $isAdminRole = in_array($actorRole, ['admin', 'org_owner', 'branch_admin'], true)
+            || ($branchCtx?->isOrgAdminBypass() ?? false);
+
         // Branch boundary check (actor must have permission in this branch or be tenant admin)
-        if ($actor->role !== 'admin' && $branchId && (int) $branchId !== (int) $visit->branch_id) {
+        if (! $isAdminRole && $branchId && (int) $branchId !== (int) $visit->branch_id) {
             throw new AccessDeniedHttpException('You do not have permission to view encounters for this branch.');
         }
 
         // Professional Credential Governance:
         // Revoking standing immediately blocks new/in-progress clinical encounters while preserving historical completed encounters.
-        if ($actor->role === 'doctor' && $visit->status !== 'completed') {
+        if ($actorRole === 'doctor' && $visit->status !== 'completed') {
             $dentistProfile = $actor->getDentistProfile($tenantId);
             if (! $dentistProfile || ! $dentistProfile->isVerified()) {
                 throw new AccessDeniedHttpException('DOCTOR_CREDENTIALS_REVOKED: Clinical encounters require active, verified professional standing.');
@@ -64,7 +71,7 @@ class InitializeClinicalEncounterAction
                     'branch_id' => $visit->branch_id,
                     'patient_id' => $visit->patient_id,
                     'doctor_id' => $visit->treating_doctor_id,
-                    'subjective' => $visit->chief_complaint ?? '',
+                    'subjective' => ($visit->chief_complaint ?: $visit->appointment?->purpose) ?? '',
                     'objective' => '',
                     'assessment' => '',
                     'plan' => '',
@@ -166,8 +173,12 @@ class InitializeClinicalEncounterAction
                 'gender' => $visit->patient->gender,
                 'contact_number' => $visit->patient->phone,
                 'emergency_contact' => $visit->patient->emergency_contact_name,
-                'allergies' => [],
-                'medical_alerts' => [],
+                'allergies' => $this->splitClinicalList(
+                    app(PatientCryptoService::class)->decryptClinicalText($visit->patient->allergies_ciphertext)
+                ),
+                'medical_alerts' => $this->splitClinicalList(
+                    app(PatientCryptoService::class)->decryptClinicalText($visit->patient->medical_alerts_ciphertext)
+                ),
             ],
             'treating_doctor' => [
                 'id' => $visit->treatingDoctor->id,
@@ -191,7 +202,8 @@ class InitializeClinicalEncounterAction
                 'id' => $visit->appointment->id,
                 'scheduled_start_at' => $visit->appointment->scheduled_start_at?->toIso8601String(),
                 'scheduled_end_at' => $visit->appointment->scheduled_end_at?->toIso8601String(),
-                'service_name' => $visit->appointment->service_name ?? 'Consultation',
+                'service_name' => $visit->appointment->purpose ?? $visit->appointment->service_name ?? 'Consultation',
+                'purpose' => $visit->appointment->purpose ?? 'Consultation',
             ] : null,
             'clinical_note' => [
                 'id' => $note->id,
@@ -240,6 +252,7 @@ class InitializeClinicalEncounterAction
                     'signed_by_name' => $r->signer?->name,
                     'sort_order' => $r->sort_order,
                     'status' => $r->status ?? ($visit->status === 'completed' ? 'locked' : 'in_progress'),
+                    'tdy' => (bool) ($r->tdy ?? false),
                     'previous_balance' => round((float) ($r->previous_balance ?? $previousBalance), 2),
                     'remarks' => $r->remarks ?? $r->visit?->clinical_summary ?? '',
                     'source' => ($r->created_at && $r->created_at->lt('2026-10-01')) ? 'legacy_v1' : 'v2_cloud',
@@ -269,6 +282,7 @@ class InitializeClinicalEncounterAction
                     'signed_by_name' => $r->signer?->name,
                     'sort_order' => $r->sort_order,
                     'status' => $r->status ?? 'completed',
+                    'tdy' => (bool) ($r->tdy ?? false),
                     'previous_balance' => round((float) ($r->previous_balance ?? 0), 2),
                     'remarks' => $r->remarks ?? $r->visit?->clinical_summary ?? 'Routine consultation',
                     'source' => ($r->created_at && $r->created_at->lt('2026-10-01')) ? 'legacy_v1' : 'v2_cloud',
@@ -285,5 +299,19 @@ class InitializeClinicalEncounterAction
             ],
             'odontogram' => $odontogramData,
         ];
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function splitClinicalList(?string $plaintext): array
+    {
+        if ($plaintext === null || trim($plaintext) === '') {
+            return [];
+        }
+
+        $items = preg_split('/[\r\n,;]+/', trim($plaintext)) ?: [];
+
+        return array_values(array_filter(array_map('trim', $items), static fn (string $v) => $v !== ''));
     }
 }

@@ -45,8 +45,9 @@ class DoctorCommandCenterController extends Controller
         }
 
         // Enforce DCC authorization: user must be verified dentist OR hold authorized clinical capabilities
+        $actorRole = $tenantContext->getRole() ?: $user->role;
         $capabilityResolver = app(CapabilityResolver::class);
-        $canAccessDcc = ($user->role === 'doctor' && $user->isVerifiedDentist($tenantId))
+        $canAccessDcc = ($actorRole === 'doctor' && $user->isVerifiedDentist($tenantId))
             || $capabilityResolver->can($user, 'visits.open', $tenantContext, $branchContext)
             || $capabilityResolver->can($user, 'clinical_records.read', $tenantContext, $branchContext);
 
@@ -110,8 +111,9 @@ class DoctorCommandCenterController extends Controller
         $branchId = (int) $branchContext->getBranchId();
         $user = $request->user();
 
+        $actorRole = $tenantContext->getRole() ?: $user->role;
         $capabilityResolver = app(CapabilityResolver::class);
-        $canAccessDcc = ($user->role === 'doctor' && $user->isVerifiedDentist($tenantId))
+        $canAccessDcc = ($actorRole === 'doctor' && $user->isVerifiedDentist($tenantId))
             || $capabilityResolver->can($user, 'visits.open', $tenantContext, $branchContext)
             || $capabilityResolver->can($user, 'clinical_records.read', $tenantContext, $branchContext);
 

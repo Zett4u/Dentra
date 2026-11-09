@@ -1,5 +1,6 @@
 import { useState, useCallback, useRef } from 'react';
-import { Head, usePage } from '@inertiajs/react';
+import { Head, usePage, router } from '@inertiajs/react';
+import axios from 'axios';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import type { SharedInertiaProps } from '@/types/inertia';
 import { WorkspaceHeader, EncounterPatient, EncounterVisit } from '@/Components/Clinical/WorkspaceHeader';
@@ -92,6 +93,72 @@ export default function Workspace({ encounter }: WorkspaceProps) {
             false
     );
     const isEncounterLocked = isReadOnly || clinical_note.is_locked || currentVisit.status === 'completed';
+
+    const handleRevert = async () => {
+        if (!queue_ticket?.id) {
+            alert('No active queue ticket found for this consultation.');
+            return;
+        }
+        if (!confirm('Return this patient to waiting queue? Their visit status will be reverted.')) {
+            return;
+        }
+        try {
+            const res = await axios.post(`/app/queue/tickets/${queue_ticket.id}/revert`, {
+                reason: 'Returned to waiting queue from workspace',
+            });
+            if (res.data?.success) {
+                router.visit('/app/dcc');
+            } else {
+                alert(res.data?.error || 'Failed to revert queue ticket.');
+            }
+        } catch (err: any) {
+            const msg = err.response?.data?.error || err.response?.data?.message || err.message || 'Error reverting queue ticket.';
+            alert(msg);
+        }
+    };
+
+    const handleNoShow = async () => {
+        if (!queue_ticket?.id) {
+            alert('No active queue ticket found for this consultation.');
+            return;
+        }
+        if (!confirm('Mark this patient appointment as No Show?')) {
+            return;
+        }
+        try {
+            const res = await axios.post(`/app/queue/tickets/${queue_ticket.id}/no-show`, {
+                reason: 'Marked no show from workspace',
+            });
+            if (res.data?.success) {
+                router.visit('/app/dcc');
+            } else {
+                alert(res.data?.error || 'Failed to mark as no-show.');
+            }
+        } catch (err: any) {
+            const msg = err.response?.data?.error || err.response?.data?.message || err.message || 'Error marking no-show.';
+            alert(msg);
+        }
+    };
+
+    const handleSaveWorkspace = async () => {
+        if (isReadOnly) return;
+        await ledgerRef.current?.saveLedger();
+    };
+
+    const handleCloseWorkspace = () => {
+        router.visit('/app/dcc');
+    };
+
+    const handleScrollToDocs = () => {
+        const el = document.getElementById('cwAttachmentsContainer');
+        if (el) {
+            el.scrollIntoView({ behavior: 'smooth' });
+        }
+    };
+
+    const handleOpenNotesHistory = () => {
+        setActiveTab('timeline');
+    };
 
     return (
         <AppShellLayout activeSection="dcc">
@@ -196,6 +263,36 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                     {/* TAB 1: Clinical Workspace */}
                     {activeTab === 'clinical' && (
                         <div className="space-y-6">
+                            {/* Four Financial Summaries Strip (Legacy V1 Parity: summary_strip.php) */}
+                            <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4" id="dccSummaryStrip" data-testid="dcc-summary-strip">
+                                <div className="grid grid-cols-2 md:grid-cols-4 divide-y md:divide-y-0 md:divide-x divide-slate-100 text-center">
+                                    <div className="p-3" data-testid="cw-total-fees">
+                                        <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Total Fees</div>
+                                        <div className="text-xl font-bold font-mono text-slate-900" id="cwSummaryTotalFees">
+                                            ₱{latestVisitTotals.fee.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                        </div>
+                                    </div>
+                                    <div className="p-3" data-testid="cw-package-discount">
+                                        <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Package Discount</div>
+                                        <div className="text-xl font-bold font-mono text-emerald-600" id="cwSummaryPackageDiscount">
+                                            ₱{latestVisitTotals.discount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                        </div>
+                                    </div>
+                                    <div className="p-3" data-testid="cw-total-paid">
+                                        <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Total Paid</div>
+                                        <div className="text-xl font-bold font-mono text-blue-600" id="cwSummaryTotalPaid">
+                                            ₱{latestVisitTotals.paid.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                        </div>
+                                    </div>
+                                    <div className="p-3" data-testid="cw-today-charges">
+                                        <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Today's Charges</div>
+                                        <div className="text-xl font-bold font-mono text-rose-600" id="cwSummaryTodayCharges">
+                                            ₱{latestVisitTotals.net.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
                             {/* Summary Metrics Strip (Legacy V1 Parity) */}
                             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                                 <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
@@ -469,6 +566,124 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                             }}
                         />
                     )}
+
+                    {/* Sticky Action Toolbar (Legacy V1 Parity: sticky_toolbar.php) */}
+                    <div className="sticky bottom-4 z-40 max-w-4xl mx-auto px-4 mt-8" id="dccStickyToolbar" data-testid="dcc-sticky-toolbar">
+                        <div className="bg-white/95 backdrop-blur-md rounded-full border border-slate-200/90 shadow-xl px-4 py-2.5 flex items-center justify-between gap-2 overflow-x-auto">
+                            <div className="flex items-center gap-2 shrink-0">
+                                {/* Add Row */}
+                                <button
+                                    type="button"
+                                    id="dccStickyAddRowBtn"
+                                    data-testid="btnCwAddRow"
+                                    disabled={isReadOnly || isEncounterLocked}
+                                    onClick={() => {
+                                        setActiveTab('clinical');
+                                        if (workspaceViewMode === 'odontogram') setWorkspaceViewMode('both');
+                                        ledgerRef.current?.addRowWithTooth('');
+                                    }}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-full transition-colors disabled:opacity-50 cursor-pointer shadow-2xs"
+                                >
+                                    <span>+</span>
+                                    <span>Add Row</span>
+                                </button>
+
+                                {/* Save */}
+                                <button
+                                    type="button"
+                                    id="saveNotesBtn"
+                                    data-testid="btnCwSaveNotes"
+                                    disabled={isReadOnly || isEncounterLocked}
+                                    onClick={handleSaveWorkspace}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-full transition-colors disabled:opacity-50 cursor-pointer"
+                                >
+                                    <span>💾</span>
+                                    <span>Save</span>
+                                </button>
+
+                                {/* Docs */}
+                                <button
+                                    type="button"
+                                    id="dccStickyDocsBtn"
+                                    data-testid="btnCwDocs"
+                                    onClick={handleScrollToDocs}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-full transition-colors cursor-pointer"
+                                >
+                                    <span>📁</span>
+                                    <span>Docs</span>
+                                </button>
+
+                                {/* Notes & History */}
+                                <button
+                                    type="button"
+                                    id="dccStickyNotesHistoryBtn"
+                                    data-testid="btnCwNotesHistory"
+                                    onClick={handleOpenNotesHistory}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-full transition-colors cursor-pointer"
+                                >
+                                    <span>📋</span>
+                                    <span>Notes &amp; History</span>
+                                </button>
+                            </div>
+
+                            {/* Separator */}
+                            <div className="h-5 w-px bg-slate-200 hidden sm:block shrink-0" />
+
+                            <div className="flex items-center gap-2 shrink-0">
+                                {/* Revert */}
+                                <button
+                                    type="button"
+                                    id="revertVisitBtn"
+                                    data-testid="btnCwRevert"
+                                    disabled={isReadOnly || currentVisit.status === 'completed' || !queue_ticket}
+                                    onClick={handleRevert}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-full transition-colors disabled:opacity-40 cursor-pointer"
+                                    title="Return patient to queue"
+                                >
+                                    <span>↺</span>
+                                    <span>Revert</span>
+                                </button>
+
+                                {/* No Show */}
+                                <button
+                                    type="button"
+                                    id="cwNoShowBtn"
+                                    data-testid="btnCwNoShow"
+                                    disabled={isReadOnly || currentVisit.status === 'completed' || !queue_ticket}
+                                    onClick={handleNoShow}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-orange-700 bg-orange-50 hover:bg-orange-100 border border-orange-200 rounded-full transition-colors disabled:opacity-40 cursor-pointer"
+                                    title="Mark appointment as No Show"
+                                >
+                                    <span>✕</span>
+                                    <span>No Show</span>
+                                </button>
+
+                                {/* Complete */}
+                                <button
+                                    type="button"
+                                    id="completeVisitBtn"
+                                    data-testid="btnCwComplete"
+                                    disabled={isReadOnly || currentVisit.status === 'completed'}
+                                    onClick={() => setIsCompleteModalOpen(true)}
+                                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-full transition-colors shadow-xs disabled:opacity-50 cursor-pointer"
+                                >
+                                    <span>✓</span>
+                                    <span>Complete</span>
+                                </button>
+
+                                {/* Close */}
+                                <button
+                                    type="button"
+                                    id="cwCloseWorkspaceBtn"
+                                    data-testid="btnCwClose"
+                                    onClick={handleCloseWorkspace}
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-slate-500 hover:text-slate-800 rounded-full transition-colors cursor-pointer"
+                                >
+                                    <span>Close</span>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
                 </main>
 
                 {/* 4. Complete Visit & Receipt Modals (S1-09.4, Manual pp. 89–95) */}

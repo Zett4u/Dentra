@@ -770,6 +770,7 @@ export default function StaffDashboard({
                                         </a>
                                     </div>
                                     <select
+                                        data-testid="walkin-patient-select"
                                         value={selectedPatientId}
                                         onChange={(e) => setSelectedPatientId(e.target.value)}
                                         className="w-full text-xs rounded-xl border-slate-200 shadow-2xs focus:border-blue-500 focus:ring-blue-500 p-2.5 bg-slate-50/60 font-medium"
@@ -833,6 +834,7 @@ export default function StaffDashboard({
 
                                 <button
                                     type="submit"
+                                    data-testid="btnSubmitWalkIn"
                                     disabled={isSubmitting || !selectedPatientId}
                                     className="w-full py-2.5 px-4 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-xl text-xs shadow-xs transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center mt-2"
                                 >

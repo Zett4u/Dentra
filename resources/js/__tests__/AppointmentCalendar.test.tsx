@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import CalendarPage from '@/Pages/Appointments/Calendar';
 import { CreateAppointmentModal } from '@/Pages/Appointments/CreateAppointmentModal';
+import { AppointmentQuickView } from '@/Pages/Appointments/Components/AppointmentQuickView';
 
 vi.mock('@inertiajs/react', () => ({
     Head: ({ title }: { title: string }) => <title>{title}</title>,
@@ -618,5 +619,301 @@ describe('S1-07.1 Legacy-First Appointment Calendar & Scheduling UI', () => {
                 })
             );
         });
+    });
+
+    it('submits purpose and requires_confirmation in CreateAppointmentModal and renders day volume badge', async () => {
+        global.fetch = vi.fn().mockImplementation((url: string, opts?: { method?: string }) => {
+            if (url.includes('/app/calendar/slots')) {
+                return Promise.resolve({
+                    ok: true,
+                    json: () =>
+                        Promise.resolve({
+                            success: true,
+                            data: {
+                                appointment_day: '2026-11-04',
+                                dentist_user_id: 10,
+                                is_working_day: true,
+                                slots: [{ time: '10:00:00', label: '10:00 AM', available: true }],
+                            },
+                        }),
+                });
+            }
+            if (url.includes('/app/calendar/day-count')) {
+                return Promise.resolve({
+                    ok: true,
+                    json: () =>
+                        Promise.resolve({
+                            success: true,
+                            total_day_count: 3,
+                            dentist_day_count: 2,
+                            patient_same_day_count: 1,
+                            has_patient_same_day: true,
+                        }),
+                });
+            }
+            if (opts?.method === 'POST' && url === '/app/appointments') {
+                return Promise.resolve({
+                    ok: true,
+                    json: () =>
+                        Promise.resolve({
+                            success: true,
+                            appointment: {
+                                id: 777,
+                                patient_id: 101,
+                                patient_name: 'Santos, Mateo M.',
+                                dentist_user_id: 10,
+                                dentist_name: 'Dr. Dentist Cruz',
+                                scheduling_type: 'fixed_one_hour',
+                                purpose: 'Root Canal Therapy',
+                                appointment_day: '2026-11-04',
+                                scheduled_start_at: '2026-11-04 10:00:00',
+                                time_label: '10:00 AM',
+                                status: 'pending_confirmation',
+                            },
+                        }),
+                });
+            }
+            return Promise.resolve({ ok: true, json: () => Promise.resolve({ success: true }) });
+        });
+
+        const onCreatedMock = vi.fn();
+        render(
+            <CreateAppointmentModal
+                isOpen={true}
+                onClose={vi.fn()}
+                dentists={mockDentists}
+                patients={mockPatients}
+                defaultDentistId={10}
+                defaultDate="2026-11-04"
+                onAppointmentCreated={onCreatedMock}
+            />
+        );
+
+        await waitFor(() => {
+            expect(screen.getByTestId('dayBookedCountBadge')).toHaveTextContent('2 doctor • 3 branch total');
+            expect(screen.getByTestId('sameDayPatientWarning')).toBeInTheDocument();
+        });
+
+        fireEvent.change(screen.getByTestId('appointment-purpose-input'), {
+            target: { value: 'Root Canal Therapy' },
+        });
+        fireEvent.click(screen.getByTestId('requires-confirmation-toggle'));
+        fireEvent.change(screen.getByLabelText(/Appointment Time Slot/i), {
+            target: { value: '10:00:00' },
+        });
+
+        fireEvent.click(screen.getByRole('button', { name: 'Create Appointment' }));
+
+        await waitFor(() => {
+            expect(global.fetch).toHaveBeenCalledWith(
+                '/app/appointments',
+                expect.objectContaining({
+                    method: 'POST',
+                    body: expect.stringContaining('"purpose":"Root Canal Therapy"'),
+                })
+            );
+            expect(global.fetch).toHaveBeenCalledWith(
+                '/app/appointments',
+                expect.objectContaining({
+                    body: expect.stringContaining('"requires_confirmation":true'),
+                })
+            );
+            expect(onCreatedMock).toHaveBeenCalledTimes(1);
+        });
+    });
+
+    it('lazy-loads Billing & Payments tab summary and handles Starter plan restriction notice in AppointmentQuickView', async () => {
+        global.fetch = vi
+            .fn()
+            .mockResolvedValueOnce({
+                ok: true,
+                json: () =>
+                    Promise.resolve({
+                        success: true,
+                        can_view_billing: true,
+                        visit_id: 91,
+                        summary: { treatment_total: 4500, paid_amount: 1500, balance_due: 3000 },
+                        patient_running_balance: 3000,
+                        invoices: [
+                            {
+                                id: 301,
+                                invoice_number: 'INV-2026-0301',
+                                invoice_status: 'issued',
+                                payment_status: 'partial',
+                                total_amount: 4500,
+                                amount_paid: 1500,
+                                balance_due: 3000,
+                                issued_at: '2026-11-04',
+                            },
+                        ],
+                    }),
+            })
+            .mockResolvedValueOnce({
+                ok: true,
+                json: () =>
+                    Promise.resolve({
+                        success: true,
+                        can_view_billing: false,
+                        restriction_reason: 'PLAN_UPGRADE_REQUIRED',
+                        message: 'Billing ledger details require Clinic Pro.',
+                    }),
+            });
+
+        const { rerender } = render(
+            <AppointmentQuickView
+                isOpen={true}
+                appointment={mockAppointments[0]!}
+                branchName="Makati Main Branch"
+                onClose={vi.fn()}
+            />
+        );
+
+        fireEvent.click(screen.getByTestId('quickViewTabBilling'));
+
+        await waitFor(() => {
+            expect(screen.getByText('INV-2026-0301')).toBeInTheDocument();
+            expect(screen.getAllByText(/4,500\.00/).length).toBeGreaterThanOrEqual(2);
+        });
+
+        rerender(
+            <AppointmentQuickView
+                isOpen={true}
+                appointment={{ ...mockAppointments[0]!, id: 502 }}
+                branchName="Makati Main Branch"
+                onClose={vi.fn()}
+            />
+        );
+
+        fireEvent.click(screen.getByTestId('quickViewTabBilling'));
+
+        await waitFor(() => {
+            expect(screen.getByTestId('quickViewBillingRestricted')).toHaveTextContent(
+                'Billing ledger details require Clinic Pro.'
+            );
+        });
+    });
+
+    it('renders Send Reminder, Check In, Start Visit, and Duplicate controls per role and hides writes in read-only mode', async () => {
+        global.fetch = vi.fn().mockResolvedValue({
+            ok: true,
+            json: () => Promise.resolve({ success: true, message: 'Reminder queued.' }),
+        });
+
+        const onDuplicateMock = vi.fn();
+        const { rerender } = render(
+            <AppointmentQuickView
+                isOpen={true}
+                appointment={{ ...mockAppointments[0]!, purpose: 'Dental Prophylaxis' }}
+                branchName="Makati Main Branch"
+                isReadOnly={false}
+                canManageStatus={true}
+                canSendReminder={true}
+                canCheckIn={true}
+                canStartVisit={true}
+                isDoctor={true}
+                currentUserId={10}
+                onDuplicate={onDuplicateMock}
+                onClose={vi.fn()}
+            />
+        );
+
+        expect(screen.getByTestId('btnQuickViewStartVisit')).toBeInTheDocument();
+        expect(screen.getByTestId('btnQuickViewCheckIn')).toBeInTheDocument();
+        expect(screen.getByTestId('btnQuickViewSendReminder')).toBeInTheDocument();
+
+        fireEvent.click(screen.getByTestId('btnQuickViewSendReminder'));
+        await waitFor(() => {
+            expect(global.fetch).toHaveBeenCalledWith(
+                '/app/appointments/501/remind',
+                expect.objectContaining({ method: 'POST' })
+            );
+            expect(screen.getByTestId('quickViewSuccessAlert')).toHaveTextContent('Reminder queued.');
+        });
+
+        fireEvent.click(screen.getByTestId('btnQuickViewMore'));
+        fireEvent.click(screen.getByTestId('btnQuickViewDuplicate'));
+        expect(onDuplicateMock).toHaveBeenCalledTimes(1);
+
+        // Read-only mode hides operational actions
+        rerender(
+            <AppointmentQuickView
+                isOpen={true}
+                appointment={{ ...mockAppointments[0]!, purpose: 'Dental Prophylaxis' }}
+                branchName="Makati Main Branch"
+                isReadOnly={true}
+                canManageStatus={true}
+                canSendReminder={true}
+                canCheckIn={true}
+                canStartVisit={true}
+                isDoctor={true}
+                currentUserId={10}
+                onDuplicate={onDuplicateMock}
+                onClose={vi.fn()}
+            />
+        );
+
+        expect(screen.getByTestId('quickViewReadOnlyBadge')).toBeInTheDocument();
+        expect(screen.queryByTestId('btnQuickViewStartVisit')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('btnQuickViewCheckIn')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('btnQuickViewSendReminder')).not.toBeInTheDocument();
+        expect(screen.getByTestId('btnQuickViewReschedule')).toBeDisabled();
+    });
+
+    it('wires QuickView Duplicate action in CalendarPage to open CreateAppointmentModal prefilled with purpose and disables creation when isReadOnly is true', async () => {
+        const apptWithPurpose = [
+            {
+                ...mockAppointments[0]!,
+                purpose: 'Dental Prophylaxis',
+            },
+        ];
+
+        const { rerender } = render(
+            <CalendarPage
+                tenant={{ id: 1, name: 'Metro Dental Aesthetics' }}
+                branch={{ id: 1, name: 'Makati Main Branch', timezone: 'Asia/Manila' }}
+                dentists={mockDentists}
+                patients={mockPatients}
+                selectedDentistId={10}
+                currentMonth="2026-11"
+                currentDate="2026-11-04"
+                appointments={apptWithPurpose}
+                canCreate={true}
+                isReadOnly={false}
+            />
+        );
+
+        fireEvent.click(screen.getByText('Santos, Mateo M.'));
+
+        await waitFor(() => {
+            expect(screen.getByText('Dental Prophylaxis')).toBeInTheDocument();
+            expect(screen.getByTestId('btnQuickViewMore')).toBeInTheDocument();
+        });
+
+        fireEvent.click(screen.getByTestId('btnQuickViewMore'));
+        fireEvent.click(screen.getByTestId('btnQuickViewDuplicate'));
+
+        await waitFor(() => {
+            expect(screen.getByRole('heading', { name: 'Create Appointment' })).toBeInTheDocument();
+            const purposeInput = screen.getByTestId('appointment-purpose-input') as HTMLInputElement;
+            expect(purposeInput.value).toBe('Dental Prophylaxis');
+        });
+
+        rerender(
+            <CalendarPage
+                tenant={{ id: 1, name: 'Metro Dental Aesthetics' }}
+                branch={{ id: 1, name: 'Makati Main Branch', timezone: 'Asia/Manila' }}
+                dentists={mockDentists}
+                patients={mockPatients}
+                selectedDentistId={10}
+                currentMonth="2026-11"
+                currentDate="2026-11-04"
+                appointments={apptWithPurpose}
+                canCreate={false}
+                isReadOnly={true}
+            />
+        );
+
+        expect(screen.getByTestId('calendarReadOnlyBanner')).toBeInTheDocument();
+        expect(screen.queryByRole('heading', { name: 'Create Appointment' })).not.toBeInTheDocument();
     });
 });

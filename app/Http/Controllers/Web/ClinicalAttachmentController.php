@@ -2,7 +2,10 @@
 
 namespace App\Http\Controllers\Web;
 
+use App\Context\BranchContext;
 use App\Context\TenantContext;
+use App\Domains\Subscription\Contracts\CapabilityResolver;
+use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Http\Controllers\Controller;
 use App\Models\PatientVisit;
 use App\Models\VisitAttachment;
@@ -22,7 +25,22 @@ class ClinicalAttachmentController extends Controller
      */
     public function store(Request $request, int $visit): JsonResponse
     {
-        $tenantId = (int) TenantContext::current()->getTenantId();
+        $tenantContext = TenantContext::current();
+        if (! $tenantContext) {
+            abort(403, 'TENANT_CONTEXT_REQUIRED');
+        }
+
+        $branchContext = BranchContext::current();
+        if (! $branchContext) {
+            abort(403, 'BRANCH_ACCESS_DENIED');
+        }
+
+        $tenantId = (int) $tenantContext->getTenantId();
+        $branchId = (int) $branchContext->getBranchId();
+
+        // Enforce subscription operational write check (Expired Clinic B)
+        $this->assertClinicalWriteAllowed($tenantId);
+
         $actor = $request->user();
 
         $patientVisit = PatientVisit::where('id', $visit)
@@ -31,6 +49,11 @@ class ClinicalAttachmentController extends Controller
 
         if (! $patientVisit) {
             throw new NotFoundHttpException('Encounter visit not found.');
+        }
+
+        // Branch Isolation: Restrict to current branch unless org admin bypass
+        if (! ($branchContext->isOrgAdminBypass() ?? false) && (int) $patientVisit->branch_id !== $branchId) {
+            abort(403, 'Cross-branch clinical encounter access is forbidden.');
         }
 
         if ($patientVisit->status === 'completed') {
@@ -119,11 +142,22 @@ class ClinicalAttachmentController extends Controller
     }
 
     /**
-     * Securely serve an attachment image.
+     * Securely serve an attachment image with tenant and branch isolation.
      */
     public function show(Request $request, int $visit, int $attachment): BinaryFileResponse
     {
-        $tenantId = (int) TenantContext::current()->getTenantId();
+        $tenantContext = TenantContext::current();
+        if (! $tenantContext) {
+            abort(403, 'TENANT_CONTEXT_REQUIRED');
+        }
+
+        $branchContext = BranchContext::current();
+        if (! $branchContext) {
+            abort(403, 'BRANCH_ACCESS_DENIED');
+        }
+
+        $tenantId = (int) $tenantContext->getTenantId();
+        $branchId = (int) $branchContext->getBranchId();
 
         $record = VisitAttachment::where('id', $attachment)
             ->where('visit_id', $visit)
@@ -132,6 +166,21 @@ class ClinicalAttachmentController extends Controller
 
         if (! $record) {
             throw new NotFoundHttpException('Attachment not found.');
+        }
+
+        // Branch Isolation: Restrict to current branch unless org admin bypass
+        if (! ($branchContext->isOrgAdminBypass() ?? false) && (int) $record->branch_id !== $branchId) {
+            abort(403, 'Cross-branch clinical attachment access is forbidden.');
+        }
+
+        // Confidentiality & capability check
+        $actor = $request->user();
+        $capabilityResolver = app(CapabilityResolver::class);
+        $canRead = $capabilityResolver->can($actor, 'clinical_records.read', $tenantContext, $branchContext)
+            || in_array($tenantContext->getRole() ?: $actor->role, ['org_owner', 'admin', 'doctor'], true);
+
+        if (! $canRead) {
+            abort(403, 'UNAUTHORIZED_CLINICAL_ACCESS: Caller lacks clinical authorization to access medical images.');
         }
 
         if (! Storage::disk('local')->exists($record->file_path)) {
@@ -151,7 +200,22 @@ class ClinicalAttachmentController extends Controller
      */
     public function destroy(Request $request, int $visit, int $attachment): JsonResponse
     {
-        $tenantId = (int) TenantContext::current()->getTenantId();
+        $tenantContext = TenantContext::current();
+        if (! $tenantContext) {
+            abort(403, 'TENANT_CONTEXT_REQUIRED');
+        }
+
+        $branchContext = BranchContext::current();
+        if (! $branchContext) {
+            abort(403, 'BRANCH_ACCESS_DENIED');
+        }
+
+        $tenantId = (int) $tenantContext->getTenantId();
+        $branchId = (int) $branchContext->getBranchId();
+
+        // Enforce subscription operational write check (Expired Clinic B)
+        $this->assertClinicalWriteAllowed($tenantId);
+
         $actor = $request->user();
 
         $patientVisit = PatientVisit::where('id', $visit)
@@ -160,6 +224,11 @@ class ClinicalAttachmentController extends Controller
 
         if (! $patientVisit) {
             throw new NotFoundHttpException('Encounter visit not found.');
+        }
+
+        // Branch Isolation
+        if (! ($branchContext->isOrgAdminBypass() ?? false) && (int) $patientVisit->branch_id !== $branchId) {
+            abort(403, 'Cross-branch clinical encounter access is forbidden.');
         }
 
         if ($patientVisit->status === 'completed') {
@@ -178,8 +247,13 @@ class ClinicalAttachmentController extends Controller
             throw new NotFoundHttpException('Attachment not found.');
         }
 
-        // Verify doctor ownership or admin role
-        if ($actor->role !== 'admin' && (int) $record->uploaded_by_user_id !== (int) $actor->id) {
+        // DEF-S4-02: Use active tenant membership role instead of global $actor->role
+        $actorRole = $tenantContext->getRole() ?: $actor->role;
+        $isTenantAdmin = in_array($actorRole, ['org_owner', 'admin'], true);
+        $isOwner = (int) $record->uploaded_by_user_id === (int) $actor->id;
+        $isTreatingDoctor = (int) $patientVisit->treating_doctor_id === (int) $actor->id || (int) $patientVisit->doctor_id === (int) $actor->id;
+
+        if (! $isTenantAdmin && ! $isOwner && ! $isTreatingDoctor) {
             throw new AccessDeniedHttpException('You do not have permission to delete this attachment.');
         }
 
@@ -194,5 +268,12 @@ class ClinicalAttachmentController extends Controller
             'message' => 'Attachment deleted successfully.',
         ]);
     }
-}
 
+    private function assertClinicalWriteAllowed(int $tenantId): void
+    {
+        $effectiveAccess = app(EntitlementResolver::class)->resolveForTenant($tenantId);
+        if ($effectiveAccess->isReadOnly()) {
+            abort(403, 'READ_ONLY_MODE: Clinical record modifications are disabled while the subscription is in read-only mode.');
+        }
+    }
+}

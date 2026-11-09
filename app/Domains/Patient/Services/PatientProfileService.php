@@ -6,12 +6,15 @@ use App\Context\BranchContext;
 use App\Context\TenantContext;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Models\Appointment;
+use App\Models\ClinicPackage;
 use App\Models\Invoice;
 use App\Models\Patient;
 use App\Models\PatientBranchAssignment;
+use App\Models\PatientPackage;
 use App\Models\PatientToothRecord;
 use App\Models\PatientVisit;
 use App\Models\User;
+use App\Models\VisitAttachment;
 use App\Models\VisitTreatmentLedger;
 use App\Services\Audit\SecurityAuditService;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -52,10 +55,12 @@ class PatientProfileService
             throw new AuthorizationException('Unauthorized to view patient profile.');
         }
 
-        // 3. Eager load branch associations safely
+        // 3. Eager load branch & doctor assignment associations safely
         $patient->loadMissing([
             'primaryBranchAssignment.branch',
             'branchAssignments.branch',
+            'activeDoctorAssignment.doctor',
+            'medicalAlertsUpdatedBy',
         ]);
 
         // 4. Decrypt PII contact envelopes for authorized view
@@ -266,6 +271,145 @@ class PatientProfileService
             ];
         }
 
+        // Patient Visit Count, Assigned Doctor, Active Package / History, Documents & Decrypted Alerts
+        $visitCount = PatientVisit::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('patient_id', $patientId)
+            ->whereNull('deleted_at')
+            ->count();
+
+        $activeAssignment = $patient->activeDoctorAssignment;
+        $assignedDoctorUser = $activeAssignment?->doctor;
+        $assignedDoctor = $assignedDoctorUser ? [
+            'id' => (int) $assignedDoctorUser->id,
+            'name' => 'Dr. '.trim("{$assignedDoctorUser->first_name} {$assignedDoctorUser->last_name}"),
+            'email' => $assignedDoctorUser->email,
+            'assigned_at' => $activeAssignment?->assigned_at?->toIso8601String(),
+            'transfer_type' => (string) $activeAssignment?->transfer_type,
+        ] : null;
+
+        $patientPackages = PatientPackage::where('tenant_id', $tenantId)
+            ->where('patient_id', $patientId)
+            ->with(['package', 'enrolledBy', 'payments.recordedBy'])
+            ->orderByDesc('id')
+            ->get();
+
+        $formatPackage = static function (PatientPackage $pp): array {
+            return [
+                'id' => (int) $pp->id,
+                'package_id' => (int) $pp->package_id,
+                'package_name' => (string) ($pp->package?->package_name ?? 'Treatment Package'),
+                'payment_type' => (string) ($pp->package?->payment_type ?? 'Installment'),
+                'contract_amount' => round((float) $pp->contract_amount, 2),
+                'discount_percent' => round((float) $pp->discount_percent, 2),
+                'discount_amount' => round((float) $pp->discount_amount, 2),
+                'total_payable' => round((float) $pp->total_payable, 2),
+                'amount_paid' => round((float) $pp->amount_paid, 2),
+                'remaining_balance' => round((float) $pp->remaining_balance, 2),
+                'status' => (string) $pp->status,
+                'enrolled_at' => $pp->enrolled_at?->toIso8601String(),
+                'enrolled_by_name' => $pp->enrolledBy?->name ?? 'Clinic Staff',
+                'notes' => $pp->notes,
+                'payments' => $pp->payments->map(fn ($pay) => [
+                    'id' => (int) $pay->id,
+                    'amount_paid' => round((float) $pay->amount_paid, 2),
+                    'payment_date' => $pay->payment_date?->format('Y-m-d') ?? $pay->created_at?->format('Y-m-d'),
+                    'remarks' => (string) $pay->remarks,
+                    'payment_method' => (string) $pay->payment_method,
+                    'status' => (string) $pay->status,
+                    'previous_balance' => round((float) $pay->previous_balance, 2),
+                    'new_balance' => round((float) $pay->new_balance, 2),
+                    'recorded_by_name' => $pay->recordedBy?->name ?? 'Cashier',
+                ])->values()->all(),
+            ];
+        };
+
+        $activePkgModel = $patientPackages->firstWhere('status', 'ACTIVE');
+        $activePackage = $activePkgModel ? $formatPackage($activePkgModel) : null;
+        $packageHistory = $patientPackages
+            ->where('status', '!=', 'ACTIVE')
+            ->map($formatPackage)
+            ->values()
+            ->all();
+
+        $availablePackages = ClinicPackage::where('tenant_id', $tenantId)
+            ->where('status', 'ACTIVE')
+            ->orderBy('package_name', 'asc')
+            ->get(['id', 'package_name', 'payment_type', 'discount_percent', 'contract_amount'])
+            ->map(fn (ClinicPackage $pkg) => [
+                'id' => (int) $pkg->id,
+                'package_name' => (string) $pkg->package_name,
+                'payment_type' => (string) $pkg->payment_type,
+                'discount_percent' => round((float) $pkg->discount_percent, 2),
+                'contract_amount' => round((float) $pkg->contract_amount, 2),
+            ])
+            ->values()
+            ->all();
+
+        $documents = VisitAttachment::where('tenant_id', $tenantId)
+            ->where('patient_id', $patientId)
+            ->with(['visit', 'uploader'])
+            ->orderByDesc('id')
+            ->limit(50)
+            ->get()
+            ->map(fn (VisitAttachment $att) => [
+                'id' => (int) $att->id,
+                'visit_id' => (int) $att->visit_id,
+                'visit_date' => ($att->visit?->started_at ?? $att->visit?->created_at)?->format('Y-m-d') ?? 'N/A',
+                'attachment_type' => (string) ($att->attachment_type ?? 'document'),
+                'caption' => $att->caption,
+                'description' => $att->description,
+                'file_name' => (string) $att->file_name,
+                'file_size' => (int) ($att->file_size ?? 0),
+                'mime_type' => (string) ($att->mime_type ?? 'application/octet-stream'),
+                'uploader_name' => $att->uploader?->name ?? 'Clinician',
+                'uploaded_at' => $att->created_at?->toIso8601String(),
+                'view_url' => '/app/clinical/encounters/'.$att->visit_id.'/attachments/'.$att->id,
+            ])
+            ->values()
+            ->all();
+
+        // Compute aggregate outstanding balance without double-counting invoiced visits
+        $visitLedgerBalances = [];
+        foreach ($ledgerRows as $row) {
+            $vId = (int) ($row->visit_id ?? 0);
+            $net = round(max(0.0, (float) $row->fee - (float) $row->discount_amount), 2);
+            $bal = round(max(0.0, $net - (float) $row->paid_amount), 2);
+            $visitLedgerBalances[$vId] = ($visitLedgerBalances[$vId] ?? 0.0) + $bal;
+        }
+        $visitInvoiceBalances = [];
+        $standaloneInvoiceBalance = 0.0;
+        foreach ($invoices as $inv) {
+            if ($inv->invoice_status === 'voided') {
+                continue;
+            }
+            $bal = round((float) $inv->balance_due, 2);
+            if ($inv->visit_id) {
+                $vId = (int) $inv->visit_id;
+                $visitInvoiceBalances[$vId] = ($visitInvoiceBalances[$vId] ?? 0.0) + $bal;
+            } else {
+                $standaloneInvoiceBalance += $bal;
+            }
+        }
+        $allVisitIds = array_unique(array_merge(array_keys($visitLedgerBalances), array_keys($visitInvoiceBalances)));
+        $clinicalAndInvoiceBalance = $standaloneInvoiceBalance;
+        foreach ($allVisitIds as $vId) {
+            $clinicalAndInvoiceBalance += max($visitLedgerBalances[$vId] ?? 0.0, $visitInvoiceBalances[$vId] ?? 0.0);
+        }
+        $packageRemainingBalance = round((float) ($activePackage['remaining_balance'] ?? 0.0), 2);
+        $totalOutstanding = round($clinicalAndInvoiceBalance + $packageRemainingBalance, 2);
+
+        // Decrypted clinical alerts gated strictly behind clinical read capability
+        $canViewAlerts = $this->capabilityResolver->can($actor, 'clinical_records.read_limited', $tenantCtx, $branchCtx)
+            || $this->capabilityResolver->can($actor, 'clinical_records.read', $tenantCtx, $branchCtx);
+
+        $allergiesSummary = $canViewAlerts
+            ? $this->cryptoService->decryptClinicalText($patient->allergies_ciphertext)
+            : null;
+        $medicalAlertsSummary = $canViewAlerts
+            ? $this->cryptoService->decryptClinicalText($patient->medical_alerts_ciphertext)
+            : null;
+
         // 9. Return Sanitized Read-Only Profile Payload
         return [
             'id' => (int) $patient->id,
@@ -294,6 +438,9 @@ class PatientProfileService
                 'slug' => (string) $primaryBranch->slug,
             ] : null,
             'branches' => $branches,
+            'assigned_doctor' => $assignedDoctor,
+            'visit_count' => $visitCount,
+            'last_visit_at' => $encounters[0]['visit_date'] ?? null,
             'latest_visit_id' => $encounters[0]['id'] ?? null,
             'appointments' => $appointments,
             'encounters' => $encounters,
@@ -314,9 +461,18 @@ class PatientProfileService
                 'paid' => round($billingPaid, 2),
                 'balance_due' => round($billingBalance, 2),
             ],
-            // Clinical fields remain locked under clinical governance
-            'allergies_summary' => null,
-            'medical_alerts_summary' => null,
+            'active_package' => $activePackage,
+            'package_history' => $packageHistory,
+            'available_packages' => $availablePackages,
+            'documents' => $documents,
+            'treatment_balance_due' => round($totalBalance, 2),
+            'billing_balance_due' => round($billingBalance, 2),
+            'package_remaining_balance' => $packageRemainingBalance,
+            'total_outstanding' => $totalOutstanding,
+            'allergies_summary' => $allergiesSummary,
+            'medical_alerts_summary' => $medicalAlertsSummary,
+            'medical_alerts_updated_at' => $canViewAlerts ? $patient->medical_alerts_updated_at?->toIso8601String() : null,
+            'medical_alerts_updated_by_name' => $canViewAlerts ? $patient->medicalAlertsUpdatedBy?->name : null,
         ];
     }
 }

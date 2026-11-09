@@ -87,11 +87,13 @@ class ResolveBranchContext
         }
 
         if (! $selectedBranch && ! $requestedBranchId) {
-            // Default to user's primary/first active branch membership if available
+            // Default to user's primary/first active branch membership deterministically by membership order
             $firstBranchMembership = $user->branchMemberships()
                 ->where('tenant_id', $tenantId)
                 ->where('status', 'active')
                 ->whereHas('branch', fn ($q) => $q->where('status', 'active'))
+                ->orderBy('branch_id')
+                ->orderBy('id')
                 ->first();
 
             if ($firstBranchMembership) {

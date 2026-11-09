@@ -57,22 +57,24 @@ class CompleteClinicalEncounterAction
             throw new AccessDeniedHttpException('Cross-tenant clinical access is strictly denied.');
         }
 
-        $isTenantMember = TenantMembership::where('tenant_id', $visit->tenant_id)
+        $tenantMembership = TenantMembership::where('tenant_id', $visit->tenant_id)
             ->where('user_id', $actor->id)
             ->where('status', 'active')
-            ->exists();
+            ->first();
 
-        if (!$isTenantMember && $actor->role !== 'admin') {
+        $actorRole = $tenantMembership?->role ?? $actor->role;
+
+        if (!$tenantMembership && !in_array($actorRole, ['admin', 'org_owner'], true)) {
             throw new AccessDeniedHttpException('Actor is not a member of this clinic tenant.');
         }
 
         // 2. Role Verification
-        if (!in_array($actor->role, ['doctor', 'staff', 'admin'], true)) {
+        if (!in_array($actorRole, ['doctor', 'staff', 'admin', 'org_owner'], true)) {
             throw new AccessDeniedHttpException('Only authorized clinical staff may complete an encounter.');
         }
 
         // If actor is a doctor, verify branch membership
-        if ($actor->role === 'doctor') {
+        if ($actorRole === 'doctor') {
             $isMember = BranchMembership::where('tenant_id', $visit->tenant_id)
                 ->where('branch_id', $visit->branch_id)
                 ->where('user_id', $actor->id)

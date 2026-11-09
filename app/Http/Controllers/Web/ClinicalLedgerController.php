@@ -2,7 +2,10 @@
 
 namespace App\Http\Controllers\Web;
 
+use App\Context\BranchContext;
 use App\Context\TenantContext;
+use App\Domains\Subscription\Contracts\CapabilityResolver;
+use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Http\Controllers\Controller;
 use App\Models\LedgerEditLog;
 use App\Models\PatientVisit;
@@ -10,6 +13,7 @@ use App\Models\VisitTreatmentLedger;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 class ClinicalLedgerController extends Controller
@@ -19,7 +23,18 @@ class ClinicalLedgerController extends Controller
      */
     public function index(Request $request, int $visit): JsonResponse
     {
-        $tenantId = (int) TenantContext::current()->getTenantId();
+        $tenantContext = TenantContext::current();
+        if (! $tenantContext) {
+            abort(403, 'TENANT_CONTEXT_REQUIRED');
+        }
+
+        $branchContext = BranchContext::current();
+        if (! $branchContext) {
+            abort(403, 'BRANCH_ACCESS_DENIED');
+        }
+
+        $tenantId = (int) $tenantContext->getTenantId();
+        $branchId = (int) $branchContext->getBranchId();
 
         $patientVisit = PatientVisit::where('id', $visit)
             ->where('tenant_id', $tenantId)
@@ -27,6 +42,11 @@ class ClinicalLedgerController extends Controller
 
         if (! $patientVisit) {
             throw new NotFoundHttpException('Encounter visit not found.');
+        }
+
+        // Branch Isolation: Restrict to current branch unless org admin bypass
+        if (! ($branchContext->isOrgAdminBypass() ?? false) && (int) $patientVisit->branch_id !== $branchId) {
+            abort(403, 'Cross-branch clinical encounter access is forbidden.');
         }
 
         // Active rows for this visit
@@ -94,7 +114,22 @@ class ClinicalLedgerController extends Controller
      */
     public function save(Request $request, int $visit): JsonResponse
     {
-        $tenantId = (int) TenantContext::current()->getTenantId();
+        $tenantContext = TenantContext::current();
+        if (! $tenantContext) {
+            abort(403, 'TENANT_CONTEXT_REQUIRED');
+        }
+
+        $branchContext = BranchContext::current();
+        if (! $branchContext) {
+            abort(403, 'BRANCH_ACCESS_DENIED');
+        }
+
+        $tenantId = (int) $tenantContext->getTenantId();
+        $branchId = (int) $branchContext->getBranchId();
+
+        // DEF-S4-01: Enforce operational write subscription restriction (e.g. Expired Clinic B)
+        $this->assertClinicalWriteAllowed($tenantId);
+
         $actor = $request->user();
 
         $patientVisit = PatientVisit::where('id', $visit)
@@ -105,9 +140,30 @@ class ClinicalLedgerController extends Controller
             throw new NotFoundHttpException('Encounter visit not found.');
         }
 
+        // Branch Isolation: Restrict to current branch unless org admin bypass
+        if (! ($branchContext->isOrgAdminBypass() ?? false) && (int) $patientVisit->branch_id !== $branchId) {
+            abort(403, 'Cross-branch clinical encounter access is forbidden.');
+        }
+
+        // Role & Capability Authorization Check
+        $actorRole = $tenantContext->getRole() ?: $actor->role;
+        $capabilityResolver = app(CapabilityResolver::class);
+
+        $canClinicalWrite = in_array($actorRole, ['org_owner', 'admin'], true)
+            || ($actorRole === 'doctor' && $actor->isVerifiedDentist($tenantId))
+            || $capabilityResolver->can($actor, 'clinical_records.write', $tenantContext, $branchContext);
+
+        $canCollectPayment = $capabilityResolver->can($actor, 'invoices.collect_payment', $tenantContext, $branchContext)
+            || in_array($actorRole, ['staff', 'admin', 'org_owner'], true);
+
+        if (! $canClinicalWrite && ! $canCollectPayment) {
+            abort(403, 'UNAUTHORIZED_CLINICAL_ACCESS: You do not have permission to modify clinical treatment records.');
+        }
+
         $validated = $request->validate([
             'edit_reason' => ['nullable', 'string', 'max:255'],
             'rows' => ['present', 'array'],
+            'rows.*.id' => ['nullable', 'integer'],
             'rows.*.ledger_date' => ['required', 'date_format:Y-m-d'],
             'rows.*.tooth_number' => ['nullable', 'string', 'max:30'],
             'rows.*.finding' => ['required', 'string', 'max:500'],
@@ -118,22 +174,73 @@ class ClinicalLedgerController extends Controller
             'rows.*.paid_amount' => ['nullable', 'numeric', 'min:0'],
             'rows.*.doctor_id' => ['nullable', 'integer'],
             'rows.*.sort_order' => ['nullable', 'integer'],
+            'rows.*.tdy' => ['nullable', 'boolean'],
         ]);
 
         $rowsData = $validated['rows'];
         $editReason = $validated['edit_reason'] ?? 'Clinical workspace treatment ledger save';
         $isCompleted = $patientVisit->status === 'completed';
 
-        DB::transaction(function () use ($tenantId, $patientVisit, $actor, $rowsData, $isCompleted, $editReason) {
-            // If visit is already completed, capture existing active rows for audit logging
-            $existingRows = [];
-            if ($isCompleted) {
-                $existingRows = VisitTreatmentLedger::where('visit_id', $patientVisit->id)
-                    ->where('tenant_id', $tenantId)
-                    ->where('is_deleted', false)
-                    ->get();
+        // Fetch existing active rows for this visit
+        $existingRows = VisitTreatmentLedger::where('visit_id', $patientVisit->id)
+            ->where('tenant_id', $tenantId)
+            ->where('is_deleted', false)
+            ->orderBy('sort_order')
+            ->orderBy('id')
+            ->get();
+
+        // Staff Payment-Only Protection (Legacy V1 Parity)
+        // If actor is staff without full clinical write privileges, they are permitted ONLY to update paid_amount
+        if (! $canClinicalWrite && $canCollectPayment) {
+            $existingMap = $existingRows->keyBy('id');
+
+            // Cannot add new rows or delete rows
+            if (count($rowsData) !== $existingRows->count()) {
+                abort(403, 'UNAUTHORIZED_CLINICAL_MODIFICATION: Staff members are restricted to recording payment allocations and cannot add or remove clinical procedures.');
             }
 
+            foreach ($rowsData as $submitted) {
+                $rowId = $submitted['id'] ?? null;
+                if (! $rowId || ! isset($existingMap[$rowId])) {
+                    abort(403, 'UNAUTHORIZED_CLINICAL_MODIFICATION: Staff members cannot create new clinical procedures.');
+                }
+
+                $existing = $existingMap[$rowId];
+                // Check if any clinical details or fees were altered
+                if (
+                    trim((string) $existing->finding) !== trim((string) $submitted['finding']) ||
+                    trim((string) ($existing->tooth_number ?? '')) !== trim((string) ($submitted['tooth_number'] ?? '')) ||
+                    round((float) $existing->fee, 2) !== round((float) $submitted['fee'], 2) ||
+                    round((float) ($existing->discount_amount ?? 0), 2) !== round((float) ($submitted['discount_amount'] ?? 0), 2) ||
+                    $existing->ledger_date->format('Y-m-d') !== $submitted['ledger_date']
+                ) {
+                    abort(403, 'UNAUTHORIZED_CLINICAL_MODIFICATION: Staff members are restricted to recording payment allocations and cannot modify clinical findings, tooth numbers, or treatment fees.');
+                }
+            }
+        }
+
+        // Lock enforcement on completed rows
+        // Ordinary edits cannot alter findings or fees of rows marked completed or locked
+        foreach ($existingRows as $oldRow) {
+            if (in_array($oldRow->status, ['completed', 'locked'], true)) {
+                $matchingSubmitted = collect($rowsData)->first(fn ($r) => isset($r['id']) && (int) $r['id'] === (int) $oldRow->id);
+                if ($matchingSubmitted) {
+                    $clinicalChanged = trim((string) $oldRow->finding) !== trim((string) $matchingSubmitted['finding'])
+                        || round((float) $oldRow->fee, 2) !== round((float) $matchingSubmitted['fee'], 2);
+
+                    if ($clinicalChanged && ! $isCompleted && empty($validated['edit_reason'])) {
+                        abort(422, 'COMPLETED_ROW_LOCKED: Completed clinical procedures are locked. An explicit amendment reason is required to alter finalized treatments.');
+                    }
+                }
+            }
+        }
+
+        // If visit is already completed, require an explicit edit reason
+        if ($isCompleted && empty(trim((string) ($validated['edit_reason'] ?? '')))) {
+            abort(422, 'AMENDMENT_REASON_REQUIRED: Modifying treatment rows for a finalized encounter requires an audit reason.');
+        }
+
+        DB::transaction(function () use ($tenantId, $patientVisit, $actor, $rowsData, $isCompleted, $editReason, $existingRows) {
             // Soft-delete current active rows for this visit
             VisitTreatmentLedger::where('visit_id', $patientVisit->id)
                 ->where('tenant_id', $tenantId)
@@ -144,7 +251,7 @@ class ClinicalLedgerController extends Controller
                     'deleted_by_user_id' => $actor->id,
                 ]);
 
-            // Insert new rows
+            // Insert updated rows
             foreach ($rowsData as $index => $item) {
                 $fee = round((float) $item['fee'], 2);
                 $discount = round((float) ($item['discount_amount'] ?? 0), 2);
@@ -165,12 +272,13 @@ class ClinicalLedgerController extends Controller
                     'discount_amount' => $discount,
                     'paid_amount' => $paid,
                     'status' => $item['status'] ?? ($isCompleted ? 'locked' : 'in_progress'),
+                    'tdy' => (bool) ($item['tdy'] ?? false),
                     'signed_by_user_id' => $actor->id,
                     'sort_order' => isset($item['sort_order']) ? (int) $item['sort_order'] : $index,
                     'is_deleted' => false,
                 ]);
 
-                // If completed visit, log creation audit entry
+                // Audit log for completed encounters
                 if ($isCompleted) {
                     LedgerEditLog::create([
                         'tenant_id' => $tenantId,
@@ -235,10 +343,18 @@ class ClinicalLedgerController extends Controller
             'signed_by_name' => $row->signer?->name,
             'sort_order' => $row->sort_order,
             'status' => $row->status ?? 'in_progress',
+            'tdy' => (bool) ($row->tdy ?? false),
             'previous_balance' => round((float) ($row->previous_balance ?? 0), 2),
             'remarks' => $row->remarks,
             'created_at' => $row->created_at?->toIso8601String(),
         ];
     }
-}
 
+    private function assertClinicalWriteAllowed(int $tenantId): void
+    {
+        $effectiveAccess = app(EntitlementResolver::class)->resolveForTenant($tenantId);
+        if ($effectiveAccess->isReadOnly()) {
+            abort(403, 'READ_ONLY_MODE: Clinical record modifications are disabled while the subscription is in read-only mode.');
+        }
+    }
+}

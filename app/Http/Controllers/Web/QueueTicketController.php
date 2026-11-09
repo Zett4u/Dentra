@@ -9,6 +9,8 @@ use App\Domains\Queue\Actions\CallQueuePatientAction;
 use App\Domains\Queue\Actions\CancelQueueTicketAction;
 use App\Domains\Queue\Actions\CheckInQueueTicketAction;
 use App\Domains\Queue\Actions\ClaimNextQueuePatientAction;
+use App\Domains\Queue\Actions\MarkQueueNoShowAction;
+use App\Domains\Queue\Actions\RevertQueueTicketAction;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\AssignQueueDentistRequest;
 use App\Http\Requests\StoreQueueTicketRequest;
@@ -296,6 +298,90 @@ class QueueTicketController extends Controller
                 'success' => true,
                 'message' => "Walk-in ticket {$acceptedTicket->queue_code} accepted into waiting queue.",
                 'ticket' => $acceptedTicket->load(['patient', 'dentist', 'scheduledDentist']),
+            ]);
+        } catch (\DomainException $e) {
+            return response()->json([
+                'success' => false,
+                'error' => $e->getMessage(),
+            ], 422);
+        }
+    }
+
+    /**
+     * Doctor reverts an in-consultation ticket back to the waiting queue.
+     */
+    public function revert(
+        string $ticketId,
+        Request $request,
+        RevertQueueTicketAction $action
+    ): JsonResponse {
+        [$tenantId, $branchId] = $this->requireTenantAndBranch();
+
+        $ticket = QueueTicket::where('id', (int) $ticketId)
+            ->where('tenant_id', $tenantId)
+            ->first();
+
+        if (! $ticket) {
+            abort(404);
+        }
+
+        if ((int) $ticket->branch_id !== $branchId) {
+            abort(403, 'Cross-branch queue ticket modification is forbidden.');
+        }
+
+        try {
+            $revertedTicket = $action->execute(
+                ticket: $ticket,
+                actor: $request->user(),
+                reason: $request->input('reason')
+            );
+
+            return response()->json([
+                'success' => true,
+                'message' => "Patient returned to waiting queue (Ticket {$revertedTicket->queue_code}).",
+                'ticket' => $revertedTicket->load(['patient', 'dentist', 'scheduledDentist']),
+            ]);
+        } catch (\DomainException $e) {
+            return response()->json([
+                'success' => false,
+                'error' => $e->getMessage(),
+            ], 422);
+        }
+    }
+
+    /**
+     * Doctor marks an in-consultation or waiting ticket as no-show.
+     */
+    public function noShow(
+        string $ticketId,
+        Request $request,
+        MarkQueueNoShowAction $action
+    ): JsonResponse {
+        [$tenantId, $branchId] = $this->requireTenantAndBranch();
+
+        $ticket = QueueTicket::where('id', (int) $ticketId)
+            ->where('tenant_id', $tenantId)
+            ->first();
+
+        if (! $ticket) {
+            abort(404);
+        }
+
+        if ((int) $ticket->branch_id !== $branchId) {
+            abort(403, 'Cross-branch queue ticket modification is forbidden.');
+        }
+
+        try {
+            $cancelledTicket = $action->execute(
+                ticket: $ticket,
+                actor: $request->user(),
+                reason: $request->input('reason')
+            );
+
+            return response()->json([
+                'success' => true,
+                'message' => "Ticket {$cancelledTicket->queue_code} marked as no-show.",
+                'ticket' => $cancelledTicket->load(['patient', 'dentist', 'scheduledDentist']),
             ]);
         } catch (\DomainException $e) {
             return response()->json([

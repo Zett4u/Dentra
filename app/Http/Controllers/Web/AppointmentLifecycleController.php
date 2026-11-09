@@ -6,6 +6,9 @@ use App\Context\BranchContext;
 use App\Context\TenantContext;
 use App\Domains\Appointment\Services\AppointmentLifecycleService;
 use App\Domains\Appointment\Services\AppointmentTokenService;
+use App\Domains\Notification\Services\TransactionalEmailService;
+use App\Domains\Subscription\Contracts\CapabilityResolver;
+use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\CancelAppointmentRequest;
 use App\Http\Requests\ConfirmAppointmentRequest;
@@ -14,11 +17,17 @@ use App\Jobs\SendAppointmentConfirmationEmailJob;
 use App\Models\Appointment;
 use App\Models\AppointmentToken;
 use App\Models\BranchMembership;
+use App\Models\NotificationDelivery;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class AppointmentLifecycleController extends Controller
 {
+    public function __construct(
+        private readonly CapabilityResolver $capabilityResolver,
+        private readonly EntitlementResolver $entitlementResolver,
+        private readonly TransactionalEmailService $emailService
+    ) {}
     /**
      * Confirm a pending or eligible appointment.
      */
@@ -132,8 +141,26 @@ class AppointmentLifecycleController extends Controller
         $branchId = (int) $branchContext->getBranchId();
         $user = $request->user();
 
-        if (! in_array($user->role, ['staff', 'admin', 'doctor', 'org_owner'], true)) {
+        $effectiveAccess = $this->entitlementResolver->resolveForTenant($tenantId);
+        if ($effectiveAccess->getSubscriptionState()->isReadOnlyMode()) {
+            return response()->json([
+                'success' => false,
+                'error' => 'SUBSCRIPTION_EXPIRED_READ_ONLY',
+                'message' => 'Your subscription is in Read-Only mode. Confirmation emails cannot be sent.',
+            ], 403);
+        }
+
+        $actorRole = $tenantContext->getRole() ?: $user->role;
+        if (! in_array($actorRole, ['staff', 'admin', 'branch_admin', 'doctor', 'org_owner'], true)) {
             abort(403, 'UNAUTHORIZED_ROLE');
+        }
+
+        $canResend = $this->capabilityResolver->can($user, 'appointments.manage_status', $tenantContext, $branchContext)
+            || $this->capabilityResolver->can($user, 'reminders.manage', $tenantContext, $branchContext)
+            || $this->capabilityResolver->can($user, 'reminders.email', $tenantContext, $branchContext);
+
+        if (! $canResend) {
+            abort(403, 'UNAUTHORIZED_CAPABILITY');
         }
 
         if (! $branchContext->isOrgAdminBypass()) {
@@ -148,7 +175,8 @@ class AppointmentLifecycleController extends Controller
             }
         }
 
-        $appointment = Appointment::where('tenant_id', $tenantId)
+        $appointment = Appointment::with('patient')
+            ->where('tenant_id', $tenantId)
             ->where('branch_id', $branchId)
             ->find((int) $id);
 
@@ -164,11 +192,11 @@ class AppointmentLifecycleController extends Controller
             ], 422);
         }
 
-        if ($appointment->status === 'cancelled') {
+        if (in_array($appointment->status, ['cancelled', 'no_show', 'completed'], true)) {
             return response()->json([
                 'success' => false,
-                'error' => 'APPOINTMENT_CANCELLED',
-                'message' => 'Cannot resend confirmation for a cancelled appointment.',
+                'error' => 'APPOINTMENT_NOT_ELIGIBLE',
+                'message' => 'Cannot resend confirmation for a closed or cancelled appointment.',
             ], 422);
         }
 
@@ -189,6 +217,14 @@ class AppointmentLifecycleController extends Controller
             ], 429);
         }
 
+        if (! $this->emailService->resolvePatientEmail($appointment->patient)) {
+            return response()->json([
+                'success' => false,
+                'error' => 'MISSING_PATIENT_EMAIL',
+                'message' => 'This patient does not have a valid email address on file.',
+            ], 422);
+        }
+
         $tokenData = $tokenService->createConfirmationToken($appointment, $user->id);
         SendAppointmentConfirmationEmailJob::dispatch(
             (int) $appointment->id,
@@ -200,6 +236,152 @@ class AppointmentLifecycleController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Confirmation email queued successfully.',
+            'cooldown_seconds' => 60,
+        ]);
+    }
+
+    /**
+     * Send an appointment reminder (or confirmation link reminder when pending confirmation).
+     */
+    public function sendReminder(
+        Request $request,
+        string $id,
+        AppointmentTokenService $tokenService
+    ): JsonResponse {
+        $tenantContext = TenantContext::current();
+        $branchContext = BranchContext::current();
+
+        if (! $tenantContext || ! $branchContext) {
+            abort(403, 'CONTEXT_REQUIRED');
+        }
+
+        $tenantId = (int) $tenantContext->getTenantId();
+        $branchId = (int) $branchContext->getBranchId();
+        $user = $request->user();
+
+        $effectiveAccess = $this->entitlementResolver->resolveForTenant($tenantId);
+        if ($effectiveAccess->getSubscriptionState()->isReadOnlyMode()) {
+            return response()->json([
+                'success' => false,
+                'error' => 'SUBSCRIPTION_EXPIRED_READ_ONLY',
+                'message' => 'Your subscription is in Read-Only mode. Appointment reminders cannot be sent.',
+            ], 403);
+        }
+
+        $actorRole = $tenantContext->getRole() ?: $user->role;
+        if (! in_array($actorRole, ['staff', 'admin', 'branch_admin', 'doctor', 'org_owner'], true)) {
+            abort(403, 'UNAUTHORIZED_ROLE');
+        }
+
+        $canRemind = $this->capabilityResolver->can($user, 'reminders.email', $tenantContext, $branchContext)
+            || $this->capabilityResolver->can($user, 'reminders.manage', $tenantContext, $branchContext)
+            || $this->capabilityResolver->can($user, 'appointments.manage_status', $tenantContext, $branchContext);
+
+        if (! $canRemind) {
+            abort(403, 'UNAUTHORIZED_REMINDER_CAPABILITY');
+        }
+
+        if (! $branchContext->isOrgAdminBypass()) {
+            $membership = BranchMembership::where('tenant_id', $tenantId)
+                ->where('branch_id', $branchId)
+                ->where('user_id', $user->id)
+                ->where('status', 'active')
+                ->first();
+
+            if (! $membership) {
+                abort(403, 'ACTOR_BRANCH_MISMATCH');
+            }
+        }
+
+        $appointment = Appointment::with(['patient', 'dentist', 'tenant', 'branch'])
+            ->where('tenant_id', $tenantId)
+            ->where('branch_id', $branchId)
+            ->find((int) $id);
+
+        if (! $appointment) {
+            abort(404, 'APPOINTMENT_NOT_FOUND');
+        }
+
+        if (in_array($appointment->status, ['cancelled', 'no_show', 'completed'], true)) {
+            return response()->json([
+                'success' => false,
+                'error' => 'APPOINTMENT_NOT_REMINDABLE',
+                'message' => 'Cannot send a reminder for a cancelled, no-show, or completed appointment.',
+            ], 422);
+        }
+
+        // Cooldown check (60 seconds across recent confirmation tokens and appointment reminder deliveries)
+        $latestToken = AppointmentToken::where('appointment_id', $appointment->id)
+            ->where('token_type', AppointmentTokenService::TOKEN_TYPE_CONFIRM)
+            ->latest('created_at')
+            ->first();
+
+        $latestDelivery = NotificationDelivery::where('tenant_id', $tenantId)
+            ->where('resource_type', 'appointment')
+            ->where('resource_id', $appointment->id)
+            ->whereIn('event_type', ['appointment.reminder', 'appointment.confirmation_requested'])
+            ->where('status', '!=', 'failed_terminal')
+            ->latest('created_at')
+            ->first();
+
+        $latestTimestamp = null;
+        if ($latestToken?->created_at) {
+            $latestTimestamp = $latestToken->created_at;
+        }
+        if ($latestDelivery?->created_at && (! $latestTimestamp || $latestDelivery->created_at->greaterThan($latestTimestamp))) {
+            $latestTimestamp = $latestDelivery->created_at;
+        }
+
+        if ($latestTimestamp && $latestTimestamp->diffInSeconds(now()) < 60) {
+            $remaining = max(1, (int) ceil(60 - $latestTimestamp->diffInSeconds(now())));
+
+            return response()->json([
+                'success' => false,
+                'error' => 'REMINDER_COOLDOWN_ACTIVE',
+                'message' => "Please wait {$remaining} seconds before sending another reminder email.",
+                'retry_after' => $remaining,
+            ], 429);
+        }
+
+        if (! $this->emailService->resolvePatientEmail($appointment->patient)) {
+            $this->emailService->dispatchAppointmentEmail($appointment, 'appointment.reminder', $user->id);
+
+            return response()->json([
+                'success' => false,
+                'error' => 'MISSING_PATIENT_EMAIL',
+                'message' => 'This patient does not have a valid email address on file.',
+            ], 422);
+        }
+
+        if ($appointment->status === 'pending_confirmation') {
+            $tokenData = $tokenService->createConfirmationToken($appointment, $user->id);
+            $delivery = $this->emailService->dispatchAppointmentEmail(
+                $appointment,
+                'appointment.confirmation_requested',
+                $user->id,
+                $tokenData['confirmation_url']
+            );
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Confirmation reminder email queued successfully.',
+                'event_type' => 'appointment.confirmation_requested',
+                'delivery_id' => $delivery?->id,
+                'cooldown_seconds' => 60,
+            ]);
+        }
+
+        $delivery = $this->emailService->dispatchAppointmentEmail(
+            $appointment,
+            'appointment.reminder',
+            $user->id
+        );
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Appointment reminder email queued successfully.',
+            'event_type' => 'appointment.reminder',
+            'delivery_id' => $delivery?->id,
             'cooldown_seconds' => 60,
         ]);
     }
@@ -231,6 +413,7 @@ class AppointmentLifecycleController extends Controller
                 'dentist_user_id' => (int) $appointment->dentist_user_id,
                 'dentist_name' => $dentistName,
                 'scheduling_type' => $appointment->scheduling_type,
+                'purpose' => $appointment->purpose,
                 'appointment_day' => $appointment->appointment_day?->format('Y-m-d') ?? substr((string) $appointment->scheduled_start_at, 0, 10),
                 'scheduled_start_at' => $appointment->scheduled_start_at?->format('Y-m-d H:i:s'),
                 'scheduled_end_at' => $appointment->scheduled_end_at?->format('Y-m-d H:i:s'),

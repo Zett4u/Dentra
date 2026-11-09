@@ -8,6 +8,7 @@ use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Models\Patient;
 use App\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Pagination\LengthAwarePaginator;
 
 class PatientDirectoryService
@@ -75,7 +76,7 @@ class PatientDirectoryService
      * Retrieve paginated, tenant-and-branch scoped patient records with field-level contact masking.
      * Enforces fail-closed authorization (patients.list or historical read-only continuity), deterministic ordering, and bounded pagination.
      *
-     * @param  array{search?: ?string, per_page?: ?int, page?: ?int}  $filters
+     * @param  array{search?: ?string, assignment?: ?string, doctor_id?: ?int, per_page?: ?int, page?: ?int}  $filters
      *
      * @throws AuthorizationException
      */
@@ -91,43 +92,42 @@ class PatientDirectoryService
         }
 
         $tenantId = $tenantCtx->getTenantId();
+        $search = trim((string) ($filters['search'] ?? ''));
 
-        // 2. Base Query: strictly scoped to active tenant
-        $query = Patient::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->whereNull('deleted_at');
+        $query = $this->scopedBaseQuery($actor, $tenantCtx, $branchCtx, $search !== '' ? $search : null);
 
-        // 3. Branch Isolation: staff and doctors are restricted to their active assigned branch
-        if ($branchCtx !== null && ! $branchCtx->isOrgAdminBypass()) {
-            $branchId = $branchCtx->getBranchId();
-            $query->whereHas('branchAssignments', function ($q) use ($tenantId, $branchId) {
+        // Assignment Tab & Doctor Filtering (Legacy Parity: All | Assigned | Unassigned | My Patients)
+        $assignment = (string) ($filters['assignment'] ?? 'all');
+        $doctorId = isset($filters['doctor_id']) ? (int) $filters['doctor_id'] : 0;
+
+        if ($assignment === 'assigned') {
+            $query->whereHas('activeDoctorAssignment', function ($q) use ($tenantId) {
                 $q->withoutGlobalScopes()
                     ->where('tenant_id', $tenantId)
-                    ->where('branch_id', $branchId);
+                    ->where('is_active', true);
             });
-        } elseif (! $tenantCtx->isAdmin()) {
-            // Staff/doctor without an active branch context or org admin bypass cannot see patients
-            $assignedBranchIds = $actor->branchMemberships()
-                ->where('tenant_id', $tenantId)
-                ->where('status', 'active')
-                ->pluck('branch_id')
-                ->all();
-
-            if (empty($assignedBranchIds)) {
-                $query->whereRaw('1 = 0'); // Empty result fail-closed
-            } else {
-                $query->whereHas('branchAssignments', function ($q) use ($tenantId, $assignedBranchIds) {
-                    $q->withoutGlobalScopes()
-                        ->where('tenant_id', $tenantId)
-                        ->whereIn('branch_id', $assignedBranchIds);
-                });
-            }
+        } elseif ($assignment === 'unassigned') {
+            $query->whereDoesntHave('activeDoctorAssignment', function ($q) use ($tenantId) {
+                $q->withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('is_active', true);
+            });
+        } elseif ($assignment === 'my_patients') {
+            $query->whereHas('activeDoctorAssignment', function ($q) use ($tenantId, $actor) {
+                $q->withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('is_active', true)
+                    ->where('doctor_id', $actor->id);
+            });
         }
 
-        // 4. Secure Search Filtering via supported indexes
-        $search = trim((string) ($filters['search'] ?? ''));
-        if ($search !== '') {
-            $this->applySearchFilters($query, $search);
+        if ($doctorId > 0) {
+            $query->whereHas('activeDoctorAssignment', function ($q) use ($tenantId, $doctorId) {
+                $q->withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('is_active', true)
+                    ->where('doctor_id', $doctorId);
+            });
         }
 
         // 5. Deterministic Ordering and Eager Loading
@@ -137,6 +137,12 @@ class PatientDirectoryService
             ->with([
                 'primaryBranchAssignment.branch',
                 'latestVisit',
+                'activeDoctorAssignment.doctor',
+            ])
+            ->withCount([
+                'visits as visits_count' => fn ($q) => $q->withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->whereNull('deleted_at'),
             ]);
 
         // 6. Bounded Pagination
@@ -149,6 +155,100 @@ class PatientDirectoryService
         $paginator->through(fn (Patient $patient) => $this->presentDirectoryItem($patient));
 
         return $paginator;
+    }
+
+    /**
+     * Count patient totals per legacy directory tab within the active tenant/branch/search scope.
+     *
+     * @return array{all: int, assigned: int, unassigned: int, my_patients: int}
+     */
+    public function tabCounts(
+        User $actor,
+        TenantContext $tenantCtx,
+        ?BranchContext $branchCtx = null,
+        ?string $search = null
+    ): array {
+        if (! $this->canAccessDirectory($actor, $tenantCtx, $branchCtx)) {
+            return [
+                'all' => 0,
+                'assigned' => 0,
+                'unassigned' => 0,
+                'my_patients' => 0,
+            ];
+        }
+
+        $tenantId = $tenantCtx->getTenantId();
+        $cleanSearch = $search !== null && trim($search) !== '' ? trim($search) : null;
+
+        $baseAll = $this->scopedBaseQuery($actor, $tenantCtx, $branchCtx, $cleanSearch);
+        $all = (clone $baseAll)->count();
+
+        $assigned = (clone $baseAll)->whereHas('activeDoctorAssignment', function ($q) use ($tenantId) {
+            $q->withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('is_active', true);
+        })->count();
+
+        $unassigned = max(0, $all - $assigned);
+
+        $myPatients = (clone $baseAll)->whereHas('activeDoctorAssignment', function ($q) use ($tenantId, $actor) {
+            $q->withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('is_active', true)
+                ->where('doctor_id', $actor->id);
+        })->count();
+
+        return [
+            'all' => $all,
+            'assigned' => $assigned,
+            'unassigned' => $unassigned,
+            'my_patients' => $myPatients,
+        ];
+    }
+
+    private function scopedBaseQuery(
+        User $actor,
+        TenantContext $tenantCtx,
+        ?BranchContext $branchCtx = null,
+        ?string $search = null
+    ): Builder {
+        $tenantId = $tenantCtx->getTenantId();
+
+        $query = Patient::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->whereNull('deleted_at');
+
+        // Branch Isolation: staff and doctors are restricted to their active assigned branch
+        if ($branchCtx !== null && ! $branchCtx->isOrgAdminBypass()) {
+            $branchId = $branchCtx->getBranchId();
+            $query->whereHas('branchAssignments', function ($q) use ($tenantId, $branchId) {
+                $q->withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('branch_id', $branchId);
+            });
+        } elseif (! $tenantCtx->isAdmin()) {
+            $assignedBranchIds = $actor->branchMemberships()
+                ->where('tenant_id', $tenantId)
+                ->where('status', 'active')
+                ->pluck('branch_id')
+                ->all();
+
+            if (empty($assignedBranchIds)) {
+                $query->whereRaw('1 = 0');
+            } else {
+                $query->whereHas('branchAssignments', function ($q) use ($tenantId, $assignedBranchIds) {
+                    $q->withoutGlobalScopes()
+                        ->where('tenant_id', $tenantId)
+                        ->whereIn('branch_id', $assignedBranchIds);
+                });
+            }
+        }
+
+        if ($search !== null && trim($search) !== '') {
+            $this->applySearchFilters($query, trim($search));
+        }
+
+        return $query;
     }
 
     /**
@@ -223,6 +323,9 @@ class PatientDirectoryService
         $fullName = implode(' ', $fullNameParts);
 
         $primaryBranch = $patient->primaryBranchAssignment?->branch;
+        $activeAssignment = $patient->relationLoaded('activeDoctorAssignment') ? $patient->activeDoctorAssignment : null;
+        $assignedDoctor = $activeAssignment?->doctor;
+        $latestVisit = $patient->relationLoaded('latestVisit') ? $patient->latestVisit : null;
 
         return [
             'id' => (int) $patient->id,
@@ -241,7 +344,12 @@ class PatientDirectoryService
             'branch_code' => $primaryBranch?->slug ?? 'N/A',
             'status' => (string) $patient->status,
             'is_pediatric' => $patient->dob ? $patient->dob->age < 18 : false,
-            'latest_visit_id' => $patient->relationLoaded('latestVisit') && $patient->latestVisit ? (int) $patient->latestVisit->id : null,
+            'latest_visit_id' => $latestVisit ? (int) $latestVisit->id : null,
+            'assigned_doctor_id' => $assignedDoctor ? (int) $assignedDoctor->id : null,
+            'assigned_doctor_name' => $assignedDoctor ? 'Dr. '.trim("{$assignedDoctor->first_name} {$assignedDoctor->last_name}") : null,
+            'assigned_at' => $activeAssignment?->assigned_at?->toIso8601String(),
+            'visits_count' => (int) ($patient->visits_count ?? 0),
+            'last_visit_at' => $latestVisit?->started_at?->toIso8601String() ?? $latestVisit?->created_at?->toIso8601String(),
             'created_at' => $patient->created_at?->toIso8601String(),
         ];
     }

@@ -2,6 +2,7 @@
 
 namespace App\Domains\Appointment\Services;
 
+use App\Context\TenantContext;
 use App\Models\Appointment;
 use App\Models\AppointmentToken;
 use Carbon\CarbonImmutable;
@@ -143,7 +144,7 @@ class AppointmentTokenService
         }
 
         $tokenHash = hash('sha256', $rawToken);
-        $token = AppointmentToken::with(['appointment.patient', 'appointment.dentist', 'appointment.branch', 'appointment.tenant'])
+        $token = AppointmentToken::with('tenant')
             ->where('token_hash', $tokenHash)
             ->where('token_type', self::TOKEN_TYPE_CONFIRM)
             ->first();
@@ -157,6 +158,41 @@ class AppointmentTokenService
                 'token' => null,
                 'appointment' => null,
             ];
+        }
+
+        $tenant = $token->tenant;
+        $prevContext = TenantContext::current();
+        $appointment = null;
+
+        if ($tenant) {
+            TenantContext::set(new TenantContext(
+                tenantId: (int) $tenant->id,
+                tenantSlug: (string) $tenant->slug,
+                tenantName: (string) $tenant->name,
+                status: (string) $tenant->status,
+                userId: 0,
+                role: 'guest',
+                timezone: $tenant->timezone ?? 'Asia/Manila',
+                currency: $tenant->currency ?? 'PHP',
+                tenant: $tenant,
+            ));
+
+            try {
+                $appointment = Appointment::with(['patient', 'dentist', 'branch', 'tenant'])
+                    ->where('tenant_id', $token->tenant_id)
+                    ->where('id', $token->appointment_id)
+                    ->first();
+            } finally {
+                if ($prevContext !== null) {
+                    TenantContext::set($prevContext);
+                } else {
+                    TenantContext::clear();
+                }
+            }
+        }
+
+        if ($appointment) {
+            $token->setRelation('appointment', $appointment);
         }
 
         if ($token->isRevoked()) {
@@ -192,7 +228,7 @@ class AppointmentTokenService
             ];
         }
 
-        $appointment = $token->appointment;
+        $appointment = $appointment ?? $token->appointment;
         if (! $appointment) {
             return [
                 'valid' => false,
