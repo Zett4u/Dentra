@@ -253,6 +253,40 @@ export default function FollowUpCenterIndex({
     }
   };
 
+  const handleBulkResendConfirmations = async () => {
+    if (isReadOnly) return;
+    setBusyId('bulk-resend');
+    try {
+      const res = await fetch('/app/follow-ups/bulk-resend', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'X-CSRF-TOKEN': getCsrfToken(),
+        },
+        body: JSON.stringify({
+          confirm_bulk: true,
+          dentist_id: dentistFilter || undefined,
+          search: search || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setToast({ type: 'error', message: data.message || 'Could not execute bulk resend.' });
+      } else {
+        setToast({
+          type: 'success',
+          message: data.message || 'Bulk confirmation emails processed.',
+        });
+        router.reload();
+      }
+    } catch {
+      setToast({ type: 'error', message: 'Network error during bulk confirmation resend.' });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const handleCreateFollowUp = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newPatientId || !newDueDate) return;
@@ -494,15 +528,27 @@ export default function FollowUpCenterIndex({
 
           <div className="flex items-center gap-3">
             {!isReadOnly && (
-              <button
-                type="button"
-                data-testid="btn-open-create-followup"
-                onClick={() => setShowCreateModal(true)}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold shadow-sm transition"
-              >
-                <Plus className="w-4 h-4" />
-                New Clinical Follow-Up / Recall
-              </button>
+              <>
+                <button
+                  type="button"
+                  data-testid="btn-bulk-resend-confirmations"
+                  disabled={busyId === 'bulk-resend' || tabCounts.pending_confirmation === 0}
+                  onClick={handleBulkResendConfirmations}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-sm font-semibold shadow-sm transition"
+                >
+                  <Send className="w-4 h-4" />
+                  {busyId === 'bulk-resend' ? 'Sending...' : `Bulk Resend Pending (${tabCounts.pending_confirmation})`}
+                </button>
+                <button
+                  type="button"
+                  data-testid="btn-open-create-followup"
+                  onClick={() => setShowCreateModal(true)}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold shadow-sm transition"
+                >
+                  <Plus className="w-4 h-4" />
+                  New Clinical Follow-Up / Recall
+                </button>
+              </>
             )}
           </div>
         </div>

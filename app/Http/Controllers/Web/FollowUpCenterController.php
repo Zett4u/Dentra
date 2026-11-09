@@ -11,12 +11,15 @@ use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Http\Controllers\Controller;
 use App\Jobs\SendAppointmentConfirmationEmailJob;
 use App\Models\Appointment;
+use App\Models\AppointmentToken;
 use App\Models\Branch;
+use App\Models\BranchMembership;
 use App\Models\ClinicalFollowUp;
 use App\Models\ClinicalFollowupLog;
 use App\Models\Invoice;
 use App\Models\NotificationDelivery;
 use App\Models\Patient;
+use App\Models\PatientDoctorAssignment;
 use App\Models\PatientPackage;
 use App\Models\User;
 use App\Services\Audit\SecurityAuditService;
@@ -55,9 +58,7 @@ class FollowUpCenterController extends Controller
         $branchId = (int) $branchCtx->getBranchId();
         $user = $request->user();
 
-        if (! in_array($user->role, ['admin', 'org_owner', 'doctor', 'staff'], true)) {
-            abort(403, 'UNAUTHORIZED_ROLE');
-        }
+        $actorRole = $this->resolveAuthorizedRole($user, $tenantId, $branchId, $tenantCtx, $branchCtx);
 
         $effectiveAccess = $this->entitlementResolver->resolveForTenant($tenantId);
         $isReadOnly = $effectiveAccess->getSubscriptionState()->isReadOnlyMode();
@@ -74,12 +75,12 @@ class FollowUpCenterController extends Controller
         $emailStatusFilter = (string) $request->input('email_status', 'all');
 
         // Doctor role auto-scoping unless viewing clinic-wide permitted items
-        if ($user->role === 'doctor' && ! $request->has('dentist_id')) {
+        if ($actorRole === 'doctor' && ! $request->has('dentist_id')) {
             $dentistFilter = (int) $user->id;
         }
 
         // Can view full unmasked patient contact details (phone/email)
-        $canViewFullContact = in_array($user->role, ['admin', 'org_owner', 'staff', 'doctor'], true);
+        $canViewFullContact = in_array($actorRole, ['admin', 'org_owner', 'branch_admin', 'staff', 'doctor'], true);
 
         // 1. Verified Dentists for filters and assignment
         $dentists = User::join('dentist_profiles', 'dentist_profiles.user_id', '=', 'users.id')
@@ -327,7 +328,19 @@ class FollowUpCenterController extends Controller
         })->values()->all();
 
         // 5. Accessible patients for creating a new follow-up / recall directly
-        $patients = Patient::where('tenant_id', $tenantId)
+        $patientsQuery = Patient::where('tenant_id', $tenantId);
+        if ($actorRole === 'doctor') {
+            $assignedPatientIds = PatientDoctorAssignment::where('tenant_id', $tenantId)
+                ->where('doctor_id', $user->id)
+                ->where('is_active', true)
+                ->pluck('patient_id')
+                ->all();
+            $branchApptPatientIds = $allBranchAppointments->where('dentist_user_id', $user->id)->pluck('patient_id')->all();
+            $allowedPatientIds = array_values(array_unique(array_merge($assignedPatientIds, $branchApptPatientIds)));
+            $patientsQuery->whereIn('id', $allowedPatientIds ?: [0]);
+        }
+
+        $patients = $patientsQuery
             ->orderBy('last_name')
             ->orderBy('first_name')
             ->limit(150)
@@ -346,8 +359,33 @@ class FollowUpCenterController extends Controller
             ->all();
 
         // 6. Recent Transactional Email Delivery History for this tenant/branch
-        $emailDeliveries = NotificationDelivery::where('tenant_id', $tenantId)
+        $otherBranchApptIds = Appointment::where('tenant_id', $tenantId)
+            ->where('branch_id', '!=', $branchId)
+            ->pluck('id')
+            ->all();
+        $otherBranchFollowUpIds = ClinicalFollowUp::where('tenant_id', $tenantId)
+            ->where('branch_id', '!=', $branchId)
+            ->pluck('id')
+            ->all();
+
+        $emailDeliveriesQuery = NotificationDelivery::where('tenant_id', $tenantId)
             ->where('channel', 'email')
+            ->where(function ($q) use ($branchId) {
+                $q->where('branch_id', $branchId)->orWhereNull('branch_id');
+            });
+
+        if (! empty($otherBranchApptIds)) {
+            $emailDeliveriesQuery->whereNot(function ($q) use ($otherBranchApptIds) {
+                $q->where('resource_type', 'appointment')->whereIn('resource_id', $otherBranchApptIds);
+            });
+        }
+        if (! empty($otherBranchFollowUpIds)) {
+            $emailDeliveriesQuery->whereNot(function ($q) use ($otherBranchFollowUpIds) {
+                $q->where('resource_type', 'clinical_follow_up')->whereIn('resource_id', $otherBranchFollowUpIds);
+            });
+        }
+
+        $emailDeliveries = $emailDeliveriesQuery
             ->orderByDesc('id')
             ->limit(50)
             ->get()
@@ -421,6 +459,8 @@ class FollowUpCenterController extends Controller
         if ($this->entitlementResolver->resolveForTenant($tenantId)->getSubscriptionState()->isReadOnlyMode()) {
             return response()->json(['message' => 'Subscription is in read-only mode.', 'error' => 'SUBSCRIPTION_EXPIRED_READ_ONLY'], 403);
         }
+
+        $this->resolveAuthorizedRole($user, $tenantId, $branchId, $tenantCtx, $branchCtx);
 
         if (! $request->has('recommended_due_date') && $request->has('due_date')) {
             $request->merge(['recommended_due_date' => $request->input('due_date')]);
@@ -533,6 +573,8 @@ class FollowUpCenterController extends Controller
         if ($this->entitlementResolver->resolveForTenant($tenantId)->getSubscriptionState()->isReadOnlyMode()) {
             return response()->json(['message' => 'Subscription is in read-only mode.', 'error' => 'SUBSCRIPTION_EXPIRED_READ_ONLY'], 403);
         }
+
+        $this->resolveAuthorizedRole($user, $tenantId, $branchId, $tenantCtx, $branchCtx);
 
         $validated = $request->validate([
             'status' => ['required', 'string', 'in:scheduled,contacted,awaiting_response,confirmed,completed,declined,cancelled'],
@@ -660,6 +702,8 @@ class FollowUpCenterController extends Controller
             return response()->json(['message' => 'Subscription is in read-only mode.', 'error' => 'SUBSCRIPTION_EXPIRED_READ_ONLY'], 403);
         }
 
+        $this->resolveAuthorizedRole($user, $tenantId, $branchId, $tenantCtx, $branchCtx);
+
         $followUp = ClinicalFollowUp::where('tenant_id', $tenantId)
             ->where('branch_id', $branchId)
             ->with(['patient', 'responsibleUser', 'tenant', 'branch'])
@@ -707,48 +751,258 @@ class FollowUpCenterController extends Controller
     public function retryEmailDelivery(Request $request, string $deliveryId, AppointmentTokenService $tokenService): JsonResponse
     {
         $tenantCtx = TenantContext::require();
+        $branchCtx = BranchContext::current();
+        if (! $branchCtx) {
+            abort(403, 'BRANCH_CONTEXT_REQUIRED');
+        }
+
         $tenantId = (int) $tenantCtx->getTenantId();
+        $branchId = (int) $branchCtx->getBranchId();
         $user = $request->user();
 
         if ($this->entitlementResolver->resolveForTenant($tenantId)->getSubscriptionState()->isReadOnlyMode()) {
             return response()->json(['message' => 'Subscription is in read-only mode.', 'error' => 'SUBSCRIPTION_EXPIRED_READ_ONLY'], 403);
         }
 
-        if (! in_array($user->role, ['admin', 'org_owner', 'staff', 'doctor'], true)) {
-            abort(403, 'UNAUTHORIZED_ROLE');
-        }
+        $this->resolveAuthorizedRole($user, $tenantId, $branchId, $tenantCtx, $branchCtx);
 
         $delivery = NotificationDelivery::where('tenant_id', $tenantId)->find((int) $deliveryId);
         if (! $delivery) {
             return response()->json(['message' => 'Delivery record not found.', 'error' => 'DELIVERY_NOT_FOUND'], 404);
         }
 
+        if ($delivery->branch_id !== null && (int) $delivery->branch_id !== $branchId) {
+            return response()->json(['message' => 'Delivery record belongs to a different branch.', 'error' => 'BRANCH_MISMATCH'], 404);
+        }
+
         if ($delivery->resource_type === 'appointment' && $delivery->resource_id) {
-            $appt = Appointment::where('tenant_id', $tenantId)->find((int) $delivery->resource_id);
-            if ($appt) {
-                if ($appt->status === 'pending_confirmation') {
-                    $tokenData = $tokenService->createConfirmationToken($appt, $user->id);
-                    SendAppointmentConfirmationEmailJob::dispatch(
-                        (int) $appt->id,
-                        (int) $tokenData['token_id'],
-                        (string) $tokenData['raw_token'],
-                        $tenantId
-                    );
-                } else {
-                    $this->emailService->dispatchAppointmentEmail($appt, $delivery->event_type ?? 'appointment.reminder', $user->id);
-                }
+            $appt = Appointment::where('tenant_id', $tenantId)
+                ->where('branch_id', $branchId)
+                ->find((int) $delivery->resource_id);
+            if (! $appt) {
+                return response()->json(['message' => 'Appointment not found in active branch.', 'error' => 'APPOINTMENT_NOT_FOUND'], 404);
+            }
+            if ($appt->status === 'pending_confirmation') {
+                $tokenData = $tokenService->createConfirmationToken($appt, $user->id);
+                SendAppointmentConfirmationEmailJob::dispatch(
+                    (int) $appt->id,
+                    (int) $tokenData['token_id'],
+                    (string) $tokenData['raw_token'],
+                    $tenantId
+                );
+            } else {
+                $this->emailService->dispatchAppointmentEmail($appt, $delivery->event_type ?? 'appointment.reminder', $user->id);
             }
         } elseif ($delivery->resource_type === 'clinical_follow_up' && $delivery->resource_id) {
-            $cf = ClinicalFollowUp::where('tenant_id', $tenantId)->find((int) $delivery->resource_id);
-            if ($cf) {
-                $this->emailService->dispatchFollowUpReminderEmail($cf, $user->id);
+            $cf = ClinicalFollowUp::where('tenant_id', $tenantId)
+                ->where('branch_id', $branchId)
+                ->find((int) $delivery->resource_id);
+            if (! $cf) {
+                return response()->json(['message' => 'Follow-up record not found in active branch.', 'error' => 'FOLLOWUP_NOT_FOUND'], 404);
             }
+            $this->emailService->dispatchFollowUpReminderEmail($cf, $user->id);
         }
 
         return response()->json([
             'success' => true,
             'message' => 'Notification email queued for re-delivery.',
         ]);
+    }
+
+    /**
+     * Bulk resend pending appointment confirmation emails with duplicate/cooldown suppression
+     * (Parity with legacy `admin_bulk_resend_pending_confirmations.php`, `LEGACY-FUP-02`).
+     */
+    public function bulkResendPendingConfirmations(Request $request, AppointmentTokenService $tokenService): JsonResponse
+    {
+        $tenantCtx = TenantContext::require();
+        $branchCtx = BranchContext::current();
+        if (! $branchCtx) {
+            abort(403, 'BRANCH_CONTEXT_REQUIRED');
+        }
+
+        $tenantId = (int) $tenantCtx->getTenantId();
+        $branchId = (int) $branchCtx->getBranchId();
+        $user = $request->user();
+
+        if ($this->entitlementResolver->resolveForTenant($tenantId)->getSubscriptionState()->isReadOnlyMode()) {
+            return response()->json([
+                'success' => false,
+                'error' => 'SUBSCRIPTION_EXPIRED_READ_ONLY',
+                'message' => 'Subscription is in read-only mode. Bulk confirmation resend is disabled.',
+            ], 403);
+        }
+
+        $actorRole = $this->resolveAuthorizedRole($user, $tenantId, $branchId, $tenantCtx, $branchCtx);
+
+        if (! $request->boolean('confirm_bulk')) {
+            return response()->json([
+                'success' => false,
+                'error' => 'CONFIRM_BULK_REQUIRED',
+                'message' => 'Bulk confirmation flag missing.',
+            ], 422);
+        }
+
+        $branch = Branch::where('tenant_id', $tenantId)->where('id', $branchId)->first();
+        $timezone = $branch?->getTimezone() ?? 'Asia/Manila';
+        $today = Carbon::now($timezone)->toDateString();
+
+        $searchQuery = trim((string) ($request->input('search', $request->input('q', ''))));
+        $dentistFilter = (int) ($request->input('dentist_id', $request->input('doctor_id', 0)));
+        if ($actorRole === 'doctor' && $dentistFilter === 0) {
+            $dentistFilter = (int) $user->id;
+        }
+
+        $query = Appointment::where('tenant_id', $tenantId)
+            ->where('branch_id', $branchId)
+            ->where('status', 'pending_confirmation')
+            ->whereDate('appointment_day', '>=', $today)
+            ->with(['patient', 'dentist'])
+            ->orderBy('appointment_day')
+            ->orderBy('scheduled_start_at');
+
+        if ($dentistFilter > 0) {
+            $query->where('dentist_user_id', $dentistFilter);
+        }
+
+        $candidates = $query->limit(25)->get();
+
+        if ($searchQuery !== '') {
+            $needle = strtolower($searchQuery);
+            $candidates = $candidates->filter(function (Appointment $appt) use ($needle) {
+                $patientName = $appt->patient ? "{$appt->patient->last_name}, {$appt->patient->first_name}" : '';
+                $dentistName = $appt->dentist ? "Dr. {$appt->dentist->first_name} {$appt->dentist->last_name}" : '';
+                $haystack = strtolower($patientName . ' ' . ($appt->patient?->chart_number ?? '') . ' ' . $dentistName . ' ' . ($appt->notes ?? ''));
+
+                return str_contains($haystack, $needle);
+            })->values();
+        }
+
+        $results = [];
+        $sent = 0;
+        $skipped = 0;
+        $failed = 0;
+
+        foreach ($candidates as $appt) {
+            $resolvedEmail = $this->emailService->resolvePatientEmail($appt->patient);
+            if (! $resolvedEmail) {
+                $skipped++;
+                $results[] = [
+                    'appointment_id' => (int) $appt->id,
+                    'result' => 'skipped',
+                    'reason' => 'missing_patient_email',
+                ];
+                continue;
+            }
+
+            $latestToken = AppointmentToken::where('appointment_id', $appt->id)
+                ->where('token_type', AppointmentTokenService::TOKEN_TYPE_CONFIRM)
+                ->latest('created_at')
+                ->first();
+
+            if ($latestToken && $latestToken->created_at->diffInSeconds(now()) < 60) {
+                $skipped++;
+                $results[] = [
+                    'appointment_id' => (int) $appt->id,
+                    'result' => 'skipped',
+                    'reason' => 'resend_cooldown_active',
+                ];
+                continue;
+            }
+
+            try {
+                $tokenData = $tokenService->createConfirmationToken($appt, $user->id);
+                SendAppointmentConfirmationEmailJob::dispatch(
+                    (int) $appt->id,
+                    (int) $tokenData['token_id'],
+                    (string) $tokenData['raw_token'],
+                    $tenantId
+                );
+                $sent++;
+                $results[] = [
+                    'appointment_id' => (int) $appt->id,
+                    'result' => 'sent',
+                    'reason' => 'queued',
+                ];
+            } catch (\Throwable) {
+                $failed++;
+                $results[] = [
+                    'appointment_id' => (int) $appt->id,
+                    'result' => 'failed',
+                    'reason' => 'dispatch_exception',
+                ];
+            }
+        }
+
+        $this->auditService->logSecurityEvent(
+            actorType: 'user',
+            actorId: (int) $user->id,
+            action: 'followup.bulk_resend_confirmations',
+            tenantId: $tenantId,
+            resourceType: 'branch',
+            resourceId: $branchId,
+            context: [
+                'processed' => $candidates->count(),
+                'sent' => $sent,
+                'skipped' => $skipped,
+                'failed' => $failed,
+            ]
+        );
+
+        return response()->json([
+            'success' => true,
+            'message' => "Bulk confirmation resend completed: {$sent} sent, {$skipped} skipped, {$failed} failed.",
+            'batch' => [
+                'processed' => $candidates->count(),
+                'sent' => $sent,
+                'skipped' => $skipped,
+                'failed' => $failed,
+                'remaining_eligible' => 0,
+            ],
+            'results' => $results,
+        ]);
+    }
+
+    /**
+     * Resolve and authorize the actor's active tenant/branch membership role (`DEF-S6-01`).
+     */
+    private function resolveAuthorizedRole(
+        ?User $user,
+        int $tenantId,
+        int $branchId,
+        TenantContext $tenantCtx,
+        ?BranchContext $branchCtx
+    ): string {
+        if (! $user) {
+            abort(403, 'UNAUTHENTICATED');
+        }
+
+        $membership = $user->getActiveTenantMembership($tenantId);
+        $tenantRole = $membership?->role ?: $tenantCtx->getRole();
+
+        if (! $tenantRole) {
+            abort(403, 'TENANT_MEMBERSHIP_REQUIRED');
+        }
+
+        $branchMembership = BranchMembership::where('tenant_id', $tenantId)
+            ->where('branch_id', $branchId)
+            ->where('user_id', $user->id)
+            ->where('status', 'active')
+            ->first();
+
+        $isOrgAdmin = in_array($tenantRole, ['org_owner', 'admin'], true) || ($branchCtx?->isOrgAdminBypass() ?? false);
+
+        if (! $branchMembership && ! $isOrgAdmin) {
+            abort(403, 'ACTOR_BRANCH_MISMATCH');
+        }
+
+        $effectiveRole = $branchMembership?->role ?: $tenantRole;
+        if (! in_array($effectiveRole, ['org_owner', 'admin', 'branch_admin', 'doctor', 'staff'], true)
+            && ! in_array($tenantRole, ['org_owner', 'admin', 'branch_admin', 'doctor', 'staff'], true)) {
+            abort(403, 'UNAUTHORIZED_ROLE');
+        }
+
+        return in_array($tenantRole, ['org_owner', 'admin'], true) ? $tenantRole : $effectiveRole;
     }
 }
 

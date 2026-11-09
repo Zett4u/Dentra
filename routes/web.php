@@ -103,6 +103,7 @@ Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.acce
     Route::patch('/follow-ups/{id}/status', [FollowUpCenterController::class, 'updateStatus'])->name('app.follow-ups.update-status');
     Route::post('/follow-ups/{id}/remind', [FollowUpCenterController::class, 'sendReminder'])->name('app.follow-ups.remind');
     Route::post('/follow-ups/email-deliveries/{deliveryId}/retry', [FollowUpCenterController::class, 'retryEmailDelivery'])->name('app.follow-ups.email-retry');
+    Route::post('/follow-ups/bulk-resend', [FollowUpCenterController::class, 'bulkResendPendingConfirmations'])->name('app.follow-ups.bulk-resend');
 
     // S1-07.1 / S1-07.1A Appointment Scheduling & Calendar
     Route::get('/calendar', [AppointmentCalendarController::class, 'index'])->name('app.calendar.index');

@@ -346,10 +346,20 @@ class ClinicPackageAndEnrollmentTest extends TestCase
             ])
             ->assertStatus(201);
 
-        // Enroll in Package 2
+        // Attempting to enroll in Package 2 without explicit replacement flag must fail (prevent silent cancellation)
         $this->actingAs($this->staffA)
             ->postJson("/app/patients/{$this->patientA->id}/packages/enroll", [
                 'package_id' => $pkg2->id,
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['package_id']);
+
+        // Explicitly authorizing replacement supersedes previous active package with audit trail
+        $this->actingAs($this->staffA)
+            ->postJson("/app/patients/{$this->patientA->id}/packages/enroll", [
+                'package_id' => $pkg2->id,
+                'replace_active' => true,
+                'replacement_reason' => 'Patient upgraded plan to Package B',
             ])
             ->assertStatus(201);
 

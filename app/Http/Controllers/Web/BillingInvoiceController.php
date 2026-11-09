@@ -102,19 +102,27 @@ class BillingInvoiceController extends Controller
                 'Content-Disposition' => 'attachment; filename="billing-invoices-export-' . now()->format('Y-m-d') . '.csv"',
             ];
             $callback = function () use ($exportInvoices) {
+                $sanitizeCell = static function (mixed $value): string {
+                    $str = (string) $value;
+                    if ($str !== '' && in_array($str[0], ['=', '+', '-', '@', "\t", "\r"], true)) {
+                        return "'" . $str;
+                    }
+                    return $str;
+                };
+
                 $file = fopen('php://output', 'w');
                 fputcsv($file, ['Invoice Number', 'Patient', 'Chart #', 'Date', 'Total', 'Paid', 'Balance', 'Status', 'Source']);
                 foreach ($exportInvoices as $inv) {
                     fputcsv($file, [
-                        $inv['invoice_number'],
-                        $inv['patient_name'],
-                        $inv['patient_chart_number'],
-                        $inv['issued_at'] ?? '',
-                        number_format($inv['total'], 2, '.', ''),
-                        number_format($inv['total_paid'], 2, '.', ''),
-                        number_format($inv['balance_due'], 2, '.', ''),
-                        $inv['invoice_status'] === 'void' ? 'VOID' : strtoupper($inv['payment_status']),
-                        strtoupper($inv['source'] ?? 'CLINICAL'),
+                        $sanitizeCell($inv['invoice_number']),
+                        $sanitizeCell($inv['patient_name']),
+                        $sanitizeCell($inv['patient_chart_number']),
+                        $sanitizeCell($inv['issued_at'] ?? ''),
+                        $sanitizeCell(number_format($inv['total'], 2, '.', '')),
+                        $sanitizeCell(number_format($inv['total_paid'], 2, '.', '')),
+                        $sanitizeCell(number_format($inv['balance_due'], 2, '.', '')),
+                        $sanitizeCell($inv['invoice_status'] === 'void' ? 'VOID' : strtoupper($inv['payment_status'])),
+                        $sanitizeCell(strtoupper($inv['source'] ?? 'CLINICAL')),
                     ]);
                 }
                 fclose($file);

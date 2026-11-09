@@ -31,8 +31,8 @@
 | **DEF-S3-02** | P0 | Slice 3 | `DoctorCommandCenterController.php` | Role check inspects global `$user->role` instead of active `TenantMembership` role | **Resolved locally & E2E verified (`2026-11-09`)** (switched to `$tenantContext->getRole() ?: $user->role`) |
 | **DEF-S4-01** | P0 (Security) | Slice 4 | `ClinicalLedgerController.php` | `save()` lacks `$this->assertClinicalWriteAllowed($tenantId)` read-only / subscription guard; missing staff payment-only lock, `TDY`, completed-row lock | **Resolved locally & E2E verified (`2026-11-09`)** (added subscription check, TDY column/checkbox, staff payment-only protection, completed-row locking, and immutable audit logs) |
 | **DEF-S4-02** | P1 | Slice 4 | `ClinicalAttachmentController.php:182` | Uses `$actor->role !== 'admin'` instead of membership role check | **Resolved locally & E2E verified (`2026-11-09`)** (switched to tenant membership role check with `in_array($actorRole, ['org_owner', 'admin'])`) |
-| **DEF-S5-01** | P0 (Read-Only) | Slice 5 | `PatientPackageTab.tsx:405-414` | Empty-state `+ Enroll Patient in Package` CTA ignores `isReadOnly` | Open — Slice 5 |
-| **DEF-S6-01** | P0 (Isolation) | Slice 6 | `FollowUpCenterController.php:58,77,82,330` | Uses `$user->role` instead of membership role and omits full branch scoping | Open — Slice 6 |
+| **DEF-S5-01** | P0 (Read-Only) | Slice 5 | `PatientPackageTab.tsx:405-414` | Empty-state `+ Enroll Patient in Package` CTA ignores `isReadOnly` | **Resolved locally & E2E verified (`2026-11-09`)** |
+| **DEF-S6-01** | P0 (Isolation) | Slice 6 | `FollowUpCenterController.php:58,77,82,330` | Uses `$user->role` instead of membership role and omits full branch scoping | **Resolved locally & E2E verified (`2026-11-09`)** (`resolveAuthorizedRole()` + branch scoping on `NotificationDelivery` + `bulkResendPendingConfirmations`) |
 | **DEF-S7-01** | P0 | Slice 7 | `LegacyMigrationService.php` | `sampleLegacyDataset()` is a hardcoded mock 2-patient array instead of parsing real `clinic_db.sql` | Open — Slice 7 |
 
 ---
@@ -188,6 +188,24 @@
 
 ---
 
+### Master Continuation — Financial Stabilization, 20-Step Integrated Patient Journey & Slice 6 Follow-Up Center Parity (`LEGACY-FUP-01..02`) *(Local Docker + MySQL Verified — Staging Deploy & Owner UAT Pending)*
+- **Environment & Date:** Local Docker stack (`dentra-web` @ `http://127.0.0.1:8000` + `dentra-s0-mysql` `clinic_v2_testing`), observed `2026-11-09T19:21+08:00` on `staging` working tree.
+- **Phase 1 Financial Stabilization:**
+  - **Active Package Replacement Guard (`EnrollPatientPackageAction.php`, `PatientPackageController.php`):** Enrolling a patient who already holds an `ACTIVE` package now throws `422 ValidationException` unless `replace_active: true` and a required `replacement_reason` are explicitly provided, logging `billing.patient_package.replaced` to `security_audit_events`.
+  - **CSV Formula Injection Safeguard (`BillingInvoiceController.php`):** Streaming CSV export sanitizes cells beginning with `=`, `+`, `-`, `@`, `\t`, or `\r` by prefixing a single quote `'`.
+  - **Starter Tier Write Gating (`ClinicPackageController.php`):** Added `PLAN_UPGRADE_REQUIRED` check to `authorizePackageWrite()` so write endpoints return explicit plan upgrade notices on `clinic-starter`.
+- **Phase 2 Complete Integrated Patient Lifecycle (`tests/Feature/Integration/FullPatientLifecycleIntegrationTest.php`):**
+  - **1 passed (75 assertions)** in `26.30s` across all 20 sequential workflow steps in one tenant (`Patient registration` -> `Doctor assignment` -> `Fixed appointment booking` -> `Public token confirmation` -> `Reception check-in & queue ticket` -> `Doctor DCC Call Next & chair session` -> `Clinical workspace open, treatment ledger with TDY, SOAP notes, attachment upload, odontogram condition` -> `Visit completion & chair release` -> `Clinical invoice generation` -> `Partial POS cash payment` -> `Balance reconciliation` -> `Package enrollment` -> `Installment payment` -> `Clinical vs Package source reconciliation` -> `Admin invoice void & package balance restoration` -> `Role re-login` -> `Expired Clinic B read-only 403` -> `Starter Clinic C plan upgrade 403` -> `Cross-tenant isolation`).
+- **Phase 4 Slice 6 — Follow-Up Center Parity (`LEGACY-FUP-01..02` & `DEF-S6-01`):**
+  - **Resolved `DEF-S6-01` (`FollowUpCenterController.php`):** Replaced all `$user->role` checks with `resolveAuthorizedRole()` verifying active `TenantMembership` and `BranchMembership` roles, scoped doctor views and accessible patient dropdowns to assigned/treated patients, and isolated `NotificationDelivery` queries/retries strictly to the active branch.
+  - **Implemented Bulk Resend Pending Confirmations (`LEGACY-FUP-02`):** Added `POST /app/follow-ups/bulk-resend` (`FollowUpCenterController@bulkResendPendingConfirmations`) and `Bulk Resend Pending` UI CTA (`data-testid="btn-bulk-resend-confirmations"` in `FollowUp/Index.tsx`), enforcing `confirm_bulk: true`, 60-second cooldown duplicate suppression, missing-email skip tracking, `followup.bulk_resend_confirmations` audit logging, and expired subscription read-only blocking (`403`).
+  - **PHPUnit Acceptance (`tests/Feature/Notification/Slice6FollowUpCenterParityTest.php`):** **3 passed (42 assertions)** in `25.77s`.
+  - **Browser Acceptance (`tests/e2e/integrated_patient_journey.spec.ts`):** **1 passed (9.3s)** in headless Chromium (`1440x900` + `390x844`), generating visual evidence artifacts `s6-01-followup-legacy-tabs.png` through `s6-06-clinicb-readonly-followup.png`.
+- **Phase 5 Post-Parity Messenger-First Specification:**
+  - Authored `docs/legacy-migration/07-MESSENGER-FIRST-ARCHITECTURE-SPEC.md` (status: `SPECIFICATION_COMPLETE — IMPLEMENTATION_GATED` behind `06-NEW-ROADMAP-GATE.md`). No live Meta tokens or webhooks provisioned.
+
+---
+
 ### Slice 5 — Clinic Packages, Enrollments, Installments, Authoritative Financial Ledger, Billing Center & Receipts (`LEGACY-BIL-01..03`) *(Local Docker + MySQL Verified — Staging Deploy & Owner UAT Pending)*
 - **Environment & Date:** Local Docker stack (`dentra-web` @ `http://127.0.0.1:8000` + `dentra-s0-mysql` `clinic_v2_testing`), observed `2026-11-09T18:32+08:00` on `staging` working tree.
 - **Defects Resolved:**
@@ -240,3 +258,21 @@
   - `s5-08-clinicb-readonly-billing.png`: Expired Clinic B read-only package tab with `DEF-S5-01` enrollment disabled badge.
 - **Clean Database Restoration:**
   - Executed `php artisan migrate --force && php artisan db:seed --class=DevHarnessSeeder`.
+
+---
+
+### Master Continuation — Financial Stabilization, 20-Step Integrated Patient Journey & Slice 6 Follow-Up Center Parity (`LEGACY-FUP-01..02`) *(Local Docker + MySQL Verified — Staging Deploy & Owner UAT Pending)*
+- **Environment & Date:** Local Docker stack (`dentra-web` @ `http://127.0.0.1:8000` + `dentra-s0-mysql` `clinic_v2_testing`), observed `2026-11-09T19:21+08:00` on `staging` working tree.
+- **Phase 1 Financial Stabilization:**
+  - **Active Package Replacement Guard (`EnrollPatientPackageAction.php`, `PatientPackageController.php`):** Enrolling a patient who already holds an `ACTIVE` package now throws `422 ValidationException` unless `replace_active: true` and a required `replacement_reason` are explicitly provided, logging `billing.patient_package.replaced` to `security_audit_events`.
+  - **CSV Formula Injection Safeguard (`BillingInvoiceController.php`):** Streaming CSV export sanitizes cells beginning with `=`, `+`, `-`, `@`, `\t`, or `\r` by prefixing a single quote `'`.
+  - **Starter Tier Write Gating (`ClinicPackageController.php`):** Added `PLAN_UPGRADE_REQUIRED` check to `authorizePackageWrite()` so write endpoints return explicit plan upgrade notices on `clinic-starter`.
+- **Phase 2 Complete Integrated Patient Lifecycle (`tests/Feature/Integration/FullPatientLifecycleIntegrationTest.php`):**
+  - **1 passed (75 assertions)** in `26.30s` across all 20 sequential workflow steps in one tenant (`Patient registration` -> `Doctor assignment` -> `Fixed appointment booking` -> `Public token confirmation` -> `Reception check-in & queue ticket` -> `Doctor DCC Call Next & chair session` -> `Clinical workspace open, treatment ledger with TDY, SOAP notes, attachment upload, odontogram condition` -> `Visit completion & chair release` -> `Clinical invoice generation` -> `Partial POS cash payment` -> `Balance reconciliation` -> `Package enrollment` -> `Installment payment` -> `Clinical vs Package source reconciliation` -> `Admin invoice void & package balance restoration` -> `Role re-login` -> `Expired Clinic B read-only 403` -> `Starter Clinic C plan upgrade 403` -> `Cross-tenant isolation`).
+- **Phase 4 Slice 6 — Follow-Up Center Parity (`LEGACY-FUP-01..02` & `DEF-S6-01`):**
+  - **Resolved `DEF-S6-01` (`FollowUpCenterController.php`):** Replaced all `$user->role` checks with `resolveAuthorizedRole()` verifying active `TenantMembership` and `BranchMembership` roles, scoped doctor views and accessible patient dropdowns to assigned/treated patients, and isolated `NotificationDelivery` queries/retries strictly to the active branch.
+  - **Implemented Bulk Resend Pending Confirmations (`LEGACY-FUP-02`):** Added `POST /app/follow-ups/bulk-resend` (`FollowUpCenterController@bulkResendPendingConfirmations`) and `Bulk Resend Pending` UI CTA (`data-testid="btn-bulk-resend-confirmations"` in `FollowUp/Index.tsx`), enforcing `confirm_bulk: true`, 60-second cooldown duplicate suppression, missing-email skip tracking, `followup.bulk_resend_confirmations` audit logging, and expired subscription read-only blocking (`403`).
+  - **PHPUnit Acceptance (`tests/Feature/Notification/Slice6FollowUpCenterParityTest.php`):** **3 passed (42 assertions)** in `25.77s`.
+  - **Browser Acceptance (`tests/e2e/integrated_patient_journey.spec.ts`):** **1 passed (9.3s)** in headless Chromium (`1440x900` + `390x844`), generating visual evidence artifacts `s6-01-followup-legacy-tabs.png` through `s6-06-clinicb-readonly-followup.png`.
+- **Phase 5 Post-Parity Messenger-First Specification:**
+  - Authored `docs/legacy-migration/07-MESSENGER-FIRST-ARCHITECTURE-SPEC.md` (status: `SPECIFICATION_COMPLETE — IMPLEMENTATION_GATED` behind `06-NEW-ROADMAP-GATE.md`). No live Meta tokens or webhooks provisioned.

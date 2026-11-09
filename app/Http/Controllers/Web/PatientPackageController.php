@@ -72,13 +72,17 @@ class PatientPackageController extends Controller
         $validated = $request->validate([
             'package_id' => ['required', 'integer'],
             'notes' => ['nullable', 'string', 'max:500'],
+            'replace_active' => ['nullable', 'boolean'],
+            'replacement_reason' => ['nullable', 'string', 'max:500'],
         ]);
 
         $enrolled = $action->execute(
             $patientId,
             (int)$validated['package_id'],
             (int)$request->user()->id,
-            $validated['notes'] ?? null
+            $validated['notes'] ?? null,
+            (bool)($validated['replace_active'] ?? false),
+            $validated['replacement_reason'] ?? null
         );
 
         $enrolled->load(['package', 'enrolledBy']);
