@@ -143,16 +143,59 @@ class SatellitePairingTest extends TestCase
             ],
         ];
 
+        $centralFp = $this->service->computeFingerprint($centralKeys['public_key']);
+
         $response = $this->actingAs($this->operator)
             ->postJson(route('app.platform.integrations.xoftware.complete-pairing'), [
                 'central_issuer' => 'https://www.xoftwarex.com',
                 'pairing_response' => $centralResponse,
+                'trusted_fingerprint' => $centralFp,
             ]);
 
         $response->assertStatus(422)
             ->assertJsonPath('status', 'error')
             ->assertJsonFragment([
                 'message' => 'Central platform proof verification failed. Untrusted remote server signature.',
+            ]);
+
+        $trust->refresh();
+        $this->assertFalse($trust->isPaired());
+    }
+
+    public function test_pairing_rejected_when_bridge_payload_has_unanchored_public_key(): void
+    {
+        $this->service->generatePairingRequest();
+        $trust = SatellitePairingTrust::current();
+
+        $centralKeys = $this->service->generateKeyPair();
+        $proofPayload = "PAIRED:{$trust->deployment_uuid}:{$trust->satellite_public_key}:central-ed25519-v1";
+        $validSig = $this->service->signDetached($proofPayload, $centralKeys['private_key']);
+
+        $centralResponse = [
+            'status' => 'paired',
+            'deployment_uuid' => $trust->deployment_uuid,
+            'central_identity' => [
+                'issuer' => 'https://untrusted-attacker.internal',
+                'key_id' => 'attacker-key-1',
+                'public_key' => $centralKeys['public_key'],
+            ],
+            'handshake_proof' => [
+                'payload' => $proofPayload,
+                'signature' => $validSig,
+            ],
+        ];
+
+        // Omit trusted_fingerprint and trusted_public_key: must be rejected fail-closed
+        $response = $this->actingAs($this->operator)
+            ->postJson(route('app.platform.integrations.xoftware.complete-pairing'), [
+                'central_issuer' => 'https://untrusted-attacker.internal',
+                'pairing_response' => $centralResponse,
+            ]);
+
+        $response->assertStatus(422)
+            ->assertJsonPath('status', 'error')
+            ->assertJsonFragment([
+                'message' => 'Untrusted Central public key. Bridge response public key must be verified against an out-of-band fingerprint, pinned key, or Central authority discovery.',
             ]);
 
         $trust->refresh();

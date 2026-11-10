@@ -56,11 +56,10 @@ Access to the DENTRA Platform Operations console requires an explicitly authoriz
 
 ### CLI Provisioning Command
 ```bash
-# Provision a new platform operator
+# Provision a new platform operator securely (prompts for password interactively without command-line exposure)
 php artisan dentra:platform-operator:create \
     --email="devops@xoftware.internal" \
-    --name="Platform Operations Engineer" \
-    --password="SecurePassword123!"
+    --name="Platform Operations Engineer"
 
 # Or promote an existing user interactively
 php artisan dentra:platform-operator:create --email="devops@xoftware.internal"

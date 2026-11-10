@@ -283,7 +283,8 @@ class SatellitePairingService
             expectedDeploymentUuid: $trust->deployment_uuid,
             satellitePublicKey: $trust->satellite_public_key,
             trustedCentralFingerprint: $trustedCentralFingerprint,
-            trustedCentralPublicKey: $trustedCentralPublicKey
+            trustedCentralPublicKey: $trustedCentralPublicKey,
+            centralIssuerUrl: $centralIssuerUrl
         );
 
         // Atomically update local trust state
@@ -326,7 +327,8 @@ class SatellitePairingService
         string $expectedDeploymentUuid,
         string $satellitePublicKey,
         ?string $trustedCentralFingerprint = null,
-        ?string $trustedCentralPublicKey = null
+        ?string $trustedCentralPublicKey = null,
+        ?string $centralIssuerUrl = null
     ): array {
         $centralIdentity = $handshakeData['central_identity'] ?? $handshakeData;
         $handshakeProof = $handshakeData['handshake_proof'] ?? [];
@@ -339,16 +341,66 @@ class SatellitePairingService
             throw new DomainException('Central platform response is missing public verification key.');
         }
 
+        $calculatedFingerprint = $this->computeFingerprint($centralPublicKey);
+        $hasVerifiedAnchor = false;
+
         // 1. Authenticate Central Authority via Pinned Trust Anchor or Fingerprint if supplied
-        if ($trustedCentralPublicKey !== null && $centralPublicKey !== $trustedCentralPublicKey) {
-            throw new DomainException('Central authority public key does not match pinned trust anchor.');
+        if ($trustedCentralPublicKey !== null) {
+            if ($centralPublicKey !== $trustedCentralPublicKey) {
+                throw new DomainException('Central authority public key does not match pinned trust anchor.');
+            }
+            $hasVerifiedAnchor = true;
         }
 
-        $calculatedFingerprint = $this->computeFingerprint($centralPublicKey);
         if ($trustedCentralFingerprint !== null) {
             if (! hash_equals(strtolower($trustedCentralFingerprint), strtolower($calculatedFingerprint))) {
                 throw new DomainException('Central authority public key fingerprint mismatch. Untrusted Central host.');
             }
+            $hasVerifiedAnchor = true;
+        }
+
+        // Check configured anchors if not explicitly provided in request
+        $configuredPk = config('services.xoftware_x.public_key') ?: config('services.xoftware.public_key');
+        if (! empty($configuredPk)) {
+            if ($centralPublicKey !== $configuredPk) {
+                throw new DomainException('Central authority public key does not match configured trust anchor.');
+            }
+            $hasVerifiedAnchor = true;
+        }
+
+        $configuredFp = config('services.xoftware_x.public_key_fingerprint') ?: config('services.xoftware.public_key_fingerprint');
+        if (! empty($configuredFp)) {
+            if (! hash_equals(strtolower($configuredFp), strtolower($calculatedFingerprint))) {
+                throw new DomainException('Central authority public key fingerprint mismatch with configured fingerprint anchor.');
+            }
+            $hasVerifiedAnchor = true;
+        }
+
+        // Online Central JWKS validation fallback if issuer URL is available
+        if (! $hasVerifiedAnchor && ! empty($centralIssuerUrl)) {
+            try {
+                $jwksUrl = rtrim($centralIssuerUrl, '/') . '/.well-known/jwks.json';
+                $jwksRes = Http::timeout(5)->get($jwksUrl);
+                if ($jwksRes->successful()) {
+                    $keys = $jwksRes->json('keys') ?? [];
+                    foreach ($keys as $k) {
+                        $rawX = $k['x'] ?? '';
+                        $stdB64 = str_replace(['-', '_'], ['+', '/'], $rawX);
+                        $paddedB64 = str_pad($stdB64, strlen($stdB64) % 4 === 0 ? strlen($stdB64) : strlen($stdB64) + (4 - strlen($stdB64) % 4), '=');
+                        if ($paddedB64 === $centralPublicKey || $rawX === $centralPublicKey) {
+                            $hasVerifiedAnchor = true;
+                            break;
+                        }
+                    }
+                }
+            } catch (\Throwable) {
+                // Non-blocking fallback
+            }
+        }
+
+        // Fail-closed: Never implicitly trust an unanchored key supplied in a pasted payload
+        if (! $hasVerifiedAnchor) {
+            throw new DomainException('Untrusted Central public key. Bridge response public key must be verified against an out-of-band fingerprint, pinned key, or Central authority discovery.');
         }
 
         // 2. Verify Handshake Proof Signature
