@@ -42,6 +42,7 @@ class XoftwareSSOFlowTest extends TestCase
             'services.xoftware_x.client_id' => 'dentra_test_client',
             'services.xoftware_x.client_secret' => 'test_client_secret_xyz123',
             'services.xoftware_x.identity_url' => 'https://identity.xoftware.app',
+            'services.xoftware_x.issuer' => 'https://identity.xoftware.app',
             'services.xoftware_x.token_url' => 'https://identity.xoftware.app/oauth/token',
             'services.xoftware_x.redirect_uri' => 'http://localhost/auth/xoftware-callback',
             'services.xoftware_x.jwks_url' => 'https://identity.xoftware.app/.well-known/jwks.json',

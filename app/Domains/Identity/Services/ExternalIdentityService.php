@@ -27,9 +27,10 @@ class ExternalIdentityService
             throw new \InvalidArgumentException("Missing 'sub' claim in JWT.");
         }
 
-        // 1. Look up existing mapping (tolerant of usr_ prefix)
+        // 1. Look up existing mapping by canonical issuer + subject (tolerant of usr_ prefix)
+        $issuer = (string) ($claims['iss'] ?? 'xoftware_x');
         $cleanSub = str_starts_with($sub, 'usr_') ? substr($sub, 4) : $sub;
-        $identity = ExternalIdentity::where('issuer', 'xoftware_x')
+        $identity = ExternalIdentity::whereIn('issuer', ['xoftware_x', $issuer, rtrim($issuer, '/')])
             ->whereIn('subject', [$sub, $cleanSub, "usr_{$cleanSub}"])
             ->first();
 
@@ -78,6 +79,25 @@ class ExternalIdentityService
                 'subject' => $sub,
                 'linked_at' => now(),
             ]);
+
+            try {
+                \App\Models\SecurityAuditEvent::create([
+                    'tenant_id' => 1,
+                    'actor_type' => 'user',
+                    'actor_id' => $user->id,
+                    'action' => 'external_identity.linked',
+                    'resource_type' => 'user',
+                    'resource_id' => (string) $user->id,
+                    'occurred_at' => now(),
+                    'context' => [
+                        'issuer' => 'xoftware_x',
+                        'subject' => $sub,
+                        'email' => $email,
+                    ],
+                ]);
+            } catch (\Throwable) {
+                // Non-blocking fallback
+            }
 
             return [
                 'user' => $user,

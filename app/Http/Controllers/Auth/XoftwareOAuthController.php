@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Auth;
 
 use App\Domains\Identity\Services\ExternalIdentityService;
 use App\Domains\Identity\Services\XoftwareJwtValidator;
+use App\Domains\Platform\Services\PlatformAuthorizationService;
 use App\Exceptions\AccountLinkingRequiredException;
 use App\Http\Controllers\Controller;
 use App\Models\Branch;
@@ -25,7 +26,8 @@ class XoftwareOAuthController extends Controller
 {
     public function __construct(
         private readonly XoftwareJwtValidator $jwtValidator,
-        private readonly ExternalIdentityService $identityService
+        private readonly ExternalIdentityService $identityService,
+        private readonly PlatformAuthorizationService $platformAuthService
     ) {}
 
     /**
@@ -202,13 +204,33 @@ class XoftwareOAuthController extends Controller
 
         $user = $result['user'];
 
-        // Platform Operator Access (Zero-PHI Boundary)
-        // Designated platform operators manage satellite integration without clinical tenant membership.
-        if ($user->isPlatformOperator()) {
+        // Platform Operator Access Evaluation (CR-2026-11-10-03 & Zero-PHI Boundary)
+        // Resolves authoritative platform authorization from Central claims.
+        // Super Admins & Platform Admins with approved capability receive scoped operator sessions.
+        $platformAuthResult = $this->platformAuthService->validatePlatformClaims($claims);
+        if ($platformAuthResult->isAuthorized()) {
             Auth::guard('web')->login($user);
             $request->session()->regenerate();
 
+            $this->platformAuthService->establishOperatorSession(
+                request: $request,
+                user: $user,
+                authResult: $platformAuthResult,
+                sub: (string) $claims['sub']
+            );
+
             return redirect()->route('app.platform.integrations.xoftware');
+        }
+
+        // Explicit platform operator claim denial handling
+        if (isset($claims['platform_authorization']) && is_array($claims['platform_authorization'])) {
+            Log::warning("Platform operator authorization rejected for user {$user->id}: {$platformAuthResult->getDenialReason()}");
+
+            // If user has zero clinical memberships, fail-closed immediately with specific denial reason
+            if ($user->tenantMemberships()->where('status', 'active')->count() === 0) {
+                return redirect()->route('login')->with('error', $platformAuthResult->getDenialCode() ?? 'PLATFORM_AUTHORIZATION_DENIED')
+                    ->with('error_description', $platformAuthResult->getDenialReason() ?? 'Administrative authorization for DENTRA platform operations was denied.');
+            }
         }
 
         // Phase 3: Tenant and Role Resolution (Strict Fail-Closed)

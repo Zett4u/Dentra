@@ -217,8 +217,10 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
         (activeSection === 'foundation' || activeSection === 'dashboard' || activeSection === 'overview') &&
         !isTeamHashActive;
 
+    const canSeeDashboard = Boolean(tenant);
+
     const coreItems: NavItem[] = [
-        { id: 'dashboard', label: 'Dashboard', href: '/app/foundation', icon: 'bi-speedometer2', active: isDashboardActive, implemented: true },
+        ...(canSeeDashboard ? [{ id: 'dashboard', label: 'Dashboard', href: '/app/foundation', icon: 'bi-speedometer2', active: isDashboardActive, implemented: true }] : []),
         ...(canSeeReception ? [{ id: 'reception', label: 'Reception / Queue', href: '/app/staff/dashboard', icon: 'bi-clipboard2-pulse', active: activeSection === 'reception', implemented: true }] : []),
         ...(canSeeDcc ? [{ id: 'dcc', label: 'Doctor Command Center', href: '/app/dcc', icon: 'bi-hospital', active: activeSection === 'dcc', implemented: true }] : []),
         ...(canSeeCalendar ? [{ id: 'calendar', label: 'Calendar', href: '/app/calendar', icon: 'bi-calendar-week', active: activeSection === 'calendar', implemented: true }] : []),

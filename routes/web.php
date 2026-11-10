@@ -194,6 +194,7 @@ Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.acce
 
 // Restricted Platform Operations & Satellite Integration (Platform Operator only, zero PHI/clinical access)
 Route::middleware(['auth', 'platform.operator'])->prefix('app/platform')->group(function () {
+    Route::get('/', fn () => redirect()->route('app.platform.integrations.xoftware'))->name('app.platform.index');
     Route::get('/integrations/xoftware', [\App\Http\Controllers\Web\PlatformConnectionController::class, 'index'])->name('app.platform.integrations.xoftware');
     Route::post('/integrations/xoftware/pairing-request', [\App\Http\Controllers\Web\PlatformConnectionController::class, 'generatePairingRequest'])->name('app.platform.integrations.xoftware.pairing-request');
     Route::post('/integrations/xoftware/complete-pairing', [\App\Http\Controllers\Web\PlatformConnectionController::class, 'completePairing'])->name('app.platform.integrations.xoftware.complete-pairing');

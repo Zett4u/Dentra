@@ -59,7 +59,7 @@ class HandleInertiaRequests extends Middleware
                         'id' => (int) $request->user()->id,
                         'name' => (string) $request->user()->name,
                         'email' => '',
-                        'is_platform_operator' => (bool) ($request->user()->is_platform_operator ?? false),
+                        'is_platform_operator' => (bool) ($request->user()->isPlatformOperator()),
                     ],
                 ];
             },

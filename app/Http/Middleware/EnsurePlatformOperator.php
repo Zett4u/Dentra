@@ -4,16 +4,22 @@ declare(strict_types=1);
 
 namespace App\Http\Middleware;
 
+use App\Domains\Platform\Services\PlatformAuthorizationService;
 use App\Models\SecurityAuditEvent;
 use Closure;
 use Illuminate\Http\Request;
+use Inertia\Inertia;
 use Symfony\Component\HttpFoundation\Response;
 
 class EnsurePlatformOperator
 {
+    public function __construct(
+        private readonly PlatformAuthorizationService $platformAuthService
+    ) {}
+
     /**
      * Handle an incoming request.
-     * Enforce strict platform operator authorization server-side.
+     * Enforce strict platform operator authorization server-side with real-time revocation.
      */
     public function handle(Request $request, Closure $next): Response
     {
@@ -28,33 +34,101 @@ class EnsurePlatformOperator
                 : redirect()->guest(route('login'));
         }
 
-        if (! $user->isPlatformOperator()) {
-            // Log security audit event for unauthorized platform operations access attempt
-            try {
-                SecurityAuditEvent::create([
-                    'tenant_id' => $user->tenantMemberships()->value('tenant_id') ?? 1,
-                    'actor_user_id' => $user->id,
-                    'action' => 'platform_operations.unauthorized_access_attempt',
-                    'resource_type' => 'platform_operations',
-                    'resource_id' => 0,
-                    'context' => [
-                        'ip' => $request->ip(),
-                        'endpoint' => $request->path(),
-                        'method' => $request->method(),
-                    ],
-                    'created_at' => now(),
-                ]);
-            } catch (\Throwable) {
-                // Non-blocking fallback
+        // 1. Check for active platform operator authorization in session
+        if ($request->hasSession() && $request->session()->has('platform_operator_auth')) {
+            $auth = $request->session()->get('platform_operator_auth');
+            $sub = (string) ($auth['sub'] ?? '');
+            $verifiedAt = (int) ($auth['verified_at'] ?? 0);
+            $now = now()->timestamp;
+
+            // Re-verify backchannel if TTL expired (60s) or on sensitive mutating POST actions
+            $needsReverification = ($now - $verifiedAt > PlatformAuthorizationService::VERIFICATION_TTL_SECONDS)
+                || $request->isMethod('post');
+
+            if ($needsReverification && ! empty($sub)) {
+                $statusResult = $this->platformAuthService->verifyBackchannelStatus(
+                    sub: $sub,
+                    deploymentUuid: $auth['deployment_uuid'] ?? null
+                );
+
+                if (! $statusResult->isAuthorized()) {
+                    $this->platformAuthService->revokeOperatorSession(
+                        request: $request,
+                        reason: $statusResult->getDenialReason() ?? 'Operator authorization revoked or expired at Central.',
+                        code: $statusResult->getDenialCode() ?? 'ERR_ACCESS_REVOKED'
+                    );
+
+                    return $this->denyAccess(
+                        $request,
+                        status: 403,
+                        code: $statusResult->getDenialCode() ?? 'PLATFORM_OPERATOR_REVOKED',
+                        message: $statusResult->getDenialReason() ?? 'Platform Operator authorization has been revoked by Central.'
+                    );
+                }
+
+                // Update verification freshness
+                $auth['verified_at'] = $now;
+                $request->session()->put('platform_operator_auth', $auth);
             }
 
-            return response()->json([
-                'error' => 'PLATFORM_OPERATOR_REQUIRED',
-                'message' => 'Platform Operator authorization is required. Clinical or practice roles (Doctor, Staff, Billing, Clinic Admin) cannot access satellite platform operations.',
-            ], 403);
+            return $next($request);
         }
 
-        return $next($request);
+        // 2. Fallback check for local break-glass operator (CLI emergency user or test fixture)
+        // Strictly fail-closed if the user is linked to an external Central identity without operator session
+        $isLinkedToCentral = $user->externalIdentities()->where('issuer', 'xoftware_x')->exists();
+
+        if ((bool) ($user->is_platform_operator ?? false) && ! $isLinkedToCentral) {
+            return $next($request);
+        }
+
+        // 3. Unauthorized access attempt (Clinical role or unverified operator)
+        try {
+            SecurityAuditEvent::create([
+                'tenant_id' => $user->tenantMemberships()->value('tenant_id') ?? 1,
+                'actor_type' => 'user',
+                'actor_id' => $user->id,
+                'action' => 'platform_operations.unauthorized_access_attempt',
+                'resource_type' => 'platform_operations',
+                'resource_id' => '0',
+                'ip_address' => $request->ip(),
+                'occurred_at' => now(),
+                'context' => [
+                    'ip' => $request->ip(),
+                    'endpoint' => $request->path(),
+                    'method' => $request->method(),
+                    'is_linked_to_central' => $isLinkedToCentral,
+                    'is_platform_operator_db' => (bool) ($user->is_platform_operator ?? false),
+                ],
+            ]);
+        } catch (\Throwable) {
+            // Non-blocking fallback
+        }
+
+        return $this->denyAccess(
+            $request,
+            status: 403,
+            code: 'PLATFORM_OPERATOR_REQUIRED',
+            message: 'Platform Operator authorization is required. Clinical or practice roles (Doctor, Staff, Billing, Clinic Admin) cannot access satellite platform operations.'
+        );
+    }
+
+    private function denyAccess(Request $request, int $status, string $code, string $message): Response
+    {
+        if ($request->expectsJson() && ! $request->header('X-Inertia')) {
+            return response()->json([
+                'error' => $code,
+                'message' => $message,
+            ], $status);
+        }
+
+        return Inertia::render('Errors/RestrictedAccess', [
+            'status' => $status,
+            'title' => 'Platform Operator Access Denied',
+            'message' => $message,
+            'reasonCode' => $code,
+            'isPlanUpgradeRequired' => false,
+            'requestedPath' => $request->path(),
+        ])->toResponse($request)->setStatusCode($status);
     }
 }
-

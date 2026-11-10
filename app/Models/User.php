@@ -292,6 +292,10 @@ class User extends Authenticatable
      */
     public function isPlatformOperator(): bool
     {
+        if (request()->hasSession() && request()->session()->has('platform_operator_auth')) {
+            return true;
+        }
+
         return (bool) ($this->is_platform_operator ?? false);
     }
 }
