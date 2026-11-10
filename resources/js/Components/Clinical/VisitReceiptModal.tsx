@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from '@inertiajs/react';
 import axios from 'axios';
 
@@ -6,6 +6,7 @@ export interface VisitReceiptModalProps {
     isOpen: boolean;
     onClose: () => void;
     visitId?: number;
+    clinicName?: string;
     receipt: {
         receipt_number: string;
         invoice_id?: number;
@@ -38,11 +39,23 @@ export const VisitReceiptModal: React.FC<VisitReceiptModalProps> = ({
     isOpen,
     onClose,
     visitId,
+    clinicName,
     receipt,
     followUpInfo,
 }) => {
     const [isSendingEmail, setIsSendingEmail] = useState(false);
     const [emailStatus, setEmailStatus] = useState<string | null>(null);
+
+    useEffect(() => {
+        if (!isOpen) return;
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') {
+                onClose();
+            }
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [isOpen, onClose]);
 
     if (!isOpen) return null;
 
@@ -72,20 +85,20 @@ export const VisitReceiptModal: React.FC<VisitReceiptModalProps> = ({
     return (
         <div
             id="cwReceiptModal"
-            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 overflow-y-auto"
+            className="fixed inset-0 z-[1110] flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 overflow-y-auto"
             role="dialog"
             aria-modal="true"
         >
-            <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-xl w-full overflow-hidden flex flex-col my-8 animate-in fade-in duration-200">
+            <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-xl w-full overflow-y-auto max-h-[90vh] flex flex-col my-8 animate-in fade-in duration-200">
                 {/* Printable Receipt Section */}
                 <div id="printableReceiptArea" className="p-6 space-y-4">
                     {/* Header */}
                     <div className="text-center border-b border-slate-200 pb-4">
                         <div className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-blue-50 text-blue-700 font-black text-sm mb-2">
-                            D
+                            {(clinicName || 'D').charAt(0).toUpperCase()}
                         </div>
                         <h2 className="text-base font-bold text-slate-900 tracking-tight">
-                            Dominguez Dental Aesthetics
+                            {clinicName || 'Dominguez Dental Aesthetics'}
                         </h2>
                         <p className="text-xs text-slate-500">Official Payment Receipt & Clinical Summary</p>
                         {receipt?.receipt_number && (

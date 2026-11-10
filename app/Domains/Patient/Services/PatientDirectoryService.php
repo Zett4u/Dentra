@@ -292,8 +292,8 @@ class PatientDirectoryService
             }
 
             // Mode D: Name prefix search (Composite index idx_patients_tenant_name on tenant_id, last_name, first_name)
-            // Strips special regex characters to prevent wildcards
-            $cleanName = preg_replace('/[^\p{L}\p{M}\s\-\.]/u', '', $search);
+            // Strips special regex characters and wildcards while preserving letters, combining marks, digits, spaces, hyphens, and dots
+            $cleanName = preg_replace('/[^\p{L}\p{M}\p{N}\s\-\.]/u', '', $search);
             if ($cleanName !== '') {
                 if ($matchedCriteria) {
                     $sub->orWhere('last_name', 'like', $cleanName.'%')

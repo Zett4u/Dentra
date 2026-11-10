@@ -94,14 +94,31 @@ class ClinicalEncounterParityTest extends TestCase
             'status' => 'active',
         ]);
 
-        DentistProfile::create([
+        $adminA = User::create([
+            'first_name' => 'Admin',
+            'last_name' => 'Verifier',
+            'email' => 'admin.verifier.'.uniqid().'@smilecare.test',
+            'password' => bcrypt('Secret123!'),
+            'role' => 'admin',
+            'status' => 'active',
+        ]);
+
+        TenantMembership::create([
+            'tenant_id' => $this->tenantA->id,
+            'user_id' => $adminA->id,
+            'role' => 'org_owner',
+            'status' => 'active',
+            'joined_at' => now(),
+        ]);
+
+        $dentistProfileA = DentistProfile::create([
             'tenant_id' => $this->tenantA->id,
             'user_id' => $this->dentistA->id,
             'license_number' => 'DENT-10001',
-            'specialty' => 'General Dentistry',
-            'verification_status' => 'verified',
+            'specialization' => 'General Dentistry',
             'queue_status' => 'available',
         ]);
+        $dentistProfileA->verify($adminA);
 
         $phoneEnc = $this->cryptoService->encryptPhone('+639171234567');
         $emailEnc = $this->cryptoService->encryptEmail('maria.clara@example.test');

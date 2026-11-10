@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { Head, router } from '@inertiajs/react';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 
@@ -255,8 +255,10 @@ export default function AuditLogs({
       {/* Inspect Audit Context Modal */}
       {selectedEvent && (
         <div
-          className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
+          className="fixed inset-0 z-[1100] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
           data-testid="audit-event-modal"
+          role="dialog"
+          aria-modal="true"
         >
           <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl border border-slate-200 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">

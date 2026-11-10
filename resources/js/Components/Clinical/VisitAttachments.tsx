@@ -362,7 +362,9 @@ export const VisitAttachments: React.FC<VisitAttachmentsProps> = ({
             {activeAttachment && (
                 <div
                     id="cwLightboxModal"
-                    className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/90 backdrop-blur-md p-4 animate-in fade-in duration-150"
+                    className="fixed inset-0 z-[1120] flex items-center justify-center bg-slate-950/90 backdrop-blur-md p-4 animate-in fade-in duration-150"
+                    role="dialog"
+                    aria-modal="true"
                     onClick={() => { setActiveLightboxIndex(null); setRotation(0); }}
                 >
                     <div

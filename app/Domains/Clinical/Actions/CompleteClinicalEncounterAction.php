@@ -6,6 +6,7 @@ use App\Context\TenantContext;
 use App\Domains\Appointment\Services\CalendarChangePublisher;
 use App\Domains\Billing\Actions\CreateInvoiceFromVisitAction;
 use App\Models\Appointment;
+use App\Models\Branch;
 use App\Models\BranchMembership;
 use App\Models\DentistChairSession;
 use App\Models\PatientVisit;
@@ -14,6 +15,7 @@ use App\Models\TenantMembership;
 use App\Models\User;
 use App\Models\VisitTreatmentLedger;
 use Carbon\Carbon;
+use Carbon\CarbonImmutable;
 use DomainException;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
@@ -100,6 +102,12 @@ class CompleteClinicalEncounterAction
             if ($lockedVisit->status === 'completed') {
                 throw new ConflictHttpException('This clinical encounter has already been completed.');
             }
+
+            $branch = Branch::withoutGlobalScopes()
+                ->where('tenant_id', $visit->tenant_id)
+                ->find($visit->branch_id);
+            $branchTimezone = $branch?->getTimezone() ?? 'Asia/Manila';
+            $nowBranch = CarbonImmutable::now($branchTimezone);
 
             // 4. Summarize Treatment Ledger Rows
             $ledgerRows = VisitTreatmentLedger::where('tenant_id', $visit->tenant_id)
@@ -232,7 +240,7 @@ class CompleteClinicalEncounterAction
             } elseif ($followUpDecision === 'recall') {
                 $followUpDate = !empty($data['follow_up_date'])
                     ? $data['follow_up_date']
-                    : Carbon::today()->addMonths(6)->toDateString();
+                    : $nowBranch->addMonths(6)->toDateString();
 
                 $clinicalFollowUp = \App\Models\ClinicalFollowUp::create([
                     'tenant_id' => $visit->tenant_id,
@@ -312,7 +320,7 @@ class CompleteClinicalEncounterAction
             }
 
             // 9. Advance Queue Ticket to 'done' (if linked)
-            $today = Carbon::today()->toDateString();
+            $today = $nowBranch->toDateString();
             if ($lockedVisit->queue_ticket_id) {
                 $ticket = QueueTicket::where('tenant_id', $visit->tenant_id)
                     ->where('id', $lockedVisit->queue_ticket_id)

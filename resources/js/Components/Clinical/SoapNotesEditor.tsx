@@ -374,7 +374,7 @@ export const SoapNotesEditor: React.FC<SoapNotesEditorProps> = ({
 
             {/* Modal: Add Amendment */}
             {isAmendmentOpen && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+                <div className="fixed inset-0 z-[1100] flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4" role="dialog" aria-modal="true">
                     <div className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-md w-full p-6 animate-in fade-in zoom-in-95 duration-150">
                         <h3 className="text-sm font-bold text-slate-900 mb-1">
                             Append Note Amendment

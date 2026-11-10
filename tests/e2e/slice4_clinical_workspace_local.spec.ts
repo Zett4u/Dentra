@@ -326,7 +326,7 @@ echo json_encode([
 test.describe('WS1 DENTRA V2 Slice 4: Clinical Workspace & Patient Encounter E2E Parity', () => {
     test.setTimeout(120000);
 
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' }).format(new Date());
     let fixtures: ReturnType<typeof bootstrapSlice4Fixtures>;
 
     test.beforeAll(() => {

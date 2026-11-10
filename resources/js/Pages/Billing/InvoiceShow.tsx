@@ -336,7 +336,7 @@ export default function InvoiceShow({
             {/* Payment Modal */}
             {isPaymentModalOpen && (
                 <div
-                    className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs"
+                    className="fixed inset-0 z-[1100] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs"
                     role="dialog"
                     aria-modal="true"
                     data-testid="record-payment-modal"

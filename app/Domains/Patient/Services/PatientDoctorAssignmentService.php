@@ -7,6 +7,7 @@ use App\Context\TenantContext;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Models\Appointment;
 use App\Models\AppointmentStatusHistory;
+use App\Models\Branch;
 use App\Models\BranchMembership;
 use App\Models\DentistChairSession;
 use App\Models\DentistProfile;
@@ -18,6 +19,7 @@ use App\Models\QueueAssignmentLog;
 use App\Models\QueueTicket;
 use App\Models\User;
 use App\Services\Audit\SecurityAuditService;
+use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -122,8 +124,9 @@ class PatientDoctorAssignmentService
         $targetBranchId = $this->resolveTargetBranchId($patient, $branchCtx);
         $doctorUser = $this->validateEligibleDoctor($doctorId, $tenantId, $targetBranchId);
         $cleanReason = $reason !== null && trim($reason) !== '' ? trim($reason) : null;
+        $today = $this->resolveTodayForBranch($tenantId, $targetBranchId, $tenantCtx);
 
-        $assignment = DB::transaction(function () use ($patient, $tenantId, $targetBranchId, $doctorId, $actor, $cleanReason) {
+        $assignment = DB::transaction(function () use ($patient, $tenantId, $targetBranchId, $doctorId, $actor, $cleanReason, $today) {
             Patient::withoutGlobalScopes()
                 ->where('tenant_id', $tenantId)
                 ->whereKey($patient->id)
@@ -154,7 +157,6 @@ class PatientDoctorAssignmentService
             ]);
 
             // Sync today's unassigned active waiting/pending queue tickets for this patient
-            $today = now()->toDateString();
             $tickets = QueueTicket::withoutGlobalScopes()
                 ->where('tenant_id', $tenantId)
                 ->where('patient_id', $patient->id)
@@ -236,8 +238,9 @@ class PatientDoctorAssignmentService
         $targetBranchId = $this->resolveTargetBranchId($patient, $branchCtx);
         $toDoctorUser = $this->validateEligibleDoctor($toDoctorId, $tenantId, $targetBranchId);
         $cleanReason = $reason !== null && trim($reason) !== '' ? trim($reason) : null;
+        $today = $this->resolveTodayForBranch($tenantId, $targetBranchId, $tenantCtx);
 
-        $result = DB::transaction(function () use ($patient, $tenantId, $targetBranchId, $toDoctorId, $actor, $actorRole, $cleanReason) {
+        $result = DB::transaction(function () use ($patient, $tenantId, $targetBranchId, $toDoctorId, $actor, $actorRole, $cleanReason, $today) {
             Patient::withoutGlobalScopes()
                 ->where('tenant_id', $tenantId)
                 ->whereKey($patient->id)
@@ -267,7 +270,7 @@ class PatientDoctorAssignmentService
                 ]);
             }
 
-            $this->assertNotInService($tenantId, (int) $patient->id);
+            $this->assertNotInService($tenantId, (int) $patient->id, $today);
 
             $fromDoctorId = (int) $active->doctor_id;
 
@@ -289,7 +292,6 @@ class PatientDoctorAssignmentService
             ]);
 
             // Sync future & active today's appointments belonging to previous doctor
-            $today = now()->toDateString();
             $appointments = Appointment::withoutGlobalScopes()
                 ->where('tenant_id', $tenantId)
                 ->where('patient_id', $patient->id)
@@ -429,8 +431,9 @@ class PatientDoctorAssignmentService
         }
 
         $targetBranchId = $this->resolveTargetBranchId($patient, $branchCtx);
+        $today = $this->resolveTodayForBranch($tenantId, $targetBranchId, $tenantCtx);
 
-        $releaseLog = DB::transaction(function () use ($patient, $tenantId, $targetBranchId, $actor, $actorRole, $cleanReason) {
+        $releaseLog = DB::transaction(function () use ($patient, $tenantId, $targetBranchId, $actor, $actorRole, $cleanReason, $today) {
             Patient::withoutGlobalScopes()
                 ->where('tenant_id', $tenantId)
                 ->whereKey($patient->id)
@@ -454,8 +457,8 @@ class PatientDoctorAssignmentService
                 throw new AuthorizationException('DOCTOR_OWNERSHIP_REQUIRED: Doctors may only release patients currently assigned to them.');
             }
 
-            $this->assertNotInService($tenantId, (int) $patient->id);
-            $this->assertNoActiveFutureAppointments($tenantId, (int) $patient->id);
+            $this->assertNotInService($tenantId, (int) $patient->id, $today);
+            $this->assertNoActiveFutureAppointments($tenantId, (int) $patient->id, $today);
 
             $fromDoctorId = (int) $active->doctor_id;
 
@@ -466,7 +469,6 @@ class PatientDoctorAssignmentService
             $active->save();
 
             // Unassign today's waiting/pending queue tickets tied to the released doctor
-            $today = now()->toDateString();
             $tickets = QueueTicket::withoutGlobalScopes()
                 ->where('tenant_id', $tenantId)
                 ->where('patient_id', $patient->id)
@@ -609,9 +611,19 @@ class PatientDoctorAssignmentService
         return $doctorUser;
     }
 
-    private function assertNotInService(int $tenantId, int $patientId): void
+    private function resolveTodayForBranch(int $tenantId, ?int $branchId, ?TenantContext $tenantCtx = null): string
     {
-        $today = now()->toDateString();
+        $branch = $branchId
+            ? Branch::withoutGlobalScopes()->where('tenant_id', $tenantId)->find($branchId)
+            : null;
+        $timezone = $branch?->getTimezone() ?? ($tenantCtx?->getTimezone() ?: 'Asia/Manila');
+
+        return CarbonImmutable::now($timezone)->toDateString();
+    }
+
+    private function assertNotInService(int $tenantId, int $patientId, ?string $today = null): void
+    {
+        $today = $today ?? CarbonImmutable::now('Asia/Manila')->toDateString();
 
         $chairOccupied = DentistChairSession::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
@@ -641,9 +653,9 @@ class PatientDoctorAssignmentService
         }
     }
 
-    private function assertNoActiveFutureAppointments(int $tenantId, int $patientId): void
+    private function assertNoActiveFutureAppointments(int $tenantId, int $patientId, ?string $today = null): void
     {
-        $today = now()->toDateString();
+        $today = $today ?? CarbonImmutable::now('Asia/Manila')->toDateString();
 
         $activeAppointments = Appointment::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)

@@ -52,35 +52,50 @@ describe('S1-10.1 FDI 32-Tooth Odontogram Component Tests', () => {
         render(<OdontogramChart visitId={101} initialOdontogram={mockOdontogram} />);
 
         expect(screen.getByTestId('odontogram-section')).toBeDefined();
-        expect(screen.getByText('Interactive Odontogram')).toBeDefined();
-        expect(screen.getByText(/FDI 32-Tooth Adult Chart/i)).toBeDefined();
+        expect(screen.getByText('Interactive 5-Surface Odontogram')).toBeDefined();
+        expect(screen.getByText(/FDI Adult \(11–48\) & Pediatric Deciduous \(51–85\)/i)).toBeDefined();
+        expect(screen.getByTestId('dentition-switcher')).toBeDefined();
         expect(screen.getByTestId('odontogram-selected-badge').textContent).toBe('Selected: None');
 
         // Verify legend elements
         expect(screen.getByText('Healthy / Sound')).toBeDefined();
-        expect(screen.getByText('Caries / Finding')).toBeDefined();
-        expect(screen.getByText('Restored')).toBeDefined();
-        expect(screen.getByText('Crown')).toBeDefined();
-        expect(screen.getByText('RCT')).toBeDefined();
+        expect(screen.getByText('Caries / Decay')).toBeDefined();
+        expect(screen.getByText('Restored / Filling')).toBeDefined();
+        expect(screen.getByText('Crown / Jacket')).toBeDefined();
+        expect(screen.getByText('Root Canal (RCT)')).toBeDefined();
         expect(screen.getByText('Extracted / Missing')).toBeDefined();
+        expect(screen.getByText('Ext. Indicated')).toBeDefined();
+        expect(screen.getByText('Dental Implant')).toBeDefined();
     });
 
-    it('renders all 32 tooth cards across Upper and Lower Arches', () => {
+    it('renders all 32 permanent teeth and switches to pediatric and mixed dentition arches', () => {
         render(<OdontogramChart visitId={101} initialOdontogram={mockOdontogram} />);
 
-        // Verify arches
-        expect(screen.getByText(/Upper Arch \(Maxillary\)/i)).toBeDefined();
-        expect(screen.getByText(/Lower Arch \(Mandibular\)/i)).toBeDefined();
+        // Verify Permanent arches
+        expect(screen.getByText(/Permanent Upper Arch \(Maxillary 18–11 \| 21–28\)/i)).toBeDefined();
+        expect(screen.getByText(/Permanent Lower Arch \(Mandibular 48–41 \| 31–38\)/i)).toBeDefined();
 
-        // Sample teeth from all 4 quadrants
+        // Sample teeth from all 4 permanent quadrants + 5-surface SVGs
         expect(screen.getByTestId('tooth-item-18')).toBeDefined();
         expect(screen.getByTestId('tooth-item-11')).toBeDefined();
+        expect(screen.getByTestId('tooth-svg-16')).toBeDefined();
         expect(screen.getByTestId('tooth-item-21')).toBeDefined();
         expect(screen.getByTestId('tooth-item-28')).toBeDefined();
         expect(screen.getByTestId('tooth-item-48')).toBeDefined();
         expect(screen.getByTestId('tooth-item-41')).toBeDefined();
         expect(screen.getByTestId('tooth-item-31')).toBeDefined();
         expect(screen.getByTestId('tooth-item-38')).toBeDefined();
+
+        // Switch to Primary / Child (51-85)
+        fireEvent.click(screen.getByTestId('dentition-btn-primary'));
+        expect(screen.getByText(/Primary \/ Deciduous Upper Arch \(55–51 \| 61–65\)/i)).toBeDefined();
+        expect(screen.getByTestId('tooth-item-55')).toBeDefined();
+        expect(screen.getByTestId('tooth-item-85')).toBeDefined();
+
+        // Switch to Mixed Dentition (both permanent + primary arches visible)
+        fireEvent.click(screen.getByTestId('dentition-btn-mixed'));
+        expect(screen.getByTestId('tooth-item-18')).toBeDefined();
+        expect(screen.getByTestId('tooth-item-55')).toBeDefined();
     });
 
     it('allows multi-tooth selection and updates selected badge', () => {

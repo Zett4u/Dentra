@@ -513,6 +513,22 @@ class PatientDirectoryTest extends TestCase
         $this->assertContains('2026-00201', $charts);
         $this->assertContains('2026-00202', $charts);
         $this->assertNotContains('2026-00203', $charts);
+
+        // Alphanumeric surname/suffix search preserves digits cleanly (e.g. Valdez-P58LS)
+        $this->createPatientFixture($this->tenantA, $this->branchA1, [
+            'chart_number' => '2026-00204',
+            'first_name' => 'AaaParity',
+            'last_name' => 'Valdez-P58LS',
+        ]);
+
+        $resAlnum = $this->actingAs($this->staffA1)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
+            ->getJson('/app/patients?search=Valdez-P58LS');
+
+        $resAlnum->assertStatus(200);
+        $this->assertCount(1, $resAlnum->json('data'));
+        $this->assertSame('2026-00204', $resAlnum->json('data.0.chart_number'));
     }
 
     public function test_malformed_and_special_character_search_queries_fail_safely(): void

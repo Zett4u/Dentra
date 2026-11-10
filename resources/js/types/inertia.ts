@@ -64,11 +64,28 @@ export interface EffectiveAccessProjection {
     canSend: boolean;
     canVoid: boolean;
     actions: {
+        canRead?: boolean;
+        canCreate?: boolean;
+        canUpdate?: boolean;
+        canSend?: boolean;
+        canVoid?: boolean;
+        canCreatePackage?: boolean;
+        canEditPackage?: boolean;
+        canArchivePackage?: boolean;
+        canCreatePatient?: boolean;
+        canEditPatient?: boolean;
+        canCreateAppointment?: boolean;
         canRescheduleAppointment?: boolean;
         canCancelAppointment?: boolean;
         canCheckIn?: boolean;
+        canCallNext?: boolean;
+        canWriteClinical?: boolean;
         canSendFollowUp?: boolean;
         canSendTransactionalEmail?: boolean;
+        canCreateInvoice?: boolean;
+        canRecordPayment?: boolean;
+        canInviteStaff?: boolean;
+        canManageSettings?: boolean;
         patients_view: boolean;
         patients_create: boolean;
         patients_edit: boolean;

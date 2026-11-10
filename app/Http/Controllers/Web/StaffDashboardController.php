@@ -12,6 +12,7 @@ use App\Models\Patient;
 use App\Models\QueueTicket;
 use App\Models\User;
 use App\Models\WalkInIntake;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -56,7 +57,11 @@ class StaffDashboardController extends Controller
             abort(403, 'UNAUTHORIZED_RECEPTION: Reception & Queue access required.');
         }
 
-        $today = now()->toDateString();
+        $branch = Branch::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->find($branchId);
+        $timezone = $branch?->getTimezone() ?? 'Asia/Manila';
+        $today = CarbonImmutable::now($timezone)->toDateString();
 
         // 1. Fetch Verified Branch Dentists with queue_status
         $dentists = User::join('dentist_profiles', 'dentist_profiles.user_id', '=', 'users.id')
@@ -181,8 +186,6 @@ class StaffDashboardController extends Controller
         $currentCount = $queueTickets->where('status', 'current')->count();
         $confirmedCount = $appointments->whereIn('status', ['confirmed', 'checked_in'])->count();
         $doneCount = $queueTickets->where('status', 'done')->count();
-
-        $branch = Branch::find($branchId);
 
         $patientOptionsQuery = Patient::where('tenant_id', $tenantId)
             ->where('status', 'active');

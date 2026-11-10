@@ -214,14 +214,16 @@ export const OdontogramChart: React.FC<OdontogramChartProps> = ({
     const getSurfaceFill = (data: ToothData, surfaceCode: string): string => {
         if (data.status === 'missing') return '#334155';
         const surfCond = data.surface_conditions?.[surfaceCode];
-        if (surfCond && surfCond !== 'sound' && CONDITION_COLORS[surfCond]) {
-            return CONDITION_COLORS[surfCond].svgFill;
+        const surfCondCfg = surfCond ? CONDITION_COLORS[surfCond] : undefined;
+        if (surfCond && surfCond !== 'sound' && surfCondCfg) {
+            return surfCondCfg.svgFill;
         }
-        if (data.surfaces.includes(surfaceCode) && CONDITION_COLORS[data.status]) {
-            return CONDITION_COLORS[data.status].svgFill;
+        const statusCfg = CONDITION_COLORS[data.status];
+        if (data.surfaces.includes(surfaceCode) && statusCfg) {
+            return statusCfg.svgFill;
         }
-        if (data.surfaces.length === 0 && data.status !== 'sound' && CONDITION_COLORS[data.status]) {
-            return CONDITION_COLORS[data.status].svgFill;
+        if (data.surfaces.length === 0 && data.status !== 'sound' && statusCfg) {
+            return statusCfg.svgFill;
         }
         return '#ffffff';
     };
@@ -688,7 +690,7 @@ export const OdontogramChart: React.FC<OdontogramChartProps> = ({
 
             {/* Modal: Mark Condition, Surfaces & Treatment Sync */}
             {isConditionModalOpen && (
-                <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+                <div className="fixed inset-0 z-[1100] overflow-y-auto bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4" role="dialog" aria-modal="true">
                     <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 space-y-4">
                         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                             <div>
@@ -897,7 +899,7 @@ export const OdontogramChart: React.FC<OdontogramChartProps> = ({
 
             {/* Tooth History Drawer / Modal */}
             {inspectTooth && (
-                <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+                <div className="fixed inset-0 z-[1100] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4" role="dialog" aria-modal="true">
                     <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-xl border border-slate-200 space-y-3" data-testid="tooth-history-modal">
                         <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
                             <h4 className="text-sm font-bold text-slate-900">

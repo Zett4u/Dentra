@@ -7,12 +7,14 @@ use App\Domains\Appointment\Services\CalendarChangePublisher;
 use App\Domains\Queue\Services\QueueNumberService;
 use App\Models\Appointment;
 use App\Models\AppointmentStatusHistory;
+use App\Models\Branch;
 use App\Models\DentistProfile;
 use App\Models\Patient;
 use App\Models\PatientBranchAssignment;
 use App\Models\QueueTicket;
 use App\Models\User;
 use App\Models\WalkInIntake;
+use Carbon\CarbonImmutable;
 use DomainException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -98,7 +100,11 @@ class CheckInQueueTicketAction
             $notes,
             $actor
         ) {
-            $today = now()->toDateString();
+            $branch = Branch::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->find($branchId);
+            $timezone = $branch?->getTimezone() ?? 'Asia/Manila';
+            $today = CarbonImmutable::now($timezone)->toDateString();
 
             // 2. Idempotency Check
             if ($idempotencyKey) {

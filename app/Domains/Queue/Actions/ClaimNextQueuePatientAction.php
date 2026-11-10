@@ -4,11 +4,13 @@ namespace App\Domains\Queue\Actions;
 
 use App\Domains\Appointment\Services\CalendarChangePublisher;
 use App\Models\Appointment;
+use App\Models\Branch;
 use App\Models\DentistChairSession;
 use App\Models\DentistProfile;
 use App\Models\PatientVisit;
 use App\Models\QueueTicket;
 use App\Models\User;
+use Carbon\CarbonImmutable;
 use DomainException;
 use Illuminate\Support\Facades\DB;
 
@@ -41,8 +43,13 @@ class ClaimNextQueuePatientAction
         }
 
         return DB::transaction(function () use ($dentistUserId, $tenantId, $branchId) {
-            $today = now()->toDateString();
-            $dueWindow = now()->addMinutes(15);
+            $branch = Branch::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->find($branchId);
+            $timezone = $branch?->getTimezone() ?? 'Asia/Manila';
+            $nowBranch = CarbonImmutable::now($timezone);
+            $today = $nowBranch->toDateString();
+            $dueWindow = $nowBranch->addMinutes(15)->format('Y-m-d H:i:s');
 
             // 2. Conclude any previous 'current' ticket for this doctor today
             $previousCurrent = QueueTicket::where('tenant_id', $tenantId)

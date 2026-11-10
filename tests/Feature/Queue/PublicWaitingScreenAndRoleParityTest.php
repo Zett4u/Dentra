@@ -298,13 +298,15 @@ class PublicWaitingScreenAndRoleParityTest extends TestCase
 
     private function createQueueTicket(Tenant $tenant, Branch $branch, Patient $patient, User $dentist, array $attrs = []): QueueTicket
     {
+        $timezone = $branch->getTimezone() ?: 'Asia/Manila';
+
         return QueueTicket::create(array_merge([
             'tenant_id' => $tenant->id,
             'branch_id' => $branch->id,
             'patient_id' => $patient->id,
             'dentist_user_id' => $dentist->id,
             'checked_in_by_user_id' => $this->receptionistA->id,
-            'queue_date' => now()->toDateString(),
+            'queue_date' => CarbonImmutable::now($timezone)->toDateString(),
             'queue_number' => 1,
             'queue_code' => 'W-001',
             'status' => 'waiting',
@@ -420,7 +422,7 @@ class PublicWaitingScreenAndRoleParityTest extends TestCase
 
     public function test_doctor_can_directly_check_in_scheduled_patient_from_dcc(): void
     {
-        $today = now()->toDateString();
+        $today = CarbonImmutable::now('Asia/Manila')->toDateString();
         $appointment = Appointment::create([
             'tenant_id' => $this->tenantA->id,
             'branch_id' => $this->branchA1->id,

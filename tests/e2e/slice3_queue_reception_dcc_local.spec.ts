@@ -1,4 +1,4 @@
-import { test, expect, Page } from '@playwright/test';
+import { test, expect } from '@playwright/test';
 import { execFileSync } from 'child_process';
 import path from 'path';
 
@@ -145,13 +145,13 @@ if (! $doctorProfile) {
 App\\Models\\DentistChairSession::withoutGlobalScopes()
     ->where('tenant_id', $devTenant->id)
     ->where('branch_id', $devBranch->id)
-    ->delete();
+    ->forceDelete();
 
 App\\Models\\QueueTicket::withoutGlobalScopes()
     ->where('tenant_id', $devTenant->id)
     ->where('branch_id', $devBranch->id)
     ->whereDate('queue_date', '${todayStr}')
-    ->delete();
+    ->forceDelete();
 
 // Helper to make test patient
 $makePatient = function ($tenant, $branch, $chartNum, $first, $last, $phone) use ($crypto, $adminVerifier) {
@@ -244,7 +244,7 @@ echo json_encode([
 test.describe('WS1 DENTRA V2 Slice 3: Reception Queue & Doctor Command Center E2E Parity', () => {
     test.setTimeout(120000);
 
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' }).format(new Date());
     let fixtures: ReturnType<typeof bootstrapSlice3Fixtures>;
 
     test.beforeAll(() => {
@@ -318,8 +318,8 @@ test.describe('WS1 DENTRA V2 Slice 3: Reception Queue & Doctor Command Center E2
 
         // Verify Thermal Ticket Slip Modal is visible
         await expect(page.getByText('Queue Ticket Number')).toBeVisible({ timeout: 5000 });
-        await expect(page.getByText('Print Thermal Ticket')).toBeVisible();
-        await expect(page.getByText('TV Screen')).toBeVisible();
+        await expect(page.getByTestId('btn-print-ticket-slip')).toHaveText(/Print Ticket Slip/);
+        await expect(page.getByTestId('btn-public-screen')).toHaveText(/Public Screen/);
 
         // Capture Thermal Ticket Modal screenshot
         await page.screenshot({

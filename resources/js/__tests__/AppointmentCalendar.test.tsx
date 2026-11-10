@@ -262,7 +262,8 @@ describe('S1-07.1 Legacy-First Appointment Calendar & Scheduling UI', () => {
         const slotSelect = screen.getByLabelText(/Appointment Time Slot/i);
         fireEvent.change(slotSelect, { target: { value: '09:00:00' } });
 
-        const submitBtn = screen.getByRole('button', { name: 'Create Appointment' });
+        const submitBtn = screen.getByTestId('btnSaveAppointment');
+        expect(submitBtn).toHaveTextContent('Save Appointment');
         fireEvent.click(submitBtn);
 
         await waitFor(() => {
@@ -391,7 +392,7 @@ describe('S1-07.1 Legacy-First Appointment Calendar & Scheduling UI', () => {
             expect(screen.getByTestId('reschedule-mode-banner')).toHaveTextContent(/Locked during Reschedule/i);
             expect(screen.getByLabelText(/^Patient\b(?! Records)/i)).toBeDisabled();
             expect(screen.getByLabelText(/Assigned Dentist/i)).toBeDisabled();
-            expect(screen.getByRole('button', { name: 'Confirm Reschedule' })).toBeInTheDocument();
+            expect(screen.getByTestId('btnSaveAppointment')).toHaveTextContent('Save Appointment');
         });
     });
 
@@ -702,7 +703,7 @@ describe('S1-07.1 Legacy-First Appointment Calendar & Scheduling UI', () => {
             target: { value: '10:00:00' },
         });
 
-        fireEvent.click(screen.getByRole('button', { name: 'Create Appointment' }));
+        fireEvent.click(screen.getByTestId('btnSaveAppointment'));
 
         await waitFor(() => {
             expect(global.fetch).toHaveBeenCalledWith(

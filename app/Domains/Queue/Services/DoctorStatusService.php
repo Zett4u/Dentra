@@ -3,12 +3,14 @@
 namespace App\Domains\Queue\Services;
 
 use App\Domains\Appointment\Services\CalendarChangePublisher;
+use App\Models\Branch;
 use App\Models\DentistChairSession;
 use App\Models\DentistProfile;
 use App\Models\DentistStatusLog;
 use App\Models\PatientVisit;
 use App\Models\QueueTicket;
 use App\Models\User;
+use Carbon\CarbonImmutable;
 use DomainException;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -78,7 +80,11 @@ class DoctorStatusService
                 throw new DomainException("Cannot transition status from '{$oldStatus}' to '{$newStatus}'.");
             }
 
-            $today = now()->toDateString();
+            $branch = Branch::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->find($branchId);
+            $timezone = $branch?->getTimezone() ?? 'Asia/Manila';
+            $today = CarbonImmutable::now($timezone)->toDateString();
 
             // 1. Clinical safety validation: Block Rest Day if active consultation or occupied chair exists
             if ($newStatus === 'rest_day') {

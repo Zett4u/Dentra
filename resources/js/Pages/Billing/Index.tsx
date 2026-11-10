@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import type { SharedInertiaProps } from '@/types/inertia';
@@ -114,6 +114,19 @@ export default function BillingIndex({
   const [selectedInvoice, setSelectedInvoice] = useState<InvoiceRecord | null>(null);
   const [payModalInvoice, setPayModalInvoice] = useState<InvoiceRecord | null>(null);
   const [voidModalInvoice, setVoidModalInvoice] = useState<InvoiceRecord | null>(null);
+
+  useEffect(() => {
+    if (!selectedInvoice && !payModalInvoice && !voidModalInvoice) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPayModalInvoice(null);
+        setSelectedInvoice(null);
+        setVoidModalInvoice(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedInvoice, payModalInvoice, voidModalInvoice]);
 
   // Payment form state
   const [payAmount, setPayAmount] = useState('');
@@ -626,7 +639,7 @@ export default function BillingIndex({
                               }}
                               className="px-2.5 py-1.5 rounded-lg bg-rose-50 text-rose-700 font-semibold text-xs hover:bg-rose-100 border border-rose-200"
                             >
-                              Void / Refund
+                              Void Invoice
                             </button>
                           )}
                         </div>
@@ -643,10 +656,12 @@ export default function BillingIndex({
       {/* Modal: Record POS Payment */}
       {payModalInvoice && (
         <div
-          className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
+          className="fixed inset-0 z-[1100] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
           data-testid="record-payment-modal"
+          role="dialog"
+          aria-modal="true"
         >
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-200 space-y-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-200 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
                 <h3 className="text-base font-bold text-slate-900">
@@ -771,7 +786,7 @@ export default function BillingIndex({
                   disabled={busyId === `pay-${payModalInvoice.id}`}
                   className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 disabled:opacity-50"
                 >
-                  {busyId === `pay-${payModalInvoice.id}` ? 'Posting...' : 'Post Payment & Issue Receipt'}
+                  {busyId === `pay-${payModalInvoice.id}` ? 'Posting...' : 'Record Payment'}
                 </button>
               </div>
             </form>
@@ -782,8 +797,10 @@ export default function BillingIndex({
       {/* Modal: Receipt & Payment History */}
       {selectedInvoice && (
         <div
-          className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
+          className="fixed inset-0 z-[1100] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
           data-testid="invoice-receipt-modal"
+          role="dialog"
+          aria-modal="true"
         >
           <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-xl border border-slate-200 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
@@ -822,7 +839,8 @@ export default function BillingIndex({
               <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
                 Itemized Procedures
               </h4>
-              <table className="w-full text-xs border border-slate-200 rounded-xl overflow-hidden">
+              <div className="overflow-x-auto border border-slate-200 rounded-xl">
+              <table className="w-full text-xs min-w-[460px]">
                 <thead className="bg-slate-100 text-slate-600 font-bold">
                   <tr>
                     <th className="py-2 px-3 text-left">Procedure</th>
@@ -844,6 +862,7 @@ export default function BillingIndex({
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
 
             {/* Payment Transactions / Receipts */}
@@ -856,7 +875,8 @@ export default function BillingIndex({
                   No payments recorded against this invoice yet.
                 </div>
               ) : (
-                <table className="w-full text-xs border border-slate-200 rounded-xl overflow-hidden">
+                <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                <table className="w-full text-xs min-w-[480px]">
                   <thead className="bg-slate-100 text-slate-600 font-bold">
                     <tr>
                       <th className="py-2 px-3 text-left">Receipt #</th>
@@ -889,6 +909,7 @@ export default function BillingIndex({
                     ))}
                   </tbody>
                 </table>
+                </div>
               )}
             </div>
 
@@ -928,10 +949,12 @@ export default function BillingIndex({
       {/* Modal: Admin Void / Refund Invoice */}
       {voidModalInvoice && (
         <div
-          className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
+          className="fixed inset-0 z-[1100] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
           data-testid="void-invoice-modal"
+          role="dialog"
+          aria-modal="true"
         >
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-rose-200 space-y-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-rose-200 space-y-4 max-h-[90vh] overflow-y-auto">
             <h3 className="text-base font-bold text-rose-900">
               Administrative Void / Refund ({voidModalInvoice.invoice_number})
             </h3>

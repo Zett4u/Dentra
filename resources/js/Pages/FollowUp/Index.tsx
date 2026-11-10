@@ -17,11 +17,8 @@ const Send = makeIcon('bi-send');
 const RefreshCw = makeIcon('bi-arrow-repeat');
 const Plus = makeIcon('bi-plus-lg');
 const Search = makeIcon('bi-search');
-const UserCheck = makeIcon('bi-person-check');
 const Phone = makeIcon('bi-telephone');
-const FileText = makeIcon('bi-file-earmark-text');
 const ExternalLink = makeIcon('bi-box-arrow-up-right');
-const XCircle = makeIcon('bi-x-circle');
 const Check = makeIcon('bi-check-lg');
 const History = makeIcon('bi-clock-history');
 const Stethoscope = makeIcon('bi-heart-pulse');
@@ -179,6 +176,63 @@ export default function FollowUpCenterIndex({
   const [selectedFollowUp, setSelectedFollowUp] = useState<ClinicalFollowUpRow | null>(null);
   const [outcomeNotes, setOutcomeNotes] = useState<string>('');
   const [cancelReason, setCancelReason] = useState<string>('');
+
+  // Appointment Reschedule / Cancel / Review Availability Modals (Legacy V1 Follow-Up Parity)
+  const [rescheduleRow, setRescheduleRow] = useState<AppointmentFollowUpRow | null>(null);
+  const [rescheduleDate, setRescheduleDate] = useState<string>(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 1);
+    return d.toISOString().slice(0, 10);
+  });
+  const [rescheduleStart, setRescheduleStart] = useState<string>('09:00');
+  const [rescheduleEnd, setRescheduleEnd] = useState<string>('09:30');
+
+  const [cancelRow, setCancelRow] = useState<AppointmentFollowUpRow | null>(null);
+  const [cancelApptReason, setCancelApptReason] = useState<string>('Patient requested cancellation via Follow-Up Center');
+
+  const [availabilityRow, setAvailabilityRow] = useState<AppointmentFollowUpRow | null>(null);
+  const [availabilityDate, setAvailabilityDate] = useState<string>(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 2);
+    return d.toISOString().slice(0, 10);
+  });
+  const [availabilityStart, setAvailabilityStart] = useState<string>('10:00');
+  const [availabilityEnd, setAvailabilityEnd] = useState<string>('10:30');
+
+  React.useEffect(() => {
+    const hasModal =
+      Boolean(rescheduleRow) ||
+      Boolean(cancelRow) ||
+      Boolean(availabilityRow) ||
+      Boolean(selectedFollowUp) ||
+      showCreateModal;
+    if (!hasModal) return;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (rescheduleRow) {
+        setRescheduleRow(null);
+        return;
+      }
+      if (cancelRow) {
+        setCancelRow(null);
+        return;
+      }
+      if (availabilityRow) {
+        setAvailabilityRow(null);
+        return;
+      }
+      if (selectedFollowUp) {
+        setSelectedFollowUp(null);
+        return;
+      }
+      if (showCreateModal) {
+        setShowCreateModal(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [rescheduleRow, cancelRow, availabilityRow, selectedFollowUp, showCreateModal]);
 
   const getCsrfToken = () =>
     document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
@@ -411,6 +465,135 @@ export default function FollowUpCenterIndex({
     }
   };
 
+  const openRescheduleModal = (row: AppointmentFollowUpRow) => {
+    setRescheduleRow(row);
+    const d = new Date();
+    d.setDate(d.getDate() + 1);
+    setRescheduleDate(d.toISOString().slice(0, 10));
+    setRescheduleStart('09:00');
+    setRescheduleEnd('09:30');
+  };
+
+  const handleRescheduleAppointment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rescheduleRow || isReadOnly) return;
+    setBusyId(`reschedule-${rescheduleRow.id}`);
+    try {
+      const res = await fetch(`/app/appointments/${rescheduleRow.id}/reschedule`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'X-CSRF-TOKEN': getCsrfToken(),
+        },
+        body: JSON.stringify({
+          scheduling_type: 'fixed_slot',
+          appointment_day: rescheduleDate,
+          scheduled_start_at: `${rescheduleDate} ${rescheduleStart}:00`,
+          scheduled_end_at: `${rescheduleDate} ${rescheduleEnd}:00`,
+          dentist_user_id: rescheduleRow.dentist_user_id,
+          expected_revision: rescheduleRow.revision,
+          reason: 'Rescheduled from Follow-Up Center',
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setToast({ type: 'error', message: data.message || 'Could not reschedule appointment.' });
+      } else {
+        setToast({ type: 'success', message: `Rescheduled appointment for ${rescheduleRow.patient_name}.` });
+        setRescheduleRow(null);
+        router.reload();
+      }
+    } catch {
+      setToast({ type: 'error', message: 'Network error rescheduling appointment.' });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const openCancelModal = (row: AppointmentFollowUpRow) => {
+    setCancelRow(row);
+    setCancelApptReason('Patient requested cancellation via Follow-Up Center');
+  };
+
+  const handleCancelAppointment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cancelRow || isReadOnly) return;
+    setBusyId(`cancel-${cancelRow.id}`);
+    try {
+      const res = await fetch(`/app/appointments/${cancelRow.id}/cancel`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'X-CSRF-TOKEN': getCsrfToken(),
+        },
+        body: JSON.stringify({
+          reason: cancelApptReason || 'Cancelled from Follow-Up Center',
+          expected_revision: cancelRow.revision,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setToast({ type: 'error', message: data.message || 'Could not cancel appointment.' });
+      } else {
+        setToast({ type: 'success', message: `Cancelled appointment for ${cancelRow.patient_name}.` });
+        setCancelRow(null);
+        router.reload();
+      }
+    } catch {
+      setToast({ type: 'error', message: 'Network error cancelling appointment.' });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const openAvailabilityModal = (row: AppointmentFollowUpRow) => {
+    setAvailabilityRow(row);
+    const d = new Date();
+    d.setDate(d.getDate() + 2);
+    setAvailabilityDate(d.toISOString().slice(0, 10));
+    setAvailabilityStart('10:00');
+    setAvailabilityEnd('10:30');
+  };
+
+  const handleScheduleFromAvailability = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!availabilityRow || isReadOnly) return;
+    setBusyId(`availability-${availabilityRow.id}`);
+    try {
+      const res = await fetch(`/app/appointments/${availabilityRow.id}/reschedule`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'X-CSRF-TOKEN': getCsrfToken(),
+        },
+        body: JSON.stringify({
+          scheduling_type: 'fixed_slot',
+          appointment_day: availabilityDate,
+          scheduled_start_at: `${availabilityDate} ${availabilityStart}:00`,
+          scheduled_end_at: `${availabilityDate} ${availabilityEnd}:00`,
+          dentist_user_id: availabilityRow.dentist_user_id,
+          expected_revision: availabilityRow.revision,
+          reason: 'Scheduled from Patient Availability Review',
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setToast({ type: 'error', message: data.message || 'Could not schedule appointment.' });
+      } else {
+        setToast({ type: 'success', message: `Scheduled appointment for ${availabilityRow.patient_name}.` });
+        setAvailabilityRow(null);
+        router.reload();
+      }
+    } catch {
+      setToast({ type: 'error', message: 'Network error scheduling appointment.' });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const renderEmailStatusBadge = (status: string) => {
     const normalized = (status || 'not_sent').toLowerCase();
     if (normalized === 'delivered' || normalized === 'sent' || normalized === 'accepted') {
@@ -442,8 +625,8 @@ export default function FollowUpCenterIndex({
   };
 
   const legacyTabs = [
-    { id: 'all', label: 'All Follow-Ups', count: tabCounts.all, icon: CalendarCheck },
-    { id: 'pending_confirmation', label: 'Pending Confirmation', count: tabCounts.pending_confirmation, icon: Clock },
+    { id: 'all', label: 'All', count: tabCounts.all, icon: CalendarCheck },
+    { id: 'pending_confirmation', label: 'Pending', count: tabCounts.pending_confirmation, icon: Clock },
     { id: 'confirmed', label: 'Confirmed', count: tabCounts.confirmed, icon: CheckCircle2 },
     { id: 'inactive', label: 'Inactive / Missed', count: tabCounts.inactive, icon: AlertTriangle },
     { id: 'with_balance', label: 'With Balance', count: tabCounts.with_balance, icon: Wallet },
@@ -537,7 +720,7 @@ export default function FollowUpCenterIndex({
                   className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-sm font-semibold shadow-sm transition"
                 >
                   <Send className="w-4 h-4" />
-                  {busyId === 'bulk-resend' ? 'Sending...' : `Bulk Resend Pending (${tabCounts.pending_confirmation})`}
+                  {busyId === 'bulk-resend' ? 'Sending...' : 'Bulk Resend Confirmation Emails'}
                 </button>
                 <button
                   type="button"
@@ -588,7 +771,7 @@ export default function FollowUpCenterIndex({
             </select>
           </div>
 
-          <div>
+          <div className="flex items-center gap-2">
             <select
               data-testid="followup-email-status-filter"
               value={emailStatusFilter}
@@ -597,7 +780,7 @@ export default function FollowUpCenterIndex({
                 setEmailStatusFilter(val);
                 applyFilters(activeTab, clinicalFilter, dentistFilter, search, val);
               }}
-              className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+              className="flex-1 px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
             >
               <option value="all">All Email Delivery States</option>
               <option value="delivered">Delivered</option>
@@ -605,6 +788,27 @@ export default function FollowUpCenterIndex({
               <option value="confirmed_failed">Failed / Bounced</option>
               <option value="not_sent">Not Sent</option>
             </select>
+            <button
+              type="button"
+              data-testid="followup-filter-apply"
+              onClick={() => applyFilters(activeTab, clinicalFilter, dentistFilter, search, emailStatusFilter)}
+              className="px-3.5 py-2 rounded-xl bg-[#122a50] hover:bg-[#1e3f73] text-white text-xs font-bold transition"
+            >
+              Apply
+            </button>
+            <button
+              type="button"
+              data-testid="followup-filter-reset"
+              onClick={() => {
+                setSearch('');
+                setDentistFilter(0);
+                setEmailStatusFilter('all');
+                applyFilters(activeTab, clinicalFilter, 0, '', 'all');
+              }}
+              className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition"
+            >
+              Reset
+            </button>
           </div>
         </div>
 
@@ -723,7 +927,7 @@ export default function FollowUpCenterIndex({
                           </td>
                           <td className="py-3.5 px-4 text-right">
                             <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
-                              {!isReadOnly && row.status === 'pending_confirmation' && (
+                              {!isReadOnly && (row.status === 'pending_confirmation' || activeTab === 'pending_confirmation') && (
                                 <>
                                   <button
                                     type="button"
@@ -741,21 +945,83 @@ export default function FollowUpCenterIndex({
                                     onClick={() => handleResendConfirmation(row)}
                                     className="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold inline-flex items-center gap-1"
                                   >
-                                    <Send className="w-3.5 h-3.5" /> Send Email
+                                    <Send className="w-3.5 h-3.5" /> Send
+                                  </button>
+                                </>
+                              )}
+                              {!isReadOnly &&
+                                row.status !== 'pending_confirmation' &&
+                                activeTab !== 'pending_confirmation' &&
+                                (row.status === 'confirmed' || activeTab === 'confirmed' || activeTab === 'inactive') && (
+                                  <button
+                                    type="button"
+                                    data-testid={`btn-remind-appt-${row.id}`}
+                                    title="Send Reminder"
+                                    disabled={busyId === `resend-${row.id}`}
+                                    onClick={() => handleResendConfirmation(row)}
+                                    className="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold inline-flex items-center gap-1"
+                                  >
+                                    <Send className="w-3.5 h-3.5" /> Remind
+                                  </button>
+                                )}
+                              {(activeTab === 'with_balance' || row.outstanding_balance > 0) && (
+                                <>
+                                  {!isReadOnly && activeTab === 'with_balance' && (
+                                    <button
+                                      type="button"
+                                      data-testid={`btn-send-balance-${row.id}`}
+                                      disabled={busyId === `resend-${row.id}`}
+                                      onClick={() => handleResendConfirmation(row)}
+                                      className="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold inline-flex items-center gap-1"
+                                    >
+                                      <Send className="w-3.5 h-3.5" /> Send
+                                    </button>
+                                  )}
+                                  <a
+                                    href={`/app/patients?patient_id=${row.patient_id}&tab=billing`}
+                                    data-testid={`btn-view-billing-${row.id}`}
+                                    className="px-2.5 py-1.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-semibold inline-flex items-center gap-1"
+                                  >
+                                    <Wallet className="w-3.5 h-3.5" /> View Billing
+                                  </a>
+                                </>
+                              )}
+                              {!isReadOnly && (activeTab === 'ready_to_schedule' || row.ready_to_schedule) && (
+                                <button
+                                  type="button"
+                                  data-testid={`btn-review-availability-${row.id}`}
+                                  onClick={() => openAvailabilityModal(row)}
+                                  className="px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold inline-flex items-center gap-1"
+                                >
+                                  <CalendarPlus className="w-3.5 h-3.5" /> Review Availability
+                                </button>
+                              )}
+                              {!isReadOnly && !['cancelled', 'completed'].includes(row.status) && (
+                                <>
+                                  <button
+                                    type="button"
+                                    data-testid={`btn-followup-reschedule-${row.id}`}
+                                    onClick={() => openRescheduleModal(row)}
+                                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-semibold inline-flex items-center gap-1"
+                                  >
+                                    Reschedule
+                                  </button>
+                                  <button
+                                    type="button"
+                                    data-testid={`btn-followup-cancel-${row.id}`}
+                                    onClick={() => openCancelModal(row)}
+                                    className="px-2.5 py-1.5 rounded-lg border border-rose-200 hover:bg-rose-50 text-rose-700 text-xs font-semibold inline-flex items-center gap-1"
+                                  >
+                                    Cancel
                                   </button>
                                 </>
                               )}
                               <a
-                                href={`/app/calendar?date=${row.appointment_day}&dentist_id=${row.dentist_user_id}`}
+                                href={`/app/patients?patient_id=${row.patient_id}`}
+                                data-testid={`btn-patient-record-${row.id}`}
                                 className="px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-semibold inline-flex items-center gap-1"
                               >
-                                <CalendarPlus className="w-3.5 h-3.5" /> Calendar
-                              </a>
-                              <a
-                                href={`/app/patients/${row.patient_id}`}
-                                className="px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-semibold inline-flex items-center gap-1"
-                              >
-                                <ExternalLink className="w-3.5 h-3.5" /> Chart
+                                <ExternalLink className="w-3.5 h-3.5" /> Patient Record
                               </a>
                             </div>
                           </td>
@@ -991,8 +1257,8 @@ export default function FollowUpCenterIndex({
 
         {/* MODAL: CREATE CLINICAL FOLLOW-UP / RECALL */}
         {showCreateModal && (
-          <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-            <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl border border-slate-200" data-testid="create-followup-modal">
+          <div className="fixed inset-0 z-[1100] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4" role="dialog" aria-modal="true">
+            <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl border border-slate-200 max-h-[90vh] overflow-y-auto" data-testid="create-followup-modal">
               <div className="flex items-center justify-between pb-3 border-b border-slate-200">
                 <h3 className="text-base font-bold text-slate-900">Create Clinical Follow-Up / Recall</h3>
                 <button onClick={() => setShowCreateModal(false)} className="text-slate-400 hover:text-slate-600">
@@ -1125,8 +1391,8 @@ export default function FollowUpCenterIndex({
 
         {/* MODAL: MANAGE FOLLOW-UP & AUDIT LOG */}
         {selectedFollowUp && (
-          <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-            <div className="bg-white rounded-2xl max-w-xl w-full p-6 shadow-xl border border-slate-200 space-y-4" data-testid="manage-followup-modal">
+          <div className="fixed inset-0 z-[1100] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4" role="dialog" aria-modal="true">
+            <div className="bg-white rounded-2xl max-w-xl w-full p-6 shadow-xl border border-slate-200 space-y-4 max-h-[90vh] overflow-y-auto" data-testid="manage-followup-modal">
               <div className="flex items-center justify-between pb-3 border-b border-slate-200">
                 <div>
                   <h3 className="text-base font-bold text-slate-900">
@@ -1212,6 +1478,201 @@ export default function FollowUpCenterIndex({
                   ))}
                 </div>
               </div>
+            </div>
+          </div>
+        )}
+
+        {/* MODAL: RESCHEDULE APPOINTMENT (Legacy Follow-Up Center Parity) */}
+        {rescheduleRow && (
+          <div className="fixed inset-0 z-[1100] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4" data-testid="followup-reschedule-modal" role="dialog" aria-modal="true">
+            <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-200 space-y-4 max-h-[90vh] overflow-y-auto">
+              <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">Reschedule Appointment</h3>
+                  <p className="text-xs text-slate-500">{rescheduleRow.patient_name}</p>
+                </div>
+                <button type="button" onClick={() => setRescheduleRow(null)} className="text-slate-400 hover:text-slate-600">
+                  ✕
+                </button>
+              </div>
+              <form onSubmit={handleRescheduleAppointment} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-bold uppercase text-slate-600 mb-1">New Date</label>
+                  <input
+                    type="date"
+                    required
+                    data-testid="followup-reschedule-date"
+                    value={rescheduleDate}
+                    onChange={(e) => setRescheduleDate(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold uppercase text-slate-600 mb-1">Start Time</label>
+                    <input
+                      type="time"
+                      required
+                      data-testid="followup-reschedule-start"
+                      value={rescheduleStart}
+                      onChange={(e) => setRescheduleStart(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold uppercase text-slate-600 mb-1">End Time</label>
+                    <input
+                      type="time"
+                      required
+                      data-testid="followup-reschedule-end"
+                      value={rescheduleEnd}
+                      onChange={(e) => setRescheduleEnd(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                    />
+                  </div>
+                </div>
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setRescheduleRow(null)}
+                    className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    data-testid="btn-followup-save-reschedule"
+                    disabled={busyId === `reschedule-${rescheduleRow.id}`}
+                    className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold"
+                  >
+                    Save &amp; Schedule
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* MODAL: CANCEL APPOINTMENT (Legacy Follow-Up Center Parity) */}
+        {cancelRow && (
+          <div className="fixed inset-0 z-[1100] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4" data-testid="followup-cancel-modal" role="dialog" aria-modal="true">
+            <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-200 space-y-4 max-h-[90vh] overflow-y-auto">
+              <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">Cancel Appointment</h3>
+                  <p className="text-xs text-slate-500">{cancelRow.patient_name}</p>
+                </div>
+                <button type="button" onClick={() => setCancelRow(null)} className="text-slate-400 hover:text-slate-600">
+                  ✕
+                </button>
+              </div>
+              <form onSubmit={handleCancelAppointment} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-bold uppercase text-slate-600 mb-1">Cancellation Reason</label>
+                  <textarea
+                    rows={3}
+                    required
+                    data-testid="followup-cancel-reason"
+                    value={cancelApptReason}
+                    onChange={(e) => setCancelApptReason(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setCancelRow(null)}
+                    className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600"
+                  >
+                    Close
+                  </button>
+                  <button
+                    type="submit"
+                    data-testid="btn-followup-confirm-cancel"
+                    disabled={busyId === `cancel-${cancelRow.id}`}
+                    className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold"
+                  >
+                    Confirm Cancel
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* MODAL: REVIEW PATIENT AVAILABILITY (Ready to Schedule Tab Parity) */}
+        {availabilityRow && (
+          <div className="fixed inset-0 z-[1100] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4" data-testid="followup-availability-modal" role="dialog" aria-modal="true">
+            <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-200 space-y-4 max-h-[90vh] overflow-y-auto">
+              <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">Patient Availability Review</h3>
+                  <p className="text-xs text-slate-500">
+                    {availabilityRow.patient_name} • Doctor: {availabilityRow.dentist_name}
+                  </p>
+                </div>
+                <button type="button" onClick={() => setAvailabilityRow(null)} className="text-slate-400 hover:text-slate-600">
+                  ✕
+                </button>
+              </div>
+              <form onSubmit={handleScheduleFromAvailability} className="space-y-4">
+                <div className="p-3 rounded-xl bg-teal-50 border border-teal-200 text-xs text-teal-900">
+                  <strong>Requested Preferences:</strong>{' '}
+                  {availabilityRow.notes || 'Flexible morning / afternoon slots submitted by patient.'}
+                </div>
+                <div>
+                  <label className="block text-xs font-bold uppercase text-slate-600 mb-1">Selected Date</label>
+                  <input
+                    type="date"
+                    required
+                    data-testid="followup-availability-date"
+                    value={availabilityDate}
+                    onChange={(e) => setAvailabilityDate(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold uppercase text-slate-600 mb-1">Start Time</label>
+                    <input
+                      type="time"
+                      required
+                      data-testid="followup-availability-start"
+                      value={availabilityStart}
+                      onChange={(e) => setAvailabilityStart(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold uppercase text-slate-600 mb-1">End Time</label>
+                    <input
+                      type="time"
+                      required
+                      data-testid="followup-availability-end"
+                      value={availabilityEnd}
+                      onChange={(e) => setAvailabilityEnd(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                    />
+                  </div>
+                </div>
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setAvailabilityRow(null)}
+                    className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600"
+                  >
+                    Close
+                  </button>
+                  <button
+                    type="submit"
+                    data-testid="btn-followup-schedule-appointment"
+                    disabled={busyId === `availability-${availabilityRow.id}`}
+                    className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold"
+                  >
+                    Schedule Appointment
+                  </button>
+                </div>
+              </form>
             </div>
           </div>
         )}

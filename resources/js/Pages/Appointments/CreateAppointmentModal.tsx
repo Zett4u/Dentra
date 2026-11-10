@@ -786,7 +786,8 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                         <div className="relative mb-1.5">
                                             <input
                                                 type="text"
-                                                placeholder="Quick search patient by name or chart #..."
+                                                placeholder="Search Assigned Patient..."
+                                                aria-label="Search Assigned Patient"
                                                 value={patientSearch}
                                                 onChange={(e) => setPatientSearch(e.target.value)}
                                                 className="w-full rounded-md border border-slate-200 bg-white px-2.5 py-1 pr-14 text-xs text-[#1c1c1e] placeholder-slate-400 focus:border-[#122a50] focus:outline-none"
@@ -1223,17 +1224,16 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                         variant="primary"
                         size="sm"
                         id="staffCreateAppointmentSubmitBtn"
+                        data-testid="btnSaveAppointment"
                         onClick={handleSubmit}
                         isLoading={isSubmitting}
                         className="bg-[#122a50] px-3.5 text-white hover:bg-[#354a78] sm:px-5"
                     >
                         {isReschedule
-                            ? 'Confirm Reschedule'
+                            ? 'Save Appointment'
                             : schedulingType === 'walk_in'
                             ? 'Record Walk-In Arrival'
-                            : schedulingType === 'open_time'
-                            ? 'Create Open-Time Visit'
-                            : 'Create Appointment'}
+                            : 'Save Appointment'}
                     </Button>
                 </div>
             </div>

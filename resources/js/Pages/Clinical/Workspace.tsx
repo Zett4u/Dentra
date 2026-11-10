@@ -70,6 +70,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
     const [latestVisitTotals, setLatestVisitTotals] = useState<LedgerTotals>(ledger?.visit_totals || { fee: 0, discount: 0, net: 0, paid: 0, balance: 0 });
     const [completedReceipt, setCompletedReceipt] = useState<any>(null);
     const [followUpInfo, setFollowUpInfo] = useState<any>(null);
+    const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
     const ledgerRef = useRef<TreatmentLedgerHandle>(null);
 
     const handleCompleteSuccess = useCallback((result: any) => {
@@ -147,9 +148,16 @@ export default function Workspace({ encounter }: WorkspaceProps) {
     const handleSaveWorkspace = async () => {
         if (isReadOnly) return;
         await ledgerRef.current?.saveLedger();
+        setHasUnsavedChanges(false);
     };
 
     const handleCloseWorkspace = () => {
+        if (
+            hasUnsavedChanges &&
+            !window.confirm('You have unsaved clinical changes. Are you sure you want to close the workspace without saving?')
+        ) {
+            return;
+        }
         router.visit('/app/dcc');
     };
 
@@ -577,9 +585,9 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                     )}
 
                     {/* Sticky Action Toolbar (Legacy V1 Parity: sticky_toolbar.php) */}
-                    <div className="sticky bottom-4 z-40 max-w-4xl mx-auto px-4 mt-8" id="dccStickyToolbar" data-testid="dcc-sticky-toolbar">
-                        <div className="bg-white/95 backdrop-blur-md rounded-full border border-slate-200/90 shadow-xl px-4 py-2.5 flex items-center justify-between gap-2 overflow-x-auto">
-                            <div className="flex items-center gap-2 shrink-0">
+                    <div className="sticky bottom-4 z-40 max-w-4xl mx-auto px-3 sm:px-4 mt-8" id="dccStickyToolbar" data-testid="dcc-sticky-toolbar">
+                        <div className="bg-white/95 backdrop-blur-md rounded-2xl sm:rounded-full border border-slate-200/90 shadow-xl px-3 sm:px-4 py-2 sm:py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-center sm:justify-between gap-1.5 sm:gap-2">
+                            <div className="flex flex-wrap sm:flex-nowrap items-center justify-center gap-1.5 sm:gap-2">
                                 {/* Add Row */}
                                 <button
                                     type="button"
@@ -589,6 +597,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                     onClick={() => {
                                         setActiveTab('clinical');
                                         if (workspaceViewMode === 'odontogram') setWorkspaceViewMode('both');
+                                        setHasUnsavedChanges(true);
                                         ledgerRef.current?.addRowWithTooth('');
                                     }}
                                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-full transition-colors disabled:opacity-50 cursor-pointer shadow-2xs"
@@ -606,7 +615,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                     onClick={handleSaveWorkspace}
                                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-full transition-colors disabled:opacity-50 cursor-pointer"
                                 >
-                                    <span>💾</span>
+                                    <i className="bi bi-floppy text-[11px]" aria-hidden="true" />
                                     <span>Save</span>
                                 </button>
 
@@ -618,27 +627,28 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                     onClick={handleScrollToDocs}
                                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-full transition-colors cursor-pointer"
                                 >
-                                    <span>📁</span>
+                                    <i className="bi bi-folder2-open text-[11px]" aria-hidden="true" />
                                     <span>Docs</span>
                                 </button>
 
-                                {/* Notes & History */}
+                                {/* Notes */}
                                 <button
                                     type="button"
                                     id="dccStickyNotesHistoryBtn"
                                     data-testid="btnCwNotesHistory"
+                                    title="Notes & History"
                                     onClick={handleOpenNotesHistory}
                                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-full transition-colors cursor-pointer"
                                 >
-                                    <span>📋</span>
-                                    <span>Notes &amp; History</span>
+                                    <i className="bi bi-journal-text text-[11px]" aria-hidden="true" />
+                                    <span>Notes</span>
                                 </button>
                             </div>
 
                             {/* Separator */}
                             <div className="h-5 w-px bg-slate-200 hidden sm:block shrink-0" />
 
-                            <div className="flex items-center gap-2 shrink-0">
+                            <div className="flex flex-wrap sm:flex-nowrap items-center justify-center gap-1.5 sm:gap-2">
                                 {/* Revert */}
                                 <button
                                     type="button"
@@ -649,7 +659,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-full transition-colors disabled:opacity-40 cursor-pointer"
                                     title="Return patient to queue"
                                 >
-                                    <span>↺</span>
+                                    <i className="bi bi-arrow-counterclockwise text-[11px]" aria-hidden="true" />
                                     <span>Revert</span>
                                 </button>
 
@@ -663,7 +673,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-orange-700 bg-orange-50 hover:bg-orange-100 border border-orange-200 rounded-full transition-colors disabled:opacity-40 cursor-pointer"
                                     title="Mark appointment as No Show"
                                 >
-                                    <span>✕</span>
+                                    <i className="bi bi-x-lg text-[10px]" aria-hidden="true" />
                                     <span>No Show</span>
                                 </button>
 
@@ -676,7 +686,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                     onClick={() => setIsCompleteModalOpen(true)}
                                     className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-full transition-colors shadow-xs disabled:opacity-50 cursor-pointer"
                                 >
-                                    <span>✓</span>
+                                    <i className="bi bi-check-lg text-[11px]" aria-hidden="true" />
                                     <span>Complete</span>
                                 </button>
 
@@ -711,6 +721,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                     isOpen={isReceiptModalOpen}
                     onClose={() => setIsReceiptModalOpen(false)}
                     visitId={currentVisit.id}
+                    clinicName={sharedProps.tenant?.name}
                     receipt={completedReceipt}
                     followUpInfo={followUpInfo}
                 />

@@ -1,4 +1,3 @@
-import React from 'react';
 import { Head, Link } from '@inertiajs/react';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 

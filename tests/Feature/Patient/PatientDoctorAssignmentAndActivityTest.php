@@ -332,7 +332,7 @@ class PatientDoctorAssignmentAndActivityTest extends TestCase
         $otherPatient = $this->createPatient($this->tenantA, $this->branchA1, 'Noel', 'Torres', '2026-2002');
         $patientB = $this->createPatient($this->tenantB, $this->branchB1, 'Cebu', 'Patient', '2026-B001');
 
-        $today = now()->toDateString();
+        $today = now('Asia/Manila')->toDateString();
         $waitingTicket = QueueTicket::withoutGlobalScopes()->create([
             'tenant_id' => $this->tenantA->id,
             'branch_id' => $this->branchA1->id,
@@ -449,7 +449,7 @@ class PatientDoctorAssignmentAndActivityTest extends TestCase
             'dentist_user_id' => $this->doctorA1->id,
             'scheduled_dentist_user_id' => $this->doctorA1->id,
             'patient_id' => $patient->id,
-            'queue_date' => now()->toDateString(),
+            'queue_date' => now('Asia/Manila')->toDateString(),
             'queue_number' => 2,
             'queue_code' => 'W-02',
             'status' => 'waiting',

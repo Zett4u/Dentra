@@ -2292,7 +2292,9 @@ export default function FoundationIndex({
             {showInviteModal && (
                 <div
                     data-testid="invite-team-modal"
-                    className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4"
+                    className="fixed inset-0 z-[1100] flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4"
+                    role="dialog"
+                    aria-modal="true"
                 >
                     <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto">
                         <div className="flex items-center justify-between pb-3 border-b border-slate-100">
@@ -2811,8 +2813,8 @@ export default function FoundationIndex({
 
             {/* MODAL: ADD OR EDIT BRANCH */}
             {(showAddBranchModal || editingBranch) && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
-                    <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
+                <div className="fixed inset-0 z-[1100] flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4" role="dialog" aria-modal="true">
+                    <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto">
                         <div className="flex items-center justify-between pb-3 border-b border-slate-100">
                             <h3 className="text-base font-bold text-slate-900">
                                 {editingBranch ? `Edit Branch · ${editingBranch.name}` : 'Add Operational Branch'}
@@ -2941,7 +2943,7 @@ export default function FoundationIndex({
 
             {/* MODAL: EDIT DOCTOR CREDENTIALS & LEAVE DATES */}
             {editingDentist && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+                <div className="fixed inset-0 z-[1100] flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4" role="dialog" aria-modal="true">
                     <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto">
                         <div className="flex items-center justify-between pb-3 border-b border-slate-100">
                             <div>
@@ -3086,7 +3088,9 @@ export default function FoundationIndex({
             {schedulingDentist && (
                 <div
                     data-testid="dentist-schedule-modal"
-                    className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4"
+                    className="fixed inset-0 z-[1100] flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4"
+                    role="dialog"
+                    aria-modal="true"
                 >
                     <div className="bg-white rounded-2xl max-w-xl w-full p-6 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto">
                         <div className="flex items-center justify-between pb-3 border-b border-slate-100">

@@ -43,7 +43,7 @@ export const Drawer: React.FC<DrawerProps> = ({
 
     return (
         <div
-            className="fixed inset-0 z-50 overflow-hidden"
+            className="fixed inset-0 z-[1100] overflow-hidden"
             role="dialog"
             aria-modal="true"
             aria-labelledby={titleId}

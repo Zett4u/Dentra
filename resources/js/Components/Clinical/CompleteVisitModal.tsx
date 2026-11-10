@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import { TreatmentLedgerRow, LedgerTotals } from './TreatmentLedger';
 
@@ -49,6 +49,24 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
     const [referenceNumber, setReferenceNumber] = useState<string>('');
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+    useEffect(() => {
+        if (!isOpen) return;
+        setErrorMessage(null);
+        setRecordPaymentNow(visitTotals.balance > 0);
+        setPaymentAmount(visitTotals.balance > 0 ? String(visitTotals.balance) : '0');
+    }, [isOpen, visitTotals.balance]);
+
+    useEffect(() => {
+        if (!isOpen) return;
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape' && !isSubmitting) {
+                onClose();
+            }
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [isOpen, isSubmitting, onClose]);
 
     if (!isOpen) return null;
 
@@ -112,7 +130,7 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
     return (
         <div
             id="cwCompleteVisitModal"
-            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 overflow-y-auto"
+            className="fixed inset-0 z-[1100] flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 overflow-y-auto"
             role="dialog"
             aria-modal="true"
         >

@@ -175,7 +175,7 @@ class CompleteClinicOperationsAndParityTest extends TestCase
     public function test_follow_up_center_supports_legacy_6_tabs_clinical_recalls_and_email_delivery_tracking(): void
     {
         // Create a pending confirmation appointment
-        $tomorrow = Carbon::today()->addDays(1)->toDateString();
+        $tomorrow = Carbon::today('Asia/Manila')->addDays(1)->toDateString();
         Appointment::withoutGlobalScopes()->create([
             'tenant_id' => $this->tenant->id,
             'branch_id' => $this->branch->id,
@@ -196,7 +196,7 @@ class CompleteClinicOperationsAndParityTest extends TestCase
             'dentist_id' => $this->doctor->id,
             'followup_type' => 'post_treatment',
             'priority' => 'high',
-            'due_date' => Carbon::today()->toDateString(),
+            'due_date' => Carbon::today('Asia/Manila')->toDateString(),
             'recommended_action' => 'Post-extraction suture removal & healing check',
             'notes' => 'Call patient in the morning',
         ]);

@@ -74,7 +74,7 @@ describe('Milestone S1-11.2: Clinic Packages & Installments Parity (Feature G3)'
 
         // Header and titles
         expect(screen.getAllByText('Clinic Packages & Installment Plans').length).toBeGreaterThanOrEqual(1);
-        expect(screen.getByText('+ Create Clinic Package')).toBeInTheDocument();
+        expect(screen.getByTestId('btn-create-clinic-package')).toHaveTextContent('Create Package');
 
         // Package Rows
         expect(screen.getByText('Orthodontic Metal Braces Comprehensive')).toBeInTheDocument();
@@ -182,10 +182,10 @@ describe('Milestone S1-11.2: Clinic Packages & Installments Parity (Feature G3)'
         expect(screen.getByText('₱45,000.00')).toBeInTheDocument();
         expect(screen.getByText(/Downpayment/i)).toBeInTheDocument();
         expect(screen.getByText('INV-20261102-0001')).toBeInTheDocument();
-        expect(screen.getByText('Enter Package Payment')).toBeInTheDocument();
+        expect(screen.getByTestId('btn-enter-package-payment')).toHaveTextContent('Record Payment');
 
-        // Click Enter Package Payment
-        fireEvent.click(screen.getByText('Enter Package Payment'));
+        // Click Record Payment
+        fireEvent.click(screen.getByTestId('btn-enter-package-payment'));
         expect(screen.getByText('Record Package Installment')).toBeInTheDocument();
         expect(screen.getByText('Month Covered')).toBeInTheDocument();
     });
@@ -213,7 +213,7 @@ describe('Milestone S1-11.2: Clinic Packages & Installments Parity (Feature G3)'
             expect(screen.getByText('No Active Treatment Package')).toBeInTheDocument();
         });
 
-        expect(screen.getByText('+ Enroll Patient in Clinic Package')).toBeInTheDocument();
+        expect(screen.getByTestId('btn-enroll-patient-package')).toHaveTextContent('Avail Package Now');
     });
 
     it('enforces read-only mode by disabling package enrollment in empty state (DEF-S5-01)', async () => {
@@ -240,8 +240,8 @@ describe('Milestone S1-11.2: Clinic Packages & Installments Parity (Feature G3)'
             expect(screen.getByText('No Active Treatment Package')).toBeInTheDocument();
         });
 
-        // + Enroll button must NOT be rendered
-        expect(screen.queryByText('+ Enroll Patient in Clinic Package')).not.toBeInTheDocument();
+        // Avail Package Now button must NOT be rendered
+        expect(screen.queryByTestId('btn-enroll-patient-package')).not.toBeInTheDocument();
         // Read-only indicator badge must be displayed
         expect(screen.getByText('Enrollment Disabled (Read-Only Mode)')).toBeInTheDocument();
     });

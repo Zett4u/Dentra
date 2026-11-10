@@ -71,6 +71,26 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
     const [formError, setFormError] = useState<string | null>(null);
     const [isSubmitting, setIsSubmitting] = useState(false);
 
+    React.useEffect(() => {
+        if (!isCreateModalOpen && !editingPackage && !archivingPackage) return;
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key !== 'Escape' || isSubmitting) return;
+            if (archivingPackage) {
+                setArchivingPackage(null);
+                return;
+            }
+            if (editingPackage) {
+                setEditingPackage(null);
+                return;
+            }
+            if (isCreateModalOpen) {
+                setIsCreateModalOpen(false);
+            }
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [isCreateModalOpen, editingPackage, archivingPackage, isSubmitting]);
+
     const handleFilterChange = (newStatus: string, newType: string) => {
         setStatusFilter(newStatus);
         setPaymentTypeFilter(newType);
@@ -247,7 +267,7 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
                                 </svg>
-                                <span>+ Create Clinic Package</span>
+                                <span>Create Package</span>
                             </button>
                         ) : (
                             <span
@@ -433,12 +453,13 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                                                                 type="button"
                                                                 data-testid={`btn-edit-package-${pkg.id}`}
                                                                 onClick={() => openEditModal(pkg)}
-                                                                className="p-1.5 text-slate-600 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
+                                                                className="px-2.5 py-1.5 text-slate-700 hover:text-blue-600 hover:bg-blue-50 border border-slate-200 rounded-lg transition-colors cursor-pointer inline-flex items-center gap-1 text-xs font-semibold"
                                                                 title="Edit Package"
                                                             >
-                                                                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                                                <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
                                                                 </svg>
+                                                                <span>Edit</span>
                                                             </button>
 
                                                             {!isArchived && (
@@ -446,12 +467,13 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                                                                     type="button"
                                                                     data-testid={`btn-archive-package-${pkg.id}`}
                                                                     onClick={() => setArchivingPackage(pkg)}
-                                                                    className="p-1.5 text-slate-600 hover:text-amber-700 hover:bg-amber-50 rounded-lg transition-colors cursor-pointer"
+                                                                    className="px-2.5 py-1.5 text-slate-700 hover:text-amber-700 hover:bg-amber-50 border border-slate-200 rounded-lg transition-colors cursor-pointer inline-flex items-center gap-1 text-xs font-semibold"
                                                                     title="Archive Package"
                                                                 >
-                                                                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                                                    <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                                                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4" />
                                                                     </svg>
+                                                                    <span>Archive</span>
                                                                 </button>
                                                             )}
                                                         </div>
@@ -501,8 +523,8 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
 
             {/* Create Package Modal */}
             {isCreateModalOpen && (
-                <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-                    <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-150">
+                <div className="fixed inset-0 z-[1100] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4" role="dialog" aria-modal="true">
+                    <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-150 max-h-[90vh] overflow-y-auto">
                         <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-4">
                             <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
                                 <span className="text-amber-500">❖</span> Create New Clinic Package
@@ -603,7 +625,7 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                                     disabled={isSubmitting}
                                     className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow-xs disabled:opacity-50 cursor-pointer"
                                 >
-                                    {isSubmitting ? 'Creating...' : 'Create Package'}
+                                    {isSubmitting ? 'Saving...' : 'Save Package'}
                                 </button>
                             </div>
                         </form>
@@ -613,8 +635,8 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
 
             {/* Edit Package Modal (With Page 119 Contractual Edit-Lock Enforcement) */}
             {editingPackage && (
-                <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-                    <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-150">
+                <div className="fixed inset-0 z-[1100] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4" role="dialog" aria-modal="true">
+                    <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-150 max-h-[90vh] overflow-y-auto">
                         <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-4">
                             <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
                                 <span>Edit Package: {editingPackage.package_name}</span>
@@ -732,8 +754,8 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
 
             {/* Archive Confirmation Dialog */}
             {archivingPackage && (
-                <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-                    <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
+                <div className="fixed inset-0 z-[1100] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4" role="dialog" aria-modal="true">
+                    <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto">
                         <h3 className="text-base font-bold text-slate-900 mb-2">
                             Archive Clinic Package?
                         </h3>

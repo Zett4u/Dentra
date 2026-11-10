@@ -161,9 +161,9 @@ test.describe('DENTRA V2 S1-09.2 & S1-09.3 Clinical Workspace & Parity Verificat
         // -------------------------------------------------------------
         const odontogramSection = page.getByTestId('odontogram-section');
         await expect(odontogramSection).toBeVisible();
-        await expect(page.getByText('Interactive Odontogram')).toBeVisible();
-        await expect(page.getByText(/Upper Arch \(Maxillary\)/i)).toBeVisible();
-        await expect(page.getByText(/Lower Arch \(Mandibular\)/i)).toBeVisible();
+        await expect(page.getByText(/Interactive (?:5-Surface )?Odontogram/)).toBeVisible();
+        await expect(page.getByText(/Upper Arch \(Maxillary/i)).toBeVisible();
+        await expect(page.getByText(/Lower Arch \(Mandibular/i)).toBeVisible();
 
         // Select Tooth 16 and Tooth 26
         const tooth16 = page.getByTestId('tooth-item-16');

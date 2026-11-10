@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Head, router, usePage } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 import axios from 'axios';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { AlertBanner } from '@/Components/ui/StateFeedback';
@@ -126,6 +126,7 @@ export default function StaffDashboard({
     );
     const allowQueueWrites = !resolvedReadOnly && (canManageQueue ?? effectiveAccess?.actions?.canCheckIn ?? true);
     const [apptFilter, setApptFilter] = useState<AppointmentFilter>('all');
+    const [apptSearch, setApptSearch] = useState<string>('');
     const [actionMessage, setActionMessage] = useState<string | null>(null);
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
     const [isSubmitting, setIsSubmitting] = useState(false);
@@ -148,6 +149,26 @@ export default function StaffDashboard({
     const [reassignReason, setReassignReason] = useState<string>('');
     const [cancelTicket, setCancelTicket] = useState<QueueTicketItem | null>(null);
     const [cancelReason, setCancelReason] = useState<string>('');
+
+    useEffect(() => {
+        if (!walkInSuccess && !reassignTicket && !cancelTicket) return;
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key !== 'Escape') return;
+            if (walkInSuccess) {
+                setWalkInSuccess(null);
+                return;
+            }
+            if (cancelTicket) {
+                setCancelTicket(null);
+                return;
+            }
+            if (reassignTicket) {
+                setReassignTicket(null);
+            }
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [walkInSuccess, reassignTicket, cancelTicket]);
 
     // Real-time SSE synchronization
     useEffect(() => {
@@ -307,14 +328,31 @@ export default function StaffDashboard({
 
     // Filter appointments
     const filteredAppointments = appointments.filter((appt) => {
-        if (apptFilter === 'all') return true;
-        if (apptFilter === 'waiting') return appt.status === 'checked_in' || appt.has_active_ticket;
-        if (apptFilter === 'in_consultation') return appt.status === 'in_consultation';
-        if (apptFilter === 'walkin') return appt.scheduling_type === 'walk_in';
-        if (apptFilter === 'completed') return appt.status === 'completed';
-        if (apptFilter === 'scheduled') return appt.status === 'confirmed' && !appt.has_active_ticket;
-        if (apptFilter === 'no_show') return appt.status === 'no_show';
-        return true;
+        const matchesStatus = (() => {
+            if (apptFilter === 'all') return true;
+            if (apptFilter === 'waiting') return appt.status === 'checked_in' || appt.has_active_ticket;
+            if (apptFilter === 'in_consultation') return appt.status === 'in_consultation';
+            if (apptFilter === 'walkin') return appt.scheduling_type === 'walk_in';
+            if (apptFilter === 'completed') return appt.status === 'completed';
+            if (apptFilter === 'scheduled') return appt.status === 'confirmed' && !appt.has_active_ticket;
+            if (apptFilter === 'no_show') return appt.status === 'no_show';
+            return true;
+        })();
+        if (!matchesStatus) return false;
+        const q = apptSearch.trim().toLowerCase();
+        if (!q) return true;
+        const haystack = [
+            appt.patient_name,
+            appt.chart_number,
+            appt.dentist_name,
+            appt.active_ticket_code,
+            appt.scheduling_type,
+            appt.status,
+        ]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase();
+        return haystack.includes(q);
     });
 
     // Counts for filter pills
@@ -480,15 +518,27 @@ export default function StaffDashboard({
                     {/* Left Master Column: Today's Appointments (col-span-12 xl:col-span-8) */}
                     <div className="col-span-12 xl:col-span-8 flex flex-col">
                         <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs flex flex-col h-full overflow-hidden">
-                            {/* Card Header with Title and Segmented Status Pills */}
+                            {/* Card Header with Title, Search, and Segmented Status Pills */}
                             <div className="p-3 sm:p-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3 bg-slate-50/40">
-                                <div className="flex items-center gap-2">
-                                    <svg className="w-4 h-4 text-blue-600 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
-                                    </svg>
-                                    <h2 className="text-base font-bold text-slate-900 whitespace-nowrap">
-                                        Appointments
-                                    </h2>
+                                <div className="flex items-center gap-3 flex-wrap">
+                                    <div className="flex items-center gap-2">
+                                        <svg className="w-4 h-4 text-blue-600 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                                        </svg>
+                                        <h2 className="text-base font-bold text-slate-900 whitespace-nowrap">
+                                            Appointments
+                                        </h2>
+                                    </div>
+                                    <input
+                                        id="searchWorkspace"
+                                        data-testid="staff-appointments-search"
+                                        type="search"
+                                        value={apptSearch}
+                                        onChange={(e) => setApptSearch(e.target.value)}
+                                        placeholder="Search appointments..."
+                                        aria-label="Search appointments"
+                                        className="px-3 py-1 text-xs rounded-full border border-slate-200 bg-white text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 w-44 sm:w-52"
+                                    />
                                 </div>
 
                                 {/* Segmented Filter Pills Rail (Single-line, horizontally scrollable on mobile) */}
@@ -713,7 +763,13 @@ export default function StaffDashboard({
                                                                     </button>
                                                                 </div>
                                                             ) : (
-                                                                <span className="text-slate-300 text-xs">—</span>
+                                                                <Link
+                                                                    href={`/app/patients?patient_id=${appt.patient_id}`}
+                                                                    data-testid={`staff-appt-view-${appt.id}`}
+                                                                    className="px-3 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg text-[11px] transition-colors inline-flex items-center"
+                                                                >
+                                                                    View
+                                                                </Link>
                                                             )}
                                                         </td>
                                                     </tr>
@@ -818,6 +874,7 @@ export default function StaffDashboard({
                                             Select Attending Doctor
                                         </label>
                                         <select
+                                            data-testid="walkin-doctor-select"
                                             value={selectedDoctorId}
                                             onChange={(e) => setSelectedDoctorId(e.target.value)}
                                             className="w-full text-xs rounded-xl border-slate-200 shadow-2xs focus:border-blue-500 focus:ring-blue-500 p-2.5 bg-slate-50/60 font-medium"
@@ -900,7 +957,7 @@ export default function StaffDashboard({
 
             {/* MODAL: Alternate Dentist Reassignment */}
             {reassignTicket && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+                <div className="fixed inset-0 z-[1100] flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4" role="dialog" aria-modal="true">
                     <div className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-md w-full p-6 animate-in fade-in zoom-in-95 duration-150">
                         <div className="flex items-center justify-between pb-3.5 border-b border-slate-100 mb-4">
                             <h3 className="font-bold text-slate-900 text-base">
@@ -983,7 +1040,7 @@ export default function StaffDashboard({
 
             {/* MODAL: Cancel Queue Ticket */}
             {cancelTicket && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+                <div className="fixed inset-0 z-[1100] flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4" role="dialog" aria-modal="true">
                     <div className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-md w-full p-6 animate-in fade-in zoom-in-95 duration-150">
                         <div className="flex items-center justify-between pb-3.5 border-b border-slate-100 mb-4">
                             <h3 className="font-bold text-rose-700 text-base">
@@ -1040,7 +1097,13 @@ export default function StaffDashboard({
 
             {/* MODAL: Walk-In Ticket Success & Thermal Print */}
             {walkInSuccess && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+                <div
+                    id="walkinSuccessModal"
+                    data-testid="walkin-success-modal"
+                    className="fixed inset-0 z-[1100] flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
+                    role="dialog"
+                    aria-modal="true"
+                >
                     <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-md w-full p-6 animate-in fade-in zoom-in-95 duration-150">
                         <div className="text-center mb-5">
                             <div className="mx-auto w-12 h-12 rounded-2xl bg-emerald-100 text-emerald-600 flex items-center justify-center text-xl font-bold mb-3 shadow-inner">
@@ -1086,25 +1149,28 @@ export default function StaffDashboard({
                         <div className="space-y-2.5">
                             <button
                                 type="button"
+                                data-testid="btn-print-ticket-slip"
                                 onClick={() => window.print()}
                                 className="w-full py-3 px-4 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-sm shadow-sm transition-all flex items-center justify-center gap-2 cursor-pointer"
                             >
                                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
                                 </svg>
-                                <span>Print Thermal Ticket</span>
+                                <span>Print Ticket Slip</span>
                             </button>
 
                             <div className="flex gap-2">
                                 <button
                                     type="button"
+                                    data-testid="btn-public-screen"
                                     onClick={() => window.open('/app/queue/public-display', '_blank')}
                                     className="flex-1 py-2.5 px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition-colors flex items-center justify-center gap-1.5"
                                 >
-                                    <span>📺 TV Screen</span>
+                                    <span>Public Screen</span>
                                 </button>
                                 <button
                                     type="button"
+                                    data-testid="btn-walkin-done"
                                     onClick={() => setWalkInSuccess(null)}
                                     className="flex-1 py-2.5 px-3 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-xl text-xs transition-colors"
                                 >

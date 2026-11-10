@@ -3,11 +3,13 @@
 namespace App\Domains\Queue\Actions;
 
 use App\Domains\Appointment\Services\CalendarChangePublisher;
+use App\Models\Branch;
 use App\Models\DentistChairSession;
 use App\Models\DentistProfile;
 use App\Models\PatientVisit;
 use App\Models\QueueTicket;
 use App\Models\User;
+use Carbon\CarbonImmutable;
 use DomainException;
 use Illuminate\Support\Facades\DB;
 
@@ -47,7 +49,11 @@ class CallQueuePatientAction
                 throw new DomainException("Ticket {$ticket->queue_code} is not eligible to be called (status: {$ticket->status}).");
             }
 
-            $today = now()->toDateString();
+            $branch = Branch::withoutGlobalScopes()
+                ->where('tenant_id', $ticket->tenant_id)
+                ->find($ticket->branch_id);
+            $timezone = $branch?->getTimezone() ?? 'Asia/Manila';
+            $today = CarbonImmutable::now($timezone)->toDateString();
 
             // 2. Conclude any previous 'current' ticket for this doctor today
             $previousCurrent = QueueTicket::where('tenant_id', $ticket->tenant_id)

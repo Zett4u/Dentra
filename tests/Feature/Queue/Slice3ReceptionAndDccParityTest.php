@@ -298,7 +298,7 @@ class Slice3ReceptionAndDccParityTest extends TestCase
     {
         $this->restoreContextFor($this->staffA1, 'staff');
 
-        $today = now()->toDateString();
+        $today = CarbonImmutable::now('Asia/Manila')->toDateString();
         $appt = Appointment::create([
             'tenant_id' => $this->tenantA->id,
             'branch_id' => $this->branchA1->id,
@@ -431,7 +431,7 @@ class Slice3ReceptionAndDccParityTest extends TestCase
     {
         $this->restoreContextFor($this->staffA1, 'staff');
 
-        $today = now()->toDateString();
+        $today = CarbonImmutable::now('Asia/Manila')->toDateString();
         $appt = Appointment::create([
             'tenant_id' => $this->tenantA->id,
             'branch_id' => $this->branchA1->id,
@@ -501,7 +501,7 @@ class Slice3ReceptionAndDccParityTest extends TestCase
     {
         $this->restoreContextFor($this->dentistA1, 'doctor');
 
-        $today = now()->toDateString();
+        $today = CarbonImmutable::now('Asia/Manila')->toDateString();
         $appt = Appointment::create([
             'tenant_id' => $this->tenantA->id,
             'branch_id' => $this->branchA1->id,
@@ -651,7 +651,7 @@ class Slice3ReceptionAndDccParityTest extends TestCase
     {
         $this->restoreContextFor($this->dentistA1, 'doctor');
 
-        $today = now()->toDateString();
+        $today = CarbonImmutable::now('Asia/Manila')->toDateString();
         $appt = Appointment::create([
             'tenant_id' => $this->tenantA->id,
             'branch_id' => $this->branchA1->id,
@@ -702,7 +702,7 @@ class Slice3ReceptionAndDccParityTest extends TestCase
      */
     public function test_cross_tenant_and_cross_branch_isolation_and_expired_read_only_enforcement(): void
     {
-        $today = now()->toDateString();
+        $today = CarbonImmutable::now('Asia/Manila')->toDateString();
 
         // 1. Cross-tenant ticket is 404
         TenantContext::set(new TenantContext(
@@ -794,5 +794,54 @@ class Slice3ReceptionAndDccParityTest extends TestCase
                 'queue_type' => 'walk_in',
             ]);
         $blockStore->assertStatus(403);
+    }
+
+    /**
+     * Regression check: DCC summary and index safely resolve subscription access when a current ticket has null visit_id.
+     */
+    public function test_dcc_summary_handles_current_ticket_without_visit_id_in_active_and_expired_modes(): void
+    {
+        $this->restoreContextFor($this->dentistA1, 'doctor');
+
+        $ticket = QueueTicket::create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $this->patientA1->id,
+            'dentist_user_id' => $this->dentistA1->id,
+            'queue_date' => CarbonImmutable::now('Asia/Manila')->toDateString(),
+            'queue_number' => 10,
+            'queue_code' => 'WI-010',
+            'queue_type' => 'walk_in',
+            'is_walk_in' => true,
+            'status' => 'current',
+            'called_at' => now(),
+            'checked_in_by_user_id' => $this->staffA1->id,
+            'check_in_time' => now(),
+            'visit_id' => null,
+        ]);
+
+        // 1. Expired subscription stays strictly read-only without Undefined variable $effectiveAccess
+        MockSubscriptionProvider::setMockOverride(
+            (int) $this->tenantA->id,
+            new TenantEffectiveAccess(
+                state: SubscriptionState::EXPIRED,
+                planCode: 'clinic-pro',
+                entitlements: ['queue', 'emr', 'scheduling']
+            )
+        );
+
+        $expiredSummary = $this->authReq($this->dentistA1)->getJson('/app/dcc/summary');
+        $expiredSummary->assertOk();
+        $expiredSummary->assertJsonPath('currentPatient.id', $ticket->id);
+        $expiredSummary->assertJsonPath('currentPatient.visit_id', null);
+        $this->assertSame(0, PatientVisit::withoutGlobalScopes()->where('queue_ticket_id', $ticket->id)->count());
+
+        // 2. Active subscription provisions the open visit on summary load cleanly
+        MockSubscriptionProvider::clearOverrides();
+        $activeSummary = $this->authReq($this->dentistA1)->getJson('/app/dcc/summary');
+        $activeSummary->assertOk();
+        $visitId = $activeSummary->json('currentPatient.visit_id');
+        $this->assertNotNull($visitId);
+        $this->assertSame((int) $visitId, (int) $ticket->fresh()->visit_id);
     }
 }

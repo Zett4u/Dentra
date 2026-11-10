@@ -7,10 +7,13 @@ use App\Context\TenantContext;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Http\Controllers\Controller;
 use App\Models\Appointment;
+use App\Models\Branch;
 use App\Models\DentistProfile;
 use App\Models\Patient;
+use App\Models\PatientVisit;
 use App\Models\QueueTicket;
 use App\Models\User;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -134,7 +137,11 @@ class DoctorCommandCenterController extends Controller
 
     private function buildSummary(int $tenantId, int $branchId, int $dentistUserId, ?DentistProfile $profile): array
     {
-        $today = now()->toDateString();
+        $branch = Branch::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->find($branchId);
+        $timezone = $branch?->getTimezone() ?? 'Asia/Manila';
+        $today = CarbonImmutable::now($timezone)->toDateString();
         $dentistUser = User::find($dentistUserId);
         $dentistName = $dentistUser ? trim("Dr. {$dentistUser->first_name} {$dentistUser->last_name}") : 'Unknown Doctor';
 
@@ -148,6 +155,40 @@ class DoctorCommandCenterController extends Controller
             ->get();
 
         $currentTicket = $doctorTickets->where('status', 'current')->first();
+        if ($currentTicket && ! $currentTicket->visit_id) {
+            $effectiveAccess = app(\App\Domains\Subscription\Contracts\EntitlementResolver::class)->resolveForTenant($tenantId);
+            $openVisit = PatientVisit::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('branch_id', $branchId)
+                ->where('patient_id', $currentTicket->patient_id)
+                ->whereIn('status', ['open', 'checked_in', 'in_progress'])
+                ->latest('id')
+                ->first();
+
+            if (! $openVisit && ! $effectiveAccess->isReadOnly()) {
+                $resolvedDocId = $dentistUserId ?: $currentTicket->dentist_user_id;
+                $openVisit = PatientVisit::create([
+                    'tenant_id' => $tenantId,
+                    'branch_id' => $branchId,
+                    'patient_id' => $currentTicket->patient_id,
+                    'doctor_id' => $resolvedDocId,
+                    'treating_doctor_id' => $resolvedDocId,
+                    'appointment_id' => $currentTicket->appointment_id,
+                    'queue_ticket_id' => $currentTicket->id,
+                    'status' => 'open',
+                    'visit_type' => $currentTicket->is_walk_in ? 'walk_in' : 'consultation',
+                    'started_at' => now(),
+                    'chief_complaint' => $currentTicket->notes,
+                ]);
+            }
+
+            if ($openVisit) {
+                $currentTicket->visit_id = $openVisit->id;
+                if (! $effectiveAccess->isReadOnly()) {
+                    $currentTicket->save();
+                }
+            }
+        }
         $waitingTickets = $doctorTickets->where('status', 'waiting')->values();
         $completedTickets = $doctorTickets->where('status', 'done')->values();
 
@@ -201,6 +242,7 @@ class DoctorCommandCenterController extends Controller
                     'queue_code' => $activeTicket?->queue_code ?? '-',
                     'queue_status' => $activeTicket?->status ?? null,
                     'queue_id' => $activeTicket?->id ?? null,
+                    'visit_id' => $activeTicket?->visit_id ? (int) $activeTicket->visit_id : null,
                 ];
             });
 

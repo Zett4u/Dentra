@@ -31,7 +31,7 @@ test.describe('DENTRA V2 S1-08.3 Walk-In Ticket Printing & Public Waiting Screen
         // -------------------------------------------------------------
         // Step 2: Admit Walk-In Patient
         // -------------------------------------------------------------
-        const patientSelect = page.locator('select').first();
+        const patientSelect = page.getByTestId('walkin-patient-select');
         await expect(patientSelect).toBeVisible();
 
         // Select the first real patient option
@@ -58,9 +58,9 @@ test.describe('DENTRA V2 S1-08.3 Walk-In Ticket Printing & Public Waiting Screen
         await expect(page.getByText('Queue Ticket Number')).toBeVisible();
 
         // Verify modal action buttons
-        await expect(page.getByRole('button', { name: /Print Thermal Ticket/i })).toBeVisible();
-        await expect(page.getByRole('button', { name: /📺 TV Screen/i })).toBeVisible();
-        await expect(page.getByRole('button', { name: 'Done', exact: true })).toBeVisible();
+        await expect(page.getByTestId('btn-print-ticket-slip')).toHaveText(/Print Ticket Slip/i);
+        await expect(page.getByTestId('btn-public-screen')).toHaveText(/Public Screen/i);
+        await expect(page.getByTestId('btn-walkin-done')).toHaveText('Done');
 
         // Verify thermal print element is present in DOM
         const thermalPrint = page.locator('#thermal-ticket-print');

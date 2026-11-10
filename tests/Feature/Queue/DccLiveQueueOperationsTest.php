@@ -17,6 +17,7 @@ use App\Models\QueueTicket;
 use App\Models\Tenant;
 use App\Models\TenantMembership;
 use App\Models\User;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -258,7 +259,7 @@ class DccLiveQueueOperationsTest extends TestCase
         return QueueTicket::create(array_merge([
             'checked_in_by_user_id' => $this->orgAdminA->id,
             'check_in_time' => now(),
-            'queue_date' => now()->toDateString(),
+            'queue_date' => CarbonImmutable::now('Asia/Manila')->toDateString(),
             'revision' => 1,
             'status' => 'waiting',
             'queue_type' => 'fixed_one_hour',
@@ -267,8 +268,9 @@ class DccLiveQueueOperationsTest extends TestCase
 
     public function test_call_next_tier_1_claims_own_due_appointment_and_creates_visit(): void
     {
-        $today = now()->toDateString();
-        $dueTime = now()->addMinutes(5);
+        $nowManila = CarbonImmutable::now('Asia/Manila');
+        $today = $nowManila->toDateString();
+        $dueTime = $nowManila->addMinutes(5)->format('Y-m-d H:i:s');
 
         // Create waiting ticket for dentist 1
         $ticket = $this->createQueueTicket([
@@ -324,8 +326,9 @@ class DccLiveQueueOperationsTest extends TestCase
 
     public function test_call_next_tier_2_claims_alternate_dentist_appointment_preserving_original_doctor(): void
     {
-        $today = now()->toDateString();
-        $dueTime = now()->addMinutes(5);
+        $nowManila = CarbonImmutable::now('Asia/Manila');
+        $today = $nowManila->toDateString();
+        $dueTime = $nowManila->addMinutes(5)->format('Y-m-d H:i:s');
 
         // Ticket is scheduled with dentist 2, but dentist 1 calls next
         $ticket = $this->createQueueTicket([
@@ -367,9 +370,10 @@ class DccLiveQueueOperationsTest extends TestCase
 
     public function test_call_next_tier_3_claims_early_arrival_fallback(): void
     {
-        $today = now()->toDateString();
+        $nowManila = CarbonImmutable::now('Asia/Manila');
+        $today = $nowManila->toDateString();
         // Scheduled 3 hours later, outside the 15-minute due window
-        $futureTime = now()->addHours(3);
+        $futureTime = $nowManila->addHours(3)->format('Y-m-d H:i:s');
 
         $ticket = $this->createQueueTicket([
             'tenant_id' => $this->tenantA->id,
@@ -408,7 +412,7 @@ class DccLiveQueueOperationsTest extends TestCase
 
     public function test_call_selected_advances_specific_waiting_ticket_and_opens_visit(): void
     {
-        $today = now()->toDateString();
+        $today = CarbonImmutable::now('Asia/Manila')->toDateString();
 
         $ticket = $this->createQueueTicket([
             'tenant_id' => $this->tenantA->id,
@@ -442,7 +446,7 @@ class DccLiveQueueOperationsTest extends TestCase
 
     public function test_calling_next_concludes_previous_consultation_and_completes_prior_visit(): void
     {
-        $today = now()->toDateString();
+        $today = CarbonImmutable::now('Asia/Manila')->toDateString();
 
         // 1. Prior active consultation
         $priorVisit = PatientVisit::create([
@@ -536,7 +540,7 @@ class DccLiveQueueOperationsTest extends TestCase
             'dentist_user_id' => $this->dentistA1->id,
             'queue_number' => 106,
             'queue_code' => 'T-106',
-            'queue_date' => now()->toDateString(),
+            'queue_date' => CarbonImmutable::now('Asia/Manila')->toDateString(),
             'status' => 'waiting',
             'queue_type' => 'fixed_one_hour',
             'revision' => 1,
@@ -551,7 +555,7 @@ class DccLiveQueueOperationsTest extends TestCase
 
     public function test_switching_to_break_time_safely_pauses_ticket_and_marks_visit_interrupted(): void
     {
-        $today = now()->toDateString();
+        $today = CarbonImmutable::now('Asia/Manila')->toDateString();
 
         $visit = PatientVisit::create([
             'tenant_id' => $this->tenantA->id,
@@ -622,7 +626,7 @@ class DccLiveQueueOperationsTest extends TestCase
 
     public function test_switching_to_rest_day_blocked_when_active_consultation_or_occupied_chair_exists(): void
     {
-        $today = now()->toDateString();
+        $today = CarbonImmutable::now('Asia/Manila')->toDateString();
 
         $ticket = $this->createQueueTicket([
             'tenant_id' => $this->tenantA->id,
@@ -657,7 +661,7 @@ class DccLiveQueueOperationsTest extends TestCase
             'dentist_user_id' => $this->dentistA1->id,
             'queue_number' => 201,
             'queue_code' => 'T-201',
-            'queue_date' => now()->toDateString(),
+            'queue_date' => CarbonImmutable::now('Asia/Manila')->toDateString(),
             'status' => 'waiting',
             'queue_type' => 'fixed_one_hour',
             'revision' => 1,

@@ -130,6 +130,24 @@ export default function PatientPackageTab({
         }
     }, [patientId]);
 
+    useEffect(() => {
+        if (!isEnrollModalOpen && !isPaymentModalOpen) return;
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') {
+                e.stopImmediatePropagation();
+                if (isPaymentModalOpen && !isPaying) {
+                    setIsPaymentModalOpen(false);
+                    return;
+                }
+                if (isEnrollModalOpen && !isEnrolling) {
+                    setIsEnrollModalOpen(false);
+                }
+            }
+        };
+        window.addEventListener('keydown', onKeyDown, true);
+        return () => window.removeEventListener('keydown', onKeyDown, true);
+    }, [isEnrollModalOpen, isPaymentModalOpen, isEnrolling, isPaying]);
+
     const handleEnrollSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         if (isReadOnly || !selectedPackageId) return;
@@ -243,7 +261,7 @@ export default function PatientPackageTab({
                             }}
                             className="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-xl shadow-xs transition-colors inline-flex items-center gap-1.5"
                         >
-                            <span>+ Enroll in Package</span>
+                            <span>Avail Package Now</span>
                         </button>
 
                         {activePackage && activePackage.status === 'ACTIVE' && (
@@ -260,7 +278,7 @@ export default function PatientPackageTab({
                                 <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" />
                                 </svg>
-                                <span>Enter Package Payment</span>
+                                <span>Record Payment</span>
                             </button>
                         )}
                     </div>
@@ -333,7 +351,7 @@ export default function PatientPackageTab({
                     {/* Payment History Sub-Section */}
                     <div className="mt-6">
                         <h5 className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-3 flex items-center justify-between">
-                            <span>Installment Payment Ledger</span>
+                            <span>Package Payment History</span>
                             <span className="text-slate-400 font-normal">
                                 {activePackage.payments?.length || 0} transaction(s) recorded
                             </span>
@@ -414,7 +432,7 @@ export default function PatientPackageTab({
                             }}
                             className="px-4 py-2 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 font-bold text-xs rounded-xl shadow-xs transition-all cursor-pointer"
                         >
-                            + Enroll Patient in Clinic Package
+                            Avail Package Now
                         </button>
                     ) : (
                         <span
@@ -456,8 +474,8 @@ export default function PatientPackageTab({
 
             {/* Enroll Package Modal */}
             {isEnrollModalOpen && (
-                <div data-testid="modal-enroll-package" className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-                    <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
+                <div data-testid="modal-enroll-package" className="fixed inset-0 z-[1120] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4" role="dialog" aria-modal="true">
+                    <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto">
                         <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-4">
                             <h3 className="text-base font-bold text-slate-900">
                                 Enroll in Clinic Package
@@ -532,7 +550,7 @@ export default function PatientPackageTab({
                                     disabled={isEnrolling || !selectedPackageId}
                                     className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow-xs disabled:opacity-50 cursor-pointer"
                                 >
-                                    {isEnrolling ? 'Enrolling...' : 'Confirm Enrollment'}
+                                    {isEnrolling ? 'Enrolling...' : 'Enroll Patient'}
                                 </button>
                             </div>
                         </form>
@@ -542,8 +560,8 @@ export default function PatientPackageTab({
 
             {/* Enter Payment Modal */}
             {isPaymentModalOpen && activePackage && (
-                <div data-testid="modal-package-payment" className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-                    <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
+                <div data-testid="modal-package-payment" className="fixed inset-0 z-[1120] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4" role="dialog" aria-modal="true">
+                    <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto">
                         <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-4">
                             <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
                                 <span className="text-emerald-600">₱</span> Record Package Installment
@@ -636,7 +654,7 @@ export default function PatientPackageTab({
                                     disabled={isPaying || !payAmount || Number(payAmount) <= 0}
                                     className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl shadow-xs disabled:opacity-50 cursor-pointer"
                                 >
-                                    {isPaying ? 'Recording...' : 'Post Payment'}
+                                    {isPaying ? 'Recording...' : 'Record Payment'}
                                 </button>
                             </div>
                         </form>

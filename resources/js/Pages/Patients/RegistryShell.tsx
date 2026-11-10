@@ -15,6 +15,7 @@ import type {
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { InputField, SelectField } from '@/Components/ui/InputField';
 import { AlertBanner } from '@/Components/ui/StateFeedback';
+import PatientPackageTab from '@/Components/Clinical/PatientPackageTab';
 
 export interface RegistryShellPageProps extends SharedInertiaProps {
     shellMetadata: {
@@ -263,12 +264,6 @@ export default function RegistryShell({
     const [isSavingMedicalAlerts, setIsSavingMedicalAlerts] = useState(false);
     const [medicalAlertsError, setMedicalAlertsError] = useState<string | null>(null);
 
-    // Quick Package Enrollment State inside Profile Package Tab
-    const [enrollPackageId, setEnrollPackageId] = useState<string>('');
-    const [enrollPackageNotes, setEnrollPackageNotes] = useState('');
-    const [isEnrollingPackage, setIsEnrollingPackage] = useState(false);
-    const [enrollPackageError, setEnrollPackageError] = useState<string | null>(null);
-
     useEffect(() => {
         const hash = (formErrors as Record<string, string | undefined>).duplicate_candidate_hash;
         if (hash && hash !== formData.duplicate_candidate_hash) {
@@ -380,15 +375,45 @@ export default function RegistryShell({
 
             const resData = await response.json();
             setSelectedLiveProfile(resData.patient);
-            if (resData.patient?.available_packages?.length > 0) {
-                setEnrollPackageId(String(resData.patient.available_packages[0].id));
-            }
         } catch (err: unknown) {
             setProfileError(err instanceof Error ? err.message : 'Error fetching patient profile.');
         } finally {
             setIsProfileLoading(false);
         }
     }, []);
+
+    // Auto-open Patient Profile modal when deep-linked via ?patient_id=X&tab=Y
+    const hasAutoOpenedFromQuery = useRef(false);
+    useEffect(() => {
+        if (!isLiveMode || hasAutoOpenedFromQuery.current || typeof window === 'undefined') {
+            return;
+        }
+        const params = new URLSearchParams(window.location.search);
+        const patientIdParam = params.get('patient_id');
+        if (!patientIdParam) return;
+        const parsedId = Number(patientIdParam);
+        if (!Number.isFinite(parsedId) || parsedId <= 0) return;
+
+        hasAutoOpenedFromQuery.current = true;
+        const rawTab = (params.get('tab') || 'overview').toLowerCase();
+        const tabMap: Record<string, ProfileTab> = {
+            overview: 'overview',
+            appointments: 'appointments',
+            package: 'package',
+            packages: 'package',
+            clinical: 'clinical',
+            ledger: 'clinical',
+            billing: 'billing',
+            invoices: 'billing',
+            documents: 'documents',
+            timeline: 'timeline',
+            activity: 'timeline',
+        };
+        const targetTab = tabMap[rawTab] ?? 'overview';
+        setActiveProfileTab(targetTab);
+        setIsProfileModalOpen(true);
+        void fetchLiveProfileById(parsedId);
+    }, [isLiveMode, fetchLiveProfileById]);
 
     // Open Profile Handler
     const handleOpenProfile = async (row: TablePatientRow, initialTab: ProfileTab = 'overview') => {
@@ -416,7 +441,6 @@ export default function RegistryShell({
         setProfileError(null);
         setEditSuccessNotice(null);
         setIsMedicalAlertsModalOpen(false);
-        setEnrollPackageError(null);
     };
 
     // Load Patient Timeline when Timeline tab is active
@@ -484,6 +508,54 @@ export default function RegistryShell({
             fetchMasterFeed(masterFeedFilter, masterFeedSearch);
         }
     }, [isActivityModalOpen, isLiveMode, masterFeedFilter, masterFeedSearch, fetchMasterFeed]);
+
+    useEffect(() => {
+        const hasOpenModal =
+            isMedicalAlertsModalOpen ||
+            Boolean(doctorModalMode) ||
+            isEditModalOpen ||
+            isActivityModalOpen ||
+            registrationModalOpen ||
+            isProfileModalOpen;
+        if (!hasOpenModal) return;
+
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key !== 'Escape') return;
+            if (isMedicalAlertsModalOpen) {
+                setIsMedicalAlertsModalOpen(false);
+                return;
+            }
+            if (doctorModalMode) {
+                setDoctorModalMode(null);
+                return;
+            }
+            if (isEditModalOpen) {
+                setIsEditModalOpen(false);
+                return;
+            }
+            if (isActivityModalOpen) {
+                setIsActivityModalOpen(false);
+                return;
+            }
+            if (registrationModalOpen) {
+                setRegistrationModalOpen(false);
+                return;
+            }
+            if (isProfileModalOpen) {
+                handleCloseProfile();
+            }
+        };
+
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [
+        isMedicalAlertsModalOpen,
+        doctorModalMode,
+        isEditModalOpen,
+        isActivityModalOpen,
+        registrationModalOpen,
+        isProfileModalOpen,
+    ]);
 
     // Doctor Assignment / Transfer / Release Modal Openers
     const openDoctorActionModal = (
@@ -671,37 +743,6 @@ export default function RegistryShell({
             setMedicalAlertsError(err instanceof Error ? err.message : 'Network error saving medical alerts.');
         } finally {
             setIsSavingMedicalAlerts(false);
-        }
-    };
-
-    const handleEnrollPackage = async (e: React.FormEvent) => {
-        e.preventDefault();
-        if (!selectedLiveProfile || !enrollPackageId) return;
-
-        setIsEnrollingPackage(true);
-        setEnrollPackageError(null);
-
-        try {
-            const res = await fetch(`/app/patients/${selectedLiveProfile.id}/packages/enroll`, {
-                method: 'POST',
-                headers: getCsrfHeaders(),
-                body: JSON.stringify({
-                    package_id: Number(enrollPackageId),
-                    notes: enrollPackageNotes || null,
-                }),
-            });
-            const data = await res.json().catch(() => ({}));
-            if (!res.ok) {
-                setEnrollPackageError(data.message || `Unable to enroll patient in package (HTTP ${res.status}).`);
-                return;
-            }
-            setEditSuccessNotice(data.message || 'Patient enrolled in treatment package.');
-            setEnrollPackageNotes('');
-            await fetchLiveProfileById(selectedLiveProfile.id);
-        } catch (err: unknown) {
-            setEnrollPackageError(err instanceof Error ? err.message : 'Network error enrolling package.');
-        } finally {
-            setIsEnrollingPackage(false);
         }
     };
 
@@ -937,10 +978,11 @@ export default function RegistryShell({
                                 </button>
                             )}
 
-                            {/* + Add Patient Button (Legacy Pill Button Mirror) */}
+                            {/* + Patient Registration Button (Legacy Pill Button Mirror) */}
                             <button
                                 type="button"
                                 disabled={!canCreatePatient}
+                                title="Add Patient"
                                 onClick={() => {
                                     clearErrors();
                                     setRegistrationModalOpen(true);
@@ -949,7 +991,7 @@ export default function RegistryShell({
                                 className="inline-flex items-center gap-1.5 rounded-full bg-[#354a78] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#122a50] transition shadow-xs disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                             >
                                 <i className="bi bi-person-plus-fill" />
-                                <span>Add Patient</span>
+                                <span>Patient Registration</span>
                             </button>
                         </div>
                     </div>
@@ -1180,7 +1222,7 @@ export default function RegistryShell({
                                                     {/* Actions Column */}
                                                     <td className="text-end px-4 py-3.5 align-middle whitespace-nowrap">
                                                         <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
-                                                            {/* 1. Patient Record */}
+                                                            {/* 1. Open Record */}
                                                             <button
                                                                 type="button"
                                                                 aria-label="Open Drawer"
@@ -1193,7 +1235,7 @@ export default function RegistryShell({
                                                                 className="rounded-full font-semibold shadow-2xs inline-flex items-center justify-center gap-1 text-xs px-3 py-1.5 border border-slate-300 text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition cursor-pointer"
                                                             >
                                                                 <i className="bi bi-person-lines-fill" />
-                                                                <span>Patient Record</span>
+                                                                <span>Open Record</span>
                                                             </button>
 
                                                             {/* 2. Workspace */}
@@ -1706,10 +1748,20 @@ export default function RegistryShell({
                             </div>
 
                             <div className="flex items-center gap-2 flex-wrap">
+                                <button
+                                    type="button"
+                                    onClick={handleCloseProfile}
+                                    data-testid="btn-back-to-directory"
+                                    className="rounded-full border border-slate-300 bg-white px-3 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                    <i className="bi bi-arrow-left" />
+                                    <span>Back to Patient Directory</span>
+                                </button>
                                 {selectedLiveProfile && !isReadOnly && (
                                     <>
                                         <a
                                             href={`/app/calendar?patient_id=${selectedLiveProfile.id}`}
+                                            data-testid="profile-create-appointment-btn"
                                             className="rounded-full border border-[#354a78] bg-white px-3 py-1 text-xs font-bold text-[#354a78] hover:bg-slate-50 transition inline-flex items-center gap-1"
                                         >
                                             <i className="bi bi-calendar-plus" />
@@ -1973,7 +2025,7 @@ export default function RegistryShell({
                                                                 }
                                                                 className="rounded-full border border-[#354a78] px-3 py-1 text-xs font-bold text-[#354a78] hover:bg-slate-100 cursor-pointer"
                                                             >
-                                                                Transfer
+                                                                Transfer Doctor
                                                             </button>
                                                             <button
                                                                 type="button"
@@ -1989,7 +2041,7 @@ export default function RegistryShell({
                                                                 }
                                                                 className="rounded-full border border-red-300 px-3 py-1 text-xs font-bold text-red-700 hover:bg-red-50 cursor-pointer"
                                                             >
-                                                                Release
+                                                                Release Patient
                                                             </button>
                                                         </>
                                                     )}
@@ -2205,178 +2257,18 @@ export default function RegistryShell({
                                     {/* Tab 3: Treatment Package */}
                                     {activeProfileTab === 'package' && (
                                         <div className="space-y-4 text-xs" data-testid="profile-package-tab">
-                                            {selectedLiveProfile?.active_package ? (
-                                                <div className="space-y-3">
-                                                    <div className="p-4 rounded-xl border border-cyan-200 bg-cyan-50/50 space-y-2">
-                                                        <div className="flex flex-wrap items-center justify-between gap-2">
-                                                            <div>
-                                                                <span className="text-[10px] uppercase font-bold text-cyan-800 block">
-                                                                    Active Treatment Package ({selectedLiveProfile.active_package.payment_type})
-                                                                </span>
-                                                                <h5 className="text-sm font-extrabold text-[#122a50]">
-                                                                    {selectedLiveProfile.active_package.package_name}
-                                                                </h5>
-                                                            </div>
-                                                            <span className="rounded-full bg-emerald-100 border border-emerald-300 px-2.5 py-0.5 text-[10px] font-bold uppercase text-emerald-900">
-                                                                {selectedLiveProfile.active_package.status}
-                                                            </span>
-                                                        </div>
-
-                                                        <div className="grid grid-cols-3 gap-2 pt-2">
-                                                            <div className="p-2 bg-white rounded-lg border border-slate-200">
-                                                                <span className="text-[10px] text-slate-400 uppercase block">Contract Total</span>
-                                                                <span className="font-mono font-bold text-[#122a50]">
-                                                                    ₱{selectedLiveProfile.active_package.total_payable.toFixed(2)}
-                                                                </span>
-                                                            </div>
-                                                            <div className="p-2 bg-white rounded-lg border border-emerald-200">
-                                                                <span className="text-[10px] text-emerald-700 uppercase block">Paid</span>
-                                                                <span className="font-mono font-bold text-emerald-800">
-                                                                    ₱{selectedLiveProfile.active_package.amount_paid.toFixed(2)}
-                                                                </span>
-                                                            </div>
-                                                            <div className="p-2 bg-white rounded-lg border border-rose-200">
-                                                                <span className="text-[10px] text-rose-700 uppercase block">Remaining</span>
-                                                                <span className="font-mono font-bold text-rose-800">
-                                                                    ₱{selectedLiveProfile.active_package.remaining_balance.toFixed(2)}
-                                                                </span>
-                                                            </div>
-                                                        </div>
-
-                                                        {selectedLiveProfile.active_package.total_payable > 0 && (
-                                                            <div className="w-full h-2 rounded-full bg-slate-200 overflow-hidden mt-1">
-                                                                <div
-                                                                    className="h-full bg-emerald-600 transition-all"
-                                                                    style={{
-                                                                        width: `${Math.min(
-                                                                            100,
-                                                                            Math.round(
-                                                                                (selectedLiveProfile.active_package.amount_paid /
-                                                                                    selectedLiveProfile.active_package.total_payable) *
-                                                                                    100
-                                                                            )
-                                                                        )}%`,
-                                                                    }}
-                                                                />
-                                                            </div>
-                                                        )}
-                                                    </div>
-
-                                                    {selectedLiveProfile.active_package.payments.length > 0 ? (
-                                                        <div className="overflow-x-auto rounded-xl border border-slate-200">
-                                                            <table className="w-full text-left border-collapse text-[11px]">
-                                                                <thead className="bg-slate-50 text-slate-600 uppercase text-[10px]">
-                                                                    <tr>
-                                                                        <th className="p-2">Date</th>
-                                                                        <th className="p-2">Installment Remarks</th>
-                                                                        <th className="p-2">Method</th>
-                                                                        <th className="p-2 text-right">Amount</th>
-                                                                        <th className="p-2 text-right">New Balance</th>
-                                                                    </tr>
-                                                                </thead>
-                                                                <tbody className="divide-y divide-slate-100">
-                                                                    {selectedLiveProfile.active_package.payments.map((pay) => (
-                                                                        <tr key={pay.id}>
-                                                                            <td className="p-2">{pay.payment_date ?? 'N/A'}</td>
-                                                                            <td className="p-2 font-medium text-slate-800">{pay.remarks}</td>
-                                                                            <td className="p-2 uppercase">{pay.payment_method}</td>
-                                                                            <td className="p-2 text-right font-mono text-emerald-700">
-                                                                                ₱{pay.amount_paid.toFixed(2)}
-                                                                            </td>
-                                                                            <td className="p-2 text-right font-mono font-bold text-[#122a50]">
-                                                                                ₱{pay.new_balance.toFixed(2)}
-                                                                            </td>
-                                                                        </tr>
-                                                                    ))}
-                                                                </tbody>
-                                                            </table>
-                                                        </div>
-                                                    ) : (
-                                                        <p className="text-[11px] text-slate-500">
-                                                            No installment payments recorded yet for this package.
-                                                        </p>
-                                                    )}
-                                                </div>
+                                            {selectedLiveProfile ? (
+                                                <PatientPackageTab
+                                                    patientId={selectedLiveProfile.id}
+                                                    patientName={selectedLiveProfile.full_name_formatted}
+                                                    isReadOnly={isReadOnly || !canUsePackagesModule}
+                                                    onPaymentRecorded={() => {
+                                                        void fetchLiveProfileById(selectedLiveProfile.id);
+                                                    }}
+                                                />
                                             ) : (
-                                                <div className="space-y-3">
-                                                    <div className="p-5 text-center rounded-xl border border-dashed border-slate-200 text-slate-500">
-                                                        No active treatment package enrolled for this patient.
-                                                    </div>
-
-                                                    {selectedLiveProfile &&
-                                                        canUsePackagesModule &&
-                                                        (selectedLiveProfile.available_packages?.length ?? 0) > 0 && (
-                                                            <form
-                                                                onSubmit={handleEnrollPackage}
-                                                                className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-3"
-                                                            >
-                                                                <h6 className="font-bold text-[#122a50]">Enroll in Clinic Treatment Package</h6>
-                                                                {enrollPackageError && (
-                                                                    <p className="text-red-700 font-semibold">{enrollPackageError}</p>
-                                                                )}
-                                                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                                                    <div>
-                                                                        <label htmlFor="enrollPkgSelect" className="block text-[11px] font-semibold text-slate-600 mb-1">
-                                                                            Package
-                                                                        </label>
-                                                                        <select
-                                                                            id="enrollPkgSelect"
-                                                                            value={enrollPackageId}
-                                                                            onChange={(e) => setEnrollPackageId(e.target.value)}
-                                                                            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
-                                                                        >
-                                                                            {selectedLiveProfile.available_packages?.map((pkg) => (
-                                                                                <option key={pkg.id} value={String(pkg.id)}>
-                                                                                    {pkg.package_name} — ₱{pkg.contract_amount.toFixed(2)}
-                                                                                </option>
-                                                                            ))}
-                                                                        </select>
-                                                                    </div>
-                                                                    <div>
-                                                                        <label htmlFor="enrollPkgNotes" className="block text-[11px] font-semibold text-slate-600 mb-1">
-                                                                            Enrollment Notes (Optional)
-                                                                        </label>
-                                                                        <input
-                                                                            id="enrollPkgNotes"
-                                                                            type="text"
-                                                                            value={enrollPackageNotes}
-                                                                            onChange={(e) => setEnrollPackageNotes(e.target.value)}
-                                                                            placeholder="Agreement or installment notes..."
-                                                                            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
-                                                                        />
-                                                                    </div>
-                                                                </div>
-                                                                <div className="flex justify-end">
-                                                                    <button
-                                                                        type="submit"
-                                                                        disabled={isEnrollingPackage}
-                                                                        data-testid="submit-enroll-package-btn"
-                                                                        className="rounded-full bg-[#354a78] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#122a50] disabled:opacity-50 cursor-pointer"
-                                                                    >
-                                                                        {isEnrollingPackage ? 'Enrolling...' : 'Confirm Package Enrollment'}
-                                                                    </button>
-                                                                </div>
-                                                            </form>
-                                                        )}
-                                                </div>
-                                            )}
-
-                                            {selectedLiveProfile?.package_history && selectedLiveProfile.package_history.length > 0 && (
-                                                <div className="space-y-1.5 pt-2 border-t border-slate-100">
-                                                    <h6 className="font-bold text-slate-600 uppercase text-[10px]">
-                                                        Previous / Completed Packages
-                                                    </h6>
-                                                    {selectedLiveProfile.package_history.map((hist) => (
-                                                        <div
-                                                            key={hist.id}
-                                                            className="flex items-center justify-between p-2.5 rounded-lg border border-slate-200 bg-slate-50"
-                                                        >
-                                                            <span className="font-semibold text-[#122a50]">{hist.package_name}</span>
-                                                            <span className="font-mono text-slate-600">
-                                                                Paid ₱{hist.amount_paid.toFixed(2)} / ₱{hist.total_payable.toFixed(2)} &middot; {hist.status}
-                                                            </span>
-                                                        </div>
-                                                    ))}
+                                                <div className="p-5 text-center rounded-xl border border-dashed border-slate-200 text-slate-500">
+                                                    No active treatment package enrolled for this patient.
                                                 </div>
                                             )}
                                         </div>
@@ -2691,12 +2583,13 @@ export default function RegistryShell({
                                 {permissions.canEditPatient && !isReadOnly && isLiveMode && selectedLiveProfile && (
                                     <button
                                         type="button"
+                                        title="Edit Demographics"
                                         onClick={() => handleOpenEditModal(selectedLiveProfile)}
                                         data-testid="edit-patient-button"
                                         className="rounded-full bg-[#354a78] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#122a50] transition shadow-xs cursor-pointer flex items-center gap-1.5"
                                     >
                                         <i className="bi bi-pencil-square" />
-                                        <span>Edit Demographics</span>
+                                        <span>Edit</span>
                                     </button>
                                 )}
                             </div>
@@ -2717,7 +2610,7 @@ export default function RegistryShell({
             ═══════════════════════════════════════════ */}
             {isEditModalOpen && (
                 <div
-                    className="fixed inset-0 z-[1100] flex items-center justify-center p-3 sm:p-4 overflow-y-auto bg-slate-950/60 backdrop-blur-xs transition-opacity"
+                    className="fixed inset-0 z-[1120] flex items-center justify-center p-3 sm:p-4 overflow-y-auto bg-slate-950/60 backdrop-blur-xs transition-opacity"
                     role="dialog"
                     aria-modal="true"
                     aria-label="Edit Patient Profile"
@@ -3016,7 +2909,7 @@ export default function RegistryShell({
                                 ) : (
                                     <>
                                         <i className="bi bi-save" />
-                                        <span>Save Changes</span>
+                                        <span>Save</span>
                                     </>
                                 )}
                             </button>
@@ -3030,7 +2923,7 @@ export default function RegistryShell({
             ═══════════════════════════════════════════ */}
             {doctorModalMode && doctorActionTarget && (
                 <div
-                    className="fixed inset-0 z-[1100] flex items-center justify-center p-3 sm:p-4 overflow-y-auto bg-slate-950/60 backdrop-blur-xs"
+                    className="fixed inset-0 z-[1120] flex items-center justify-center p-3 sm:p-4 overflow-y-auto bg-slate-950/60 backdrop-blur-xs"
                     role="dialog"
                     aria-modal="true"
                     aria-label={

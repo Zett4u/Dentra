@@ -4,12 +4,14 @@ namespace App\Domains\Clinical\Actions;
 
 use App\Context\BranchContext;
 use App\Context\TenantContext;
+use App\Models\Branch;
 use App\Models\Patient;
 use App\Models\PatientToothRecord;
 use App\Models\PatientVisit;
 use App\Models\TenantMembership;
 use App\Models\User;
 use App\Models\VisitTreatmentLedger;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
@@ -196,13 +198,17 @@ class SaveToothConditionAction
                             default => 'in_progress',
                         };
                         $findingText = $procedureName ?: ucfirst(str_replace('_', ' ', $condition)).($surfaces !== 'whole' ? " ({$surfaces})" : '');
+                        $ledgerBranch = Branch::withoutGlobalScopes()
+                            ->where('tenant_id', $tenantId)
+                            ->find($branchId);
+                        $ledgerTimezone = $ledgerBranch?->getTimezone() ?? 'Asia/Manila';
                         $ledgerRow = VisitTreatmentLedger::create([
                             'tenant_id' => $tenantId,
                             'branch_id' => $branchId,
                             'patient_id' => $patientId,
                             'doctor_id' => $actor->id,
                             'visit_id' => $visitId,
-                            'ledger_date' => now()->toDateString(),
+                            'ledger_date' => CarbonImmutable::now($ledgerTimezone)->toDateString(),
                             'tooth_number' => (string) $tooth,
                             'finding' => $findingText,
                             'remarks' => $notes,
