@@ -1,0 +1,13 @@
+.git
+.env
+.env.*
+!.env.example
+node_modules
+vendor
+storage
+bootstrap/cache/*.php
+test-results
+playwright-report
+public/build
+public/storage
+

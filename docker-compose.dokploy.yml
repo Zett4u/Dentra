@@ -27,7 +27,8 @@ services:
       - dentra_staging_backend_net
       - dokploy-network
     depends_on:
-      - app
+      app:
+        condition: service_healthy
     deploy:
       resources:
         limits:
@@ -102,11 +103,11 @@ services:
           cpus: '1.50'
           memory: 1024M
     healthcheck:
-      test: ["CMD-SHELL", "php artisan db:monitor --max=100 || exit 1"]
+      test: ["CMD-SHELL", "php -r '$$s=@fsockopen(\"127.0.0.1\",9000,$$e,$$m,2); if(!$$s){exit(1);} fclose($$s);' && php artisan db:monitor --max=100 || exit 1"]
       interval: 20s
       timeout: 10s
-      retries: 3
-      start_period: 30s
+      retries: 6
+      start_period: 150s
     logging:
       driver: "json-file"
       options:
@@ -152,6 +153,8 @@ services:
       SESSION_DRIVER: redis
       RUN_MIGRATIONS: "false"
     depends_on:
+      app:
+        condition: service_healthy
       mysql:
         condition: service_healthy
       redis:
@@ -206,6 +209,8 @@ services:
       SESSION_DRIVER: redis
       RUN_MIGRATIONS: "false"
     depends_on:
+      app:
+        condition: service_healthy
       mysql:
         condition: service_healthy
       redis:
@@ -251,7 +256,7 @@ services:
           cpus: '1.00'
           memory: 1024M
     healthcheck:
-      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u root -p$${MYSQL_ROOT_PASSWORD} || exit 1"]
+      test: ["CMD-SHELL", "mysql -h 127.0.0.1 -P 3306 -u root -p$${MYSQL_ROOT_PASSWORD} -e 'SELECT 1;' >/dev/null 2>&1 || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 5

@@ -6,12 +6,13 @@ set -e
 # Safe initialization for App, Worker, and Scheduler in Staging & Production
 # ==============================================================================
 
-# Ensure storage directories exist
+# Ensure storage directories exist (including private local disk root)
 mkdir -p /var/www/html/storage/framework/cache/data \
          /var/www/html/storage/framework/sessions \
          /var/www/html/storage/framework/views \
          /var/www/html/storage/logs \
          /var/www/html/storage/app/public \
+         /var/www/html/storage/app/private \
          /var/www/html/storage/app/clinical_attachments 2>/dev/null || true
 
 mkdir -p /var/www/html/bootstrap/cache 2>/dev/null || true
@@ -37,15 +38,28 @@ fi
 if [ ! -f "/var/www/html/vendor/autoload.php" ] && [ -w "/var/www/html" ]; then
     touch /var/www/html/storage/.composer_installing 2>/dev/null || true
     echo "==> [Init] Vendor autoload missing. Installing Composer dependencies (no-dev)..."
-    composer install --no-dev --optimize-autoloader --no-interaction --prefer-dist
+    if ! composer install --no-dev --optimize-autoloader --no-interaction --prefer-dist; then
+        rm -f /var/www/html/storage/.composer_installing 2>/dev/null || true
+        exit 1
+    fi
     rm -f /var/www/html/storage/.composer_installing 2>/dev/null || true
+fi
+
+# Prevent fatal boot failures if bootstrap/cache retains dev-only providers when running --no-dev
+if [ -f "/var/www/html/vendor/autoload.php" ] && [ -w "/var/www/html/bootstrap/cache" ]; then
+    if [ ! -d "/var/www/html/vendor/nunomaduro/collision" ] && grep -qE "PailServiceProvider|SailServiceProvider|CollisionServiceProvider" /var/www/html/bootstrap/cache/packages.php 2>/dev/null; then
+        rm -f /var/www/html/bootstrap/cache/packages.php /var/www/html/bootstrap/cache/services.php 2>/dev/null || true
+    fi
+    if [ ! -f "/var/www/html/bootstrap/cache/packages.php" ]; then
+        php artisan package:discover --ansi >/dev/null 2>&1 || true
+    fi
 fi
 
 # Build frontend assets if missing and writable
 if [ ! -f "/var/www/html/public/build/manifest.json" ] && [ -w "/var/www/html/public" ] && command -v npm >/dev/null 2>&1; then
     echo "==> [Init] Vite build manifest missing. Installing npm dependencies and building assets..."
     npm ci --prefer-offline || npm install
-    npm run build
+    NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=768}" npm run build
 fi
 
 # Ensure storage symlink exists
@@ -71,6 +85,10 @@ if [ "$1" = "php-fpm" ] && [ "${RUN_MIGRATIONS:-true}" = "true" ] && [ -n "${DB_
         sleep 2
         COUNT=$((COUNT + 1))
     done
+
+    if ! php artisan db:monitor --max=100 >/dev/null 2>&1; then
+        echo "==> [Init] ERROR: Database unreachable after ${MAX_TRIES} attempts." >&2
+    fi
 
     echo "==> [Init] Running non-destructive database migrations (force)..."
     php artisan migrate --force --no-interaction
