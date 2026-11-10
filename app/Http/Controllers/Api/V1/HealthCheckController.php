@@ -44,7 +44,8 @@ class HealthCheckController extends Controller
             && ! empty(config('services.xoftware_x.identity_url'))
             && ! empty(config('services.xoftware_x.token_url'));
 
-        $webhookConfigured = ! empty(config('services.xoftware_x.webhook_secret'))
+        $webhookConfigured = ! empty(config('services.xoftware.webhook_secret'))
+            || ! empty(config('services.xoftware.webhook_previous_secret'))
             || ! empty(config('services.xoftware_x.jwks_url'));
 
         $overallHealthy = $dbHealthy && $migrationsReady;

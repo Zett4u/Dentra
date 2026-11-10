@@ -658,7 +658,10 @@ class CapabilityResolverService implements CapabilityResolver
             : 'nobop';
 
         $isVerifiedDentist = $user->isVerifiedDentist($tenantId) ? 1 : 0;
-        $subState = $this->entitlementResolver->resolveForTenant($tenantId)->getSubscriptionState()->value;
+        $effectiveAccess = $this->entitlementResolver->resolveForTenant($tenantId);
+        $subState = $effectiveAccess->getSubscriptionState()->value;
+        $subPlanCode = $effectiveAccess->getPlanCode();
+        $subEntitlementsHash = substr(md5((string) json_encode($effectiveAccess->getEntitlements())), 0, 8);
         $txLevel = DB::transactionLevel();
 
         return substr(sha1(implode('|', [
@@ -668,7 +671,7 @@ class CapabilityResolverService implements CapabilityResolver
             $branchState,
             "presets:{$tenantPreset}:{$branchPreset}:{$tenantOpsMode}:{$branchOpsMode}:{$branchOverridesHash}",
             "dentist:{$isVerifiedDentist}",
-            "sub:{$subState}",
+            "sub:{$subState}:{$subPlanCode}:{$subEntitlementsHash}",
             "tx:{$txLevel}",
         ])), 0, 16);
     }

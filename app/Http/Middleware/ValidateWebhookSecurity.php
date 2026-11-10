@@ -35,8 +35,11 @@ class ValidateWebhookSecurity
             if (empty($timestamp) && isset($parsed['t'])) {
                 $timestamp = $parsed['t'];
             }
-            // v1 or v2 key version signature
-            $signature = $parsed['v1'] ?? $parsed['v2'] ?? $parsed['v'] ?? $signature;
+            // Dynamic key version signature (v1, v2, ..., or v)
+            $signature = $parsed['v1'] ?? $parsed['v2'] ?? $parsed['v'] ?? collect($parsed)
+                ->first(fn ($val, $key) => preg_match('/^v\d*$/', (string) $key) === 1) ?? $signature;
+        } elseif (empty($signature) && $request->header('X-Signature-HMAC-SHA256')) {
+            $signature = $request->header('X-Signature-HMAC-SHA256');
         }
 
         if (empty($signature) || empty($timestamp) || empty($webhookId)) {
@@ -57,9 +60,15 @@ class ValidateWebhookSecurity
         // 2. Verify signature and timestamp
         $rawPayload = $request->getContent();
         if (! $this->securityService->verifySignature($webhookId, $rawPayload, $signature, $timestamp)) {
+            $driftExceeded = is_numeric($timestamp)
+                && abs(time() - (int) $timestamp) > WebhookSecurityService::MAX_TIMESTAMP_DRIFT_SECONDS;
+
             return response()->json([
                 'error' => 'INVALID_WEBHOOK_SIGNATURE',
-                'message' => 'Webhook signature is invalid or timestamp has expired (> 300s drift).',
+                'reason' => $driftExceeded ? 'timestamp_drift_exceeded' : 'signature_mismatch',
+                'message' => $driftExceeded
+                    ? 'Webhook timestamp has expired (> 300s drift).'
+                    : 'Webhook HMAC signature verification failed.',
             ], 401);
         }
 

@@ -21,7 +21,11 @@ class PatientPackageController extends Controller
     {
         $tenantId = (int) TenantContext::require()->getTenantId();
         $effectiveAccess = app(\App\Domains\Subscription\Contracts\EntitlementResolver::class)->resolveForTenant($tenantId);
-        if ($effectiveAccess->getPlanCode() === 'clinic-starter') {
+        $entitlements = $effectiveAccess->getEntitlements();
+        if (
+            $effectiveAccess->getPlanCode() === 'clinic-starter'
+            || (is_array($entitlements) && isset($entitlements[0]) && ! in_array('clinic_billing', $entitlements, true) && ! in_array('billing', $entitlements, true))
+        ) {
             abort(403, 'PLAN_UPGRADE_REQUIRED: Clinic packages and installment plans require a Pro subscription.');
         }
 
@@ -62,7 +66,11 @@ class PatientPackageController extends Controller
     {
         $tenantId = (int) TenantContext::require()->getTenantId();
         $effectiveAccess = app(\App\Domains\Subscription\Contracts\EntitlementResolver::class)->resolveForTenant($tenantId);
-        if ($effectiveAccess->getPlanCode() === 'clinic-starter') {
+        $entitlements = $effectiveAccess->getEntitlements();
+        if (
+            $effectiveAccess->getPlanCode() === 'clinic-starter'
+            || (is_array($entitlements) && isset($entitlements[0]) && ! in_array('clinic_billing', $entitlements, true) && ! in_array('billing', $entitlements, true))
+        ) {
             abort(403, 'PLAN_UPGRADE_REQUIRED: Clinic packages and installment plans require a Pro subscription.');
         }
         if ($effectiveAccess->isReadOnly()) {
@@ -100,7 +108,11 @@ class PatientPackageController extends Controller
     {
         $tenantId = (int) TenantContext::require()->getTenantId();
         $effectiveAccess = app(\App\Domains\Subscription\Contracts\EntitlementResolver::class)->resolveForTenant($tenantId);
-        if ($effectiveAccess->getPlanCode() === 'clinic-starter') {
+        $entitlements = $effectiveAccess->getEntitlements();
+        if (
+            $effectiveAccess->getPlanCode() === 'clinic-starter'
+            || (is_array($entitlements) && isset($entitlements[0]) && ! in_array('clinic_billing', $entitlements, true) && ! in_array('billing', $entitlements, true))
+        ) {
             abort(403, 'PLAN_UPGRADE_REQUIRED: Clinic packages and installment plans require a Pro subscription.');
         }
         if ($effectiveAccess->isReadOnly()) {

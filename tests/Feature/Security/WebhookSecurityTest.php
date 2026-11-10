@@ -408,4 +408,143 @@ class WebhookSecurityTest extends TestCase
         // Malformed signature header must be rejected immediately
         $response->assertStatus(400);
     }
+
+    public function test_dual_key_rotation_accepts_previous_and_active_hmac_secrets_while_failing_closed_when_unconfigured(): void
+    {
+        $activeSecret = 'xoftware_active_secret_v2_32_bytes_key';
+        $previousSecret = 'xoftware_previous_secret_v1_32_bytes_key';
+        config([
+            'services.xoftware.webhook_secret' => $activeSecret,
+            'services.xoftware.webhook_previous_secret' => $previousSecret,
+        ]);
+
+        // 1. Previous grace secret with v1 signature must succeed
+        $whkOld = 'whk_rot_old_'.Str::uuid();
+        $ts1 = time() - 20;
+        $raw1 = json_encode([
+            'type' => 'subscription.updated',
+            'tenant_id' => $this->tenant->id,
+            'status' => 'active',
+            'plan_code' => 'pro_tier',
+            'time' => date('c', $ts1),
+        ]);
+        $sigOld = hash_hmac('sha256', "{$ts1}.{$raw1}", $previousSecret);
+
+        $this->call('POST', '/api/v1/webhooks/xoftware', [], [], [], [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_ACCEPT' => 'application/json',
+            'HTTP_X_XOFTWARE_DELIVERY' => $whkOld,
+            'HTTP_X_XOFTWARE_SIGNATURE' => "t={$ts1},v1={$sigOld}",
+            'HTTP_X_WEBHOOK_ISSUER' => 'xoftware_x',
+        ], $raw1)->assertStatus(200);
+
+        // 2. Active secret with v2 versioned signature & fallback header must succeed
+        $whkNew = 'whk_rot_new_'.Str::uuid();
+        $ts2 = time() - 10;
+        $raw2 = json_encode([
+            'type' => 'subscription.updated',
+            'tenant_id' => $this->tenant->id,
+            'status' => 'grace_period',
+            'plan_code' => 'pro_tier',
+            'time' => date('c', $ts2),
+        ]);
+        $sigNew = hash_hmac('sha256', "{$ts2}.{$raw2}", $activeSecret);
+
+        $this->call('POST', '/api/v1/webhooks/xoftware', [], [], [], [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_ACCEPT' => 'application/json',
+            'HTTP_X_XOFTWARE_DELIVERY' => $whkNew,
+            'HTTP_X_XOFTWARE_SIGNATURE' => "t={$ts2},v2={$sigNew}",
+            'HTTP_X_WEBHOOK_ISSUER' => 'xoftware_x',
+        ], $raw2)->assertStatus(200);
+
+        $this->assertDatabaseHas('tenant_subscriptions', [
+            'tenant_id' => $this->tenant->id,
+            'status' => 'grace_period',
+        ]);
+
+        // 3. X-Signature-HMAC-SHA256 fallback header works with active key
+        $whkFallback = 'whk_rot_fb_'.Str::uuid();
+        $ts3 = time();
+        $raw3 = json_encode([
+            'type' => 'subscription.updated',
+            'tenant_id' => $this->tenant->id,
+            'status' => 'active',
+            'plan_code' => 'pro_tier',
+            'time' => date('c', $ts3),
+        ]);
+        $sigFallback = hash_hmac('sha256', "{$ts3}.{$whkFallback}.{$raw3}", $activeSecret);
+
+        $this->call('POST', '/api/v1/webhooks/xoftware', [], [], [], [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_ACCEPT' => 'application/json',
+            'HTTP_X_WEBHOOK_ID' => $whkFallback,
+            'HTTP_X_WEBHOOK_TIMESTAMP' => (string) $ts3,
+            'HTTP_X_SIGNATURE_HMAC_SHA256' => $sigFallback,
+            'HTTP_X_WEBHOOK_ISSUER' => 'xoftware_x',
+        ], $raw3)->assertStatus(200);
+
+        // 4. Separate mismatch vs expired drift diagnostics remain fail-closed 401
+        $this->call('POST', '/api/v1/webhooks/xoftware', [], [], [], [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_ACCEPT' => 'application/json',
+            'HTTP_X_WEBHOOK_ID' => 'whk_bad_'.Str::uuid(),
+            'HTTP_X_WEBHOOK_TIMESTAMP' => (string) $ts3,
+            'HTTP_X_SIGNATURE_HMAC_SHA256' => 'forged_sig',
+            'HTTP_X_WEBHOOK_ISSUER' => 'xoftware_x',
+        ], $raw3)
+            ->assertStatus(401)
+            ->assertJson(['error' => 'INVALID_WEBHOOK_SIGNATURE', 'reason' => 'signature_mismatch']);
+
+        $expiredTs = time() - 400;
+        $this->call('POST', '/api/v1/webhooks/xoftware', [], [], [], [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_ACCEPT' => 'application/json',
+            'HTTP_X_WEBHOOK_ID' => 'whk_exp_'.Str::uuid(),
+            'HTTP_X_WEBHOOK_TIMESTAMP' => (string) $expiredTs,
+            'HTTP_X_SIGNATURE_HMAC_SHA256' => hash_hmac('sha256', "{$expiredTs}.whk.{$raw3}", $activeSecret),
+            'HTTP_X_WEBHOOK_ISSUER' => 'xoftware_x',
+        ], $raw3)
+            ->assertStatus(401)
+            ->assertJson(['error' => 'INVALID_WEBHOOK_SIGNATURE', 'reason' => 'timestamp_drift_exceeded']);
+
+        // 5. Clearing both secrets MUST still fail closed (401)
+        config([
+            'services.xoftware.webhook_secret' => null,
+            'services.xoftware.webhook_previous_secret' => null,
+        ]);
+
+        $this->call('POST', '/api/v1/webhooks/xoftware', [], [], [], [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_ACCEPT' => 'application/json',
+            'HTTP_X_WEBHOOK_ID' => 'whk_unconf_'.Str::uuid(),
+            'HTTP_X_WEBHOOK_TIMESTAMP' => (string) $ts3,
+            'HTTP_X_SIGNATURE_HMAC_SHA256' => $sigFallback,
+            'HTTP_X_WEBHOOK_ISSUER' => 'xoftware_x',
+        ], $raw3)->assertStatus(401);
+    }
+
+    public function test_health_check_endpoint_reports_webhook_configuration_from_active_and_previous_secret_keys(): void
+    {
+        config([
+            'services.xoftware.webhook_secret' => 'configured_secret_value',
+            'services.xoftware.webhook_previous_secret' => null,
+            'services.xoftware_x.jwks_url' => null,
+        ]);
+
+        $this->getJson('/api/health')
+            ->assertOk()
+            ->assertJsonPath('status', 'ok')
+            ->assertJsonPath('central_integration.webhook_verification_configured', true);
+
+        config([
+            'services.xoftware.webhook_secret' => null,
+            'services.xoftware.webhook_previous_secret' => null,
+            'services.xoftware_x.jwks_url' => null,
+        ]);
+
+        $this->getJson('/api/v1/health')
+            ->assertOk()
+            ->assertJsonPath('central_integration.webhook_verification_configured', false);
+    }
 }

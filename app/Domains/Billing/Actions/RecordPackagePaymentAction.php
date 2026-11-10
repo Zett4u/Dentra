@@ -5,11 +5,13 @@ namespace App\Domains\Billing\Actions;
 use App\Context\BranchContext;
 use App\Context\TenantContext;
 use App\Domains\Billing\Services\TenantSequenceService;
+use App\Models\Branch;
 use App\Models\Invoice;
 use App\Models\InvoiceItem;
 use App\Models\PackagePayment;
 use App\Models\PatientPackage;
 use App\Models\PaymentTransaction;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -66,8 +68,12 @@ class RecordPackagePaymentAction
                 ]);
             }
 
+            $branch = Branch::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->find($branchId);
+            $timezone = $branch?->getTimezone() ?? 'Asia/Manila';
             $newBalance = max(0.00, round($currentBalance - $amount, 2));
-            $paymentDate = now()->toDateString();
+            $paymentDate = CarbonImmutable::now($timezone)->toDateString();
             $remarksClean = trim($remarks) !== '' ? trim($remarks) : 'Installment';
 
             // 1. Generate sequential formal invoice and payment records

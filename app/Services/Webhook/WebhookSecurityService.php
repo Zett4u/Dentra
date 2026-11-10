@@ -43,19 +43,37 @@ class WebhookSecurityService
             return false;
         }
 
-        // 2. Compute HMAC-SHA256 signature (Supports both standard DENTRA and Xoftware X signing schemes)
-        $signingKey = $secret ?? $this->defaultSecret ?? config('services.xoftware.webhook_secret');
-        if (empty($signingKey)) {
+        // 2. Compute HMAC-SHA256 signature (Supports active + optional rotation grace secret across DENTRA and Xoftware X signing schemes)
+        $signingKeys = [];
+        $primaryKey = $secret ?? $this->defaultSecret ?? config('services.xoftware.webhook_secret');
+        if (is_string($primaryKey) && $primaryKey !== '') {
+            $signingKeys[] = $primaryKey;
+        }
+
+        if ($secret === null && $this->defaultSecret === null) {
+            $previousKey = config('services.xoftware.webhook_previous_secret');
+            if (is_string($previousKey) && $previousKey !== '' && ! in_array($previousKey, $signingKeys, true)) {
+                $signingKeys[] = $previousKey;
+            }
+        }
+
+        if ($signingKeys === []) {
             Log::error('Webhook verification failed: signing key is not configured.');
 
             return false;
         }
 
-        $expectedSignature1 = hash_hmac('sha256', "{$timestampInt}.{$webhookId}.{$rawPayload}", $signingKey);
-        $expectedSignature2 = hash_hmac('sha256', "{$timestampInt}.{$rawPayload}", $signingKey);
+        // 3. Constant-time comparison against active and grace secrets
+        foreach ($signingKeys as $signingKey) {
+            $expectedSignature1 = hash_hmac('sha256', "{$timestampInt}.{$webhookId}.{$rawPayload}", $signingKey);
+            $expectedSignature2 = hash_hmac('sha256', "{$timestampInt}.{$rawPayload}", $signingKey);
 
-        // 3. Constant-time comparison
-        return hash_equals($expectedSignature1, $signature) || hash_equals($expectedSignature2, $signature);
+            if (hash_equals($expectedSignature1, $signature) || hash_equals($expectedSignature2, $signature)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

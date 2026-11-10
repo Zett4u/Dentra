@@ -49,6 +49,7 @@ return [
 
     'xoftware' => [
         'webhook_secret' => env('XOFTWARE_WEBHOOK_SECRET'),
+        'webhook_previous_secret' => env('XOFTWARE_WEBHOOK_PREVIOUS_SECRET'),
         'issuer' => env('XOFTWARE_WEBHOOK_ISSUER', 'xoftware_x'),
     ],
 

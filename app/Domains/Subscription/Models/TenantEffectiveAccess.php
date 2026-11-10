@@ -38,6 +38,10 @@ final class TenantEffectiveAccess implements EffectiveAccess
 
     public function hasEntitlement(string $featureKey): bool
     {
+        if (array_is_list($this->entitlements)) {
+            return in_array($featureKey, $this->entitlements, true);
+        }
+
         return ! empty($this->entitlements[$featureKey]);
     }
 

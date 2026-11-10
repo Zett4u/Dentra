@@ -53,6 +53,17 @@ class WebhookController extends Controller
             $tenantId = isset($eventData['tenant_id']) ? (int) $eventData['tenant_id'] : (isset($payload['tenant_id']) ? (int) $payload['tenant_id'] : null);
         }
 
+        // Read-only lookup fallback via already-bound subscription_uuid (never provisions tenants)
+        if (! $tenantId) {
+            $boundSubUuid = $eventData['subscription_uuid'] ?? $payload['subscription_uuid'] ?? null;
+            if (is_string($boundSubUuid) && $boundSubUuid !== '') {
+                $matchedTenantId = TenantSubscription::where('external_subscription_id', $boundSubUuid)->value('tenant_id');
+                if ($matchedTenantId) {
+                    $tenantId = (int) $matchedTenantId;
+                }
+            }
+        }
+
         // 1. Fast path: Redis replay optimization
         if (! $this->securityService->checkRedisReplayFilter($webhookId)) {
             return response()->json([
@@ -124,9 +135,13 @@ class WebhookController extends Controller
     private function processBusinessEvent(string $eventType, array $payload, array $eventData, ?int $tenantId, Request $request): void
     {
         switch (true) {
-            case str_starts_with($eventType, 'subscription.'):
+            case str_starts_with($eventType, 'subscription.') || $eventType === 'entitlement.updated':
+                $isEntitlementEvent = ($eventType === 'entitlement.updated');
                 $rawStatus = $eventData['status'] ?? $payload['status'] ?? null;
-                if (! $tenantId || ! $rawStatus) {
+                $hasExplicitGranted = array_key_exists('granted', $eventData) || array_key_exists('granted', $payload);
+                $grantedFlag = $hasExplicitGranted ? (bool) ($eventData['granted'] ?? $payload['granted']) : null;
+
+                if (! $tenantId || (! $isEntitlementEvent && ! $rawStatus)) {
                     Log::warning("Ignored webhook {$eventType}: missing tenant ID or status.", ['tenant_id' => $tenantId, 'status' => $rawStatus]);
 
                     return;
@@ -140,29 +155,49 @@ class WebhookController extends Controller
                     return;
                 }
 
-                // Stop raw webhook subscription-status writes: map upstream lifecycle states safely
-                $rawStatusStr = (string) $rawStatus;
-                $state = SubscriptionState::tryFrom($rawStatusStr);
-                if (! $state) {
-                    $state = match (strtolower($rawStatusStr)) {
-                        'trial' => SubscriptionState::TRIAL,
-                        'active', 'renewed', 'resumed' => SubscriptionState::ACTIVE,
-                        'past_due', 'grace_period' => SubscriptionState::GRACE_PERIOD,
-                        'suspended', 'delinquent' => SubscriptionState::SUSPENDED,
-                        'expired' => SubscriptionState::EXPIRED,
-                        'canceled', 'cancelled', 'terminated' => SubscriptionState::CANCELLED,
-                        default => null,
-                    };
-                }
-
-                if (! $state) {
-                    Log::warning("Ignored webhook subscription update with untrusted/unmapped status: '{$rawStatusStr}' for tenant {$tenantId}");
-
-                    return;
-                }
-
-                // Pessimistic exclusive row lock on existing subscription
+                // Pessimistic exclusive row lock on existing subscription before evaluating status fallback
                 $existingSub = TenantSubscription::where('tenant_id', $tenantId)->lockForUpdate()->first();
+
+                // Stop raw webhook subscription-status writes: map upstream lifecycle states safely
+                $state = null;
+                if ($rawStatus !== null && $rawStatus !== '') {
+                    $rawStatusStr = (string) $rawStatus;
+                    $state = SubscriptionState::tryFrom($rawStatusStr);
+                    if (! $state) {
+                        $state = match (strtolower($rawStatusStr)) {
+                            'trial' => SubscriptionState::TRIAL,
+                            'active', 'renewed', 'resumed' => SubscriptionState::ACTIVE,
+                            'past_due', 'grace_period' => SubscriptionState::GRACE_PERIOD,
+                            'suspended', 'delinquent' => SubscriptionState::SUSPENDED,
+                            'expired' => SubscriptionState::EXPIRED,
+                            'canceled', 'cancelled', 'terminated' => SubscriptionState::CANCELLED,
+                            default => null,
+                        };
+                    }
+
+                    if (! $state) {
+                        Log::warning("Ignored webhook {$eventType} with untrusted/unmapped status: '{$rawStatusStr}' for tenant {$tenantId}");
+
+                        return;
+                    }
+                } elseif ($isEntitlementEvent) {
+                    if ($grantedFlag === false) {
+                        $state = ($existingSub && in_array($existingSub->status, [SubscriptionState::SUSPENDED, SubscriptionState::CANCELLED], true))
+                            ? $existingSub->status
+                            : SubscriptionState::EXPIRED;
+                    } elseif ($existingSub) {
+                        $state = $existingSub->status;
+                    } else {
+                        Log::warning("Ignored unstatused entitlement.updated for tenant {$tenantId} without an existing subscription.");
+
+                        return;
+                    }
+                }
+
+                // If granted=false explicitly revokes access while status wasn't restricted, fail closed to EXPIRED
+                if ($isEntitlementEvent && $grantedFlag === false && $state->allowsOperationalWrites()) {
+                    $state = SubscriptionState::EXPIRED;
+                }
 
                 // Extract authoritative monotonic subscription version and external ID
                 $incomingVersionRaw = $eventData['version'] ?? $payload['version'] ?? $eventData['subscription_version'] ?? $payload['subscription_version'] ?? null;
@@ -227,21 +262,24 @@ class WebhookController extends Controller
                                 }
                             }
                         } else {
-                            // Legacy unversioned event policy:
-                            // If existing record already has an authoritative monotonic version, reject unversioned event
-                            if ($existingSub->subscription_version !== null && (int) $existingSub->subscription_version > 0) {
+                            // Unversioned subscription.* events are ignored once a subscription is monotonic-version governed.
+                            if (! $isEntitlementEvent && $existingSub->subscription_version !== null && (int) $existingSub->subscription_version > 0) {
                                 Log::warning("Ignored unversioned webhook on version-governed subscription for tenant {$tenantId}. Current version: {$existingSub->subscription_version}");
 
                                 return;
                             }
 
-                            // Fall back to timestamp ordering for legacy unversioned subscriptions
+                            // Fall back to strict timestamp ordering for unversioned updates and entitlement syncs
                             if ($eventTime && $existingSub->last_synced_at) {
                                 if ($eventTime->lte($existingSub->last_synced_at)) {
                                     Log::warning("Ignored out-of-order webhook event for tenant {$tenantId}. Event time: {$eventTime->toISOString()}, Last synced: {$existingSub->last_synced_at->toISOString()}");
 
                                     return;
                                 }
+                            } elseif ($isEntitlementEvent && $existingSub->last_synced_at && ! $eventTime) {
+                                Log::warning("Ignored timestamp-less unversioned entitlement.updated event for tenant {$tenantId}");
+
+                                return;
                             } elseif ($isRestricted && $attemptingReactivation) {
                                 Log::warning("Blocked reactivation attempt lacking event timestamp for tenant {$tenantId}");
 
@@ -261,9 +299,21 @@ class WebhookController extends Controller
                 }
 
                 $planCode = $eventData['plan_code'] ?? $payload['plan_code'] ?? ($existingSub?->plan_code ?? 'pro');
-                $expiresAt = $eventData['valid_until'] ?? $eventData['expires_at'] ?? $payload['valid_until'] ?? $payload['expires_at'] ?? $existingSub?->expires_at;
+                $expiresAt = $eventData['effective_until'] ?? $eventData['valid_until'] ?? $eventData['expires_at'] ?? $payload['effective_until'] ?? $payload['valid_until'] ?? $payload['expires_at'] ?? $existingSub?->expires_at;
                 $graceEndsAt = $eventData['grace_period_ends_at'] ?? $payload['grace_period_ends_at'] ?? $existingSub?->grace_period_ends_at;
-                $entitlements = $eventData['entitlements'] ?? $payload['entitlements'] ?? $existingSub?->entitlements;
+                $incomingCapabilities = $eventData['capabilities'] ?? $eventData['entitlements'] ?? $payload['capabilities'] ?? $payload['entitlements'] ?? null;
+                $entitlements = is_array($incomingCapabilities) ? $incomingCapabilities : $existingSub?->entitlements;
+
+                $hasExplicitPlanCode = array_key_exists('plan_code', $eventData) || array_key_exists('plan_code', $payload);
+                if ($isEntitlementEvent && ! $hasExplicitPlanCode && $planCode === 'clinic-starter' && is_array($entitlements)) {
+                    $hasProCapability = in_array('emr', $entitlements, true)
+                        || in_array('clinic_billing', $entitlements, true)
+                        || ! empty($entitlements['emr'])
+                        || ! empty($entitlements['clinic_billing']);
+                    if ($hasProCapability) {
+                        $planCode = 'clinic-pro';
+                    }
+                }
                 $syncedAt = $eventTime ?? now();
                 $finalVersion = $finalVersion ?? ($incomingVersion ?? ($existingSub?->subscription_version ?? 0));
                 $finalExtSubId = $finalExtSubId ?? ($incomingExtSubId ?? ($existingSub?->external_subscription_id));

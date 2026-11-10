@@ -606,4 +606,215 @@ class SubscriptionLifecycleReconciliationTest extends TestCase
         $this->assertEquals(SubscriptionState::SUSPENDED, $legacySub->status);
         $this->assertEquals(1, $legacySub->subscription_version);
     }
+
+    public function test_cr001_entitlement_updated_resolves_bound_subscription_uuid_and_invalidates_cached_capabilities(): void
+    {
+        $starterSubUuid = 'sub_cr001_bound_'.Str::uuid();
+        $branch = \App\Models\Branch::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenant->id,
+            'name' => 'Manila Main',
+            'slug' => 'manila-main',
+            'status' => 'active',
+        ]);
+        \App\Models\BranchMembership::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenant->id,
+            'branch_id' => $branch->id,
+            'user_id' => $this->user->id,
+            'role' => 'doctor',
+            'status' => 'active',
+        ]);
+        $verifier = User::create([
+            'first_name' => 'Clinic',
+            'last_name' => 'Admin',
+            'role' => 'admin',
+            'status' => 'active',
+        ]);
+        TenantMembership::create([
+            'tenant_id' => $this->tenant->id,
+            'user_id' => $verifier->id,
+            'role' => 'admin',
+            'status' => 'active',
+            'joined_at' => now(),
+        ]);
+        $dentistProfile = \App\Models\DentistProfile::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenant->id,
+            'user_id' => $this->user->id,
+            'license_number' => 'PRC-CR001-99',
+            'can_collect_payments' => true,
+        ]);
+        $dentistProfile->verify($verifier);
+
+        TenantSubscription::create([
+            'tenant_id' => $this->tenant->id,
+            'plan_code' => 'clinic-starter',
+            'status' => SubscriptionState::ACTIVE,
+            'effective_from' => now()->subDays(10),
+            'expires_at' => now()->addDays(5),
+            'entitlements' => ['patients', 'appointments'],
+            'last_synced_at' => now()->subHours(2),
+            'subscription_version' => 1,
+            'external_subscription_id' => $starterSubUuid,
+        ]);
+
+        $tCtx = \App\Context\TenantContext::fromMembership($this->tenant, $this->user, $this->membership);
+        $bCtx = new \App\Context\BranchContext((int) $branch->id, (int) $this->tenant->id, 'Manila Main', 'active', (int) $this->user->id, 'doctor', false, $branch);
+        \App\Context\TenantContext::set($tCtx);
+        \App\Context\BranchContext::set($bCtx);
+
+        $capResolver = app(\App\Domains\Subscription\Contracts\CapabilityResolver::class);
+        // Warm cache in Starter state
+        $starterCaps = $capResolver->resolveCapabilities($this->user, $tCtx, $bCtx);
+        $this->assertTrue($starterCaps['patients.view']);
+        $this->assertFalse($starterCaps['clinical_records.write']);
+        $this->assertFalse($starterCaps['billing.write']);
+
+        // Central dispatches unversioned entitlement.updated (CR-2026-11-09-01 contract) identifying only subscription_uuid
+        $tUpgrade = time();
+        $newExpiry = now()->addDays(45)->toIso8601String();
+        $payload = [
+            'specversion' => '1.0',
+            'id' => 'whk_ent_upgrade_001',
+            'type' => 'entitlement.updated',
+            'event_type' => 'entitlement.updated',
+            'source' => 'https://staging.xoftwarex.com',
+            'time' => date('c', $tUpgrade),
+            'datacontenttype' => 'application/json',
+            'data' => [
+                'subscription_id' => 10,
+                'subscription_uuid' => $starterSubUuid,
+                'organization_id' => 5,
+                'status' => 'active',
+                'granted' => true,
+                'capabilities' => ['patients', 'appointments', 'emr', 'clinic_billing'],
+                'effective_until' => $newExpiry,
+            ],
+        ];
+        $rawPayload = json_encode($payload, JSON_UNESCAPED_SLASHES);
+        $hmac = hash_hmac('sha256', "{$tUpgrade}.{$rawPayload}", $this->secret);
+
+        $this->call('POST', '/api/v1/webhooks/xoftware', [], [], [], [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_ACCEPT' => 'application/json',
+            'HTTP_X_XOFTWARE_DELIVERY' => 'whk_ent_upgrade_001',
+            'HTTP_X_XOFTWARE_EVENT' => 'entitlement.updated',
+            'HTTP_X_XOFTWARE_SIGNATURE' => "t={$tUpgrade},v1={$hmac}",
+            'HTTP_X_SIGNATURE_HMAC_SHA256' => $hmac,
+            'HTTP_X_WEBHOOK_ISSUER' => 'xoftware_x',
+        ], $rawPayload)->assertStatus(200)->assertJson(['status' => 'processed']);
+
+        $sub = TenantSubscription::where('tenant_id', $this->tenant->id)->firstOrFail();
+        $this->assertSame('clinic-pro', $sub->plan_code);
+        $this->assertEqualsCanonicalizing(['patients', 'appointments', 'emr', 'clinic_billing'], $sub->entitlements);
+
+        $access = app(EntitlementResolver::class)->resolveForTenant((int) $this->tenant->id);
+        $this->assertTrue($access->hasEntitlement('emr'));
+        $this->assertTrue($access->hasEntitlement('clinic_billing'));
+
+        // Cached capability resolution must immediately unlock EMR & Billing
+        $upgradedCaps = $capResolver->resolveCapabilities($this->user, $tCtx, $bCtx);
+        $this->assertTrue($upgradedCaps['clinical_records.write']);
+        $this->assertTrue($upgradedCaps['billing.write']);
+
+        // Now revoke entitlement via granted=false -> fails closed to EXPIRED read-only
+        $tRevoke = $tUpgrade + 5;
+        $revokePayload = [
+            'specversion' => '1.0',
+            'id' => 'whk_ent_revoke_002',
+            'type' => 'entitlement.updated',
+            'source' => 'https://staging.xoftwarex.com',
+            'time' => date('c', $tRevoke),
+            'data' => [
+                'subscription_uuid' => $starterSubUuid,
+                'granted' => false,
+                'capabilities' => [],
+            ],
+        ];
+        $rawRevoke = json_encode($revokePayload, JSON_UNESCAPED_SLASHES);
+        $hmacRevoke = hash_hmac('sha256', "{$tRevoke}.{$rawRevoke}", $this->secret);
+
+        $this->call('POST', '/api/v1/webhooks/xoftware', [], [], [], [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_ACCEPT' => 'application/json',
+            'HTTP_X_XOFTWARE_DELIVERY' => 'whk_ent_revoke_002',
+            'HTTP_X_XOFTWARE_EVENT' => 'entitlement.updated',
+            'HTTP_X_XOFTWARE_SIGNATURE' => "t={$tRevoke},v1={$hmacRevoke}",
+            'HTTP_X_WEBHOOK_ISSUER' => 'xoftware_x',
+        ], $rawRevoke)->assertStatus(200);
+
+        $this->assertOperationalAccess(
+            expectWriteAllowed: false,
+            expectReadAllowed: true,
+            expectExportAllowed: true,
+            expectedState: SubscriptionState::EXPIRED
+        );
+    }
+
+    public function test_entitlement_updated_enforces_bound_subscription_mismatch_and_stale_timestamp_rejection(): void
+    {
+        $boundSubUuid = 'sub_bound_strict_001';
+        TenantSubscription::create([
+            'tenant_id' => $this->tenant->id,
+            'plan_code' => 'clinic-pro',
+            'status' => SubscriptionState::ACTIVE,
+            'effective_from' => now()->subDays(5),
+            'expires_at' => now()->addDays(25),
+            'entitlements' => ['patients', 'appointments', 'emr', 'clinic_billing'],
+            'last_synced_at' => now(),
+            'subscription_version' => 2,
+            'external_subscription_id' => $boundSubUuid,
+        ]);
+
+        // 1. Stale unversioned entitlement.updated (older timestamp) must be ignored
+        $resStale = $this->sendCloudEventWebhook('entitlement.updated', [
+            'subscription_uuid' => $boundSubUuid,
+            'granted' => false,
+            'capabilities' => ['patients'],
+        ], 'whk_ent_stale_001', time() - 250);
+        $resStale->assertStatus(200);
+
+        $sub = TenantSubscription::where('tenant_id', $this->tenant->id)->firstOrFail();
+        $this->assertSame(SubscriptionState::ACTIVE, $sub->status);
+        $this->assertContains('emr', $sub->entitlements);
+
+        // 2. Mismatched subscription_uuid must NOT mutate bound subscription
+        $resMismatch = $this->sendCloudEventWebhook('entitlement.updated', [
+            'subscription_uuid' => 'sub_retired_other_999',
+            'granted' => false,
+            'capabilities' => ['patients'],
+        ], 'whk_ent_mismatch_002', time());
+        $resMismatch->assertStatus(200);
+
+        $sub->refresh();
+        $this->assertSame(SubscriptionState::ACTIVE, $sub->status);
+        $this->assertSame($boundSubUuid, $sub->external_subscription_id);
+
+        // 3. Completely unknown subscription_uuid must NEVER auto-provision any tenant
+        $initialTenantCount = Tenant::count();
+        $tUnknown = time();
+        $unknownRaw = json_encode([
+            'specversion' => '1.0',
+            'id' => 'whk_ent_unknown_003',
+            'type' => 'entitlement.updated',
+            'source' => 'https://staging.xoftwarex.com',
+            'time' => date('c', $tUnknown),
+            'data' => [
+                'subscription_uuid' => 'sub_nonexistent_000',
+                'status' => 'active',
+                'granted' => true,
+                'capabilities' => ['patients', 'emr'],
+            ],
+        ], JSON_UNESCAPED_SLASHES);
+        $unknownHmac = hash_hmac('sha256', "{$tUnknown}.{$unknownRaw}", $this->secret);
+
+        $this->call('POST', '/api/v1/webhooks/xoftware', [], [], [], [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_ACCEPT' => 'application/json',
+            'HTTP_X_XOFTWARE_DELIVERY' => 'whk_ent_unknown_003',
+            'HTTP_X_XOFTWARE_EVENT' => 'entitlement.updated',
+            'HTTP_X_XOFTWARE_SIGNATURE' => "t={$tUnknown},v1={$unknownHmac}",
+            'HTTP_X_WEBHOOK_ISSUER' => 'xoftware_x',
+        ], $unknownRaw)->assertStatus(200);
+
+        $this->assertSame($initialTenantCount, Tenant::count());
+    }
 }
