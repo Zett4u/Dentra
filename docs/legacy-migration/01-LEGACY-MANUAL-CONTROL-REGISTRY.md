@@ -7,11 +7,13 @@
 - `Staff Command Center Dashboard MANUAL [UPDATED].docx` (88 pages; extracted text `/home/zendrick/.gemini/antigravity/brain/4499fde8-e311-4fd8-90e5-91436d0560fe/scratch/manuals/staff_manual.txt`)
 - `Doctor Command Center Dashboard MANUAL [UPDATED].docx` (77 pages; extracted text `/home/zendrick/.gemini/antigravity/brain/4499fde8-e311-4fd8-90e5-91436d0560fe/scratch/manuals/doctor_manual.txt`)
 - `Doctor Command Center Dashboard MOBILE(1).pdf` (12 pages)
+- **Master Button & Interaction Parity Inventory:** [`08-LEGACY-V2-BUTTON-AND-INTERACTION-PARITY.md`](./08-LEGACY-V2-BUTTON-AND-INTERACTION-PARITY.md) — 17-attribute control-by-control comparison and P0 button label & post-click interaction remediation across all 7 modules.
+- **Pre-Release Exceptions, UAT & Infrastructure Runbooks:** [`09-HISTORICAL-DATA-EXCEPTION-REGISTER.md`](./09-HISTORICAL-DATA-EXCEPTION-REGISTER.md) | [`10-CLINIC-OPERATOR-UAT-PACK.md`](./10-CLINIC-OPERATOR-UAT-PACK.md) | [`11-RELEASE-AND-INFRASTRUCTURE-READINESS.md`](./11-RELEASE-AND-INFRASTRUCTURE-READINESS.md)
 
 **Allowed Status Vocabulary (Strict):** `UNDISCOVERED` | `DOCUMENTED_NOT_REPRODUCED` | `PARTIAL` | `BROKEN` | `IMPLEMENTED_UNVERIFIED` | `VERIFIED_END_TO_END` | `BLOCKED` | `RETIRED_BY_APPROVAL`
 
 > [!IMPORTANT]
-> **Truthfulness Gate:** No control is marked `VERIFIED_END_TO_END` solely from code existence, unit/Vitest/Playwright smoke checks, or UI rendering. That status is assigned **only** after real browser execution -> server validation -> MySQL persistence -> reload & cross-role login -> negative authorization/plan tests are independently observed and recorded in `05-OPERATOR-EVIDENCE-AND-DEFECTS.md`.
+> **Truthfulness & Environment Gate:** No control is marked `VERIFIED_END_TO_END` solely from code existence, unit/Vitest/Playwright smoke checks, or UI rendering. Controls marked `VERIFIED_END_TO_END` below reflect **local Docker + MySQL verification** recorded in [`05-OPERATOR-EVIDENCE-AND-DEFECTS.md`](./05-OPERATOR-EVIDENCE-AND-DEFECTS.md). Final staging & production acceptance remains **gated/pending** live staging recovery (`https://clinicstaging.xoftwarex.com`), verified remote backup/restore proof, and human operator UAT sign-off via [`10-CLINIC-OPERATOR-UAT-PACK.md`](./10-CLINIC-OPERATOR-UAT-PACK.md).
 
 ---
 
@@ -88,4 +90,12 @@
 
 | Control ID | Role | Legacy Action & Manual Ref | Legacy Validation / Transitions | V2 Route / Controller / Service / Table | Downstream Links | Current State | Missing Work / Defects |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **LEGACY-MIG-01** | `admin` / CLI | **Historical Legacy SQL Parser, Dry-Run, Crosswalk & Attachment Copy** (`database/clinic_db.sql`) | Parses real `clinic_db.sql` (65 tables), creates deterministic ID crosswalk (`legacy_id_crosswalk`), re-encrypts PII/clinical text, migrates files/attachments, reconciles patient counts & peso totals (`--dry-run` first, idempotent rerun, rollback rehearsal) | `dentra:migrate-legacy` -> `MigrateLegacyClinicDataCommand`, `LegacyMigrationService` | All V2 Clinical & Financial Modules | `BROKEN` | `LegacyMigrationService::sampleLegacyDataset()` is a static 2-patient mock array! Must parse actual SQL/dump safely before any staging import approval |
+| **LEGACY-MIG-01** | `admin` / CLI | **Historical Legacy SQL Parser, Dry-Run, Crosswalk & Attachment Copy** (`database/clinic_db.sql`) | Parses real `clinic_db.sql` (65 tables), creates deterministic ID crosswalk (`legacy_id_crosswalks`), re-encrypts PII/clinical text, migrates files/attachments, reconciles patient counts & peso totals (`--dry-run` first, idempotent rerun, rollback rehearsal) | `dentra:migrate-legacy` -> `MigrateLegacyClinicDataCommand`, `LegacySqlDumpParser`, `LegacyMigrationService`, `LegacyIdCrosswalk` | All V2 Clinical & Financial Modules | `VERIFIED_END_TO_END` | **Resolved `DEF-S7-01` locally (`2026-11-09`–`2026-11-10`):** Fail-closed CLI (`--backup-proof` JSON manifest check + restored DB drill in `11`); real-dump sanitized dry-run (`zero writes`) + disposable-tenant rehearsal (`586` crosswalks, exact peso & SHA-256 parity) + idempotent rerun (`0` new rows) + `--rollback`, `Slice7LegacySqlMigrationParityTest` (`6/6`, 142 assertions), full register `EX-01..EX-13` & 65-table split documented in [`09-HISTORICAL-DATA-EXCEPTION-REGISTER.md`](./09-HISTORICAL-DATA-EXCEPTION-REGISTER.md). **Staging/Prod live cutover remains BLOCKED pending VPS SSH backup proof, HTTP 502 staging recovery, and human Clinical/Accounting sign-off (`10-CLINIC-OPERATOR-UAT-PACK.md`).** |
+
+---
+
+## 8. Pre-Release Master Hardening Closure (`2026-11-10`)
+
+- **Closed Full Regression Totals (Frozen Code, Local Docker + Isolated `clinic_v2_phpunit_test`):**
+  - TypeScript: **`0` errors** | Vitest: **`47/47` (`6` files)** | Vite Production Build: **`871` modules** | Full PHPUnit: **`647/647` (`3,918` assertions)** | Targeted Security/Isolation: **`116/116` (`614` assertions)** | Full Playwright E2E: **`10/10` (`8` specs)** on `1440x900` + `390x844`.
+- **Environment Scope Guardrail:** All `VERIFIED_END_TO_END` statuses above establish **local Release Candidate parity** only. Live staging promotion (`https://clinicstaging.xoftwarex.com`, currently observed `HTTP/2 502`) and human operator acceptance remain **pending/blocked** per [`10-CLINIC-OPERATOR-UAT-PACK.md`](./10-CLINIC-OPERATOR-UAT-PACK.md) and [`11-RELEASE-AND-INFRASTRUCTURE-READINESS.md`](./11-RELEASE-AND-INFRASTRUCTURE-READINESS.md).
