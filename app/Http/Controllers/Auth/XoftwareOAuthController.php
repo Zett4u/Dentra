@@ -202,6 +202,15 @@ class XoftwareOAuthController extends Controller
 
         $user = $result['user'];
 
+        // Platform Operator Access (Zero-PHI Boundary)
+        // Designated platform operators manage satellite integration without clinical tenant membership.
+        if ($user->isPlatformOperator()) {
+            Auth::guard('web')->login($user);
+            $request->session()->regenerate();
+
+            return redirect()->route('app.platform.integrations.xoftware');
+        }
+
         // Phase 3: Tenant and Role Resolution (Strict Fail-Closed)
         $resolution = $this->resolveTenantAndRole($user, $claims);
         if (! $resolution['authorized']) {
@@ -215,9 +224,17 @@ class XoftwareOAuthController extends Controller
         $branch = $resolution['branch'];
         $role = $resolution['role'];
 
-        // Sync local user role
-        if ($role && $user->role !== $role) {
-            $user->role = $role;
+        // Sync local user role (mapped to users.role enum: admin, doctor, staff, patient, system)
+        $mappedUserRole = match ($role) {
+            'org_owner', 'admin', 'branch_admin' => 'admin',
+            'doctor' => 'doctor',
+            'system' => 'system',
+            'patient' => 'patient',
+            default => 'staff',
+        };
+
+        if ($user->role !== $mappedUserRole) {
+            $user->role = $mappedUserRole;
             $user->save();
         }
 
