@@ -17,7 +17,7 @@ export interface AppShellLayoutProps {
     capabilities?: Record<string, boolean> | null;
     navigation?: NavigationModel | null;
     effectiveAccess?: EffectiveAccessProjection | null;
-    activeSection?: 'foundation' | 'dashboard' | 'overview' | 'patients' | 'calendar' | 'reception' | 'dcc' | 'follow-up' | 'packages' | 'billing' | 'audit' | 'admin-team';
+    activeSection?: 'foundation' | 'dashboard' | 'overview' | 'patients' | 'calendar' | 'reception' | 'dcc' | 'follow-up' | 'packages' | 'billing' | 'audit' | 'admin-team' | 'platform-integrations';
     title?: string;
     subtitle?: string;
     children: React.ReactNode;
@@ -160,7 +160,9 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                     ? 'Clinic Packages'
                     : activeSection === 'audit'
                       ? 'Audit & Activity Logs'
-                      : 'Dashboard');
+                      : activeSection === 'platform-integrations'
+                        ? 'Platform Operations & Satellite Pairing'
+                        : 'Dashboard');
 
     interface NavItem {
         id: string;
@@ -237,11 +239,24 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
         ...(canSeeAudit ? [{ id: 'audit-logs', label: 'Audit & Activity Logs', href: '/app/audit-logs', icon: 'bi-shield-check', active: activeSection === 'audit', implemented: true }] : []),
     ];
 
+    const isPlatformOperator = Boolean(resolvedUser?.is_platform_operator);
+    const platformItems: NavItem[] = [
+        ...(isPlatformOperator ? [{
+            id: 'platform-integrations',
+            label: 'Xoftware X Connection',
+            href: '/app/platform/integrations/xoftware',
+            icon: 'bi-cpu',
+            active: activeSection === 'platform-integrations',
+            implemented: true,
+        }] : []),
+    ];
+
     const sections: { label: string; items: NavItem[] }[] = [
         { label: 'Core Operations', items: coreItems },
         ...(patientItems.length > 0 ? [{ label: 'Patients', items: patientItems }] : []),
         ...(financialItems.length > 0 ? [{ label: 'Financial', items: financialItems }] : []),
         ...(adminItems.length > 0 ? [{ label: 'Administration', items: adminItems }] : []),
+        ...(platformItems.length > 0 ? [{ label: 'Platform Operations', items: platformItems }] : []),
     ];
 
     const toggleSidebar = () => {

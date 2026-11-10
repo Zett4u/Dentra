@@ -36,6 +36,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'security.headers' => SecurityHeaders::class,
             'webhook.security' => ValidateWebhookSecurity::class,
             'inertia' => HandleInertiaRequests::class,
+            'platform.operator' => \App\Http\Middleware\EnsurePlatformOperator::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

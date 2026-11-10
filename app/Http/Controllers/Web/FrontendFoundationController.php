@@ -2328,7 +2328,7 @@ class FrontendFoundationController extends Controller
         abort_unless($this->isDevAuthAllowed(), 404);
 
         $role = (string) $request->input('role', 'staff');
-        $allowedRoles = ['org_owner', 'admin', 'doctor', 'staff', 'patient'];
+        $allowedRoles = ['org_owner', 'admin', 'doctor', 'staff', 'patient', 'platform_operator'];
         if (! in_array($role, $allowedRoles, true)) {
             $role = 'staff';
         }
@@ -2391,13 +2391,21 @@ class FrontendFoundationController extends Controller
             $user = new User([
                 'first_name' => 'Dev',
                 'last_name' => ucwords(str_replace('_', ' ', $role)),
-                'role' => 'staff',
+                'role' => $role === 'platform_operator' ? 'system' : 'staff',
                 'status' => 'active',
                 'password' => 'dev-only-non-production-session',
+                'is_platform_operator' => $role === 'platform_operator',
             ]);
             $user->setEmailAddress($email);
             $user->save();
+        } else {
+            if ($role === 'platform_operator') {
+                $user->is_platform_operator = true;
+                $user->save();
+            }
         }
+
+        $membershipRole = $role === 'platform_operator' ? 'staff' : $role;
 
         TenantMembership::updateOrCreate(
             [
@@ -2405,7 +2413,7 @@ class FrontendFoundationController extends Controller
                 'user_id' => $user->id,
             ],
             [
-                'role' => $role,
+                'role' => $membershipRole,
                 'status' => 'active',
                 'joined_at' => now(),
             ]
@@ -2578,9 +2586,10 @@ class FrontendFoundationController extends Controller
         $request->session()->put('active_tenant_id', $tenant->id);
         $request->session()->put('active_branch_id', (int) $branch->id);
 
-        $redirectTo = (string) $request->input('redirect_to', '/app/foundation');
+        $defaultRedirect = $role === 'platform_operator' ? '/app/platform/integrations/xoftware' : '/app/foundation';
+        $redirectTo = (string) $request->input('redirect_to', $defaultRedirect);
         if (! str_starts_with($redirectTo, '/app/')) {
-            $redirectTo = '/app/foundation';
+            $redirectTo = $defaultRedirect;
         }
 
         return redirect($redirectTo);

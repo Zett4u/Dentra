@@ -77,6 +77,49 @@ class WebhookSecurityService
     }
 
     /**
+     * Verify asymmetric Libsodium Ed25519 signature from Central SaaS control plane.
+     * Supports both direct detached signatures and timestamped payloads.
+     */
+    public function verifyEd25519Signature(
+        string $rawPayload,
+        string $signatureBase64,
+        int|string $timestamp,
+        ?string $publicKeyBase64 = null
+    ): bool {
+        $timestampInt = (int) $timestamp;
+        $now = time();
+
+        if (abs($now - $timestampInt) > self::MAX_TIMESTAMP_DRIFT_SECONDS) {
+            Log::warning('Ed25519 webhook rejected: timestamp drift exceeded', [
+                'provided_timestamp' => $timestampInt,
+                'current_time' => $now,
+            ]);
+
+            return false;
+        }
+
+        $centralPk = $publicKeyBase64;
+        if (empty($centralPk)) {
+            $trust = \App\Models\SatellitePairingTrust::current();
+            $centralPk = $trust?->central_public_key;
+        }
+
+        if (empty($centralPk)) {
+            Log::warning('Ed25519 webhook rejected: Central public key not enrolled.');
+
+            return false;
+        }
+
+        $pairingService = app(\App\Domains\Satellite\Services\SatellitePairingService::class);
+
+        $msg1 = "{$timestampInt}.{$rawPayload}";
+        $msg2 = $rawPayload;
+
+        return $pairingService->verifyDetached($msg1, $signatureBase64, $centralPk)
+            || $pairingService->verifyDetached($msg2, $signatureBase64, $centralPk);
+    }
+
+    /**
      * Verify authoritative issuer to prevent issuer confusion.
      */
     public function verifyIssuer(string $issuer): bool
@@ -90,6 +133,15 @@ class WebhookSecurityService
 
         if (! empty($authoritativeUrl) && hash_equals(rtrim($authoritativeUrl, '/'), rtrim($issuer, '/'))) {
             return true;
+        }
+
+        try {
+            $trust = \App\Models\SatellitePairingTrust::current();
+            if ($trust && ! empty($trust->central_issuer) && hash_equals(rtrim($trust->central_issuer, '/'), rtrim($issuer, '/'))) {
+                return true;
+            }
+        } catch (\Throwable) {
+            // Non-blocking fallback
         }
 
         return false;

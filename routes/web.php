@@ -191,3 +191,14 @@ Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.acce
     Route::post('/patients/{patient}/packages/enroll', [PatientPackageController::class, 'enroll'])->name('app.patients.packages.enroll');
     Route::post('/patients/packages/{patientPackage}/payments', [PatientPackageController::class, 'recordPayment'])->name('app.patients.packages.record-payment');
 });
+
+// Restricted Platform Operations & Satellite Integration (Platform Operator only, zero PHI/clinical access)
+Route::middleware(['auth', 'platform.operator'])->prefix('app/platform')->group(function () {
+    Route::get('/integrations/xoftware', [\App\Http\Controllers\Web\PlatformConnectionController::class, 'index'])->name('app.platform.integrations.xoftware');
+    Route::post('/integrations/xoftware/pairing-request', [\App\Http\Controllers\Web\PlatformConnectionController::class, 'generatePairingRequest'])->name('app.platform.integrations.xoftware.pairing-request');
+    Route::post('/integrations/xoftware/complete-pairing', [\App\Http\Controllers\Web\PlatformConnectionController::class, 'completePairing'])->name('app.platform.integrations.xoftware.complete-pairing');
+    Route::post('/integrations/xoftware/test-connection', [\App\Http\Controllers\Web\PlatformConnectionController::class, 'testConnection'])->name('app.platform.integrations.xoftware.test-connection');
+    Route::post('/integrations/xoftware/rotate-keys', [\App\Http\Controllers\Web\PlatformConnectionController::class, 'rotateKeys'])->name('app.platform.integrations.xoftware.rotate-keys');
+    Route::post('/integrations/xoftware/disconnect', [\App\Http\Controllers\Web\PlatformConnectionController::class, 'disconnect'])->name('app.platform.integrations.xoftware.disconnect');
+    Route::get('/integrations/xoftware/logs', [\App\Http\Controllers\Web\PlatformConnectionController::class, 'logs'])->name('app.platform.integrations.xoftware.logs');
+});

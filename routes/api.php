@@ -23,6 +23,10 @@ use Illuminate\Support\Facades\Storage;
 Route::get('/v1/health', HealthCheckController::class)->name('api.v1.health');
 Route::get('/health', HealthCheckController::class)->name('api.health');
 
+// Inbound Central M2M Challenge Verification
+Route::post('/v1/integration/challenge', [\App\Http\Controllers\Api\V1\SatelliteChallengeController::class, 'handle'])->name('api.v1.integration.challenge');
+Route::post('/integration/challenge', [\App\Http\Controllers\Api\V1\SatelliteChallengeController::class, 'handle'])->name('api.integration.challenge');
+
 Route::middleware(['auth:sanctum', 'tenant.context', 'branch.context'])->group(function () {
 
     // Dynamic Navigation Endpoint (reflects subscription status & capabilities)

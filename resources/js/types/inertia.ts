@@ -5,6 +5,7 @@ export interface AuthenticatedUser {
     role?: string;
     first_name?: string;
     last_name?: string;
+    is_platform_operator?: boolean;
 }
 
 export interface TenantSharedContext {

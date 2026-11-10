@@ -42,10 +42,19 @@ class ValidateWebhookSecurity
             $signature = $request->header('X-Signature-HMAC-SHA256');
         }
 
-        if (empty($signature) || empty($timestamp) || empty($webhookId)) {
+        // Asymmetric Ed25519 Webhook Signature check
+        $ed25519Sig = $request->header('X-Signature-Ed25519') ?? $request->header('X-Xoftware-JWS-Signature');
+        $isEd25519 = ! empty($ed25519Sig) || strtoupper((string) $request->header('X-Signature-Algorithm')) === 'ED25519';
+        if ($isEd25519 && empty($ed25519Sig)) {
+            $ed25519Sig = $signature;
+        }
+
+        $activeSig = $isEd25519 ? $ed25519Sig : $signature;
+
+        if (empty($activeSig) || empty($timestamp) || empty($webhookId)) {
             return response()->json([
                 'error' => 'MISSING_WEBHOOK_HEADERS',
-                'message' => 'Missing required webhook security headers (X-Webhook-Signature/X-Xoftware-Signature, X-Webhook-Timestamp, X-Webhook-ID/X-Xoftware-Delivery).',
+                'message' => 'Missing required webhook security headers (X-Webhook-Signature/X-Xoftware-Signature/X-Signature-Ed25519, X-Webhook-Timestamp, X-Webhook-ID/X-Xoftware-Delivery).',
             ], 400);
         }
 
@@ -59,7 +68,11 @@ class ValidateWebhookSecurity
 
         // 2. Verify signature and timestamp
         $rawPayload = $request->getContent();
-        if (! $this->securityService->verifySignature($webhookId, $rawPayload, $signature, $timestamp)) {
+        $isValid = $isEd25519
+            ? $this->securityService->verifyEd25519Signature($rawPayload, (string) $activeSig, $timestamp)
+            : $this->securityService->verifySignature($webhookId, $rawPayload, (string) $activeSig, $timestamp);
+
+        if (! $isValid) {
             $driftExceeded = is_numeric($timestamp)
                 && abs(time() - (int) $timestamp) > WebhookSecurityService::MAX_TIMESTAMP_DRIFT_SECONDS;
 
@@ -68,7 +81,7 @@ class ValidateWebhookSecurity
                 'reason' => $driftExceeded ? 'timestamp_drift_exceeded' : 'signature_mismatch',
                 'message' => $driftExceeded
                     ? 'Webhook timestamp has expired (> 300s drift).'
-                    : 'Webhook HMAC signature verification failed.',
+                    : ($isEd25519 ? 'Webhook Ed25519 signature verification failed.' : 'Webhook HMAC signature verification failed.'),
             ], 401);
         }
 

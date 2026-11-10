@@ -31,6 +31,7 @@ class User extends Authenticatable
         'role',
         'status',
         'password',
+        'is_platform_operator',
     ];
 
     protected $hidden = [
@@ -44,6 +45,7 @@ class User extends Authenticatable
 
     protected $casts = [
         'password' => 'hashed',
+        'is_platform_operator' => 'boolean',
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
         'deleted_at' => 'datetime',
@@ -281,5 +283,15 @@ class User extends Authenticatable
         }
 
         return $value;
+    }
+
+    /**
+     * Check if user has restricted platform operator capabilities.
+     * Note: Platform operators manage infrastructure/integration and do NOT
+     * automatically receive clinical, patient chart, SOAP notes, or billing access.
+     */
+    public function isPlatformOperator(): bool
+    {
+        return (bool) ($this->is_platform_operator ?? false);
     }
 }

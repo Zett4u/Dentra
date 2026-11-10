@@ -49,15 +49,20 @@ class HandleInertiaRequests extends Middleware
     {
         return [
             ...parent::share($request),
-            'auth' => fn () => $this->resolveAuthenticatedTenantSession($request)
-                ? [
+            'auth' => function () use ($request) {
+                if (! $request->user()) {
+                    return null;
+                }
+
+                return [
                     'user' => [
                         'id' => (int) $request->user()->id,
                         'name' => (string) $request->user()->name,
                         'email' => '',
+                        'is_platform_operator' => (bool) ($request->user()->is_platform_operator ?? false),
                     ],
-                ]
-                : null,
+                ];
+            },
             'tenant' => function () use ($request) {
                 if (! $this->resolveAuthenticatedTenantSession($request)) {
                     return null;
