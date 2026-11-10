@@ -30,7 +30,7 @@
         <env name="DB_CONNECTION" value="mysql"/>
         <env name="DB_HOST" value="dentra-s0-mysql"/>
         <env name="DB_PORT" value="3306"/>
-        <env name="DB_DATABASE" value="clinic_v2_testing"/>
+        <env name="DB_DATABASE" value="clinic_v2_phpunit_test"/>
         <env name="DB_USERNAME" value="dentra_tester"/>
         <env name="DB_PASSWORD" value="TestSecret123!"/>
         <env name="DB_URL" value=""/>

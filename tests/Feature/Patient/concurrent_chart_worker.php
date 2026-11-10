@@ -4,12 +4,13 @@ use App\Domains\Patient\Services\ChartNumberService;
 use Illuminate\Contracts\Console\Kernel;
 use Tests\TestCase;
 
+$targetDatabase = getenv('DB_DATABASE') ?: ($_ENV['DB_DATABASE'] ?? 'clinic_v2_phpunit_test');
 putenv('APP_ENV=testing');
 putenv('DB_CONNECTION=mysql');
-putenv('DB_DATABASE=clinic_v2_testing');
+putenv("DB_DATABASE={$targetDatabase}");
 $_ENV['APP_ENV'] = 'testing';
 $_ENV['DB_CONNECTION'] = 'mysql';
-$_ENV['DB_DATABASE'] = 'clinic_v2_testing';
+$_ENV['DB_DATABASE'] = $targetDatabase;
 
 require __DIR__.'/../../../vendor/autoload.php';
 

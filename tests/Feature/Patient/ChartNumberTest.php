@@ -119,10 +119,11 @@ class ChartNumberTest extends TestCase
                     2 => ['pipe', 'w'],
                 ];
 
+                $activeTestDb = (string) config('database.connections.mysql.database', 'clinic_v2_phpunit_test');
                 $workerEnv = array_merge($_ENV, [
                     'APP_ENV' => 'testing',
                     'DB_CONNECTION' => 'mysql',
-                    'DB_DATABASE' => 'clinic_v2_testing',
+                    'DB_DATABASE' => $activeTestDb,
                     'SystemRoot' => getenv('SystemRoot') ?: 'C:\Windows',
                     'PATH' => getenv('PATH') ?: '/bin:/usr/bin',
                 ]);

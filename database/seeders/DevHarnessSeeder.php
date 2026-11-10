@@ -323,12 +323,13 @@ class DevHarnessSeeder extends Seeder
         ]);
 
         // Walk-in ticket for Patient 2 in waiting room (TV display & reception)
-        QueueTicket::firstOrCreate([
+        $walkInTicket = QueueTicket::withoutGlobalScopes()->withTrashed()->firstOrNew([
             'tenant_id' => $tenantA->id,
             'branch_id' => $branchA1->id,
             'queue_code' => 'W-01',
+        ]);
+        $walkInTicket->fill([
             'queue_date' => $today->toDateString(),
-        ], [
             'queue_number' => 1,
             'patient_id' => $patient2->id,
             'dentist_user_id' => $doctorSantos->id,
@@ -339,7 +340,9 @@ class DevHarnessSeeder extends Seeder
             'checked_in_by_user_id' => $staffA->id,
             'check_in_time' => now(),
             'notes' => 'Synthetic walk-in patient in waiting room',
+            'deleted_at' => null,
         ]);
+        $walkInTicket->save();
 
         // In-Chair Visit for Patient 3 with Dr. Santos (demonstrating DCC active chair session)
         $visit3 = PatientVisit::firstOrCreate([

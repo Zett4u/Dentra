@@ -214,6 +214,20 @@ abstract class TestCase extends BaseTestCase
 
     protected function refreshTestDatabase()
     {
+        $conn = config('database.default', 'mysql');
+        $activeDb = strtolower(trim((string) config("database.connections.{$conn}.database")));
+
+        if (! \Illuminate\Foundation\Testing\RefreshDatabaseState::$migrated) {
+            if (! \Illuminate\Support\Facades\Schema::hasTable('migrations')) {
+                $this->artisan('migrate', ['--force' => true]);
+            } elseif ($activeDb === 'clinic_v2_phpunit_test') {
+                $this->artisan('migrate', ['--force' => true]);
+            }
+
+            $this->app[\Illuminate\Contracts\Console\Kernel::class]->setArtisan(null);
+            \Illuminate\Foundation\Testing\RefreshDatabaseState::$migrated = true;
+        }
+
         $this->beginDatabaseTransaction();
     }
 
