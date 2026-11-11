@@ -211,7 +211,8 @@ export default function PublicDisplay({
                         }`}
                         title={audioEnabled ? 'Audio Chime Enabled' : 'Click to Enable Audio Chime'}
                     >
-                        {audioEnabled ? '🔔 Sound On' : '🔕 Muted'}
+                        <i className={`bi ${audioEnabled ? 'bi-bell-fill' : 'bi-bell-slash'} mr-1.5`} />
+                        {audioEnabled ? 'Sound On' : 'Muted'}
                     </button>
 
                     {/* Fullscreen Button */}
@@ -221,7 +222,8 @@ export default function PublicDisplay({
                         className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold transition-colors border border-slate-700"
                         title="Toggle Fullscreen"
                     >
-                        {isFullscreen ? 'Exit Fullscreen' : '⛶ Fullscreen'}
+                        <i className={`bi ${isFullscreen ? 'bi-fullscreen-exit' : 'bi-arrows-fullscreen'} mr-1.5`} />
+                        {isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
                     </button>
                 </div>
             </header>
@@ -245,7 +247,7 @@ export default function PublicDisplay({
                     {servingTickets.length === 0 ? (
                         <div className="flex-1 flex flex-col items-center justify-center p-12 rounded-3xl bg-[#0b192e]/60 border-2 border-dashed border-slate-800 text-center">
                             <div className="h-20 w-20 rounded-2xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-3xl text-blue-400 mb-4">
-                                👨‍⚕️
+                                <i className="bi bi-heart-pulse" aria-hidden="true" />
                             </div>
                             <h3 className="text-xl font-bold text-slate-200 mb-1">
                                 Operatories Preparing for Next Patient
@@ -320,7 +322,7 @@ export default function PublicDisplay({
 
                     {waitingTickets.length === 0 ? (
                         <div className="flex-1 flex flex-col items-center justify-center p-8 rounded-3xl bg-[#0b192e]/40 border border-slate-800 text-center">
-                            <span className="text-3xl mb-2">🛋️</span>
+                            <i className="bi bi-check2-circle text-3xl text-slate-400 mb-2" aria-hidden="true" />
                             <h3 className="text-base font-bold text-slate-300">Queue is Clear</h3>
                             <p className="text-xs text-slate-500 mt-1">No additional patients currently waiting in line.</p>
                         </div>

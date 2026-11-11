@@ -92,7 +92,7 @@ class AppointmentCalendarController extends Controller
             ->get()
             ->map(fn ($d) => [
                 'id' => (int) $d->id,
-                'name' => 'Dr. '.$d->first_name.' '.$d->last_name,
+                'name' => (string) preg_replace('/^(Dr\.\s*)+/i', 'Dr. ', trim('Dr. '.$d->first_name.' '.$d->last_name)),
                 'specialization' => $d->specialization ?? 'General Dentistry',
                 'license_number' => $d->license_number,
                 'queue_status' => $d->queue_status ?? 'available',

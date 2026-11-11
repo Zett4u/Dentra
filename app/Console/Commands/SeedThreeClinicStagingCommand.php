@@ -420,19 +420,19 @@ class SeedThreeClinicStagingCommand extends Command
                     ['tenant_id' => $tenant->id, 'user_id' => $user->id],
                     [
                         'license_number' => $p['license'],
-                        'verification_status' => 'verified',
                         'specialization' => 'General Clinical Dentistry & Prosthodontics',
                         'primary_branch_id' => $branch->id,
                         'chair_assignment' => 'Chair 1',
                         'can_prescribe' => true,
                         'can_supervise' => true,
                         'can_collect_payments' => true,
-                        'status' => 'active',
                         'queue_status' => 'available',
-                        'verified_at' => now()->subDays(60),
-                        'verified_by_user_id' => $users['owner']->id ?? $user->id,
                     ]
                 );
+
+                if (isset($users['owner'])) {
+                    $profile->verify($users['owner']);
+                }
 
                 DentistSchedule::withoutGlobalScopes()->updateOrCreate(
                     ['tenant_id' => $tenant->id, 'dentist_user_id' => $user->id, 'branch_id' => $branch->id],

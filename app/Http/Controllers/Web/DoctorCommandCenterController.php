@@ -143,7 +143,7 @@ class DoctorCommandCenterController extends Controller
         $timezone = $branch?->getTimezone() ?? 'Asia/Manila';
         $today = CarbonImmutable::now($timezone)->toDateString();
         $dentistUser = User::find($dentistUserId);
-        $dentistName = $dentistUser ? trim("Dr. {$dentistUser->first_name} {$dentistUser->last_name}") : 'Unknown Doctor';
+        $dentistName = $dentistUser ? (string) preg_replace('/^(Dr\.\s*)+/i', 'Dr. ', trim("Dr. {$dentistUser->first_name} {$dentistUser->last_name}")) : 'Unknown Doctor';
 
         // 1. Doctor's queue tickets for today
         $doctorTickets = QueueTicket::where('tenant_id', $tenantId)

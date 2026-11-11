@@ -2,8 +2,8 @@ import { test, expect } from '@playwright/test';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 
-const ARTIFACT_DIR = '/home/zendrick/.gemini/antigravity/brain/ea1486db-c404-4d16-8adf-e28566116c05';
-const VAULT_FILE = '/home/zendrick/projects/Xoftware_X/.env.qa-vault.json';
+const ARTIFACT_DIR = process.env.ARTIFACT_DIR || '/tmp/ws1_012_evidence';
+const VAULT_FILE = process.env.QA_VAULT_FILE || '.env.qa-vault.json';
 
 function generateTotp(base32Secret: string): string {
     const base32chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -78,15 +78,21 @@ async function ssoLogin(page: any, email: string) {
         }
         const verifyButton = page.locator('button:has-text("Verify & Continue")');
         await expect(verifyButton).toBeEnabled({ timeout: 5000 });
-        await verifyButton.click();
+        await verifyButton.click({ force: true });
         await page.waitForTimeout(2000);
     }
 
+    // Dismiss any modal/cookie barrier
+    const cookieAccept2 = page.locator('button:has-text("Accept All"), button:has-text("Allow all"), button:has-text("Accept Essential")');
+    if (await cookieAccept2.isVisible({ timeout: 2000 }).catch(() => false)) {
+        await cookieAccept2.first().click({ force: true }).catch(() => { });
+    }
+
     // Handle OAuth Authorize consent screen if present
-    const consentBtn = page.locator('button:has-text("Authorize"), button:has-text("Allow"), button:has-text("Approve")');
-    if (await consentBtn.isVisible({ timeout: 4000 }).catch(() => false)) {
+    const consentBtn = page.locator('form[action*="/oauth/authorize"] button[type="submit"]:has-text("Authorize"), button[type="submit"]:has-text("Authorize")');
+    if (await consentBtn.isVisible({ timeout: 5000 }).catch(() => false)) {
         console.log(`[SSO] Authorizing OAuth client application...`);
-        await consentBtn.click();
+        await consentBtn.first().evaluate((btn: HTMLElement) => btn.click());
     }
 
     // Wait for DENTRA callback & landing

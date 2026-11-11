@@ -65,6 +65,10 @@ class ThreeClinicAuthoritativeIntegrationTest extends TestCase
         $queueA = QueueTicket::withoutGlobalScopes()->where('tenant_id', $clinicA->id)->get();
         $this->assertCount(6, $queueA);
 
+        $doctorA = User::findByEmail('qa.doctor.clinica@qa.staging.xoftwarex.com');
+        $this->assertNotNull($doctorA);
+        $this->assertTrue($doctorA->isVerifiedDentist($clinicA->id), 'Seeded Clinic A doctor must hold verified PRC credential standing for DCC/EMR access.');
+
         // 2. Clinic B (Expired Pro)
         $clinicB = Tenant::where('xoftware_org_id', '15fba33b-edc5-4112-b139-944f19005790')->first();
         $this->assertNotNull($clinicB);

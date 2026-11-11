@@ -1,7 +1,7 @@
 # 10 — Clinic Operator UAT Pack & Exception Acceptance Checklist
 
 **System Under Test:** DENTRA V2 Clinical Platform (WS1 Release Candidate)  
-**Primary Staging URL (Blocked — Pending Remote Deploy Recovery):** `https://clinicstaging.xoftwarex.com`  
+**Primary Staging URL (Live & Verified — 2026-11-11):** `https://clinicstaging.xoftwarex.com`  
 **Local Docker Sandbox Verification URL (Non-Production Fallback):** `http://127.0.0.1:8000`  
 **Document Purpose:** Guide non-technical clinic owners, administrators, receptionists, doctors, and billing personnel through live browser User Acceptance Testing (UAT) using **strictly synthetic QA clinics and patients**, plus formal Clinical & Accounting review of historical legacy data exceptions prior to any staging/production cutover.
 
@@ -25,6 +25,26 @@ All UAT accounts correspond to the three synthetic clinics provisioned via `php 
 | **Local Docker Fallback (`dentra-manila` / `smile-cebu` / `dentra-expired-readonly`)** | Local PoC Sandbox Only *(if staging 502 unresolved)* | - `admin@dentra-manila.test`, `staff@dentra-manila.test`, `dr.santos@dentra-manila.test`, `dr.reyes@dentra-manila.test` *(or Local Test Session Harness buttons on `/login`)* | `LDC-0001` (Juan Cruz), `LDC-0002` (Maria Dela Cruz), `LDC-0003` (Gabriel Santos) |
 
 **Login Instructions:** Navigate to `/login`, verify the card displays **Workforce Email** + **Continue with Xoftware X**, **Sign in with Google**, and **Sign in with Xoftware X** without leaking tenant data, then complete Central SSO login (or local test harness on `127.0.0.1:8000` only).
+
+### 1.1 Live Staging Automated Browser & Database Pre-Verification Summary (`2026-11-11`)
+
+On `2026-11-11T10:55+08:00`, all 7 role-based and entitlement scenarios were executed live against `https://clinicstaging.xoftwarex.com` via Central OAuth2/PKCE + TOTP 2FA (`tests/e2e/master_clinic_uat_suite.mjs`) and independently cross-checked against the live `dentra_staging_mysql` database (`7/7` scenarios passed, exit code `0`). All human acceptance checkboxes below remain **unmarked** for human operator sign-off.
+
+| Scenario | QA Account & Tenant Scope | Live Browser HTTP & UI Outcome | Live Staging MySQL Verification | Captured Redacted Screenshots |
+| :--- | :--- | :--- | :--- | :--- |
+| **1. Clinic Owner** | `qa.owner.clinica@qa.staging.xoftwarex.com` (`tenant_id=3`, `DENTRA QA Clinic A`, Active Pro) | `/app/foundation` (`200`), `/app/billing/packages` (`200`), `/app/billing` (`200`), `/app/audit-logs` (`200`); reload verified | `clinic_packages` queried (`tenant_id=3`); `TenantSubscription` active `clinic-pro` | `uat_01_owner_foundation.png`, `uat_01_owner_packages_catalog.png` |
+| **2. Clinic Admin** | `qa.admin.clinica@qa.staging.xoftwarex.com` (`tenant_id=3`, `DENTRA QA Clinic A`, Active Pro) | `/app/foundation` (`200`), `POST /app/foundation/dentists/17/verify` (`200`), `/app/patients` (`200`), `/app/calendar` (`200`) | `dentist_profiles` (`user_id=17`) verified (`verification_status='verified'`, `verified_by_user_id=16`); `patients=27` | `uat_02_admin_patients_directory.png`, `uat_02_admin_calendar_oversight.png` |
+| **3. Receptionist** | `qa.staff.clinica@qa.staging.xoftwarex.com` (`tenant_id=3`, `DENTRA QA Clinic A`, Active Pro) | `/app/staff/dashboard` (`200`), `/app/patients` (`200`), `/app/follow-ups` (`200`), Public TV `/display/dentra-qa-clinic-a/dentra-qa-clinic-a-main` (`200`), `/app/dcc` (`403` role guard) | Public display `/state` JSON (`200`) verified `ZeroPHI=true`; `patient_visits=3` | `uat_03_receptionist_patients.png`, `uat_03_receptionist_queue_dashboard.png`, `uat_03b_public_tv_display.png`, `uat_03c_receptionist_followups.png` |
+| **4. Doctor** | `qa.doctor.clinica@qa.staging.xoftwarex.com` (`tenant_id=3`, `DENTRA QA Clinic A`, Active Pro, `PRC-0018961`) | `/app/dcc` (`200`), `/app/clinical/encounters/16` (`200`), `/app/follow-ups` (`200` doctor-scoped) | `patient_tooth_records=3` (`tenant_id=3`); encounter `#16` locked historical integrity preserved | `uat_04_doctor_dcc.png`, `uat_04b_doctor_followup.png`, `uat_04c_doctor_encounter_workspace.png` |
+| **5. Billing Personnel** | `qa.staff.clinica@qa.staging.xoftwarex.com` (`tenant_id=3`, `DENTRA QA Clinic A`, Active Pro) | `/app/billing` (`200`), `/app/billing/invoices/17` (`200`), `POST /app/billing/invoices/17/void` (`403` non-admin guard) | `invoices=2` (`INV-QA-A-0001` Paid `₱2,500.00`, `INV-QA-A-0002` Partial `₱4,000.00 / ₱8,500.00`), `payment_transactions=2` | `uat_05_billing_invoices_hub.png`, `uat_05b_billing_invoice_detail.png` |
+| **6. Expired Clinic B** | `qa.owner.clinicb@qa.staging.xoftwarex.com` (`tenant_id=4`, `DENTRA QA Clinic B`, Expired Pro) | `/app/foundation` (`200`), `/app/patients` (`200`), `/app/billing` (`200`), `POST /app/patients` (`403`), cross-tenant `/app/clinical/encounters/16` (`404`) | `patients` count unchanged (`25 -> 25`, zero rows mutated) | `uat_06_clinicb_expired_foundation.png`, `uat_06b_clinicb_historical_patients.png` |
+| **7. Starter Clinic C** | `qa.owner.clinicc@qa.staging.xoftwarex.com` (`tenant_id=5`, `DENTRA QA Clinic C`, Active `clinic-starter`) | `/app/foundation` (`200`), `/app/patients` (`200`), `/app/calendar` (`200`); Pro-gated `/app/dcc` (`403`), `/app/billing` (`403`), `/app/billing/packages` (`403`) | `tenant_subscriptions.plan_code = 'clinic-starter'` (`tenant_id=5`) | `uat_07_clinicc_starter_foundation.png`, `uat_07b_clinicc_dcc_gated.png`, `uat_07c_clinicc_billing_gated.png` |
+
+**Defects Discovered & Remediated on Branch `feat/ws1-012-clinic-operator-uat`:**
+- **`DEF-WS1-012-01` (P1 — Seeded QA Doctor Unverified Standing Blocking `/app/dcc` & Encounters with HTTP 403):** `SeedThreeClinicStagingCommand` passed `verification_status` to `DentistProfile::updateOrCreate()`, which excludes credentialing fields from `$fillable`. Remediated by invoking `$profile->verify($users['owner'])` in `SeedThreeClinicStagingCommand.php` and verified live on staging via Admin endpoint `POST /app/foundation/dentists/17/verify`.
+- **`DEF-WS1-012-02` (P2 — E2E OAuth Consent Selector Collision & Route Mismatches):** `button:has-text("Allow")` matched the cookie banner's `Allow all` button on `staging.xoftwarex.com/oauth/authorize` instead of the OAuth `Authorize` submit button. Remediated in `tests/e2e/three_clinic_staging_acceptance.spec.ts` and `tests/e2e/master_clinic_uat_suite.mjs`.
+- **`DEF-WS1-012-03` (P2 — Public Waiting Room TV Display Missing-Glyph Tofu Boxes):** Raw Unicode emojis (`🔔`, `⛶`, `👨‍⚕️`, `🛋️`) rendered as missing-glyph boxes in headless/Linux fonts on `/display/{tenant}/{branch}`. Replaced with Bootstrap Icons (`bi-bell-fill`, `bi-arrows-fullscreen`, `bi-heart-pulse`, `bi-check2-circle`) in `resources/js/Pages/Queue/PublicDisplay.tsx`.
+- **`DEF-WS1-012-04` (P2 — Duplicate `"Dr. Dr."` Prefix When Doctor `first_name` Contains `"Dr."`):** Normalized `"Dr. "` prefix formatting with `preg_replace('/^(Dr\.\s*)+/i', 'Dr. ', ...)` in `StaffDashboardController.php`, `AppointmentCalendarController.php`, and `DoctorCommandCenterController.php`.
 
 ---
 
