@@ -17,7 +17,7 @@ export interface AppShellLayoutProps {
     capabilities?: Record<string, boolean> | null;
     navigation?: NavigationModel | null;
     effectiveAccess?: EffectiveAccessProjection | null;
-    activeSection?: 'foundation' | 'dashboard' | 'overview' | 'patients' | 'calendar' | 'reception' | 'dcc' | 'follow-up' | 'packages' | 'billing' | 'audit' | 'admin-team' | 'platform-integrations';
+    activeSection?: 'foundation' | 'dashboard' | 'overview' | 'patients' | 'calendar' | 'reception' | 'dcc' | 'follow-up' | 'packages' | 'billing' | 'audit' | 'admin-team' | 'admin-invitations' | 'admin-doctors' | 'admin-staff-matrix' | 'admin-branches' | 'admin-roles' | 'admin-preferences' | 'admin-exports' | 'platform-integrations';
     title?: string;
     subtitle?: string;
     children: React.ReactNode;
@@ -237,7 +237,58 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
     ];
 
     const adminItems: NavItem[] = [
-        ...(canSeeAdmin ? [{ id: 'admin-team', label: 'Team & Branches', href: '/app/foundation#team-section', icon: 'bi-people', active: isTeamHashActive, implemented: true }] : []),
+        ...(canSeeAdmin
+            ? [
+                  {
+                      id: 'admin-team',
+                      label: 'Team & Branches',
+                      href: '/app/admin/team',
+                      icon: 'bi-people',
+                      active:
+                          activeSection === 'admin-team' ||
+                          activeSection === 'admin-invitations' ||
+                          activeSection === 'admin-staff-matrix' ||
+                          activeSection === 'admin-roles',
+                      implemented: true,
+                  },
+                  {
+                      id: 'admin-doctors',
+                      label: 'Doctors & Schedules',
+                      href: '/app/admin/doctors',
+                      icon: 'bi-person-badge',
+                      active: activeSection === 'admin-doctors',
+                      implemented: true,
+                  },
+                  {
+                      id: 'admin-branches',
+                      label: 'Operational Branches',
+                      href: '/app/admin/branches',
+                      icon: 'bi-building',
+                      active: activeSection === 'admin-branches',
+                      implemented: true,
+                  },
+                  {
+                      id: 'admin-preferences',
+                      label: 'Clinic Settings',
+                      href: '/app/admin/preferences',
+                      icon: 'bi-sliders',
+                      active: activeSection === 'admin-preferences',
+                      implemented: true,
+                  },
+                  ...(resolvedEffectiveAccess?.can_export || resolvedCapabilities?.['data.export']
+                      ? [
+                            {
+                                id: 'admin-exports',
+                                label: 'Data Exports',
+                                href: '/app/admin/exports',
+                                icon: 'bi-cloud-arrow-down',
+                                active: activeSection === 'admin-exports',
+                                implemented: true,
+                            },
+                        ]
+                      : []),
+              ]
+            : []),
         ...(canSeeAudit ? [{ id: 'audit-logs', label: 'Audit & Activity Logs', href: '/app/audit-logs', icon: 'bi-shield-check', active: activeSection === 'audit', implemented: true }] : []),
     ];
 
@@ -409,9 +460,6 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                             </div>
                         ))}
 
-                        <div className="sr-only">
-                            <Link href="/app/foundation">Foundation POC</Link>
-                        </div>
                     </nav>
                 </aside>
 

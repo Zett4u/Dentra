@@ -37,9 +37,11 @@ test.describe('DENTRA V2 — P0 Clinic Workforce Management & Single Canonical L
         // Close menu
         await page.getByTestId('user-menu-button').click();
 
-        // 3. Verify Seat & Branch Quota Banner and Team & Users Tab
+        // 3. Verify Seat & Branch Quota Banner and navigate to Team & Users module
         await expect(page.getByTestId('seat-quota-banner')).toBeVisible();
         await expect(page.getByTestId('tab-team')).toBeVisible();
+        await page.getByTestId('tab-team').click();
+        await page.waitForURL('**/app/admin/team');
         await expect(page.getByTestId('team-members-table')).toBeVisible();
 
         await page.screenshot({

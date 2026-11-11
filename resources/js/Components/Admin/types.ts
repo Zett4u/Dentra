@@ -1,0 +1,327 @@
+import type { SharedInertiaProps } from '@/types/inertia';
+
+export interface FoundationBranch {
+    id: number;
+    name: string;
+    slug: string;
+    status: 'active' | 'inactive';
+    address: string | null;
+    phone: string | null;
+    reply_to_email?: string | null;
+    operating_hours: string | null;
+    operations_mode?: string | null;
+    memberships_count: number;
+}
+
+export interface DentistBranchSchedule {
+    branch_id: number;
+    mon_working: boolean;
+    mon_start: string;
+    mon_end: string;
+    tue_working: boolean;
+    tue_start: string;
+    tue_end: string;
+    wed_working: boolean;
+    wed_start: string;
+    wed_end: string;
+    thu_working: boolean;
+    thu_start: string;
+    thu_end: string;
+    fri_working: boolean;
+    fri_start: string;
+    fri_end: string;
+    sat_working: boolean;
+    sat_start: string;
+    sat_end: string;
+    sun_working: boolean;
+    sun_start: string;
+    sun_end: string;
+    lunch_start: string;
+    lunch_end: string;
+    slot_duration_minutes: number;
+    appointment_buffer_minutes: number;
+    max_patients_per_day: number;
+}
+
+export interface FoundationDentist {
+    id: number;
+    user_id: number;
+    name: string;
+    email: string;
+    license_number: string;
+    specialization: string;
+    primary_branch_id?: number | null;
+    chair_assignment?: string | null;
+    verification_status: 'unverified' | 'verified' | 'revoked';
+    is_verified: boolean;
+    verified_at: string | null;
+    verified_by_name?: string | null;
+    can_prescribe: boolean;
+    can_supervise: boolean;
+    can_collect_payments?: boolean;
+    queue_status?: 'available' | 'busy' | 'on_break' | 'offline';
+    expires_at?: string | null;
+    leave_dates?: string[];
+    schedules?: DentistBranchSchedule[];
+    upcoming_appointments_count?: number;
+}
+
+export interface FoundationMember {
+    user_id: number;
+    name: string;
+    first_name?: string;
+    last_name?: string;
+    email: string;
+    phone?: string | null;
+    workforce_code?: string | null;
+    tenant_role: string;
+    staff_category?: string | null;
+    operational_preset?: string | null;
+    status: 'active' | 'suspended' | 'inactive' | string;
+    suspension_reason?: string | null;
+    assigned_branch_ids: number[];
+    primary_branch_id?: number | null;
+    branch_assignments?: Array<{
+        branch_id: number;
+        role: string;
+        operational_preset?: string | null;
+        capability_overrides?: Record<string, boolean>;
+    }>;
+    capability_overrides?: Record<string, boolean>;
+    effective_capabilities?: string[];
+    dentist_profile?: FoundationDentist | null;
+    joined_at?: string | null;
+    revoked_at?: string | null;
+    recent_activity?: Array<{
+        id: number;
+        action: string;
+        created_at: string | null;
+        context?: Record<string, unknown>;
+    }>;
+}
+
+export interface FoundationInvitation {
+    id: number;
+    email: string;
+    first_name: string | null;
+    last_name: string | null;
+    full_name: string;
+    role: string;
+    staff_category: string | null;
+    branch_ids: number[];
+    primary_branch_id: number | null;
+    primary_branch_name: string | null;
+    license_number: string | null;
+    specialization: string | null;
+    status: string;
+    sent_count: number;
+    last_sent_at: string | null;
+    expires_at: string | null;
+    accepted_at: string | null;
+    revoked_at: string | null;
+    invited_by_name: string;
+}
+
+export interface SeatGovernanceProps {
+    plan_code: string;
+    subscription_state: string;
+    grace_period_ends_at: string | null;
+    max_users: number;
+    used_users: number;
+    pending_invitations: number;
+    reserved_seats: number;
+    max_doctors: number;
+    used_doctors: number;
+    pending_doctor_invitations: number;
+    reserved_doctor_seats: number;
+    max_branches: number;
+    used_branches: number;
+    delegable_capabilities: Array<{
+        key: string;
+        label: string;
+        group: string;
+    }>;
+    role_permission_matrix: Array<{
+        category: string;
+        org_owner: string;
+        admin: string;
+        branch_admin: string;
+        doctor_verified: string;
+        doctor_unverified: string;
+        receptionist: string;
+        dental_assistant: string;
+        administrative_staff: string;
+    }>;
+}
+
+export interface FoundationExport {
+    id: number;
+    status: string;
+    checksum: string | null;
+    file_size_bytes: number | null;
+    created_at: string | null;
+    completed_at: string | null;
+    download_url: string;
+}
+
+export interface FoundationProcedureTemplate {
+    id: number;
+    trigger_keyword: string;
+    finding_text: string;
+    default_fee: number;
+    clinical_summary: string | null;
+    tooth_number_hint: string | null;
+    is_active: boolean;
+}
+
+export interface ClinicSettings {
+    name: string;
+    timezone: string;
+    currency: string;
+    default_clinical_chart: 'digital_index_card' | 'odontogram' | 'split';
+    operations_mode?: 'solo_practice' | 'team_based' | 'custom';
+    reply_to_email?: string | null;
+}
+
+export interface AdminPermissions {
+    can_manage_team: boolean;
+    can_invite_staff: boolean;
+    can_verify_doctors: boolean;
+    can_create_branches: boolean;
+    can_edit_branches: boolean;
+    can_toggle_branches: boolean;
+    can_manage_preferences: boolean;
+    can_export_data: boolean;
+}
+
+export interface DashboardAlertItem {
+    id: string;
+    severity: 'critical' | 'warning' | 'info';
+    title: string;
+    description: string;
+    action_label: string;
+    href: string;
+}
+
+export interface DashboardActivityItem {
+    id: number;
+    action: string;
+    summary: string;
+    actor_name: string;
+    resource_type: string | null;
+    occurred_at: string | null;
+}
+
+export interface DashboardOverviewData {
+    generated_at: string;
+    today_label: string;
+    timezone: string;
+    scope: {
+        mode: 'branch' | 'tenant';
+        branch_id: number | null;
+        branch_name: string;
+        branch_ids: number[];
+        can_toggle_tenant_scope: boolean;
+    };
+    appointments: {
+        today_total: number;
+        confirmed: number;
+        pending_confirmation: number;
+        in_clinic: number;
+        completed: number;
+        cancelled_or_no_show: number;
+        upcoming_7_days: number;
+    };
+    queue: {
+        entitled: boolean;
+        waiting: number;
+        in_consultation: number;
+        completed_today: number;
+        cancelled_today: number;
+        walk_ins_today: number;
+        active_tickets: number;
+    };
+    doctors_and_staff: {
+        active_doctors: number;
+        verified_doctors: number;
+        unverified_doctors: number;
+        available_doctors_now: number;
+        busy_or_on_break_doctors: number;
+        on_leave_today_doctors: number;
+        active_staff: number;
+        active_admins: number;
+        total_active_in_scope: number;
+        preview: Array<{
+            user_id: number;
+            name: string;
+            specialization: string;
+            is_verified: boolean;
+            verification_status: string;
+            queue_status: string;
+            chair_assignment?: string | null;
+        }>;
+    };
+    collections: {
+        entitled: boolean;
+        currency: string;
+        today_collected: number;
+        today_transactions_count: number;
+        month_collected: number;
+        outstanding_balance: number;
+        open_invoices_count: number;
+    };
+    follow_ups: {
+        pending_total: number;
+        overdue: number;
+        due_today: number;
+        unconfirmed_appointments: number;
+    };
+    alerts: DashboardAlertItem[];
+    recent_activity: DashboardActivityItem[];
+}
+
+export interface AdminBaseProps extends SharedInertiaProps {
+    isAdmin?: boolean;
+    adminPermissions?: AdminPermissions;
+    branches?: FoundationBranch[];
+    seatGovernance?: SeatGovernanceProps | null;
+}
+
+export const DEFAULT_SCHEDULE = (branchId: number): DentistBranchSchedule => ({
+    branch_id: branchId,
+    mon_working: true,
+    mon_start: '09:00',
+    mon_end: '17:00',
+    tue_working: true,
+    tue_start: '09:00',
+    tue_end: '17:00',
+    wed_working: true,
+    wed_start: '09:00',
+    wed_end: '17:00',
+    thu_working: true,
+    thu_start: '09:00',
+    thu_end: '17:00',
+    fri_working: true,
+    fri_start: '09:00',
+    fri_end: '17:00',
+    sat_working: true,
+    sat_start: '09:00',
+    sat_end: '15:00',
+    sun_working: false,
+    sun_start: '09:00',
+    sun_end: '15:00',
+    lunch_start: '12:00',
+    lunch_end: '13:00',
+    slot_duration_minutes: 30,
+    appointment_buffer_minutes: 0,
+    max_patients_per_day: 16,
+});
+
+export function formatMoney(amount: number, currency = 'PHP'): string {
+    const symbol = currency === 'USD' ? '$' : '₱';
+    return `${symbol}${Number(amount || 0).toLocaleString('en-PH', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+    })}`;
+}
+

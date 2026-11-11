@@ -1,0 +1,1050 @@
+<?php
+
+namespace App\Domains\Admin\Services;
+
+use App\Context\BranchContext;
+use App\Context\TenantContext;
+use App\Domains\Subscription\Contracts\CapabilityResolver;
+use App\Domains\Subscription\Contracts\EntitlementResolver;
+use App\Domains\Subscription\Enums\SubscriptionState;
+use App\Models\Appointment;
+use App\Models\Branch;
+use App\Models\BranchMembership;
+use App\Models\ClinicalFollowUp;
+use App\Models\DataExport;
+use App\Models\DentistProfile;
+use App\Models\DentistSchedule;
+use App\Models\Invoice;
+use App\Models\NotificationDelivery;
+use App\Models\PaymentTransaction;
+use App\Models\ProcedureTemplate;
+use App\Models\QueueTicket;
+use App\Models\SecurityAuditEvent;
+use App\Models\Tenant;
+use App\Models\TenantMembership;
+use App\Models\TenantSubscription;
+use App\Models\User;
+use App\Models\WorkforceInvitation;
+use Carbon\CarbonImmutable;
+use Illuminate\Http\Request;
+
+class ClinicAdminWorkspaceService
+{
+    private const ADMIN_ROLES = ['org_owner', 'admin', 'branch_admin'];
+
+    private const TENANT_WIDE_ROLES = ['org_owner', 'admin'];
+
+    private const READ_ONLY_STATES = ['grace', 'grace_period', 'expired', 'suspended', 'none', 'cancelled'];
+
+    private const OPEN_FOLLOW_UP_STATUSES = [
+        ClinicalFollowUp::STATUS_SCHEDULED,
+        ClinicalFollowUp::STATUS_CONTACTED,
+        ClinicalFollowUp::STATUS_AWAITING_RESPONSE,
+        ClinicalFollowUp::STATUS_CONFIRMED,
+    ];
+
+    public function __construct(
+        private readonly CapabilityResolver $capabilityResolver,
+        private readonly EntitlementResolver $entitlementResolver,
+    ) {}
+
+    /**
+     * Resolve administrative role standing, authorized branches, and active dashboard filter scope.
+     *
+     * @return array<string, mixed>
+     */
+    public function resolveContext(User $actor, int $tenantId, ?int $activeBranchId, Request $request): array
+    {
+        $membership = $actor->getActiveTenantMembership($tenantId);
+        $role = $membership?->role ?? ($actor->role ?? 'staff');
+        $isAdmin = $membership !== null && in_array($role, self::ADMIN_ROLES, true);
+        $isTenantWideAdmin = $membership !== null && in_array($role, self::TENANT_WIDE_ROLES, true);
+
+        $allTenantBranches = Branch::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->orderBy('name')
+            ->get();
+
+        $authorizedBranchIds = $isTenantWideAdmin
+            ? $allTenantBranches->pluck('id')->map(fn ($id) => (int) $id)->values()->all()
+            : BranchMembership::where('tenant_id', $tenantId)
+                ->where('user_id', $actor->id)
+                ->where('status', 'active')
+                ->pluck('branch_id')
+                ->map(fn ($id) => (int) $id)
+                ->values()
+                ->all();
+
+        $authorizedBranches = $allTenantBranches
+            ->filter(fn (Branch $b) => in_array((int) $b->id, $authorizedBranchIds, true))
+            ->values();
+
+        $requestedScope = (string) $request->input('scope', 'branch');
+        $requestedBranchId = $request->filled('branch_id') ? $request->integer('branch_id') : null;
+
+        if (! $isTenantWideAdmin && $isAdmin) {
+            if ($requestedScope === 'tenant') {
+                abort(403, 'UNAUTHORIZED_TENANT_SCOPE: Branch Managers can only inspect their assigned branch(es).');
+            }
+            if ($requestedBranchId !== null && ! in_array($requestedBranchId, $authorizedBranchIds, true)) {
+                abort(403, 'UNAUTHORIZED_BRANCH_SCOPE: Branch Manager lacks membership in the requested branch.');
+            }
+        }
+
+        if ($requestedBranchId !== null && ! $allTenantBranches->contains('id', $requestedBranchId)) {
+            abort(403, 'CROSS_TENANT_BRANCH_DENIED: Requested branch does not belong to the active clinic.');
+        }
+
+        $mode = ($isTenantWideAdmin && $requestedScope === 'tenant') ? 'tenant' : 'branch';
+
+        $selectedBranchId = $requestedBranchId ?? $activeBranchId ?? ($authorizedBranches->first()?->id ? (int) $authorizedBranches->first()->id : null);
+        if ($mode === 'branch' && $selectedBranchId !== null && ! $authorizedBranches->contains('id', $selectedBranchId)) {
+            $selectedBranchId = $authorizedBranches->first()?->id ? (int) $authorizedBranches->first()->id : null;
+        }
+
+        $scopeBranchIds = $mode === 'tenant'
+            ? $authorizedBranchIds
+            : ($selectedBranchId ? [$selectedBranchId] : $authorizedBranchIds);
+
+        $selectedBranch = $selectedBranchId ? $authorizedBranches->firstWhere('id', $selectedBranchId) : null;
+
+        $effectiveAccess = $this->entitlementResolver->resolveForTenant($tenantId);
+        $entitlements = $effectiveAccess->getEntitlements();
+        $planCode = $effectiveAccess->getPlanCode();
+        $isStarter = in_array(strtolower($planCode), ['clinic-starter', 'dentra_starter', 'starter'], true);
+
+        $hasFeature = static function (string $feature) use ($entitlements, $isStarter): bool {
+            if ($isStarter && in_array($feature, ['emr', 'clinic_billing', 'billing', 'queue'], true)) {
+                return false;
+            }
+            if (is_array($entitlements) && array_is_list($entitlements) && count($entitlements) > 0) {
+                return in_array($feature, $entitlements, true);
+            }
+            if (is_array($entitlements) && isset($entitlements[$feature])) {
+                return (bool) $entitlements[$feature];
+            }
+
+            return ! $isStarter;
+        };
+
+        $subState = $effectiveAccess->getSubscriptionState()->value;
+        $isReadOnly = $effectiveAccess->isReadOnly() || in_array($subState, self::READ_ONLY_STATES, true);
+
+        return [
+            'role' => $role,
+            'is_admin' => $isAdmin,
+            'is_tenant_wide_admin' => $isTenantWideAdmin,
+            'is_read_only' => $isReadOnly,
+            'plan_code' => $planCode,
+            'subscription_state' => $subState,
+            'has_billing' => $hasFeature('clinic_billing') || $hasFeature('billing'),
+            'has_queue' => $hasFeature('queue') || $hasFeature('emr'),
+            'authorized_branch_ids' => $authorizedBranchIds,
+            'authorized_branches' => $authorizedBranches,
+            'all_tenant_branches' => $allTenantBranches,
+            'scope' => [
+                'mode' => $mode,
+                'branch_id' => $mode === 'branch' ? $selectedBranchId : null,
+                'branch_name' => $mode === 'tenant' ? 'All Clinic Branches' : ($selectedBranch?->name ?? 'Selected Branch'),
+                'branch_ids' => $scopeBranchIds,
+                'can_toggle_tenant_scope' => $isTenantWideAdmin && $allTenantBranches->count() > 0,
+            ],
+            'permissions' => [
+                'can_manage_team' => $isAdmin && ! $isReadOnly,
+                'can_invite_staff' => $isAdmin && ! $isReadOnly,
+                'can_verify_doctors' => $isTenantWideAdmin && ! $isReadOnly,
+                'can_create_branches' => $isTenantWideAdmin && ! $isReadOnly,
+                'can_edit_branches' => $isAdmin && ! $isReadOnly,
+                'can_toggle_branches' => $isTenantWideAdmin && ! $isReadOnly,
+                'can_manage_preferences' => $isAdmin && ! $isReadOnly,
+                'can_export_data' => $isTenantWideAdmin && $effectiveAccess->canExport(),
+            ],
+        ];
+    }
+
+    /**
+     * Assert the authenticated user holds administrative standing for a module.
+     *
+     * @param  array<string, mixed>  $ctx
+     */
+    public function authorizeAdminModule(array $ctx, bool $requireTenantWide = false): void
+    {
+        if (! ($ctx['is_admin'] ?? false)) {
+            abort(403, 'UNAUTHORIZED_ADMIN: Clinic Administrator or Branch Manager standing is required.');
+        }
+
+        if ($requireTenantWide && ! ($ctx['is_tenant_wide_admin'] ?? false)) {
+            abort(403, 'UNAUTHORIZED_TENANT_ADMIN: Clinic Owner or Clinic Administrator standing is required for this module.');
+        }
+    }
+
+    /**
+     * Resolve tenant seat & branch quotas plus role permission matrix.
+     *
+     * @return array<string, mixed>
+     */
+    public function resolveTenantQuotas(int $tenantId): array
+    {
+        $sub = TenantSubscription::where('tenant_id', $tenantId)
+            ->orderByDesc('id')
+            ->first();
+
+        $planCode = $sub?->plan_code ?? 'clinic-pro';
+        $subState = $sub?->status instanceof SubscriptionState ? $sub->status->value : (string) ($sub?->status ?? 'active');
+        $entitlements = is_array($sub?->entitlements) ? $sub->entitlements : [];
+
+        $isProOrHigher = str_contains(strtolower($planCode), 'pro') || str_contains(strtolower($planCode), 'enterprise');
+
+        $maxUsers = isset($entitlements['max_users']) ? (int) $entitlements['max_users'] : ($isProOrHigher ? 25 : 5);
+        $maxDoctors = isset($entitlements['max_doctors']) ? (int) $entitlements['max_doctors'] : ($isProOrHigher ? 10 : 2);
+        $maxBranches = isset($entitlements['max_branches']) ? (int) $entitlements['max_branches'] : ($isProOrHigher ? 5 : 1);
+
+        $activeMemberships = TenantMembership::where('tenant_id', $tenantId)->where('status', 'active')->get();
+        $usedUsers = $activeMemberships->count();
+        $usedDoctors = $activeMemberships->where('role', 'doctor')->count();
+
+        $pendingInvites = WorkforceInvitation::where('tenant_id', $tenantId)
+            ->where('status', 'pending')
+            ->where('expires_at', '>', now())
+            ->get();
+        $pendingCount = $pendingInvites->count();
+        $pendingDoctorCount = $pendingInvites->where('role', 'doctor')->count();
+
+        $usedBranches = Branch::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('status', 'active')
+            ->count();
+
+        return [
+            'plan_code' => $planCode,
+            'subscription_state' => $subState,
+            'grace_period_ends_at' => $sub?->grace_period_ends_at?->toIso8601String(),
+            'max_users' => $maxUsers,
+            'used_users' => $usedUsers,
+            'pending_invitations' => $pendingCount,
+            'reserved_seats' => $usedUsers + $pendingCount,
+            'max_doctors' => $maxDoctors,
+            'used_doctors' => $usedDoctors,
+            'pending_doctor_invitations' => $pendingDoctorCount,
+            'reserved_doctor_seats' => $usedDoctors + $pendingDoctorCount,
+            'max_branches' => $maxBranches,
+            'used_branches' => $usedBranches,
+            'delegable_capabilities' => [
+                ['key' => 'patients.create', 'label' => 'Register New Patients', 'group' => 'Patient Registry'],
+                ['key' => 'patients.edit', 'label' => 'Edit Patient Demographics', 'group' => 'Patient Registry'],
+                ['key' => 'appointments.create', 'label' => 'Schedule New Appointments', 'group' => 'Appointments & Follow-Ups'],
+                ['key' => 'appointments.reschedule', 'label' => 'Reschedule Appointments', 'group' => 'Appointments & Follow-Ups'],
+                ['key' => 'queue.manage', 'label' => 'Manage Live Reception Queue & Walk-Ins', 'group' => 'Live Queue'],
+                ['key' => 'billing.view', 'label' => 'View Invoices, Balances & Packages', 'group' => 'Billing & Receipts'],
+                ['key' => 'billing.write', 'label' => 'Create Invoices & Manage Billing', 'group' => 'Billing & Receipts'],
+                ['key' => 'billing.process_payment', 'label' => 'Record POS & Installment Payments', 'group' => 'Billing & Receipts'],
+                ['key' => 'reports.view', 'label' => 'View Operational & Financial Reports', 'group' => 'Reports & Audit'],
+                ['key' => 'services.manage', 'label' => 'Manage Clinic Procedure Templates', 'group' => 'Administration'],
+            ],
+            'role_permission_matrix' => [
+                ['category' => 'Patient Registration & Demographics', 'org_owner' => 'Full', 'admin' => 'Full', 'branch_admin' => 'Branch', 'doctor_verified' => 'Branch', 'doctor_unverified' => 'View Only', 'receptionist' => 'Branch', 'dental_assistant' => 'View Only (Delegable)', 'administrative_staff' => 'Branch'],
+                ['category' => 'Appointment Scheduling & Reschedule', 'org_owner' => 'Full', 'admin' => 'Full', 'branch_admin' => 'Branch', 'doctor_verified' => 'Assigned', 'doctor_unverified' => 'View Only', 'receptionist' => 'Branch', 'dental_assistant' => 'View Only (Delegable)', 'administrative_staff' => 'Branch'],
+                ['category' => 'Follow-Up Center & Recall Emails', 'org_owner' => 'Full', 'admin' => 'Full', 'branch_admin' => 'Branch', 'doctor_verified' => 'Create & Send', 'doctor_unverified' => 'Denied', 'receptionist' => 'Branch Send', 'dental_assistant' => 'View Only', 'administrative_staff' => 'Branch Send'],
+                ['category' => 'Live Queue & Walk-In Intake', 'org_owner' => 'Full', 'admin' => 'Full', 'branch_admin' => 'Branch', 'doctor_verified' => 'Chair Call & Complete', 'doctor_unverified' => 'Denied', 'receptionist' => 'Branch Intake', 'dental_assistant' => 'Assist Queue', 'administrative_staff' => 'View Only'],
+                ['category' => 'Doctor Command Center (DCC)', 'org_owner' => 'Denied (Unless Verified Doctor)', 'admin' => 'Denied (Unless Verified Doctor)', 'branch_admin' => 'Denied', 'doctor_verified' => 'Full Clinical Access', 'doctor_unverified' => 'Restricted (Pending PRC)', 'receptionist' => 'Denied', 'dental_assistant' => 'Denied', 'administrative_staff' => 'Denied'],
+                ['category' => 'Odontogram & Dental Charting Writes', 'org_owner' => 'Denied (Unless Verified Doctor)', 'admin' => 'Denied (Unless Verified Doctor)', 'branch_admin' => 'Denied', 'doctor_verified' => 'Full Charting', 'doctor_unverified' => 'Denied', 'receptionist' => 'Denied', 'dental_assistant' => 'Read-Limited', 'administrative_staff' => 'Denied'],
+                ['category' => 'Digital Index Card & Treatment Notes', 'org_owner' => 'Read-Limited', 'admin' => 'Read-Limited', 'branch_admin' => 'Read-Limited', 'doctor_verified' => 'Full Author & Sign', 'doctor_unverified' => 'Denied', 'receptionist' => 'Read-Limited', 'dental_assistant' => 'Read-Limited', 'administrative_staff' => 'Denied'],
+                ['category' => 'Clinical Encounter Sign-Off & Prescribing', 'org_owner' => 'Never Auto-Granted', 'admin' => 'Never Auto-Granted', 'branch_admin' => 'Never', 'doctor_verified' => 'Verified PRC Required', 'doctor_unverified' => 'Blocked Until Verified', 'receptionist' => 'Never', 'dental_assistant' => 'Never', 'administrative_staff' => 'Never'],
+                ['category' => 'Billing, Payments, Packages & Receipts', 'org_owner' => 'Full + Void', 'admin' => 'Full + Void', 'branch_admin' => 'Branch Billing', 'doctor_verified' => 'If Payment Flag Enabled', 'doctor_unverified' => 'Denied', 'receptionist' => 'Create & Collect', 'dental_assistant' => 'Denied (Unless Delegated)', 'administrative_staff' => 'Create & Collect'],
+                ['category' => 'Service Catalog & Procedure Templates', 'org_owner' => 'Full', 'admin' => 'Full', 'branch_admin' => 'Branch', 'doctor_verified' => 'Manage Templates', 'doctor_unverified' => 'View Only', 'receptionist' => 'View Only', 'dental_assistant' => 'View Only', 'administrative_staff' => 'View Only'],
+                ['category' => 'Staff & Doctor Administration', 'org_owner' => 'Full + Verify PRC', 'admin' => 'Full + Verify PRC', 'branch_admin' => 'Branch Staff Only', 'doctor_verified' => 'Denied (No Self-Verify)', 'doctor_unverified' => 'Denied', 'receptionist' => 'Denied', 'dental_assistant' => 'Denied', 'administrative_staff' => 'Denied'],
+                ['category' => 'Branch Configuration & Switching', 'org_owner' => 'Create / Edit / All Branches', 'admin' => 'Create / Edit / All Branches', 'branch_admin' => 'Assigned Branch Edit', 'doctor_verified' => 'Switch Assigned Branches', 'doctor_unverified' => 'Assigned Branch', 'receptionist' => 'Switch Assigned Branches', 'dental_assistant' => 'Switch Assigned Branches', 'administrative_staff' => 'Switch Assigned Branches'],
+                ['category' => 'Audit Logs & Activity History', 'org_owner' => 'Full Tenant Audit', 'admin' => 'Full Tenant Audit', 'branch_admin' => 'Branch Audit', 'doctor_verified' => 'Patient Activity', 'doctor_unverified' => 'Denied', 'receptionist' => 'Patient Activity', 'dental_assistant' => 'Denied', 'administrative_staff' => 'Delegable'],
+                ['category' => 'Cryptographic Data Export', 'org_owner' => 'Request & Decrypt', 'admin' => 'Request & Download', 'branch_admin' => 'Denied', 'doctor_verified' => 'Denied', 'doctor_unverified' => 'Denied', 'receptionist' => 'Denied', 'dental_assistant' => 'Denied', 'administrative_staff' => 'Denied'],
+            ],
+        ];
+    }
+
+    /**
+     * Build the 7 real backend-driven, PHI-minimized operational dashboard datasets.
+     *
+     * @param  array<string, mixed>  $ctx
+     * @return array<string, mixed>
+     */
+    public function buildDashboardOverview(int $tenantId, array $ctx): array
+    {
+        $tenant = Tenant::find($tenantId);
+        $timezone = $tenant?->timezone ?: 'Asia/Manila';
+        $currency = strtoupper((string) ($tenant?->currency ?: 'PHP'));
+
+        $nowLocal = CarbonImmutable::now($timezone);
+        $today = $nowLocal->toDateString();
+        $plus7Days = $nowLocal->addDays(7)->toDateString();
+        $todayStartUtc = $nowLocal->startOfDay()->utc();
+        $todayEndUtc = $nowLocal->endOfDay()->utc();
+        $monthStartUtc = $nowLocal->startOfMonth()->utc();
+
+        $scopeBranchIds = $ctx['scope']['branch_ids'] ?: [0];
+        $quotas = $this->resolveTenantQuotas($tenantId);
+
+        // 1. Today's Appointments & Schedule Summary
+        $todayAppts = Appointment::where('tenant_id', $tenantId)
+            ->whereIn('branch_id', $scopeBranchIds)
+            ->whereDate('appointment_day', $today)
+            ->get(['id', 'status']);
+
+        $upcoming7Days = Appointment::where('tenant_id', $tenantId)
+            ->whereIn('branch_id', $scopeBranchIds)
+            ->whereDate('appointment_day', '>', $today)
+            ->whereDate('appointment_day', '<=', $plus7Days)
+            ->whereIn('status', ['pending_confirmation', 'confirmed', 'needs_reschedule'])
+            ->count();
+
+        $appointmentsSummary = [
+            'today_total' => $todayAppts->count(),
+            'confirmed' => $todayAppts->where('status', 'confirmed')->count(),
+            'pending_confirmation' => $todayAppts->whereIn('status', ['pending_confirmation', 'needs_reschedule'])->count(),
+            'in_clinic' => $todayAppts->whereIn('status', ['checked_in', 'seated'])->count(),
+            'completed' => $todayAppts->where('status', 'completed')->count(),
+            'cancelled_or_no_show' => $todayAppts->whereIn('status', ['cancelled', 'no_show'])->count(),
+            'upcoming_7_days' => $upcoming7Days,
+        ];
+
+        // 2. Live Queue & Waiting-Room Status (entitlement-aware)
+        if ($ctx['has_queue']) {
+            $todayTickets = QueueTicket::where('tenant_id', $tenantId)
+                ->whereIn('branch_id', $scopeBranchIds)
+                ->whereDate('queue_date', $today)
+                ->get(['id', 'status', 'is_walk_in']);
+
+            $queueSummary = [
+                'entitled' => true,
+                'waiting' => $todayTickets->whereIn('status', ['waiting', 'pending'])->count(),
+                'in_consultation' => $todayTickets->where('status', 'current')->count(),
+                'completed_today' => $todayTickets->where('status', 'done')->count(),
+                'cancelled_today' => $todayTickets->where('status', 'cancelled')->count(),
+                'walk_ins_today' => $todayTickets->where('is_walk_in', true)->where('status', '!=', 'cancelled')->count(),
+            ];
+            $queueSummary['active_tickets'] = $queueSummary['waiting'] + $queueSummary['in_consultation'];
+        } else {
+            $queueSummary = [
+                'entitled' => false,
+                'waiting' => 0,
+                'in_consultation' => 0,
+                'completed_today' => 0,
+                'cancelled_today' => 0,
+                'walk_ins_today' => 0,
+                'active_tickets' => 0,
+            ];
+        }
+
+        // 3. Available Doctors & Operational Staffing Standing
+        $scopedUserIds = BranchMembership::where('tenant_id', $tenantId)
+            ->whereIn('branch_id', $scopeBranchIds)
+            ->where('status', 'active')
+            ->pluck('user_id')
+            ->unique()
+            ->values()
+            ->all();
+
+        $activeMembershipsQuery = TenantMembership::where('tenant_id', $tenantId)
+            ->where('status', 'active')
+            ->with('user');
+
+        if ($ctx['scope']['mode'] === 'branch') {
+            $activeMembershipsQuery->whereIn('user_id', $scopedUserIds ?: [0]);
+        }
+
+        $scopedMemberships = $activeMembershipsQuery->get();
+        $doctorMemberships = $scopedMemberships->where('role', 'doctor');
+        $staffCount = $scopedMemberships->whereIn('role', ['staff', 'branch_admin'])->count();
+        $adminCount = $scopedMemberships->whereIn('role', ['org_owner', 'admin'])->count();
+
+        $doctorIds = $doctorMemberships->pluck('user_id')->values()->all();
+        $profilesByUser = DentistProfile::where('tenant_id', $tenantId)
+            ->whereIn('user_id', $doctorIds ?: [0])
+            ->get()
+            ->keyBy('user_id');
+
+        $verifiedDoctors = 0;
+        $unverifiedDoctors = 0;
+        $availableNow = 0;
+        $busyOrBreak = 0;
+        $onLeaveToday = 0;
+        $expiringLicenses = 0;
+        $doctorStandingPreview = [];
+
+        foreach ($doctorMemberships as $dm) {
+            /** @var ?User $docUser */
+            $docUser = $dm->user;
+            if (! $docUser) {
+                continue;
+            }
+            /** @var ?DentistProfile $profile */
+            $profile = $profilesByUser->get($dm->user_id);
+            $isVerified = $profile !== null && $profile->isVerified();
+            $leaveDates = is_array($profile?->leave_dates) ? $profile->leave_dates : [];
+            $isOnLeave = in_array($today, $leaveDates, true);
+            $queueStatus = (string) ($profile?->queue_status ?: 'available');
+
+            if ($isVerified) {
+                $verifiedDoctors++;
+                if ($isOnLeave) {
+                    $onLeaveToday++;
+                } elseif ($queueStatus === 'available') {
+                    $availableNow++;
+                } elseif (in_array($queueStatus, ['busy', 'on_break'], true)) {
+                    $busyOrBreak++;
+                }
+
+                if ($profile->expires_at !== null && $profile->expires_at->lessThanOrEqualTo($nowLocal->addDays(30))) {
+                    $expiringLicenses++;
+                }
+            } else {
+                $unverifiedDoctors++;
+            }
+
+            if (count($doctorStandingPreview) < 6) {
+                $doctorStandingPreview[] = [
+                    'user_id' => (int) $docUser->id,
+                    'name' => User::formatDoctorName($docUser),
+                    'specialization' => $profile?->specialization ?: 'General Dentistry',
+                    'is_verified' => $isVerified,
+                    'verification_status' => $profile?->verification_status ?? 'unverified',
+                    'queue_status' => $isOnLeave ? 'on_leave' : $queueStatus,
+                    'chair_assignment' => $profile?->chair_assignment,
+                ];
+            }
+        }
+
+        $doctorsAndStaffSummary = [
+            'active_doctors' => $doctorMemberships->count(),
+            'verified_doctors' => $verifiedDoctors,
+            'unverified_doctors' => $unverifiedDoctors,
+            'available_doctors_now' => $availableNow,
+            'busy_or_on_break_doctors' => $busyOrBreak,
+            'on_leave_today_doctors' => $onLeaveToday,
+            'active_staff' => $staffCount,
+            'active_admins' => $adminCount,
+            'total_active_in_scope' => $scopedMemberships->count(),
+            'preview' => $doctorStandingPreview,
+        ];
+
+        // 4. Clinic Collections & Outstanding Balances (entitlement-aware, net finalized only)
+        if ($ctx['has_billing']) {
+            $todayPayments = PaymentTransaction::where('tenant_id', $tenantId)
+                ->whereIn('branch_id', $scopeBranchIds)
+                ->where('action', 'payment')
+                ->whereBetween('recorded_at', [$todayStartUtc, $todayEndUtc])
+                ->whereHas('invoice', fn ($q) => $q->where('invoice_status', '!=', 'void'))
+                ->get(['amount']);
+
+            $monthCollected = (float) PaymentTransaction::where('tenant_id', $tenantId)
+                ->whereIn('branch_id', $scopeBranchIds)
+                ->where('action', 'payment')
+                ->whereBetween('recorded_at', [$monthStartUtc, $todayEndUtc])
+                ->whereHas('invoice', fn ($q) => $q->where('invoice_status', '!=', 'void'))
+                ->sum('amount');
+
+            $outstandingAgg = Invoice::where('tenant_id', $tenantId)
+                ->whereIn('branch_id', $scopeBranchIds)
+                ->where('invoice_status', 'finalized')
+                ->where('balance_due', '>', 0)
+                ->selectRaw('COALESCE(SUM(balance_due), 0) as total_due, COUNT(*) as open_count')
+                ->first();
+
+            $collectionsSummary = [
+                'entitled' => true,
+                'currency' => $currency,
+                'today_collected' => round((float) $todayPayments->sum('amount'), 2),
+                'today_transactions_count' => $todayPayments->count(),
+                'month_collected' => round($monthCollected, 2),
+                'outstanding_balance' => round((float) ($outstandingAgg?->total_due ?? 0), 2),
+                'open_invoices_count' => (int) ($outstandingAgg?->open_count ?? 0),
+            ];
+        } else {
+            $collectionsSummary = [
+                'entitled' => false,
+                'currency' => $currency,
+                'today_collected' => 0.0,
+                'today_transactions_count' => 0,
+                'month_collected' => 0.0,
+                'outstanding_balance' => 0.0,
+                'open_invoices_count' => 0,
+            ];
+        }
+
+        // 5. Pending Follow-Ups & Recalls
+        $openFollowUpsQuery = ClinicalFollowUp::where('tenant_id', $tenantId)
+            ->whereIn('branch_id', $scopeBranchIds)
+            ->whereIn('status', self::OPEN_FOLLOW_UP_STATUSES);
+
+        $pendingFollowUpsTotal = (clone $openFollowUpsQuery)->count();
+        $overdueFollowUps = (clone $openFollowUpsQuery)->whereDate('recommended_due_date', '<', $today)->count();
+        $dueTodayFollowUps = (clone $openFollowUpsQuery)->whereDate('recommended_due_date', '=', $today)->count();
+
+        $unconfirmedNext7Days = Appointment::where('tenant_id', $tenantId)
+            ->whereIn('branch_id', $scopeBranchIds)
+            ->whereDate('appointment_day', '>=', $today)
+            ->whereDate('appointment_day', '<=', $plus7Days)
+            ->where('status', 'pending_confirmation')
+            ->count();
+
+        $followUpsSummary = [
+            'pending_total' => $pendingFollowUpsTotal,
+            'overdue' => $overdueFollowUps,
+            'due_today' => $dueTodayFollowUps,
+            'unconfirmed_appointments' => $unconfirmedNext7Days,
+        ];
+
+        // 6. Real Backend Administrative Alerts
+        $alerts = [];
+
+        if ($ctx['is_read_only']) {
+            $alerts[] = [
+                'id' => 'subscription-read-only',
+                'severity' => 'critical',
+                'title' => 'Subscription in Read-Only Mode',
+                'description' => "Clinic subscription is currently {$ctx['subscription_state']}. Clinical and team edits are disabled while cryptographic data exports remain available.",
+                'action_label' => 'Go to Data Exports',
+                'href' => '/app/admin/exports',
+            ];
+        }
+
+        if ($unverifiedDoctors > 0) {
+            $alerts[] = [
+                'id' => 'unverified-doctors',
+                'severity' => 'warning',
+                'title' => "{$unverifiedDoctors} Doctor(s) Awaiting PRC Verification",
+                'description' => 'Unverified clinicians cannot start encounters, update odontograms, or sign prescriptions until PRC review completes.',
+                'action_label' => 'Review Credentials',
+                'href' => '/app/admin/doctors',
+            ];
+        }
+
+        if ($expiringLicenses > 0) {
+            $alerts[] = [
+                'id' => 'expiring-licenses',
+                'severity' => 'warning',
+                'title' => "{$expiringLicenses} Doctor License(s) Expiring Within 30 Days",
+                'description' => 'Update PRC expiration dates in Doctors & Schedules to avoid clinical disruption.',
+                'action_label' => 'Inspect Licenses',
+                'href' => '/app/admin/doctors',
+            ];
+        }
+
+        $failedEmailsQuery = NotificationDelivery::where('tenant_id', $tenantId)
+            ->where('channel', 'email')
+            ->whereIn('status', ['failed_terminal', 'failed_retryable'])
+            ->where('created_at', '>=', now()->subDays(7));
+        if ($ctx['scope']['mode'] === 'branch') {
+            $failedEmailsQuery->where(function ($q) use ($scopeBranchIds): void {
+                $q->whereIn('branch_id', $scopeBranchIds)->orWhereNull('branch_id');
+            });
+        }
+        $failedEmailCount = $failedEmailsQuery->count();
+        if ($failedEmailCount > 0) {
+            $alerts[] = [
+                'id' => 'failed-email-deliveries',
+                'severity' => 'warning',
+                'title' => "{$failedEmailCount} Failed Email Delivery Notice(s)",
+                'description' => 'Review bounced or failed transactional notification deliveries over the past 7 days.',
+                'action_label' => 'Open Follow-Up Center',
+                'href' => '/app/follow-ups',
+            ];
+        }
+
+        $expiringInvitesCount = WorkforceInvitation::where('tenant_id', $tenantId)
+            ->where('status', 'pending')
+            ->whereBetween('expires_at', [now(), now()->addHours(48)])
+            ->count();
+        if ($expiringInvitesCount > 0) {
+            $alerts[] = [
+                'id' => 'expiring-invitations',
+                'severity' => 'info',
+                'title' => "{$expiringInvitesCount} Workforce Invitation(s) Expiring Soon",
+                'description' => 'Pending team onboarding invitations will expire within 48 hours unless resent or accepted.',
+                'action_label' => 'Manage Invitations',
+                'href' => '/app/admin/invitations',
+            ];
+        }
+
+        if ($quotas['reserved_seats'] >= $quotas['max_users'] || $quotas['reserved_doctor_seats'] >= $quotas['max_doctors']) {
+            $alerts[] = [
+                'id' => 'seat-quota-capacity',
+                'severity' => 'info',
+                'title' => 'Clinic Plan Seat Capacity Reached',
+                'description' => "Workforce seats {$quotas['reserved_seats']}/{$quotas['max_users']} and doctors {$quotas['reserved_doctor_seats']}/{$quotas['max_doctors']} under {$quotas['plan_code']}.",
+                'action_label' => 'View Team Directory',
+                'href' => '/app/admin/team',
+            ];
+        }
+
+        // 7. Recent Authorized Operational Activity (PHI scrubbed, branch/tenant scoped)
+        $activityQuery = SecurityAuditEvent::where('tenant_id', $tenantId)
+            ->with('actor')
+            ->orderByDesc('id');
+        if ($ctx['scope']['mode'] === 'branch') {
+            $activityQuery->where(function ($q) use ($scopeBranchIds): void {
+                $q->whereIn('branch_id', $scopeBranchIds)->orWhereNull('branch_id');
+            });
+        }
+
+        $recentActivity = $activityQuery
+            ->limit(8)
+            ->get()
+            ->map(function (SecurityAuditEvent $event): array {
+                $action = (string) $event->action;
+                $actorName = $event->actor?->name ?: ($event->actor_type === 'system' ? 'System' : 'Authorized Staff');
+
+                return [
+                    'id' => (int) $event->id,
+                    'action' => $action,
+                    'summary' => $this->formatAuditActionSummary($action, $event->resource_type),
+                    'actor_name' => $actorName,
+                    'resource_type' => $event->resource_type,
+                    'occurred_at' => ($event->occurred_at ?? $event->created_at)?->toIso8601String(),
+                ];
+            })
+            ->values()
+            ->all();
+
+        return [
+            'generated_at' => $nowLocal->toIso8601String(),
+            'today_label' => $nowLocal->format('M j, Y'),
+            'timezone' => $timezone,
+            'scope' => $ctx['scope'],
+            'appointments' => $appointmentsSummary,
+            'queue' => $queueSummary,
+            'doctors_and_staff' => $doctorsAndStaffSummary,
+            'collections' => $collectionsSummary,
+            'follow_ups' => $followUpsSummary,
+            'alerts' => $alerts,
+            'recent_activity' => $recentActivity,
+        ];
+    }
+
+    /**
+     * Build formatted branch list (scoped to authorized branches for branch_admin).
+     *
+     * @param  array<string, mixed>  $ctx
+     * @return array<int, array<string, mixed>>
+     */
+    public function getBranchesData(int $tenantId, array $ctx): array
+    {
+        $branches = $ctx['authorized_branches'];
+        $branchIds = $branches->pluck('id')->all();
+
+        $memberCounts = BranchMembership::where('tenant_id', $tenantId)
+            ->whereIn('branch_id', $branchIds ?: [0])
+            ->where('status', 'active')
+            ->selectRaw('branch_id, COUNT(*) as total')
+            ->groupBy('branch_id')
+            ->pluck('total', 'branch_id');
+
+        return $branches->map(function (Branch $b) use ($memberCounts): array {
+            $rawHours = $b->getRawOriginal('operating_hours');
+            $hoursDisplay = is_array($b->operating_hours)
+                ? implode(', ', array_map('strval', $b->operating_hours))
+                : (is_string($rawHours) && trim($rawHours) !== '' ? $rawHours : 'Mon–Sat • 9:00 AM – 6:00 PM');
+
+            return [
+                'id' => (int) $b->id,
+                'name' => $b->name,
+                'slug' => $b->slug,
+                'status' => $b->status,
+                'address' => $b->address,
+                'phone' => $b->phone,
+                'reply_to_email' => $b->reply_to_email,
+                'operating_hours' => $hoursDisplay,
+                'operations_mode' => $b->operations_mode ?? 'inherited',
+                'memberships_count' => (int) ($memberCounts[$b->id] ?? 0),
+            ];
+        })->values()->all();
+    }
+
+    /**
+     * Build workforce member directory for Team & Staff Matrix pages.
+     *
+     * @param  array<string, mixed>  $ctx
+     * @return array<int, array<string, mixed>>
+     */
+    public function getMembersData(int $tenantId, array $ctx): array
+    {
+        $memberships = TenantMembership::where('tenant_id', $tenantId)
+            ->with('user')
+            ->orderByRaw("FIELD(role, 'org_owner', 'admin', 'branch_admin', 'doctor', 'staff')")
+            ->orderBy('id')
+            ->get();
+
+        $allBranchMemberships = BranchMembership::where('tenant_id', $tenantId)
+            ->where('status', 'active')
+            ->get()
+            ->groupBy('user_id');
+
+        $profilesByUser = DentistProfile::where('tenant_id', $tenantId)
+            ->get()
+            ->keyBy('user_id');
+
+        $recentEventsByActor = SecurityAuditEvent::where('tenant_id', $tenantId)
+            ->whereNotNull('actor_id')
+            ->orderByDesc('id')
+            ->limit(200)
+            ->get()
+            ->groupBy('actor_id');
+
+        $tenantCtx = TenantContext::current();
+        $branchCtx = BranchContext::current();
+        $authorizedBranchIds = $ctx['authorized_branch_ids'];
+
+        $rows = [];
+        foreach ($memberships as $m) {
+            /** @var ?User $u */
+            $u = $m->user;
+            if (! $u) {
+                continue;
+            }
+
+            $userBranches = $allBranchMemberships->get($u->id, collect());
+            $assignedBranchIds = $userBranches->pluck('branch_id')->map(fn ($id) => (int) $id)->values()->all();
+
+            // Branch managers only view members sharing an authorized branch assignment (or unassigned in tenant when relevant)
+            if (! ($ctx['is_tenant_wide_admin'] ?? false)) {
+                $overlaps = count(array_intersect($assignedBranchIds, $authorizedBranchIds)) > 0;
+                if (! $overlaps) {
+                    continue;
+                }
+            }
+
+            /** @var ?DentistProfile $profile */
+            $profile = $profilesByUser->get($u->id);
+            $effectiveCaps = [];
+            if ($tenantCtx) {
+                try {
+                    $resolvedCaps = $this->capabilityResolver->resolveAll($u, $tenantCtx, $branchCtx);
+                    $effectiveCaps = array_keys(array_filter($resolvedCaps, fn ($allowed) => (bool) $allowed));
+                } catch (\Throwable) {
+                    $effectiveCaps = [];
+                }
+            }
+
+            $recentActivity = ($recentEventsByActor->get($u->id) ?? collect())
+                ->take(5)
+                ->map(fn (SecurityAuditEvent $e) => [
+                    'id' => (int) $e->id,
+                    'action' => $e->action,
+                    'created_at' => ($e->occurred_at ?? $e->created_at)?->toIso8601String(),
+                ])
+                ->values()
+                ->all();
+
+            $rows[] = [
+                'user_id' => (int) $u->id,
+                'name' => $m->role === 'doctor' ? User::formatDoctorName($u, $u->name) : $u->name,
+                'first_name' => $u->first_name,
+                'last_name' => $u->last_name,
+                'email' => $u->email ?? ($u->getRawOriginal('email') ?? ''),
+                'phone' => $u->phone,
+                'workforce_code' => $m->workforce_code,
+                'tenant_role' => $m->role,
+                'staff_category' => $m->staff_category,
+                'operational_preset' => $m->operational_preset,
+                'status' => $m->status,
+                'suspension_reason' => $m->suspension_reason,
+                'assigned_branch_ids' => $assignedBranchIds,
+                'primary_branch_id' => $m->primary_branch_id ? (int) $m->primary_branch_id : ($assignedBranchIds[0] ?? null),
+                'branch_assignments' => $userBranches->map(fn (BranchMembership $bm) => [
+                    'branch_id' => (int) $bm->branch_id,
+                    'role' => $bm->role,
+                    'operational_preset' => $bm->operational_preset,
+                    'capability_overrides' => $bm->capability_overrides ?? [],
+                ])->values()->all(),
+                'capability_overrides' => $m->capability_overrides ?? [],
+                'effective_capabilities' => $effectiveCaps,
+                'dentist_profile' => $profile ? [
+                    'id' => (int) $profile->id,
+                    'user_id' => (int) $u->id,
+                    'name' => User::formatDoctorName($u),
+                    'email' => $u->email ?? '',
+                    'license_number' => (string) ($profile->license_number ?? ''),
+                    'specialization' => (string) ($profile->specialization ?? 'General Dentistry'),
+                    'primary_branch_id' => $profile->primary_branch_id ? (int) $profile->primary_branch_id : null,
+                    'chair_assignment' => $profile->chair_assignment,
+                    'verification_status' => $profile->verification_status,
+                    'is_verified' => $profile->isVerified(),
+                    'verified_at' => $profile->verified_at?->toIso8601String(),
+                    'verified_by_name' => null,
+                    'can_prescribe' => (bool) $profile->can_prescribe,
+                    'can_supervise' => (bool) $profile->can_supervise,
+                    'can_collect_payments' => (bool) $profile->can_collect_payments,
+                    'queue_status' => $profile->queue_status ?? 'available',
+                    'expires_at' => $profile->expires_at?->format('Y-m-d'),
+                    'leave_dates' => is_array($profile->leave_dates) ? $profile->leave_dates : [],
+                ] : null,
+                'joined_at' => $m->joined_at?->toIso8601String(),
+                'revoked_at' => $m->revoked_at?->toIso8601String(),
+                'recent_activity' => $recentActivity,
+            ];
+        }
+
+        return $rows;
+    }
+
+    /**
+     * Build dentist profiles, credentials, schedules, and upcoming appointment counts.
+     *
+     * @param  array<string, mixed>  $ctx
+     * @return array<int, array<string, mixed>>
+     */
+    public function getDentistsData(int $tenantId, array $ctx): array
+    {
+        $doctorMemberships = TenantMembership::where('tenant_id', $tenantId)
+            ->where('role', 'doctor')
+            ->where('status', 'active')
+            ->with('user')
+            ->get();
+
+        $doctorIds = $doctorMemberships->pluck('user_id')->values()->all();
+        $branchMemberships = BranchMembership::where('tenant_id', $tenantId)
+            ->whereIn('user_id', $doctorIds ?: [0])
+            ->where('status', 'active')
+            ->get()
+            ->groupBy('user_id');
+
+        $profiles = DentistProfile::where('tenant_id', $tenantId)
+            ->with('verifiedBy')
+            ->get()
+            ->keyBy('user_id');
+
+        $schedulesByDoctor = DentistSchedule::where('tenant_id', $tenantId)
+            ->whereIn('dentist_user_id', $doctorIds ?: [0])
+            ->get()
+            ->groupBy('dentist_user_id');
+
+        $upcomingCounts = Appointment::where('tenant_id', $tenantId)
+            ->whereIn('dentist_user_id', $doctorIds ?: [0])
+            ->whereDate('appointment_day', '>=', now()->toDateString())
+            ->whereIn('status', ['pending_confirmation', 'confirmed', 'checked_in', 'seated', 'needs_reschedule'])
+            ->selectRaw('dentist_user_id, COUNT(*) as total')
+            ->groupBy('dentist_user_id')
+            ->pluck('total', 'dentist_user_id');
+
+        $authorizedBranchIds = $ctx['authorized_branch_ids'];
+
+        $dentists = [];
+        foreach ($doctorMemberships as $dm) {
+            /** @var ?User $u */
+            $u = $dm->user;
+            if (! $u) {
+                continue;
+            }
+
+            if (! ($ctx['is_tenant_wide_admin'] ?? false)) {
+                $docBranchIds = ($branchMemberships->get($u->id) ?? collect())->pluck('branch_id')->map(fn ($id) => (int) $id)->all();
+                if (count(array_intersect($docBranchIds, $authorizedBranchIds)) === 0) {
+                    continue;
+                }
+            }
+
+            /** @var ?DentistProfile $profile */
+            $profile = $profiles->get($u->id);
+            $schedules = ($schedulesByDoctor->get($u->id) ?? collect())
+                ->map(fn (DentistSchedule $s) => [
+                    'branch_id' => (int) $s->branch_id,
+                    'mon_working' => (bool) $s->mon_working,
+                    'mon_start' => (string) $s->mon_start,
+                    'mon_end' => (string) $s->mon_end,
+                    'tue_working' => (bool) $s->tue_working,
+                    'tue_start' => (string) $s->tue_start,
+                    'tue_end' => (string) $s->tue_end,
+                    'wed_working' => (bool) $s->wed_working,
+                    'wed_start' => (string) $s->wed_start,
+                    'wed_end' => (string) $s->wed_end,
+                    'thu_working' => (bool) $s->thu_working,
+                    'thu_start' => (string) $s->thu_start,
+                    'thu_end' => (string) $s->thu_end,
+                    'fri_working' => (bool) $s->fri_working,
+                    'fri_start' => (string) $s->fri_start,
+                    'fri_end' => (string) $s->fri_end,
+                    'sat_working' => (bool) $s->sat_working,
+                    'sat_start' => (string) $s->sat_start,
+                    'sat_end' => (string) $s->sat_end,
+                    'sun_working' => (bool) $s->sun_working,
+                    'sun_start' => (string) $s->sun_start,
+                    'sun_end' => (string) $s->sun_end,
+                    'lunch_start' => (string) $s->lunch_start,
+                    'lunch_end' => (string) $s->lunch_end,
+                    'slot_duration_minutes' => (int) $s->slot_duration_minutes,
+                    'appointment_buffer_minutes' => (int) ($s->appointment_buffer_minutes ?? 0),
+                    'max_patients_per_day' => (int) ($s->max_patients_per_day ?? 16),
+                ])
+                ->values()
+                ->all();
+
+            $dentists[] = [
+                'id' => (int) ($profile?->id ?? $u->id),
+                'user_id' => (int) $u->id,
+                'name' => User::formatDoctorName($u, $u->name),
+                'email' => $u->email ?? ($u->getRawOriginal('email') ?? ''),
+                'license_number' => (string) ($profile?->license_number ?? ''),
+                'specialization' => (string) ($profile?->specialization ?? 'General Dentistry'),
+                'primary_branch_id' => $profile?->primary_branch_id ? (int) $profile->primary_branch_id : ($dm->primary_branch_id ? (int) $dm->primary_branch_id : null),
+                'chair_assignment' => $profile?->chair_assignment,
+                'verification_status' => $profile?->verification_status ?? 'unverified',
+                'is_verified' => $profile?->isVerified() ?? false,
+                'verified_at' => $profile?->verified_at?->toIso8601String(),
+                'verified_by_name' => $profile?->verifiedBy?->name,
+                'can_prescribe' => (bool) ($profile?->can_prescribe ?? false),
+                'can_supervise' => (bool) ($profile?->can_supervise ?? false),
+                'can_collect_payments' => (bool) ($profile?->can_collect_payments ?? false),
+                'queue_status' => $profile?->queue_status ?? 'available',
+                'expires_at' => $profile?->expires_at?->format('Y-m-d'),
+                'leave_dates' => is_array($profile?->leave_dates) ? $profile->leave_dates : [],
+                'schedules' => $schedules,
+                'upcoming_appointments_count' => (int) ($upcomingCounts[$u->id] ?? 0),
+            ];
+        }
+
+        return $dentists;
+    }
+
+    /**
+     * Build workforce onboarding invitations queue (branch_admin scoped to assigned branches).
+     *
+     * @param  array<string, mixed>  $ctx
+     * @return array<int, array<string, mixed>>
+     */
+    public function getInvitationsData(int $tenantId, array $ctx): array
+    {
+        $invitations = WorkforceInvitation::where('tenant_id', $tenantId)
+            ->with(['primaryBranch', 'invitedBy'])
+            ->orderByDesc('id')
+            ->get();
+
+        $authorizedBranchIds = $ctx['authorized_branch_ids'];
+
+        if (! ($ctx['is_tenant_wide_admin'] ?? false)) {
+            $invitations = $invitations->filter(function (WorkforceInvitation $inv) use ($authorizedBranchIds): bool {
+                $branchIds = is_array($inv->branch_ids) ? array_map('intval', $inv->branch_ids) : [];
+                if ($inv->primary_branch_id) {
+                    $branchIds[] = (int) $inv->primary_branch_id;
+                }
+
+                return count(array_intersect($branchIds, $authorizedBranchIds)) > 0;
+            })->values();
+        }
+
+        return $invitations->map(fn (WorkforceInvitation $inv) => [
+            'id' => (int) $inv->id,
+            'email' => (string) ($inv->email ?? $inv->email_masked ?? ''),
+            'first_name' => $inv->first_name,
+            'last_name' => $inv->last_name,
+            'full_name' => trim("{$inv->first_name} {$inv->last_name}") ?: ($inv->email_masked ?? 'Invited Member'),
+            'role' => $inv->role,
+            'staff_category' => $inv->staff_category,
+            'branch_ids' => is_array($inv->branch_ids) ? array_map('intval', $inv->branch_ids) : [],
+            'primary_branch_id' => $inv->primary_branch_id ? (int) $inv->primary_branch_id : null,
+            'primary_branch_name' => $inv->primaryBranch?->name,
+            'license_number' => $inv->license_number,
+            'specialization' => $inv->specialization,
+            'status' => $inv->status,
+            'sent_count' => (int) $inv->sent_count,
+            'last_sent_at' => $inv->last_sent_at?->toIso8601String(),
+            'expires_at' => $inv->expires_at?->toIso8601String(),
+            'accepted_at' => $inv->accepted_at?->toIso8601String(),
+            'revoked_at' => $inv->revoked_at?->toIso8601String(),
+            'invited_by_name' => $inv->invitedBy?->name ?? 'Clinic Administration',
+        ])->values()->all();
+    }
+
+    /**
+     * Build clinic clinical preferences & procedure template fee catalog.
+     *
+     * @return array<string, mixed>
+     */
+    public function getPreferencesData(int $tenantId): array
+    {
+        $tenant = Tenant::find($tenantId);
+
+        $clinicSettings = [
+            'name' => $tenant?->name ?? 'Clinic Practice',
+            'timezone' => $tenant?->timezone ?? 'Asia/Manila',
+            'currency' => $tenant?->currency ?? 'PHP',
+            'default_clinical_chart' => $tenant?->default_clinical_chart ?? 'split',
+            'operations_mode' => $tenant?->operations_mode ?? 'team_based',
+            'reply_to_email' => $tenant?->reply_to_email,
+        ];
+
+        $procedureTemplates = ProcedureTemplate::where('tenant_id', $tenantId)
+            ->orderBy('sort_order')
+            ->orderBy('trigger_keyword')
+            ->get()
+            ->map(fn (ProcedureTemplate $pt) => [
+                'id' => (int) $pt->id,
+                'trigger_keyword' => $pt->trigger_keyword,
+                'finding_text' => $pt->finding_text,
+                'default_fee' => (float) $pt->default_fee,
+                'clinical_summary' => $pt->clinical_summary,
+                'tooth_number_hint' => $pt->tooth_number_hint,
+                'is_active' => (bool) $pt->is_active,
+            ])
+            ->values()
+            ->all();
+
+        return [
+            'clinicSettings' => $clinicSettings,
+            'procedureTemplates' => $procedureTemplates,
+        ];
+    }
+
+    /**
+     * Build cryptographic export archive list.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function getExportsData(int $tenantId): array
+    {
+        return DataExport::where('tenant_id', $tenantId)
+            ->orderByDesc('id')
+            ->limit(25)
+            ->get()
+            ->map(fn (DataExport $exp) => [
+                'id' => (int) $exp->id,
+                'status' => $exp->status,
+                'checksum' => $exp->checksum,
+                'file_size_bytes' => $exp->file_size_bytes,
+                'created_at' => $exp->created_at?->toIso8601String(),
+                'completed_at' => $exp->completed_at?->toIso8601String(),
+                'download_url' => route('app.foundation.exports.download', ['export' => $exp->id]),
+            ])
+            ->values()
+            ->all();
+    }
+
+    private function formatAuditActionSummary(string $action, ?string $resourceType): string
+    {
+        $map = [
+            'branch.created' => 'New operational branch provisioned',
+            'branch.updated' => 'Operational branch settings updated',
+            'clinic.operations_mode.updated' => 'Clinic operations workflow mode updated',
+            'clinic.preferences.updated' => 'Clinic clinical charting preferences updated',
+            'workforce.invitation.sent' => 'Workforce onboarding invitation sent',
+            'workforce.invitation.resent' => 'Workforce invitation email resent',
+            'workforce.invitation.revoked' => 'Workforce invitation revoked',
+            'workforce.member.updated' => 'Team member profile and permissions updated',
+            'workforce.member.suspended' => 'Team member access suspended',
+            'workforce.member.restored' => 'Team member access restored',
+            'workforce.member.revoked' => 'Team member clinic membership revoked',
+            'workforce.branch.assigned' => 'Team member assigned to branch',
+            'workforce.branch.unassigned' => 'Team member removed from branch',
+            'dentist_credentials.updated' => 'Doctor PRC license and privileges updated',
+            'dentist_credentials.verified' => 'Doctor PRC credentials verified',
+            'dentist_credentials.revoked' => 'Doctor clinical standing revoked',
+            'dentist_schedule.updated' => 'Doctor weekly branch schedule updated',
+        ];
+
+        if (isset($map[$action])) {
+            return $map[$action];
+        }
+
+        $clean = str_replace(['.', '_'], ' ', $action);
+        $resource = $resourceType ? str_replace('_', ' ', $resourceType) : 'record';
+
+        return ucfirst($clean)." ({$resource})";
+    }
+}

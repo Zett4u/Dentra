@@ -1,11 +1,13 @@
 <?php
 
+use App\Http\Controllers\Api\V1\HealthCheckController;
 use App\Http\Controllers\Auth\XoftwareOAuthController;
 use App\Http\Controllers\Web\AppointmentCalendarController;
 use App\Http\Controllers\Web\AppointmentLifecycleController;
 use App\Http\Controllers\Web\AuditTrailController;
 use App\Http\Controllers\Web\BillingInvoiceController;
 use App\Http\Controllers\Web\CalendarStreamController;
+use App\Http\Controllers\Web\ClinicAdminController;
 use App\Http\Controllers\Web\ClinicalAttachmentController;
 use App\Http\Controllers\Web\ClinicalLedgerController;
 use App\Http\Controllers\Web\ClinicalOdontogramController;
@@ -19,6 +21,7 @@ use App\Http\Controllers\Web\PatientAppointmentConfirmationController;
 use App\Http\Controllers\Web\PatientDirectoryController;
 use App\Http\Controllers\Web\PatientPackageController;
 use App\Http\Controllers\Web\PatientRegistrationController;
+use App\Http\Controllers\Web\PlatformConnectionController;
 use App\Http\Controllers\Web\ProcedureTemplateController;
 use App\Http\Controllers\Web\PublicQueueDisplayController;
 use App\Http\Controllers\Web\QueueTicketController;
@@ -28,7 +31,7 @@ use Illuminate\Support\Facades\Route;
 
 // Root Gateway: Redirects unauthenticated traffic to branded login, authenticated users to role dashboard
 Route::get('/', [FrontendFoundationController::class, 'root'])->name('home');
-Route::get('/health', \App\Http\Controllers\Api\V1\HealthCheckController::class)->name('web.health');
+Route::get('/health', HealthCheckController::class)->name('web.health');
 
 // External Identity Provider: OIDC Authorization Code Flow with PKCE S256
 Route::get('/auth/xoftware-redirect', [XoftwareOAuthController::class, 'redirect'])->name('web.auth.xoftware.redirect');
@@ -64,7 +67,18 @@ Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.acce
     Route::post('/context/switch-tenant', [FrontendFoundationController::class, 'switchTenant'])->name('app.context.switch-tenant');
 
     // Clinic Administration, Team & Workforce Management
-    Route::get('/foundation', [FrontendFoundationController::class, 'foundation'])->name('app.foundation');
+    Route::get('/foundation', [ClinicAdminController::class, 'dashboard'])->name('app.foundation');
+    Route::prefix('admin')->name('app.admin.')->group(function () {
+        Route::get('/', [ClinicAdminController::class, 'dashboard'])->name('dashboard');
+        Route::get('/team', [ClinicAdminController::class, 'team'])->name('team');
+        Route::get('/invitations', [ClinicAdminController::class, 'invitations'])->name('invitations');
+        Route::get('/doctors', [ClinicAdminController::class, 'doctors'])->name('doctors');
+        Route::get('/staff-matrix', [ClinicAdminController::class, 'staffMatrix'])->name('staff_matrix');
+        Route::get('/branches', [ClinicAdminController::class, 'branches'])->name('branches');
+        Route::get('/roles', [ClinicAdminController::class, 'roles'])->name('roles');
+        Route::get('/preferences', [ClinicAdminController::class, 'preferences'])->name('preferences');
+        Route::get('/exports', [ClinicAdminController::class, 'exports'])->name('exports');
+    });
     Route::post('/foundation/branches', [FrontendFoundationController::class, 'storeBranch'])->name('app.foundation.branches.store');
     Route::match(['patch', 'post'], '/foundation/branches/{branchId}', [FrontendFoundationController::class, 'updateBranch'])->name('app.foundation.branches.update');
     Route::post('/foundation/invitations', [FrontendFoundationController::class, 'storeInvitation'])->name('app.foundation.invitations.store');
@@ -195,11 +209,11 @@ Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.acce
 // Restricted Platform Operations & Satellite Integration (Platform Operator only, zero PHI/clinical access)
 Route::middleware(['auth', 'platform.operator'])->prefix('app/platform')->group(function () {
     Route::get('/', fn () => redirect()->route('app.platform.integrations.xoftware'))->name('app.platform.index');
-    Route::get('/integrations/xoftware', [\App\Http\Controllers\Web\PlatformConnectionController::class, 'index'])->name('app.platform.integrations.xoftware');
-    Route::post('/integrations/xoftware/pairing-request', [\App\Http\Controllers\Web\PlatformConnectionController::class, 'generatePairingRequest'])->name('app.platform.integrations.xoftware.pairing-request');
-    Route::post('/integrations/xoftware/complete-pairing', [\App\Http\Controllers\Web\PlatformConnectionController::class, 'completePairing'])->name('app.platform.integrations.xoftware.complete-pairing');
-    Route::post('/integrations/xoftware/test-connection', [\App\Http\Controllers\Web\PlatformConnectionController::class, 'testConnection'])->name('app.platform.integrations.xoftware.test-connection');
-    Route::post('/integrations/xoftware/rotate-keys', [\App\Http\Controllers\Web\PlatformConnectionController::class, 'rotateKeys'])->name('app.platform.integrations.xoftware.rotate-keys');
-    Route::post('/integrations/xoftware/disconnect', [\App\Http\Controllers\Web\PlatformConnectionController::class, 'disconnect'])->name('app.platform.integrations.xoftware.disconnect');
-    Route::get('/integrations/xoftware/logs', [\App\Http\Controllers\Web\PlatformConnectionController::class, 'logs'])->name('app.platform.integrations.xoftware.logs');
+    Route::get('/integrations/xoftware', [PlatformConnectionController::class, 'index'])->name('app.platform.integrations.xoftware');
+    Route::post('/integrations/xoftware/pairing-request', [PlatformConnectionController::class, 'generatePairingRequest'])->name('app.platform.integrations.xoftware.pairing-request');
+    Route::post('/integrations/xoftware/complete-pairing', [PlatformConnectionController::class, 'completePairing'])->name('app.platform.integrations.xoftware.complete-pairing');
+    Route::post('/integrations/xoftware/test-connection', [PlatformConnectionController::class, 'testConnection'])->name('app.platform.integrations.xoftware.test-connection');
+    Route::post('/integrations/xoftware/rotate-keys', [PlatformConnectionController::class, 'rotateKeys'])->name('app.platform.integrations.xoftware.rotate-keys');
+    Route::post('/integrations/xoftware/disconnect', [PlatformConnectionController::class, 'disconnect'])->name('app.platform.integrations.xoftware.disconnect');
+    Route::get('/integrations/xoftware/logs', [PlatformConnectionController::class, 'logs'])->name('app.platform.integrations.xoftware.logs');
 });
