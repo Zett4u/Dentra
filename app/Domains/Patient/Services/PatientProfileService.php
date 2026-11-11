@@ -129,7 +129,7 @@ class PatientProfileService
                     'time_label' => $timeLabel,
                     'scheduling_type' => (string) $appt->scheduling_type,
                     'status' => (string) $appt->status,
-                    'dentist_name' => $appt->dentist ? trim("Dr. {$appt->dentist->first_name} {$appt->dentist->last_name}") : 'Unassigned',
+                    'dentist_name' => User::formatDoctorName($appt->dentist),
                     'branch_name' => (string) ($appt->branch?->name ?? 'Main Clinic'),
                 ];
             })
@@ -152,7 +152,7 @@ class PatientProfileService
                     'status' => (string) $visit->status,
                     'chief_complaint' => $visit->chief_complaint,
                     'clinical_summary' => $visit->clinical_summary,
-                    'dentist_name' => $doc ? trim("Dr. {$doc->first_name} {$doc->last_name}") : 'Assigned Clinician',
+                    'dentist_name' => User::formatDoctorName($doc, 'Assigned Clinician'),
                     'total_billed' => (float) $visit->total_billed,
                     'total_paid' => (float) $visit->total_paid,
                     'balance_due' => (float) $visit->balance_due,
@@ -223,7 +223,7 @@ class PatientProfileService
                 'net_fee' => $net,
                 'paid_amount' => $paid,
                 'balance' => $balance,
-                'doctor_name' => $doc ? trim("Dr. {$doc->first_name} {$doc->last_name}") : 'Clinic Dentist',
+                'doctor_name' => User::formatDoctorName($doc, 'Clinic Dentist'),
                 'provenance' => 'V2 Clinical Ledger',
             ];
         }
@@ -282,7 +282,7 @@ class PatientProfileService
         $assignedDoctorUser = $activeAssignment?->doctor;
         $assignedDoctor = $assignedDoctorUser ? [
             'id' => (int) $assignedDoctorUser->id,
-            'name' => 'Dr. '.trim("{$assignedDoctorUser->first_name} {$assignedDoctorUser->last_name}"),
+            'name' => User::formatDoctorName($assignedDoctorUser),
             'email' => $assignedDoctorUser->email,
             'assigned_at' => $activeAssignment?->assigned_at?->toIso8601String(),
             'transfer_type' => (string) $activeAssignment?->transfer_type,

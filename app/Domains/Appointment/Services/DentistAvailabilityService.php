@@ -67,7 +67,7 @@ class DentistAvailabilityService
         $dayDate = CarbonImmutable::parse($appointmentDay, $timezone)->startOfDay();
         $today = CarbonImmutable::now($timezone)->startOfDay();
 
-        $dentistName = trim("Dr. {$dentist->first_name} {$dentist->last_name}");
+        $dentistName = User::formatDoctorName($dentist);
 
         // Check if date is in the past
         if ($dayDate->lessThan($today)) {

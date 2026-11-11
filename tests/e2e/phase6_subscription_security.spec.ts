@@ -65,9 +65,9 @@ async function loginViaSso(page: any, email: string, password: string, mfaSecret
         await page.waitForTimeout(2000);
     }
 
-    const consentBtn = page.locator('button:has-text("Authorize"), button:has-text("Allow"), button:has-text("Approve")');
-    if (await consentBtn.isVisible({ timeout: 4000 }).catch(() => false)) {
-        await consentBtn.click();
+    const consentBtn = page.locator('form[action*="/oauth/authorize"] button[type="submit"]:has-text("Authorize"), button[type="submit"]:has-text("Authorize")');
+    if (await consentBtn.first().isVisible({ timeout: 4000 }).catch(() => false)) {
+        await consentBtn.first().click();
     }
 
     await page.waitForURL(/clinicstaging\.xoftwarex\.com\/app\//, { timeout: 30000 });

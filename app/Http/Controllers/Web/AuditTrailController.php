@@ -25,6 +25,7 @@ use App\Models\QueueTicket;
 use App\Models\SecurityAuditEvent;
 use App\Models\Tenant;
 use App\Models\TenantMembership;
+use App\Models\User;
 use App\Services\Audit\SecurityAuditService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -107,29 +108,30 @@ class AuditTrailController extends Controller
 
         // 2. Appointment Status Histories
         $apptHistories = AppointmentStatusHistory::where('tenant_id', $tenantId)
-            ->with('changedBy')
+            ->with('actor')
             ->orderByDesc('id')
             ->limit(80)
             ->get();
         foreach ($apptHistories as $ah) {
-            if ($actorFilter > 0 && (int) $ah->changed_by_user_id !== $actorFilter) {
+            if ($actorFilter > 0 && (int) $ah->actor_user_id !== $actorFilter) {
                 continue;
             }
+            $reasonText = $ah->notes ?: $ah->reason_code;
             $events->push([
                 'id' => 'appt-hist-' . $ah->id,
                 'source' => 'appointment_history',
                 'module' => 'appointments',
                 'action' => "appointment.status.{$ah->to_status}",
-                'actor_id' => $ah->changed_by_user_id,
-                'actor_name' => $ah->changedBy?->name ?? ($ah->actor_type ?: 'System'),
+                'actor_id' => $ah->actor_user_id,
+                'actor_name' => $ah->actor?->name ?? 'System',
                 'resource_type' => 'appointment',
                 'resource_id' => (string) $ah->appointment_id,
                 'patient_id' => null,
-                'summary' => "Appointment #{$ah->appointment_id} transitioned {$ah->from_status} → {$ah->to_status}" . ($ah->reason ? " ({$ah->reason})" : ''),
+                'summary' => "Appointment #{$ah->appointment_id} transitioned {$ah->from_status} → {$ah->to_status}" . ($reasonText ? " ({$reasonText})" : ''),
                 'context' => [
                     'from_status' => $ah->from_status,
                     'to_status' => $ah->to_status,
-                    'reason' => $ah->reason,
+                    'reason' => $reasonText,
                 ],
                 'occurred_at' => $ah->created_at?->toIso8601String(),
             ]);
@@ -137,29 +139,30 @@ class AuditTrailController extends Controller
 
         // 3. Queue Assignment Logs
         $queueLogs = QueueAssignmentLog::where('tenant_id', $tenantId)
-            ->with(['actor', 'fromDoctor', 'toDoctor'])
+            ->with(['assignedBy', 'originalDentist', 'newDentist'])
             ->orderByDesc('id')
             ->limit(80)
             ->get();
         foreach ($queueLogs as $ql) {
-            if ($actorFilter > 0 && (int) $ql->acted_by_user_id !== $actorFilter) {
+            if ($actorFilter > 0 && (int) $ql->assigned_by_user_id !== $actorFilter) {
                 continue;
             }
+            $fromDoctorName = $ql->originalDentist ? User::formatDoctorName($ql->originalDentist) : null;
+            $toDoctorName = $ql->newDentist ? User::formatDoctorName($ql->newDentist) : null;
             $events->push([
                 'id' => 'queue-log-' . $ql->id,
                 'source' => 'queue_log',
                 'module' => 'queue',
-                'action' => "queue.{$ql->action_type}",
-                'actor_id' => $ql->acted_by_user_id,
-                'actor_name' => $ql->actor?->name ?? 'Clinic Staff',
+                'action' => 'queue.dentist_reassigned',
+                'actor_id' => $ql->assigned_by_user_id,
+                'actor_name' => $ql->assignedBy?->name ?? 'Clinic Staff',
                 'resource_type' => 'queue_ticket',
                 'resource_id' => (string) $ql->queue_ticket_id,
                 'patient_id' => null,
-                'summary' => "Queue Ticket #{$ql->queue_ticket_id}: {$ql->action_type}" . ($ql->toDoctor ? " → {$ql->toDoctor->name}" : ''),
+                'summary' => "Queue Ticket #{$ql->queue_ticket_id}: dentist reassigned" . ($toDoctorName ? " → {$toDoctorName}" : ''),
                 'context' => [
-                    'action_type' => $ql->action_type,
-                    'from_doctor' => $ql->fromDoctor?->name,
-                    'to_doctor' => $ql->toDoctor?->name,
+                    'from_doctor' => $fromDoctorName,
+                    'to_doctor' => $toDoctorName,
                     'reason' => $ql->reason,
                 ],
                 'occurred_at' => $ql->created_at?->toIso8601String(),
@@ -168,7 +171,7 @@ class AuditTrailController extends Controller
 
         // 4. Digital Index Card / Ledger Edit Logs
         $ledgerLogs = LedgerEditLog::where('tenant_id', $tenantId)
-            ->with('editedBy')
+            ->with('editor')
             ->orderByDesc('id')
             ->limit(80)
             ->get();
@@ -176,21 +179,25 @@ class AuditTrailController extends Controller
             if ($actorFilter > 0 && (int) $ll->edited_by_user_id !== $actorFilter) {
                 continue;
             }
+            $fieldLabel = $ll->field_changed ?: 'updated';
             $events->push([
                 'id' => 'ledger-log-' . $ll->id,
                 'source' => 'ledger_audit',
                 'module' => 'clinical',
-                'action' => "ledger.{$ll->action}",
+                'action' => "ledger.{$fieldLabel}",
                 'actor_id' => $ll->edited_by_user_id,
-                'actor_name' => $ll->editedBy?->name ?? 'Clinician',
+                'actor_name' => $ll->editor?->name ?? 'Clinician',
                 'resource_type' => 'visit_treatment_ledger',
                 'resource_id' => (string) ($ll->ledger_id ?? $ll->visit_id),
                 'patient_id' => null,
-                'summary' => "Digital Index Card (Visit #{$ll->visit_id}): {$ll->action}",
+                'summary' => "Digital Index Card (Visit #{$ll->visit_id}): {$fieldLabel} updated" . ($ll->edit_reason ? " ({$ll->edit_reason})" : ''),
                 'context' => [
                     'visit_id' => $ll->visit_id,
                     'ledger_id' => $ll->ledger_id,
-                    'action' => $ll->action,
+                    'field_changed' => $ll->field_changed,
+                    'old_value' => $ll->old_value,
+                    'new_value' => $ll->new_value,
+                    'reason' => $ll->edit_reason,
                 ],
                 'occurred_at' => $ll->created_at?->toIso8601String(),
             ]);
@@ -203,7 +210,7 @@ class AuditTrailController extends Controller
             ->limit(80)
             ->get();
         foreach ($followUpLogs as $fl) {
-            if ($actorFilter > 0 && (int) $fl->acted_by_user_id !== $actorFilter) {
+            if ($actorFilter > 0 && (int) $fl->actor_user_id !== $actorFilter) {
                 continue;
             }
             $events->push([
@@ -211,7 +218,7 @@ class AuditTrailController extends Controller
                 'source' => 'followup_audit',
                 'module' => 'follow_up',
                 'action' => "followup.{$fl->action}",
-                'actor_id' => $fl->acted_by_user_id,
+                'actor_id' => $fl->actor_user_id,
                 'actor_name' => $fl->actor?->name ?? 'Staff',
                 'resource_type' => 'clinical_follow_up',
                 'resource_id' => (string) $fl->clinical_follow_up_id,
@@ -319,7 +326,7 @@ class AuditTrailController extends Controller
             ->get();
 
         foreach ($assignments as $asg) {
-            $docName = $asg->doctor ? 'Dr. '.trim("{$asg->doctor->first_name} {$asg->doctor->last_name}") : 'Doctor';
+            $docName = User::formatDoctorName($asg->doctor, 'Doctor');
             $isTransfer = $asg->transfer_type === 'direct_transfer';
             $timeline->push([
                 'id' => 'asg-' . $asg->id,
@@ -341,7 +348,7 @@ class AuditTrailController extends Controller
             ->get();
 
         foreach ($releases as $rel) {
-            $fromDocName = $rel->fromDoctor ? 'Dr. '.trim("{$rel->fromDoctor->first_name} {$rel->fromDoctor->last_name}") : 'Doctor';
+            $fromDocName = User::formatDoctorName($rel->fromDoctor, 'Doctor');
             $timeline->push([
                 'id' => 'rel-' . $rel->id,
                 'category' => 'doctor_release',
@@ -366,7 +373,7 @@ class AuditTrailController extends Controller
                 'category' => 'appointment',
                 'filter_group' => 'visits',
                 'title' => "Appointment Scheduled (" . strtoupper($appt->status) . ")",
-                'description' => ($appt->notes ?: 'Dental Appointment') . " with " . ($appt->dentist ? 'Dr. '.trim("{$appt->dentist->first_name} {$appt->dentist->last_name}") : 'Any Dentist') . " on {$appt->appointment_day?->format('Y-m-d')} at " . ($appt->scheduled_start_at?->format('H:i') ?? 'Open Time'),
+                'description' => ($appt->notes ?: 'Dental Appointment') . " with " . User::formatDoctorName($appt->dentist, 'Any Dentist') . " on {$appt->appointment_day?->format('Y-m-d')} at " . ($appt->scheduled_start_at?->format('H:i') ?? 'Open Time'),
                 'actor_name' => $appt->dentist?->name ?? 'Scheduling',
                 'occurred_at' => $appt->created_at?->toIso8601String(),
             ]);
@@ -393,7 +400,7 @@ class AuditTrailController extends Controller
             ->get();
 
         foreach ($tickets as $ticket) {
-            $docLabel = $ticket->dentist ? 'Dr. '.trim("{$ticket->dentist->first_name} {$ticket->dentist->last_name}") : 'Unassigned';
+            $docLabel = User::formatDoctorName($ticket->dentist);
             $timeline->push([
                 'id' => 'queue-' . $ticket->id,
                 'category' => 'queue',

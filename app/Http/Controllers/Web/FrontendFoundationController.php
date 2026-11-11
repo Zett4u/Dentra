@@ -1427,11 +1427,11 @@ class FrontendFoundationController extends Controller
             'primary_branch_id' => 'nullable|integer',
             'branch_ids' => 'nullable|array',
             'branch_ids.*' => 'integer',
-            'operational_preset' => 'nullable|string|in:all_in_one,doctor_only,reception_only,custom',
+            'operational_preset' => 'nullable|string|in:all_in_one,doctor_only,team_based,reception_only,custom',
             'capability_overrides' => 'nullable|array',
             'branch_capabilities' => 'nullable|array',
             'branch_capabilities.*.branch_id' => 'required|integer',
-            'branch_capabilities.*.operational_preset' => 'nullable|string|in:all_in_one,doctor_only,reception_only,custom',
+            'branch_capabilities.*.operational_preset' => 'nullable|string|in:all_in_one,doctor_only,team_based,reception_only,custom',
             'branch_capabilities.*.capability_overrides' => 'nullable|array',
         ]);
 
@@ -2400,52 +2400,56 @@ class FrontendFoundationController extends Controller
             $user->save();
         } else {
             if ($role === 'platform_operator') {
+                $user->role = 'system';
                 $user->is_platform_operator = true;
                 $user->save();
             }
         }
 
-        $membershipRole = $role === 'platform_operator' ? 'staff' : $role;
+        if ($role === 'platform_operator') {
+            BranchMembership::where('user_id', $user->id)->delete();
+            TenantMembership::where('user_id', $user->id)->delete();
+        } else {
+            TenantMembership::updateOrCreate(
+                [
+                    'tenant_id' => $tenant->id,
+                    'user_id' => $user->id,
+                ],
+                [
+                    'role' => $role,
+                    'status' => 'active',
+                    'joined_at' => now(),
+                ]
+            );
 
-        TenantMembership::updateOrCreate(
-            [
-                'tenant_id' => $tenant->id,
-                'user_id' => $user->id,
-            ],
-            [
-                'role' => $membershipRole,
-                'status' => 'active',
-                'joined_at' => now(),
-            ]
-        );
+            $branchRole = in_array($role, ['org_owner', 'admin', 'branch_admin'], true)
+                ? 'branch_admin'
+                : (in_array($role, ['doctor', 'staff'], true) ? $role : 'staff');
 
-        $branchRole = in_array($role, ['org_owner', 'admin', 'branch_admin'], true)
-            ? 'branch_admin'
-            : (in_array($role, ['doctor', 'staff'], true) ? $role : 'staff');
+            BranchMembership::updateOrCreate(
+                [
+                    'tenant_id' => $tenant->id,
+                    'branch_id' => $branch->id,
+                    'user_id' => $user->id,
+                ],
+                [
+                    'role' => $branchRole,
+                    'status' => 'active',
+                ]
+            );
 
-        BranchMembership::updateOrCreate(
-            [
-                'tenant_id' => $tenant->id,
-                'branch_id' => $branch->id,
-                'user_id' => $user->id,
-            ],
-            [
-                'role' => $branchRole,
-                'status' => 'active',
-            ]
-        );
-
-        BranchMembership::updateOrCreate(
-            [
-                'tenant_id' => $tenant->id,
-                'branch_id' => $secondBranch->id,
-                'user_id' => $user->id,
-            ],
-            [
-                'role' => $branchRole,
-                'status' => 'active',
-            ]
-        );
+            BranchMembership::updateOrCreate(
+                [
+                    'tenant_id' => $tenant->id,
+                    'branch_id' => $secondBranch->id,
+                    'user_id' => $user->id,
+                ],
+                [
+                    'role' => $branchRole,
+                    'status' => 'active',
+                ]
+            );
+        }
 
         // Ensure 3 default verified dentists exist in dev clinic for calendar & concurrent-slot testing
         $devDoctorsConfig = [
@@ -2583,8 +2587,12 @@ class FrontendFoundationController extends Controller
 
         Auth::guard('web')->login($user);
         $request->session()->regenerate();
-        $request->session()->put('active_tenant_id', $tenant->id);
-        $request->session()->put('active_branch_id', (int) $branch->id);
+        if ($role === 'platform_operator') {
+            $request->session()->forget(['active_tenant_id', 'active_branch_id']);
+        } else {
+            $request->session()->put('active_tenant_id', $tenant->id);
+            $request->session()->put('active_branch_id', (int) $branch->id);
+        }
 
         $defaultRedirect = $role === 'platform_operator' ? '/app/platform/integrations/xoftware' : '/app/foundation';
         $redirectTo = (string) $request->input('redirect_to', $defaultRedirect);

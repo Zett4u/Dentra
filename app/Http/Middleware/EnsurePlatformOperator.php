@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Middleware;
 
 use App\Domains\Platform\Services\PlatformAuthorizationService;
+use App\Models\SatellitePairingTrust;
 use App\Models\SecurityAuditEvent;
 use Closure;
 use Illuminate\Http\Request;
@@ -74,11 +75,25 @@ class EnsurePlatformOperator
             return $next($request);
         }
 
-        // 2. Fallback check for local break-glass operator (CLI emergency user or test fixture)
-        // Strictly fail-closed if the user is linked to an external Central identity without operator session
+        // 2. Bootstrap / unlinked break-glass fallback strictly for dedicated local `system` operators
+        // before Central OIDC pairing is active. Clinical/practice roles, tenant-scoped accounts,
+        // Central-linked identities, and any local flag after Central OIDC pairing must fail closed.
         $isLinkedToCentral = $user->externalIdentities()->where('issuer', 'xoftware_x')->exists();
+        $hasTenantMembership = $user->tenantMemberships()->exists();
+        $trust = SatellitePairingTrust::current();
+        $centralSsoPaired = (bool) config('services.xoftware_x.enabled', false)
+            && ! empty(config('services.xoftware_x.issuer'))
+            && $trust !== null
+            && in_array($trust->pairing_status, ['paired', 'connected'], true)
+            && (! empty($trust->central_issuer) || $trust->isPaired());
 
-        if ((bool) ($user->is_platform_operator ?? false) && ! $isLinkedToCentral) {
+        if (
+            (bool) ($user->is_platform_operator ?? false)
+            && $user->role === 'system'
+            && ! $isLinkedToCentral
+            && ! $hasTenantMembership
+            && ! $centralSsoPaired
+        ) {
             return $next($request);
         }
 

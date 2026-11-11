@@ -43,7 +43,7 @@ export interface InvoiceData {
     total: number;
     total_paid: number;
     balance_due: number;
-    payment_status: 'paid' | 'unpaid' | 'partially_paid' | string;
+    payment_status: 'paid' | 'unpaid' | 'partial' | 'partially_paid' | string;
     invoice_status: string;
     issued_at: string | null;
     due_date: string | null;
@@ -90,6 +90,7 @@ export default function InvoiceShow({
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
     const isFullyPaid = (invoice.payment_status === 'paid' || invoice.balance_due <= 0);
+    const isPartiallyPaid = !isFullyPaid && (invoice.payment_status === 'partial' || invoice.payment_status === 'partially_paid');
 
     const handleRecordPayment = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -109,6 +110,7 @@ export default function InvoiceShow({
 
             if (res.data?.success) {
                 setInvoice(res.data.invoice);
+                setAmount(String(res.data.invoice?.balance_due ?? 0));
                 setActionMessage(res.data.message || 'Payment recorded successfully.');
                 setIsPaymentModalOpen(false);
                 setReferenceNumber('');
@@ -143,12 +145,12 @@ export default function InvoiceShow({
                         className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider ${
                             isFullyPaid
                                 ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                                : invoice.payment_status === 'partially_paid'
+                                : isPartiallyPaid
                                 ? 'bg-amber-100 text-amber-800 border border-amber-300'
                                 : 'bg-rose-100 text-rose-800 border border-rose-300'
                         }`}
                     >
-                        {isFullyPaid ? 'Paid' : invoice.payment_status === 'partially_paid' ? 'Partially Paid' : 'Unpaid'}
+                        {isFullyPaid ? 'Paid' : isPartiallyPaid ? 'Partially Paid' : 'Unpaid'}
                     </span>
                 }
                 actions={

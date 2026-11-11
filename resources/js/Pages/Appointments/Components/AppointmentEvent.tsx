@@ -249,7 +249,7 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
         const statusColor = getStatusHexColor(status);
         const procedureLabel = ext?.purpose || ext?.notes || '';
         const procedureIcon = getProcedureIconClass(procedureLabel || dentistName);
-        const purposeText = procedureLabel || (dentistName ? `Dr. ${dentistName.replace(/^Dr\.\s*/i, '')}` : 'Dental Visit');
+        const purposeText = procedureLabel || (dentistName ? `Dr. ${dentistName.replace(/^(?:dr\.?\s+)+/i, '').trim()}` : 'Dental Visit');
 
         return (
             <div

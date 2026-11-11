@@ -9,6 +9,7 @@ use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreWalkInIntakeRequest;
 use App\Models\Branch;
+use App\Models\User;
 use App\Models\WalkInIntake;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
@@ -50,7 +51,7 @@ class WalkInIntakeController extends Controller
             : 'Patient';
 
         $dentistName = $dentist
-            ? trim("Dr. {$dentist->first_name} {$dentist->last_name}")
+            ? User::formatDoctorName($dentist)
             : null;
 
         return response()->json([
@@ -110,7 +111,7 @@ class WalkInIntakeController extends Controller
                 'patient_name' => $w->patient ? trim("{$w->patient->last_name}, {$w->patient->first_name}") : 'Patient',
                 'patient_chart_number' => $w->patient?->chart_number,
                 'preferred_dentist_user_id' => $w->preferred_dentist_user_id ? (int) $w->preferred_dentist_user_id : null,
-                'preferred_dentist_name' => $w->preferredDentist ? "Dr. {$w->preferredDentist->first_name} {$w->preferredDentist->last_name}" : null,
+                'preferred_dentist_name' => $w->preferredDentist ? User::formatDoctorName($w->preferredDentist) : null,
                 'appointment_id' => $w->appointment_id ? (int) $w->appointment_id : null,
                 'arrival_day' => $w->arrival_day?->format('Y-m-d'),
                 'arrived_at' => $w->arrived_at?->format('Y-m-d H:i:s'),

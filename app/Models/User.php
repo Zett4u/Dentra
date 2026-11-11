@@ -298,4 +298,29 @@ class User extends Authenticatable
 
         return (bool) ($this->is_platform_operator ?? false);
     }
+
+    /**
+     * Format a doctor display name without duplicating a leading "Dr." honorific.
+     */
+    public static function formatDoctorName(?object $doctor, string $fallback = 'Unassigned'): string
+    {
+        if (! $doctor) {
+            return $fallback;
+        }
+
+        $first = trim(preg_replace('/^(?:dr\.?\s+)+/i', '', trim((string) ($doctor->first_name ?? ''))) ?? '');
+        $last = trim((string) ($doctor->last_name ?? ''));
+        $fullName = trim("{$first} {$last}");
+
+        if ($fullName === '') {
+            $fallbackName = trim(preg_replace('/^(?:dr\.?\s+)+/i', '', trim((string) ($doctor->name ?? ''))) ?? '');
+            $fullName = $fallbackName;
+        }
+
+        if ($fullName === '') {
+            return $fallback;
+        }
+
+        return "Dr. {$fullName}";
+    }
 }

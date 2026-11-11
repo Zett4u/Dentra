@@ -167,7 +167,7 @@ async function run() {
     await handleMfaIfPresent(clinicPage, clinicAdminMfa);
 
     // If OAuth consent appears
-    const authBtn = clinicPage.locator('button:has-text("Authorize"), button:has-text("Allow")').first();
+    const authBtn = clinicPage.locator('form[action*="/oauth/authorize"] button[type="submit"]:has-text("Authorize"), button[type="submit"]:has-text("Authorize")').first();
     if (await authBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
       console.log('    OAuth authorization prompt detected, granting consent...');
       await authBtn.click();

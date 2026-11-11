@@ -18,6 +18,9 @@ use App\Models\Invoice;
 use App\Models\NotificationDelivery;
 use App\Models\Patient;
 use App\Models\PatientDoctorAssignment;
+use App\Models\PatientPackage;
+use App\Models\PatientVisit;
+use App\Models\QueueTicket;
 use App\Models\Tenant;
 use App\Models\TenantMembership;
 use App\Models\TenantSubscription;
@@ -486,6 +489,63 @@ class Slice6FollowUpCenterParityTest extends TestCase
         ])->assertStatus(403);
 
         $this->assertEquals('scheduled', $cfB->fresh()->status);
+    }
+
+    /**
+     * Test Doctor treating a patient via substitute-dentist QueueTicket handoff or PatientVisit
+     * can select that patient in Follow-Up Center while unrelated clinic patients stay isolated.
+     */
+    public function test_handoff_doctor_with_visit_or_queue_ticket_can_access_treated_patient_for_followup(): void
+    {
+        $handoffPatient = $this->createPatient($this->tenantA->id, 'Handoff', 'Patient', 'handoff@fup.test');
+        $unrelatedPatient = $this->createPatient($this->tenantA->id, 'Unrelated', 'OtherDoc', 'unrelated@fup.test');
+
+        $appt = Appointment::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $handoffPatient->id,
+            'dentist_user_id' => $this->doctorA2->id,
+            'scheduling_type' => 'open_time',
+            'appointment_day' => Carbon::now('Asia/Manila')->toDateString(),
+            'status' => 'checked_in',
+            'created_by_user_id' => $this->staffA1->id,
+        ]);
+
+        QueueTicket::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'dentist_user_id' => $this->doctorA1->id,
+            'scheduled_dentist_user_id' => $this->doctorA2->id,
+            'patient_id' => $handoffPatient->id,
+            'appointment_id' => $appt->id,
+            'queue_date' => Carbon::now('Asia/Manila')->toDateString(),
+            'queue_number' => 91,
+            'queue_code' => 'DR-091',
+            'status' => 'done',
+            'queue_type' => 'open_time',
+            'checked_in_by_user_id' => $this->staffA1->id,
+            'check_in_time' => now(),
+        ]);
+
+        PatientVisit::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $handoffPatient->id,
+            'doctor_id' => $this->doctorA1->id,
+            'treating_doctor_id' => $this->doctorA1->id,
+            'appointment_id' => $appt->id,
+            'status' => 'completed',
+            'started_at' => now()->subMinutes(20),
+            'completed_at' => now(),
+        ]);
+
+        $this->setContext($this->tenantA, $this->branchA1, $this->doctorA1);
+        $docRes = $this->actingAs($this->doctorA1)->getJson('/app/follow-ups?tab=all');
+        $docRes->assertStatus(200);
+
+        $accessibleIds = collect($docRes->json('patients'))->pluck('id')->all();
+        $this->assertContains($handoffPatient->id, $accessibleIds);
+        $this->assertNotContains($unrelatedPatient->id, $accessibleIds);
     }
 
     // --- Helpers ---

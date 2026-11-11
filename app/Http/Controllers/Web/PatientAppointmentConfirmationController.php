@@ -11,6 +11,7 @@ use App\Models\Appointment;
 use App\Models\AppointmentStatusHistory;
 use App\Models\AppointmentToken;
 use App\Models\Tenant;
+use App\Models\User;
 use App\Services\Audit\SecurityAuditService;
 use Carbon\Carbon;
 use Carbon\CarbonImmutable;
@@ -49,13 +50,7 @@ class PatientAppointmentConfirmationController extends Controller
         $appointment = $validation['appointment'];
 
         $dentist = $appointment->dentist;
-        if ($dentist) {
-            $rawName = trim("{$dentist->first_name} {$dentist->last_name}");
-            $cleanName = trim((string) preg_replace('/^Dr\.\s*/i', '', $rawName));
-            $doctorName = "Dr. {$cleanName}";
-        } else {
-            $doctorName = 'Attending Dentist';
-        }
+        $doctorName = User::formatDoctorName($dentist, 'Attending Dentist');
         $clinicName = $appointment->tenant?->name ?? 'Dentra Dental Aesthetics';
         $branchName = $appointment->branch?->name ?? 'Main Branch';
         $branchAddress = $appointment->branch?->address ?? 'Clinic Branch';
@@ -287,13 +282,7 @@ class PatientAppointmentConfirmationController extends Controller
                 );
 
                 $dentist = $appointment->dentist;
-                if ($dentist) {
-                    $rawName = trim("{$dentist->first_name} {$dentist->last_name}");
-                    $cleanName = trim((string) preg_replace('/^Dr\.\s*/i', '', $rawName));
-                    $doctorName = "Dr. {$cleanName}";
-                } else {
-                    $doctorName = 'Attending Dentist';
-                }
+                $doctorName = User::formatDoctorName($dentist, 'Attending Dentist');
 
                 return response()->json([
                     'success' => true,
@@ -321,7 +310,7 @@ class PatientAppointmentConfirmationController extends Controller
         $clinicName = $appointment->tenant?->name ?? 'Dominguez Dental Aesthetics';
         $branchName = $appointment->branch?->name ?? 'Main Clinic';
         $title = rawurlencode("Dental Appointment - {$clinicName}");
-        $details = rawurlencode("Dental visit at {$clinicName} ({$branchName}).\n\nAttending: Dr. " . ($appointment->dentist?->last_name ?? 'Dentist') . "\nPurpose: " . ($appointment->purpose ?: ($appointment->notes ?? 'Dental Consultation')));
+        $details = rawurlencode("Dental visit at {$clinicName} ({$branchName}).\n\nAttending: " . User::formatDoctorName($appointment->dentist, 'Attending Dentist') . "\nPurpose: " . ($appointment->purpose ?: ($appointment->notes ?? 'Dental Consultation')));
         $location = rawurlencode($branchName . ', ' . ($appointment->branch?->address ?? 'Dental Clinic'));
 
         if ($appointment->scheduled_start_at && $appointment->scheduled_end_at) {

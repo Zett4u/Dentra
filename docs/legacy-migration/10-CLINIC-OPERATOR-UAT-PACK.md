@@ -1,8 +1,10 @@
 # 10 — Clinic Operator UAT Pack & Exception Acceptance Checklist
 
 **System Under Test:** DENTRA V2 Clinical Platform (WS1 Release Candidate)  
-**Primary Staging URL (Live & Verified — 2026-11-11):** `https://clinicstaging.xoftwarex.com`  
-**Local Docker Sandbox Verification URL (Non-Production Fallback):** `http://127.0.0.1:8000`  
+**Integrated Candidate Branch:** `integrate/ws1-012-final-acceptance` (rebased onto primary `staging` baseline `1777bdf`, including cherry-picked WS1 fixes `17f9cdd` plus Phase 2–6 integration & regression hardening)  
+**Primary Staging URL (Pre-Integration Baseline `1777bdf` Only):** `https://clinicstaging.xoftwarex.com` *(Awaiting approved release deploy of `integrate/ws1-012-final-acceptance`; does NOT yet run `c623f2e`/Phase 4 fixes)*  
+**Local Docker Integrated Candidate URL (Verified Revision Under Test):** `http://127.0.0.1:8000`  
+**Human UAT Acceptance Status:** **`PENDING` (Technical Acceptance Complete; Human Clinical, Accounting & Owner Sign-Off Required)**  
 **Document Purpose:** Guide non-technical clinic owners, administrators, receptionists, doctors, and billing personnel through live browser User Acceptance Testing (UAT) using **strictly synthetic QA clinics and patients**, plus formal Clinical & Accounting review of historical legacy data exceptions prior to any staging/production cutover.
 
 > [!CAUTION]
@@ -22,7 +24,7 @@ All UAT accounts correspond to the three synthetic clinics provisioned via `php 
 | **QA Clinic A (`dentra-qa-clinic-a`)**<br>*Branch: DENTRA QA Clinic A - Makati Flagship* | **ACTIVE — Clinic Pro** (`appointments`, `clinic_billing`, `emr`, `patients`) | - Owner: `qa.owner.clinica@qa.staging.xoftwarex.com`<br>- Clinic Admin: `qa.admin.clinica@qa.staging.xoftwarex.com`<br>- Doctor: `qa.doctor.clinica@qa.staging.xoftwarex.com` *(PRC-0018961)*<br>- Reception / Billing Staff: `qa.staff.clinica@qa.staging.xoftwarex.com` | `QA-A-0001` .. `QA-A-0025` *(Juan Carlos Dela Cruz, Maria Theresa Santos, etc.)*; pre-seeded invoices `INV-QA-A-0001..0002`, active packages |
 | **QA Clinic B (`dentra-qa-clinic-b`)**<br>*Branch: DENTRA QA Clinic B - BGC Center* | **EXPIRED — Pro (`Read-Only Mode`)** | - Owner: `qa.owner.clinicb@qa.staging.xoftwarex.com`<br>- Admin: `qa.admin.clinicb@qa.staging.xoftwarex.com`<br>- Doctor: `qa.doctor.clinicb@qa.staging.xoftwarex.com`<br>- Staff: `qa.staff.clinicb@qa.staging.xoftwarex.com` | `QA-B-0001` .. `QA-B-0025`; historical Sept–Oct completed visits, locked SOAP notes, tooth records, `INV-QA-B-0001..0004`, pre-booked appointments |
 | **QA Clinic C (`dentra-qa-clinic-c`)**<br>*Branch: DENTRA QA Clinic C - Cebu Express* | **ACTIVE — Starter (`clinic-starter`)** | - Owner: `qa.owner.clinicc@qa.staging.xoftwarex.com`<br>- Admin: `qa.admin.clinicc@qa.staging.xoftwarex.com`<br>- Doctor: `qa.doctor.clinicc@qa.staging.xoftwarex.com`<br>- Staff: `qa.staff.clinicc@qa.staging.xoftwarex.com` | `QA-C-0001` .. `QA-C-0025`; appointments & basic patient directory only (no billing/EMR/queue entitlements) |
-| **Local Docker Fallback (`dentra-manila` / `smile-cebu` / `dentra-expired-readonly`)** | Local PoC Sandbox Only *(if staging 502 unresolved)* | - `admin@dentra-manila.test`, `staff@dentra-manila.test`, `dr.santos@dentra-manila.test`, `dr.reyes@dentra-manila.test` *(or Local Test Session Harness buttons on `/login`)* | `LDC-0001` (Juan Cruz), `LDC-0002` (Maria Dela Cruz), `LDC-0003` (Gabriel Santos) |
+| **Local Docker Sandbox (`http://127.0.0.1:8000`)** | Local Integrated Candidate Verification & Pre-Deploy Rehearsal | Seeded `dentra-qa-clinic-a/b/c` (`php artisan dentra:seed-three-clinics --apply`) plus `/dev/session-login` harness for local-only QA | Synthetic `QA-A-*`, `QA-B-*`, `QA-C-*`, plus `ws1_012_*` isolated synthetic QA records |
 
 **Login Instructions:** Navigate to `/login`, verify the card displays **Workforce Email** + **Continue with Xoftware X**, **Sign in with Google**, and **Sign in with Xoftware X** without leaking tenant data, then complete Central SSO login (or local test harness on `127.0.0.1:8000` only).
 
@@ -43,8 +45,59 @@ On `2026-11-11T10:55+08:00`, all 7 role-based and entitlement scenarios were exe
 **Defects Discovered & Remediated on Branch `feat/ws1-012-clinic-operator-uat`:**
 - **`DEF-WS1-012-01` (P1 — Seeded QA Doctor Unverified Standing Blocking `/app/dcc` & Encounters with HTTP 403):** `SeedThreeClinicStagingCommand` passed `verification_status` to `DentistProfile::updateOrCreate()`, which excludes credentialing fields from `$fillable`. Remediated by invoking `$profile->verify($users['owner'])` in `SeedThreeClinicStagingCommand.php` and verified live on staging via Admin endpoint `POST /app/foundation/dentists/17/verify`.
 - **`DEF-WS1-012-02` (P2 — E2E OAuth Consent Selector Collision & Route Mismatches):** `button:has-text("Allow")` matched the cookie banner's `Allow all` button on `staging.xoftwarex.com/oauth/authorize` instead of the OAuth `Authorize` submit button. Remediated in `tests/e2e/three_clinic_staging_acceptance.spec.ts` and `tests/e2e/master_clinic_uat_suite.mjs`.
-- **`DEF-WS1-012-03` (P2 — Public Waiting Room TV Display Missing-Glyph Tofu Boxes):** Raw Unicode emojis (`🔔`, `⛶`, `👨‍⚕️`, `🛋️`) rendered as missing-glyph boxes in headless/Linux fonts on `/display/{tenant}/{branch}`. Replaced with Bootstrap Icons (`bi-bell-fill`, `bi-arrows-fullscreen`, `bi-heart-pulse`, `bi-check2-circle`) in `resources/js/Pages/Queue/PublicDisplay.tsx`.
-- **`DEF-WS1-012-04` (P2 — Duplicate `"Dr. Dr."` Prefix When Doctor `first_name` Contains `"Dr."`):** Normalized `"Dr. "` prefix formatting with `preg_replace('/^(Dr\.\s*)+/i', 'Dr. ', ...)` in `StaffDashboardController.php`, `AppointmentCalendarController.php`, and `DoctorCommandCenterController.php`.
+- **`DEF-WS1-012-03` (P2 — Public Waiting Room TV Display Missing-Glyph Tofu Boxes):** Raw Unicode emojis (`🔔`, `⛶`, `👨‍⚕️`, `🛋️`) rendered as missing-glyph boxes in headless/Linux fonts on `/display/{tenant}/{branch}`. Replaced with Bootstrap Icons (`bi-bell-fill`, `bi-arrows-fullscreen`, `bi-heart-pulse`, `bi-check2-circle`) in `resources/js/Pages/Queue/PublicDisplay.tsx`. *(Verified on Integrated Candidate Chromium `ws1-012-public-display-kiosk.png` + `PublicDisplay.test.tsx`; awaiting staging deploy.)*
+- **`DEF-WS1-012-04` (P2 — Duplicate `"Dr. Dr."` Prefix When Doctor `first_name` Contains `"Dr."`):** Normalized doctor display formatting via canonical `User::formatDoctorName()` across 16 PHP controllers/services and 2 TSX views. *(Verified in `UserFormatDoctorNameTest.php`, `DoctorHonorificDeduplicationTest.php`, and Integrated Candidate Chromium E2E; awaiting staging deploy.)*
+
+### 1.2 Integrated Candidate Transactional Acceptance & Regression Evidence (`2026-11-11`, Branch `integrate/ws1-012-final-acceptance`)
+
+#### Environment Verification Boundary (Deployed Staging vs. Integrated Candidate)
+
+| Verification Area | Deployed Staging (`https://clinicstaging.xoftwarex.com`, pre-cherry-pick) | Local Integrated Candidate (`integrate/ws1-012-final-acceptance` on `http://127.0.0.1:8000`) |
+| :--- | :--- | :--- |
+| **Unified Super Admin SSO (`41555d1` -> `1777bdf`) & Pairing** | Present | Preserved cleanly + `EnsurePlatformOperator` fail-closed SSO bypass fixed (`test_21` added) |
+| **WS1-012 Fixes (`c623f2e`, `DEF-WS1-012-01..04`)** | `DEF-WS1-012-01` & `02` exercised manually/live earlier; `PublicDisplay` icon fix & `User::formatDoctorName` **NOT yet deployed** | **100% verified** in Playwright Chromium + PHPUnit (`UserFormatDoctorNameTest`, `DoctorHonorificDeduplicationTest`, `ThreeClinicAuthoritativeIntegrationTest`) + Vitest (`PublicDisplay.test.tsx`) |
+| **Phase 4 Bugfixes (`DEF-WS1-012-05..08`)** | **NOT yet deployed** | **100% fixed & verified** via real browser persistence journeys + `Phase4IntegrationRegressionsTest` + `InvoiceShow.test.tsx` |
+
+#### Phase 4 Full Transactional Persistence Journeys (`tests/e2e/ws1_012_transactional_acceptance_local.spec.ts` — `1 passed (1.2m)`, Exit Code `0`)
+
+Every journey below executed **Browser UI input -> Authorized HTTP request -> Verified MySQL database change -> Full browser reload (`F5`) -> Audit trail verification** against seeded synthetic QA clinics on `http://127.0.0.1:8000` serving the exact Vite build (`manifest.json` SHA-256 `5897c8465b9474357d98357e8e7ab9c1f2208b5ed37dddf2e589342737c6bd02`):
+
+| Workflow Domain | Verified End-to-End Lifecycle Actions | Database & Audit Verification | Captured Evidence (Artifacts Directory) |
+| :--- | :--- | :--- | :--- |
+| **1. Reception & Kiosk Display** | Created synthetic patient -> created open-time appointment (`purpose='WS1-012 Transactional E2E Root Check'`) -> checked in (`QueueTicket`) -> handed off/reassigned queue ticket to substitute doctor -> reloaded `/app/staff/dashboard` -> opened unauthenticated `/display/dentra-qa-clinic-a/dentra-qa-clinic-a-main` | `patients`, `appointments`, `queue_tickets`, `queue_assignment_logs`, `appointment_status_histories` persisted; Zero-PHI kiosk shows Bootstrap Icons + `Dr. Elena Santos` / `Dr. Mateo Cruz` (`0` duplicate `"Dr."`, `0` tofu boxes) | `ws1-012-reception-queue.png`, `ws1-012-public-display-kiosk.png` |
+| **2. Doctor Encounter & Follow-Up** | Handoff doctor called patient from DCC -> opened encounter workspace -> added tooth `#26` `Composite Filling` (`₱3,000.00`, `Tdy=true`) -> saved SOAP -> recorded Odontogram condition (`filled`) -> completed visit (`CompleteVisitModal`) with follow-up recall -> opened `/app/follow-ups` & scheduled follow-up | `patient_visits.status='completed'`, `clinical_notes.is_locked=1`, `patient_tooth_records`, `visit_treatment_ledgers`, `clinical_follow_ups`, `clinical_followup_logs` persisted & visible on reload | `ws1-012-doctor-workspace.png` |
+| **3. Billing & Partial/Full Settlement** | Loaded generated invoice (`₱3,000.00`) -> paid `₱1,200.00` Cash -> reloaded (`PARTIALLY PAID` amber badge, `₱1,800.00` balance) -> paid remaining `₱1,800.00` GCash -> reloaded (`PAID` green badge, `₱0.00` balance, 2 tx) | `payment_transactions` (`2` rows summing `₱3,000.00`), `invoices.payment_status='paid'`, `balance_due=0.00`, immutable payment timeline preserved | `ws1-012-billing-partial.png`, `ws1-012-billing-paid.png` |
+| **4. Clinic Admin & Audit Trail** | Verified unverified doctor via domain credential endpoint (`/app/foundation/dentists/{id}/verify`) -> saved non-doctor team member preset (`team_based`) -> opened `/app/audit-logs` & filtered Billing module -> inspected `/app/calendar` oversight | `dentist_profiles.verification_status='verified'`, `branch_memberships` updated, `/app/audit-logs` renders all 4 audit log tables with `Dr.` normalized cleanly | `ws1-012-admin-workforce-audit.png` |
+| **5. Entitlements & Tenant Isolation** | Clinic B (Expired Pro) verified read-only UI + `POST /app/patients` blocked (`403`) + cross-tenant patient blocked (`404`); Clinic C (`clinic-starter`) verified `/app/dcc`, `/app/billing`, `/app/billing/packages` hidden & `403 PLAN_UPGRADE_REQUIRED` | Zero database rows mutated on Clinic B/C write attempts | `ws1-012-expired-clinicb-readonly.png`, `ws1-012-starter-clinicc-gated.png` |
+| **6. Platform Operator Zero-PHI** | `platform_operator` logged into `/app/platform/integrations/xoftware`; blocked `403` from `/app/patients`, `/app/billing`, `/app/clinical/encounters/{id}` | Clinical Zero-PHI boundary intact | `ws1-012-platform-operator-pairing.png` |
+
+#### Additional Defects Discovered & Remediated During Phase 4 (`DEF-WS1-012-05..08`)
+
+- **`DEF-WS1-012-05` (Follow-Up Center Substitute Doctor Patient Visibility):** `FollowUpCenterController` doctor-scoped dropdown omitted patients treated via `QueueTicket` handoff or `PatientVisit` (`treating_doctor_id`/`doctor_id`). Remediated in `app/Http/Controllers/Web/FollowUpCenterController.php` and covered by `Phase4IntegrationRegressionsTest` & `Slice6FollowUpCenterParityTest`.
+- **`DEF-WS1-012-06` (Billing Partial Payment Badge Mismatch):** `resources/js/Pages/Billing/InvoiceShow.tsx` checked `payment_status === 'partially_paid'` while backend sets `'partial'`, displaying a red `Unpaid` badge after partial payment. Fixed to support `'partial'` & `'partially_paid'`, sync `amount` input state, and verified in `InvoiceShow.test.tsx` (`3 passed`) and live Chromium screenshots.
+- **`DEF-WS1-012-07` (`updateMember()` Rejecting `'team_based'` Preset with HTTP 422):** `FrontendFoundationController::updateMember()` validation omitted `'team_based'` on `operational_preset` & `branch_capabilities.*.operational_preset`. Fixed in `app/Http/Controllers/Web/FrontendFoundationController.php` and verified via `Phase4IntegrationRegressionsTest` & `FlexibleOperationsModeAndAllInOneDoctorTest`.
+- **`DEF-WS1-012-08` (Audit Logs `/app/audit-logs` HTTP 500 `RelationNotFoundException`):** `AuditTrailController::index()` referenced nonexistent relation `changedBy` and mismatched columns across `AppointmentStatusHistory`, `QueueAssignmentLog`, `LedgerEditLog`, and `ClinicalFollowupLog`. Fixed all 4 queries + doctor name formatting in `app/Http/Controllers/Web/AuditTrailController.php` and verified via `Phase4IntegrationRegressionsTest` and live Chromium E2E.
+
+#### Phase 6 Integrated Candidate Verification Matrix (`2026-11-11`, Post-Final Edit)
+
+| Check Suite | Exact Result | Duration | Exit Code |
+| :--- | :--- | :--- | :--- |
+| **Full PHPUnit Suite** (`docker exec dentra-web php artisan test`) | **`694 passed` (`4,189 assertions`, `0` skipped, `0` failed)** | `105.16s` | `0` |
+| **Platform / SSO / Pairing / Ed25519 Subset** (`tests/Feature/Platform/`, `XoftwareSSOFlowTest`, `Webhook/`) | **`50 passed` (`237 assertions`)** *(includes `UnifiedSuperAdminSsoTest` `21/21`)* | `3.33s` | `0` |
+| **Webhook Security Subset** (`tests/Feature/Security/WebhookSecurityTest.php`) | **`15 passed` (`54 assertions`)** | `22.76s` | `0` |
+| **Clinical Role, Tenant/Branch Isolation & 3-Clinic Subset** | **`60 passed` (`366 assertions`)** | `16.52s` | `0` |
+| **TypeScript Typecheck** (`./node_modules/.bin/tsc --noEmit`) | **Clean (`0` errors)** | — | `0` |
+| **Vitest Frontend Unit Suite** (`./node_modules/.bin/vitest run`) | **`8 passed (8)` files, `52 passed (52)` tests** | `8.10s` | `0` |
+| **Vite Production Build & Asset Parity** (`./node_modules/.bin/vite build`) | Built cleanly; served `http://127.0.0.1:8000/build/manifest.json` matches byte-for-byte (`sha256: 5897c846...`) | `4.04s` | `0` |
+| **Playwright Chromium Local E2E (`ws1_012_transactional_acceptance_local.spec.ts`)** | **`1 passed` (`6/6` transactional workflows + `9` screenshots)** | `1.2m` | `0` |
+
+#### Remaining Manual Human UAT Workflows (Not Automated / Must Be Executed Manually)
+
+1. Live staging OAuth2/PKCE + TOTP 2FA walkthrough on `https://clinicstaging.xoftwarex.com` **after** approved staging deployment of `integrate/ws1-012-final-acceptance`.
+2. Physical browser `Print Receipt` / `Print Ticket Slip` thermal formatting check & real SMTP email delivery inspection (`UAT-REC-03`, `UAT-BIL-01`).
+3. Mobile viewport `390x844` manual touch/ergonomics & `Escape` modal stacking check (`UAT-DOC-04`).
+4. Full clinic package enrollment -> installment -> admin void & balance restoration cycle (`UAT-OWN-01`, `UAT-OWN-02`, `UAT-BIL-02`).
+5. Rehearsed legacy historical continuity check (`UAT-MIG-01`) + Section 4 Clinical & Accounting disposition sign-offs (`EX-01..13`).
 
 ---
 
@@ -461,7 +514,7 @@ On `2026-11-11T10:55+08:00`, all 7 role-based and entitlement scenarios were exe
 Before executing any non-sanitized legacy SQL import (`clinic_db.sql`, `1,896,187` bytes, SHA-256 `be5735ce2cb87f4da80d6d05c020e7fd3a7e00d198155299740a8565749bd6e1`), **Clinical Leadership, Accounting, IT/Ops, and the Clinic Owner** must independently review each exception documented in [`09-HISTORICAL-DATA-EXCEPTION-REGISTER.md`](./09-HISTORICAL-DATA-EXCEPTION-REGISTER.md) and record explicit disposition approval below.
 
 > [!IMPORTANT]
-> **Reconciliation Policy Statement:** DENTRA V2 preserves authoritative legacy invoice totals (`₱138,380.00`), payment transactions (`₱74,810.00`), package-paid receipts (`₱38,750.00`), outstanding AR (`₱24,820.00`), package contracts (`₱455,000.00`), and remaining package liability (`₱318,050.00`) **without inventing synthetic transactions**. Approving an item below authorizes the documented V2 treatment (preserve, quarantine, or normalize).
+> **Reconciliation Policy Statement & Resolution of Reported `₱455,000` vs. `₱455,300` Question:** DENTRA V2 preserves authoritative legacy invoice totals (`₱138,380.00`), payment transactions (`₱74,810.00`), package-paid receipts (`₱38,750.00`), outstanding AR (`₱24,820.00`), package contracts (`₱455,000.00`), and remaining package liability (`₱318,050.00`) **without inventing synthetic transactions**. Specifically on `clinic_db.sql` `package_payments`: total gross rows equal `24` (`₱32,050.00`), comprising **`23` `completed` rows (`₱31,750.00`)** plus **`1` `draft` row (`#888`, `₱300.00`, `patient_package_id = 13`)**. Because `pp=13` already retains full `₱20,000.00` remaining balance (`₱0.00` deducted for draft `#888`), the exact reconciliation identity is **`₱318,050.00` remaining liability + `₱31,750.00` completed `package_payments` + `₱105,200.00` pre-ledger collections (`pp=4, 5, 6, 27`) = `₱455,000.00`** (`₱0.00` unexplained variance; the apparent `+₱300.00` difference was draft `#888`). Approving an item below authorizes the documented V2 treatment (preserve, quarantine, or normalize).
 
 | Exception ID | Legacy Source Anomaly & Count / Peso Impact | Proposed V2 Disposition (`09-HISTORICAL-DATA-EXCEPTION-REGISTER.md`) | Required Reviewer Role(s) | Decision (`APPROVE` / `HOLD` / `REMEDIATE`) | Reviewer Name & Sign-Off Date |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -471,7 +524,7 @@ Before executing any non-sanitized legacy SQL import (`clinic_db.sql`, `1,896,18
 | **EX-04** | `invoices`: `18` `paid` rows lacking `payment_transactions` (`16` `INV-PKG-*` = `₱38,750.00` + `2` zero-peso clinical `#856,#868`) | Preserve `amount_paid = total` (`₱38,750.00`) without fabricating synthetic `payment_transactions` rows | Accounting + Clinic Owner | `[ ] APPROVE` `[ ] HOLD` | `_________________________` |
 | **EX-05** | `invoices`: `12` partial invoices (`#995..1051 x10, #1276, #1278`) where `invoice.total` (`₱41,720.00`) exceeds line-item sum (`₱16,900.00`) | Preserve `invoice.total` as authoritative AR (`balance_due = ₱24,820.00`, accounting for 100% of open AR) | Accounting | `[ ] APPROVE` `[ ] HOLD` | `_________________________` |
 | **EX-06** | `invoices`: `4` rows (`#1291 ₱1,600`, `#1293 ₱1,600`, `#1297 ₱400`, `#1306 ₱499.99`, total `₱4,099.99`) with legacy status `'partial'` despite `100%` matching payments | V2 computes `balance_due = ₱0.00`; Accounting must decide whether to retain `'partial'` tag or authorize normalizing status to `'paid'` | Accounting | `[ ] RETAIN 'partial'` `[ ] NORMALIZE 'paid'` | `_________________________` |
-| **EX-07** | `patient_packages`: `4` enrollments (`pp=4, 5, 6, 27`) showing `₱105,200.00` implied pre-ledger collections vs recorded `package_payments` (`₱32,050.00`) | Preserve exact `contract_amount` (`₱455,000.00`) and `remaining_balance` (`₱318,050.00`) without fabricating receipts; verify `pp=4,5,6,27` against clinic paper ledgers | Accounting + Clinic Owner | `[ ] APPROVE` `[ ] HOLD` | `_________________________` |
+| **EX-07** | `patient_packages`: `4` enrollments (`pp=4, 5, 6, 27`) showing `₱105,200.00` implied pre-ledger collections vs **`23` `completed` `package_payments` (`₱31,750.00`)** + **`1` `draft` (`#888`, `₱300.00`)** (`24` gross rows = `₱32,050.00`) | Preserve exact `contract_amount` (`₱455,000.00`) and `remaining_balance` (`₱318,050.00`) (`₱318,050 + ₱31,750 completed + ₱105,200 pre-ledger = ₱455,000`); draft `#888` (`₱300`) excluded/non-posted; Accounting & Clinic Owner verify `pp=4,5,6,27` against clinic paper ledgers | Accounting + Clinic Owner | `[ ] APPROVE` `[ ] HOLD` | `_________________________` |
 | **EX-08** | `package_payments`: `8` rows (`#592..595, #599..602`, `₱30,500.00`) referencing purged staff IDs | Preserve payment amounts losslessly and attribute `recorded_by_user_id` to accountable default clinic admin actor | Accounting | `[ ] APPROVE` `[ ] HOLD` | `_________________________` |
 | **EX-09** | `visit_attachments`: `#1` (`visit_id=430`, `101,018 B` missing from disk) & `#5` (`visit_id=0`, `105,295 B` orphan visit); `#2, #4` verified SHA-256 | Block/quarantine `#1` & `#5` so zero broken links enter EMR; clinic IT checks host backups for file `#1` & encounter link for `#5` before live import | Clinical Director + IT | `[ ] APPROVE` `[ ] SEARCH BACKUPS` | `_________________________` |
 | **EX-10** | `treatment_session_items`: `#44` non-FDI tooth `'3'`, plus `35` card-only unlinked sessions (`39` items) & `402`/`461` orphans | Keep `'3'` in text `visit_treatment_ledgers` only (exclude from FDI `11–48`/`51–85` Odontogram); quarantine unlinked card-only sessions to prevent double-billing | Medical Director / Lead Dentist | `[ ] APPROVE` `[ ] HOLD` | `_________________________` |
@@ -481,9 +534,9 @@ Before executing any non-sanitized legacy SQL import (`clinic_db.sql`, `1,896,18
 
 ---
 
-## 5. Final Release Gate Sign-Off Sheet (Human Authorization Required)
+## 5. Final Release Gate Sign-Off Sheet (Human Authorization Required — Status: PENDING)
 
-*Completion of local automated suites does NOT check these boxes. Sign only after staging deployment recovery, role-based browser execution, and Section 4 migration review are complete.*
+*Status: **PENDING HUMAN ACCEPTANCE.** Completion of local automated suites does NOT check these boxes or grant staging/production cutover authorization. Sign only after approved staging deployment of `integrate/ws1-012-final-acceptance`, role-based human UAT execution, and Section 4 Clinical + Accounting migration disposition sign-off are complete.*
 
 | Gate Approval Role | Print Name | Scope Covered | Verdict (`GO` / `NO-GO`) | Signature & Date |
 | :--- | :--- | :--- | :--- | :--- |

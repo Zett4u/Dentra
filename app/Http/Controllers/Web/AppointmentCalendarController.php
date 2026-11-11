@@ -92,7 +92,7 @@ class AppointmentCalendarController extends Controller
             ->get()
             ->map(fn ($d) => [
                 'id' => (int) $d->id,
-                'name' => (string) preg_replace('/^(Dr\.\s*)+/i', 'Dr. ', trim('Dr. '.$d->first_name.' '.$d->last_name)),
+                'name' => User::formatDoctorName($d),
                 'specialization' => $d->specialization ?? 'General Dentistry',
                 'license_number' => $d->license_number,
                 'queue_status' => $d->queue_status ?? 'available',
@@ -182,9 +182,7 @@ class AppointmentCalendarController extends Controller
                 ? trim("{$patient->last_name}, {$patient->first_name}")
                 : 'Unknown Patient';
 
-            $dentistName = $dentist
-                ? trim("Dr. {$dentist->first_name} {$dentist->last_name}")
-                : 'Assigned Dentist';
+            $dentistName = User::formatDoctorName($dentist, 'Assigned Dentist');
 
             $isOpenTime = $appt->scheduling_type === 'open_time';
 
@@ -323,9 +321,7 @@ class AppointmentCalendarController extends Controller
                 ? trim("{$patient->last_name}, {$patient->first_name}")
                 : 'Unknown Patient';
 
-            $dentistName = $dentist
-                ? trim("Dr. {$dentist->first_name} {$dentist->last_name}")
-                : 'Assigned Dentist';
+            $dentistName = User::formatDoctorName($dentist, 'Assigned Dentist');
 
             $colorPalette = match ($appt->status) {
                 'confirmed' => ['bg' => '#e7f5f9', 'border' => '#2897b3', 'text' => '#0e4b5c'],
@@ -444,9 +440,7 @@ class AppointmentCalendarController extends Controller
                 ? trim("{$patient->last_name}, {$patient->first_name}")
                 : 'Unknown Patient';
 
-            $dentistName = $dentist
-                ? trim("Dr. {$dentist->first_name} {$dentist->last_name}")
-                : 'Assigned Dentist';
+            $dentistName = User::formatDoctorName($dentist, 'Assigned Dentist');
 
             $isOpenTime = $appointment->scheduling_type === 'open_time';
 
@@ -531,9 +525,7 @@ class AppointmentCalendarController extends Controller
             ? trim("{$patient->last_name}, {$patient->first_name}")
             : 'Unknown Patient';
 
-        $dentistName = $dentist
-            ? trim("Dr. {$dentist->first_name} {$dentist->last_name}")
-            : 'Assigned Dentist';
+        $dentistName = User::formatDoctorName($dentist, 'Assigned Dentist');
 
         $isOpenTime = $updated->scheduling_type === 'open_time';
 
@@ -1063,7 +1055,7 @@ class AppointmentCalendarController extends Controller
                 'patient_name' => $patient ? trim("{$patient->last_name}, {$patient->first_name}") : 'Unknown Patient',
                 'patient_chart_number' => $patient?->chart_number,
                 'dentist_user_id' => (int) $appt->dentist_user_id,
-                'dentist_name' => $dentist ? trim("Dr. {$dentist->first_name} {$dentist->last_name}") : 'Assigned Dentist',
+                'dentist_name' => User::formatDoctorName($dentist, 'Assigned Dentist'),
                 'dentist_specialization' => $dentistProfile->specialization ?? 'General Dentistry',
                 'dentist_queue_status' => $dentistProfile->queue_status ?? 'available',
                 'scheduling_type' => $appt->scheduling_type,

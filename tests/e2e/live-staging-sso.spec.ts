@@ -101,9 +101,9 @@ test.describe('Phase 4: Real Staging Authentication Acceptance', () => {
         await handleMfaIfPresent(page, secret);
 
         // Handle consent if shown
-        const consentApproveButton = page.locator('button:has-text("Authorize"), button:has-text("Allow"), button:has-text("Approve")');
-        if (await consentApproveButton.isVisible({ timeout: 4000 }).catch(() => false)) {
-            await consentApproveButton.click();
+        const consentApproveButton = page.locator('form[action*="/oauth/authorize"] button[type="submit"]:has-text("Authorize"), button[type="submit"]:has-text("Authorize")');
+        if (await consentApproveButton.first().isVisible({ timeout: 4000 }).catch(() => false)) {
+            await consentApproveButton.first().click();
         }
 
         console.log('[Clinic Admin] Awaiting redirect back to DENTRA...');
@@ -139,9 +139,9 @@ test.describe('Phase 4: Real Staging Authentication Acceptance', () => {
 
         await handleMfaIfPresent(page, secret);
 
-        const consentApproveButton = page.locator('button:has-text("Authorize"), button:has-text("Allow"), button:has-text("Approve")');
-        if (await consentApproveButton.isVisible({ timeout: 4000 }).catch(() => false)) {
-            await consentApproveButton.click();
+        const consentApproveButton = page.locator('form[action*="/oauth/authorize"] button[type="submit"]:has-text("Authorize"), button[type="submit"]:has-text("Authorize")');
+        if (await consentApproveButton.first().isVisible({ timeout: 4000 }).catch(() => false)) {
+            await consentApproveButton.first().click();
         }
 
         console.log('[Doctor] Awaiting redirect to DCC (/app/dcc)...');
@@ -177,9 +177,9 @@ test.describe('Phase 4: Real Staging Authentication Acceptance', () => {
 
         await handleMfaIfPresent(page, secret);
 
-        const consentApproveButton = page.locator('button:has-text("Authorize"), button:has-text("Allow"), button:has-text("Approve")');
-        if (await consentApproveButton.isVisible({ timeout: 4000 }).catch(() => false)) {
-            await consentApproveButton.click();
+        const consentApproveButton = page.locator('form[action*="/oauth/authorize"] button[type="submit"]:has-text("Authorize"), button[type="submit"]:has-text("Authorize")');
+        if (await consentApproveButton.first().isVisible({ timeout: 4000 }).catch(() => false)) {
+            await consentApproveButton.first().click();
         }
 
         console.log('[Staff] Awaiting redirect to Staff Dashboard (/app/staff/dashboard)...');
@@ -215,9 +215,9 @@ test.describe('Phase 4: Real Staging Authentication Acceptance', () => {
 
         await handleMfaIfPresent(page, secret);
 
-        const consentApproveButton = page.locator('button:has-text("Authorize"), button:has-text("Allow"), button:has-text("Approve")');
-        if (await consentApproveButton.isVisible({ timeout: 4000 }).catch(() => false)) {
-            await consentApproveButton.click();
+        const consentApproveButton = page.locator('form[action*="/oauth/authorize"] button[type="submit"]:has-text("Authorize"), button[type="submit"]:has-text("Authorize")');
+        if (await consentApproveButton.first().isVisible({ timeout: 4000 }).catch(() => false)) {
+            await consentApproveButton.first().click();
         }
 
         // Must redirect back to /login with error or display 403 access denied

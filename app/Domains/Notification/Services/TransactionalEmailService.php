@@ -9,6 +9,7 @@ use App\Models\Invoice;
 use App\Models\NotificationDelivery;
 use App\Models\Patient;
 use App\Models\PaymentTransaction;
+use App\Models\User;
 use App\Models\WorkforceInvitation;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -87,7 +88,7 @@ class TransactionalEmailService
         $clinicName = $appointment->tenant?->name ?? 'Dentra Dental Clinic';
         $branchName = $appointment->branch?->name ?? 'Main Branch';
         $dentist = $appointment->dentist;
-        $doctorName = $dentist ? 'Dr. '.trim("{$dentist->first_name} {$dentist->last_name}") : 'Assigned Dentist';
+        $doctorName = User::formatDoctorName($dentist, 'Assigned Dentist');
 
         $dateLabel = $appointment->scheduling_type === 'open_time'
             ? ($appointment->appointment_day?->format('l, M j, Y').' (Open-Time Arrival)')
@@ -225,7 +226,7 @@ class TransactionalEmailService
         $clinicName = $followUp->tenant?->name ?? 'Dentra Dental Clinic';
         $branchName = $followUp->branch?->name ?? 'Main Branch';
         $respUser = $followUp->responsibleUser;
-        $doctorName = $respUser ? 'Dr. '.trim("{$respUser->first_name} {$respUser->last_name}") : 'Clinical Care Team';
+        $doctorName = User::formatDoctorName($respUser, 'Clinical Care Team');
 
         $subject = "Dental Follow-Up & Care Reminder — {$clinicName}";
         $heading = 'Recommended Dental Follow-Up Reminder';

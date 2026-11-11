@@ -21,6 +21,8 @@ use App\Models\NotificationDelivery;
 use App\Models\Patient;
 use App\Models\PatientDoctorAssignment;
 use App\Models\PatientPackage;
+use App\Models\PatientVisit;
+use App\Models\QueueTicket;
 use App\Models\User;
 use App\Services\Audit\SecurityAuditService;
 use Carbon\Carbon;
@@ -92,7 +94,7 @@ class FollowUpCenterController extends Controller
             ->get()
             ->map(fn ($d) => [
                 'id' => (int) $d->id,
-                'name' => 'Dr. '.trim("{$d->first_name} {$d->last_name}"),
+                'name' => User::formatDoctorName($d),
                 'specialization' => $d->specialization ?? 'General Dentistry',
             ])
             ->values()
@@ -106,7 +108,7 @@ class FollowUpCenterController extends Controller
             ->get()
             ->map(fn ($u) => [
                 'id' => (int) $u->id,
-                'name' => ($u->role === 'doctor' ? 'Dr. ' : '').trim("{$u->first_name} {$u->last_name}"),
+                'name' => $u->role === 'doctor' ? User::formatDoctorName($u) : trim("{$u->first_name} {$u->last_name}"),
                 'role' => $u->role,
             ])
             ->values()
@@ -184,7 +186,7 @@ class FollowUpCenterController extends Controller
                 'patient_email' => $canViewFullContact ? ($patient?->email ?? null) : TransactionalEmailService::maskEmail($patient?->email),
                 'patient_phone' => $canViewFullContact ? ($patient?->phone ?? null) : null,
                 'dentist_user_id' => (int) $appt->dentist_user_id,
-                'dentist_name' => $dentist ? 'Dr. '.trim("{$dentist->first_name} {$dentist->last_name}") : 'Unassigned',
+                'dentist_name' => User::formatDoctorName($dentist),
                 'scheduling_type' => $appt->scheduling_type,
                 'appointment_day' => $apptDay,
                 'time_label' => $appt->scheduling_type === 'open_time'
@@ -281,7 +283,7 @@ class FollowUpCenterController extends Controller
                     'source_appointment_id' => $cf->source_appointment_id,
                     'linked_appointment_id' => $cf->linked_appointment_id,
                     'responsible_user_id' => $cf->responsible_user_id,
-                    'responsible_user_name' => $resp ? (($resp->role === 'doctor' ? 'Dr. ' : '').trim("{$resp->first_name} {$resp->last_name}")) : 'Unassigned',
+                    'responsible_user_name' => $resp ? ($resp->role === 'doctor' ? User::formatDoctorName($resp) : trim("{$resp->first_name} {$resp->last_name}")) : 'Unassigned',
                     'followup_type' => $cf->followup_type,
                     'recommended_due_date' => $dueDate,
                     'interval_label' => $cf->interval_label,
@@ -336,7 +338,25 @@ class FollowUpCenterController extends Controller
                 ->pluck('patient_id')
                 ->all();
             $branchApptPatientIds = $allBranchAppointments->where('dentist_user_id', $user->id)->pluck('patient_id')->all();
-            $allowedPatientIds = array_values(array_unique(array_merge($assignedPatientIds, $branchApptPatientIds)));
+            $branchTicketPatientIds = QueueTicket::where('tenant_id', $tenantId)
+                ->where('branch_id', $branchId)
+                ->where('dentist_user_id', $user->id)
+                ->pluck('patient_id')
+                ->all();
+            $branchVisitPatientIds = PatientVisit::where('tenant_id', $tenantId)
+                ->where('branch_id', $branchId)
+                ->where(function ($q) use ($user) {
+                    $q->where('treating_doctor_id', $user->id)
+                        ->orWhere('doctor_id', $user->id);
+                })
+                ->pluck('patient_id')
+                ->all();
+            $allowedPatientIds = array_values(array_unique(array_merge(
+                $assignedPatientIds,
+                $branchApptPatientIds,
+                $branchTicketPatientIds,
+                $branchVisitPatientIds
+            )));
             $patientsQuery->whereIn('id', $allowedPatientIds ?: [0]);
         }
 
@@ -871,7 +891,7 @@ class FollowUpCenterController extends Controller
             $needle = strtolower($searchQuery);
             $candidates = $candidates->filter(function (Appointment $appt) use ($needle) {
                 $patientName = $appt->patient ? "{$appt->patient->last_name}, {$appt->patient->first_name}" : '';
-                $dentistName = $appt->dentist ? "Dr. {$appt->dentist->first_name} {$appt->dentist->last_name}" : '';
+                $dentistName = $appt->dentist ? User::formatDoctorName($appt->dentist, '') : '';
                 $haystack = strtolower($patientName . ' ' . ($appt->patient?->chart_number ?? '') . ' ' . $dentistName . ' ' . ($appt->notes ?? ''));
 
                 return str_contains($haystack, $needle);

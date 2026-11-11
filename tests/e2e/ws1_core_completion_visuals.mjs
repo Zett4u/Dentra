@@ -184,7 +184,7 @@ async function run() {
     console.log('    Post-MFA URL:', page.url());
 
     // Consent if present
-    const authBtn = page.locator('button:has-text("Authorize"), button:has-text("Allow")').first();
+    const authBtn = page.locator('form[action*="/oauth/authorize"] button[type="submit"]:has-text("Authorize"), button[type="submit"]:has-text("Authorize")').first();
     if (await authBtn.isVisible({ timeout: 5000 }).catch(() => false)) {
       console.log('    OAuth authorization prompt detected, granting consent...');
       await authBtn.click();

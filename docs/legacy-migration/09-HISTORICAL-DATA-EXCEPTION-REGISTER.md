@@ -86,8 +86,39 @@ Verified independently against both raw Python SQL extraction from `clinic_db.sq
 | **Clinic Packages Catalog (`clinic_packages`)** | `4` packages | `4` `clinic_packages` | `0` | Exact decimal contract prices & `payment_type` preserved |
 | **Enrolled Patient Package Contracts (`10` `patient_packages`)** | **`₱455,000.00`** | **`₱455,000.00`** | **`₱0.00`** | Exact contractual principal locked |
 | **Enrolled Package Remaining Balances (`10` `patient_packages`)** | **`₱318,050.00`** | **`₱318,050.00`** | **`₱0.00`** | Exact remaining liability (`₱136,950.00` implied historical paid) |
-| **Recorded `package_payments` (`11` `completed` `₱31,750` + `1` `draft` `#888` `₱300`)** | **`₱32,050.00`** (`12` rows) | **`₱32,050.00`** (`12` rows) | **`₱0.00`** | `₱105,200.00` delta across `pp=4, 5, 6, 27` classified as `PATIENT_PACKAGE_BALANCE_VARIANCE` (EX-07); `pp=34` exact `₱1,250.00` |
+| **Recorded `package_payments` (`11` `completed` `₱31,750.00` + `1` `draft` `#888` `₱300.00`)** | **`₱32,050.00`** (`12` rows) | **`₱32,050.00`** (`12` rows) | **`₱0.00`** | Only `'completed'` rows (`₱31,750.00`) reduced `remaining_balance`; adding unposted `'draft'` `#888` (`₱300.00`) + `₱105,200.00` pre-ledger explains the apparent `₱455,300.00` sum (see §4.1) |
 | **Clinical Encounters / Index Card Charges (`visit_treatment_ledger` + `visit_services` + `treatment_session_items`)** | `1` (`₱1,500.00`) + `7` valid `visit_services` (`₱3,250.00`) + `17` linked `tsi` (`₱6,450.00` std / `₱3,890.00` actual) | `25` V2 `visit_treatment_ledgers` (`1` + `7` + `17`) | `0` | Unlinked `35` card-only sessions (`₱122,300` std / `₱64,920` actual) & `24` orphan `visit_services` (`₱57,500`) quarantined per EX-02 / EX-10 |
+
+### 4.1 Package Contract vs Payment Ledger Reconciliation (`₱455,000.00` vs `₱455,300.00` — Zero True Discrepancy)
+
+An audit question compared total enrolled package contracts (`₱455,000.00`) against the sum of remaining liability (`₱318,050.00`), raw `package_payments` (`₱32,050.00`), and pre-ledger collections (`₱105,200.00`), which yields **`₱455,300.00`** (`+₱300.00` above contracts). Direct verification against raw SQL source (`clinic_db.sql`, SHA-256 `be5735ce2cb87f4da80d6d05c020e7fd3a7e00d198155299740a8565749bd6e1`) proves **there is no true ₱300 discrepancy** — the `₱300.00` is an unposted `draft` payment overlap, **not** an unexplained ledger error:
+
+- **Source Contract & Balance Authority (`patient_packages`, `10` rows):**
+  - `SUM(contract_amount) = ₱455,000.00`
+  - `SUM(remaining_balance) = ₱318,050.00`
+  - Implied historical balance reduction (`contract_amount - remaining_balance`) = **`₱136,950.00`**
+- **Posted vs Unposted Breakdown (`package_payments`, `12` rows, raw `SUM = ₱32,050.00`):**
+  - **`11` `status = 'completed'` posted installments (`₱31,750.00`):** `#224` (`pp=34`, `₱500.00`), `#592` (`pp=500`, `₱5,000.00`), `#593` (`pp=500`, `₱3,000.00`), `#594` (`pp=501`, `₱5,000.00`), `#595` (`pp=501`, `₱3,000.00`), `#599` (`pp=503`, `₱2,500.00`), `#600` (`pp=504`, `₱4,000.00`), `#601` (`pp=505`, `₱5,000.00`), `#602` (`pp=505`, `₱3,000.00`), `#663` (`pp=34`, `₱500.00`), `#664` (`pp=34`, `₱250.00`).
+  - **`1` `status = 'draft'` unposted installment (`₱300.00`):** `package_payments#888` (`patient_package_id=34`, `amount_paid=₱300.00`, `payment_date='2026-09-14'`, `status='draft'`, `previous_balance=₱3,750.00`, `new_balance=₱3,450.00`, `remarks='March'`). Because `#888` stayed in `'draft'`, `patient_packages#34.remaining_balance` remained at **`₱3,750.00`** (`₱5,000.00` contract − `₱1,250.00` from `#224, #663, #664`), so including raw `#888` alongside `#34.remaining_balance` double-counts `₱300.00`.
+- **Pre-Ledger Collections (`EX-07`, `4` enrollments with `0` rows in `package_payments`, `₱105,200.00`):**
+  - `pp=4` (`₱50,000.00`), `pp=5` (`₱50,000.00`), `pp=6` (`₱5,000.00`; note `INV-PKG-00372` exists in `invoices` while `package_payments#372` is absent), `pp=27` (`₱200.00`).
+
+**Authoritative Reconciliation Formula (`₱0.00` Drift):**
+
+```
+Remaining Liability (₱318,050.00)
+  + Posted Completed Payments (₱31,750.00 across 11 'completed' rows)
+  + Pre-Ledger Collections (₱105,200.00 across pp=4, 5, 6, 27)
+= ₱455,000.00 (100.00% match to patient_packages contract principal)
+
+Equivalently:
+Gross Sum Reported (₱318,050 + ₱32,050 raw + ₱105,200) = ₱455,300.00
+Less Unposted 'draft' package_payments#888              =   -₱300.00
+---------------------------------------------------------------------
+Reconciled Contract Principal                           = ₱455,000.00
+```
+
+Historical source rows and migrated V2 records are preserved verbatim without alteration. Formal sign-off on `'draft'` row `#888` (`₱300.00`) and `EX-07` pre-ledger balances (`₱105,200.00`) remains gated on **Accounting Lead and Clinical Director / Clinic Owner approval**.
 
 ---
 

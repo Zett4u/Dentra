@@ -346,7 +346,7 @@ class PatientDirectoryService
             'is_pediatric' => $patient->dob ? $patient->dob->age < 18 : false,
             'latest_visit_id' => $latestVisit ? (int) $latestVisit->id : null,
             'assigned_doctor_id' => $assignedDoctor ? (int) $assignedDoctor->id : null,
-            'assigned_doctor_name' => $assignedDoctor ? 'Dr. '.trim("{$assignedDoctor->first_name} {$assignedDoctor->last_name}") : null,
+            'assigned_doctor_name' => $assignedDoctor ? User::formatDoctorName($assignedDoctor) : null,
             'assigned_at' => $activeAssignment?->assigned_at?->toIso8601String(),
             'visits_count' => (int) ($patient->visits_count ?? 0),
             'last_visit_at' => $latestVisit?->started_at?->toIso8601String() ?? $latestVisit?->created_at?->toIso8601String(),

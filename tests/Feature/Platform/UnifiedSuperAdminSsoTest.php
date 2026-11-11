@@ -892,4 +892,25 @@ class UnifiedSuperAdminSsoTest extends TestCase
             ->getJson("/app/patients/{$patient->id}");
         $this->assertContains($resPatientDetail->status(), [403, 302, 404]);
     }
+
+    public function test_21_system_local_flag_without_central_session_fails_closed_when_central_paired(): void
+    {
+        // Even a dedicated `role = system` user with `is_platform_operator = true` and zero tenant memberships
+        // MUST fail closed once Central OIDC integration + pairing trust are active if no `platform_operator_auth` session exists.
+        $systemUser = User::create([
+            'first_name' => 'Break',
+            'last_name' => 'Glass',
+            'email' => 'breakglass.' . uniqid() . '@xoftware.internal',
+            'password' => bcrypt('password123'),
+            'role' => 'system',
+            'status' => 'active',
+            'is_platform_operator' => true,
+        ]);
+
+        $response = $this->actingAs($systemUser)
+            ->getJson('/app/platform/integrations/xoftware');
+
+        $response->assertStatus(403);
+        $response->assertJsonPath('error', 'PLATFORM_OPERATOR_REQUIRED');
+    }
 }

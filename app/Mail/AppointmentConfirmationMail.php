@@ -4,6 +4,7 @@ namespace App\Mail;
 
 use App\Models\Appointment;
 use App\Models\AppointmentToken;
+use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Bus\Queueable;
 use Illuminate\Mail\Mailable;
@@ -39,13 +40,7 @@ class AppointmentConfirmationMail extends Mailable
         $dentist = $this->appointment->dentist;
 
         $patientName = $patient ? $patient->first_name : 'Valued Patient';
-        if ($dentist) {
-            $rawDoctorName = trim("{$dentist->first_name} {$dentist->last_name}");
-            $cleanDoctorName = trim((string) preg_replace('/^Dr\.\s*/i', '', $rawDoctorName));
-            $doctorName = "Dr. {$cleanDoctorName}";
-        } else {
-            $doctorName = 'Attending Dentist';
-        }
+        $doctorName = User::formatDoctorName($dentist, 'Attending Dentist');
         $clinicName = $tenant?->name ?? 'Dental Aesthetics Clinic';
         $branchName = $branch?->name ?? 'Main Branch';
         $purpose = $this->appointment->purpose ?: ($this->appointment->notes ?? 'Dental Consultation & Assessment');

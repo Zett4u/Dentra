@@ -18,6 +18,7 @@ use App\Models\Appointment;
 use App\Models\AppointmentToken;
 use App\Models\BranchMembership;
 use App\Models\NotificationDelivery;
+use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -396,9 +397,7 @@ class AppointmentLifecycleController extends Controller
             ? trim("{$patient->last_name}, {$patient->first_name}")
             : 'Unknown Patient';
 
-        $dentistName = $dentist
-            ? trim("Dr. {$dentist->first_name} {$dentist->last_name}")
-            : 'Assigned Dentist';
+        $dentistName = User::formatDoctorName($dentist, 'Assigned Dentist');
 
         $isOpenTime = $appointment->scheduling_type === 'open_time';
 

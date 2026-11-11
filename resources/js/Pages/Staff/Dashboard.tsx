@@ -282,7 +282,9 @@ export default function StaffDashboard({
             });
 
             if (res.data && res.data.success) {
-                setActionMessage(`Ticket ${reassignTicket.queue_code} reassigned to Dr. ${res.data.ticket?.dentist?.first_name || 'selected dentist'}`);
+                const rawDentistFirst = String(res.data.ticket?.dentist?.first_name || 'selected dentist').trim();
+                const cleanDentistFirst = rawDentistFirst.replace(/^(?:dr\.?\s+)+/i, '').trim() || 'selected dentist';
+                setActionMessage(`Ticket ${reassignTicket.queue_code} reassigned to Dr. ${cleanDentistFirst}`);
                 setReassignTicket(null);
                 setReassignReason('');
                 setNewDentistId('');

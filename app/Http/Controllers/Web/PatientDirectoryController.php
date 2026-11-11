@@ -16,6 +16,7 @@ use App\Models\Patient;
 use App\Models\PatientDoctorAssignment;
 use App\Models\PatientReleaseLog;
 use App\Models\PatientVisit;
+use App\Models\User;
 use App\Models\VisitTreatmentLedger;
 use App\Services\Audit\SecurityAuditService;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -499,7 +500,7 @@ class PatientDirectoryController extends Controller
                 if (! $asg->patient) {
                     continue;
                 }
-                $docName = $asg->doctor ? 'Dr. '.trim("{$asg->doctor->first_name} {$asg->doctor->last_name}") : 'Doctor';
+                $docName = User::formatDoctorName($asg->doctor, 'Doctor');
                 $patientName = trim("{$asg->patient->last_name}, {$asg->patient->first_name}");
                 $isTransfer = $asg->transfer_type === 'direct_transfer';
                 $feed->push([
@@ -523,7 +524,7 @@ class PatientDirectoryController extends Controller
                 if (! $rel->patient) {
                     continue;
                 }
-                $fromName = $rel->fromDoctor ? 'Dr. '.trim("{$rel->fromDoctor->first_name} {$rel->fromDoctor->last_name}") : 'Doctor';
+                $fromName = User::formatDoctorName($rel->fromDoctor, 'Doctor');
                 $patientName = trim("{$rel->patient->last_name}, {$rel->patient->first_name}");
                 $feed->push([
                     'id' => 'feed-rel-'.$rel->id,
@@ -549,7 +550,7 @@ class PatientDirectoryController extends Controller
                 if (! $row->patient) {
                     continue;
                 }
-                $docName = $row->doctor ? 'Dr. '.trim("{$row->doctor->first_name} {$row->doctor->last_name}") : 'Clinic Dentist';
+                $docName = User::formatDoctorName($row->doctor, 'Clinic Dentist');
                 $patientName = trim("{$row->patient->last_name}, {$row->patient->first_name}");
                 $feed->push([
                     'id' => 'feed-svc-'.$row->id,
@@ -577,7 +578,7 @@ class PatientDirectoryController extends Controller
                     continue;
                 }
                 $doc = $visit->treatingDoctor ?? $visit->scheduledDoctor;
-                $docName = $doc ? 'Dr. '.trim("{$doc->first_name} {$doc->last_name}") : 'Attending Dentist';
+                $docName = User::formatDoctorName($doc, 'Attending Dentist');
                 $patientName = trim("{$visit->patient->last_name}, {$visit->patient->first_name}");
                 $feed->push([
                     'id' => 'feed-vis-'.$visit->id,

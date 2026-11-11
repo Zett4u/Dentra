@@ -10,6 +10,7 @@ use App\Domains\Subscription\Enums\SubscriptionState;
 use App\Http\Controllers\Auth\XoftwareOAuthController;
 use App\Models\Appointment;
 use App\Models\Branch;
+use App\Models\DentistProfile;
 use App\Models\ExternalIdentity;
 use App\Models\Invoice;
 use App\Models\Patient;
@@ -17,6 +18,7 @@ use App\Models\QueueTicket;
 use App\Models\Tenant;
 use App\Models\TenantSubscription;
 use App\Models\User;
+use DomainException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Tests\TestCase;
@@ -208,5 +210,59 @@ class ThreeClinicAuthoritativeIntegrationTest extends TestCase
         $this->assertFalse($capabilityResolver->can($doctorC, 'clinical_records.write', $tCtx, $bCtx), 'EMR write must be gated on Starter');
         $this->assertFalse($capabilityResolver->can($doctorC, 'billing.view', $tCtx, $bCtx), 'Billing must be gated on Starter');
         $this->assertFalse($capabilityResolver->can($doctorC, 'billing.write', $tCtx, $bCtx), 'Billing write must be gated on Starter');
+    }
+
+    public function test_seeded_qa_doctors_are_verified_via_domain_method_and_block_mass_assignment(): void
+    {
+        Artisan::call('dentra:seed-three-clinics', ['--apply' => true]);
+
+        $clinics = [
+            [
+                'org_id' => 'f71680b9-fa6a-4781-8261-25961b332203',
+                'owner_email' => 'qa.owner.clinica@qa.staging.xoftwarex.com',
+                'doctor_email' => 'qa.doctor.clinica@qa.staging.xoftwarex.com',
+            ],
+            [
+                'org_id' => '15fba33b-edc5-4112-b139-944f19005790',
+                'owner_email' => 'qa.owner.clinicb@qa.staging.xoftwarex.com',
+                'doctor_email' => 'qa.doctor.clinicb@qa.staging.xoftwarex.com',
+            ],
+            [
+                'org_id' => '04d2d345-7ac6-42da-acc5-07ab2a599f4a',
+                'owner_email' => 'qa.owner.clinicc@qa.staging.xoftwarex.com',
+                'doctor_email' => 'qa.doctor.clinicc@qa.staging.xoftwarex.com',
+            ],
+        ];
+
+        foreach ($clinics as $entry) {
+            $tenant = Tenant::where('xoftware_org_id', $entry['org_id'])->firstOrFail();
+            $owner = User::findByEmail($entry['owner_email']);
+            $doctor = User::findByEmail($entry['doctor_email']);
+
+            $this->assertNotNull($owner);
+            $this->assertNotNull($doctor);
+
+            $profile = DentistProfile::where('tenant_id', $tenant->id)
+                ->where('user_id', $doctor->id)
+                ->firstOrFail();
+
+            $this->assertTrue($profile->isVerified(), "QA doctor {$entry['doctor_email']} must be verified");
+            $this->assertSame('verified', $profile->verification_status);
+            $this->assertNotNull($profile->verified_at);
+            $this->assertSame((int) $owner->id, (int) $profile->verified_by_user_id);
+        }
+
+        // Direct credential mutation bypassing markVerifiedBy() must fail closed
+        $tenantA = Tenant::where('xoftware_org_id', 'f71680b9-fa6a-4781-8261-25961b332203')->firstOrFail();
+        $doctorA = User::findByEmail('qa.doctor.clinica@qa.staging.xoftwarex.com');
+        $profileA = DentistProfile::where('tenant_id', $tenantA->id)
+            ->where('user_id', $doctorA->id)
+            ->firstOrFail();
+
+        $this->expectException(DomainException::class);
+        $this->expectExceptionMessage('UNAUTHORIZED_CREDENTIAL_MUTATION');
+
+        $profileA->verification_status = 'revoked';
+        $profileA->save();
     }
 }

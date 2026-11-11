@@ -218,9 +218,9 @@ test.describe('DENTRA V2 Login Boundary & Session Security Suite', () => {
 
             await handleMfaIfPresent(page, r.secret);
 
-            const consentBtn = page.locator('button:has-text("Authorize"), button:has-text("Allow"), button:has-text("Approve")');
-            if (await consentBtn.isVisible({ timeout: 3000 }).catch(() => false)) {
-                await consentBtn.click();
+            const consentBtn = page.locator('form[action*="/oauth/authorize"] button[type="submit"]:has-text("Authorize"), button[type="submit"]:has-text("Authorize")');
+            if (await consentBtn.first().isVisible({ timeout: 3000 }).catch(() => false)) {
+                await consentBtn.first().click();
             }
 
             await page.waitForURL(/clinicstaging\.xoftwarex\.com\/app\//, { timeout: 20000 });
@@ -248,9 +248,9 @@ test.describe('DENTRA V2 Login Boundary & Session Security Suite', () => {
         await page.locator('button[type="submit"]').click();
         await handleMfaIfPresent(page, process.env.XOFTWARE_STAGING_DOCTOR_MFA_SECRET!);
 
-        const consentBtn = page.locator('button:has-text("Authorize"), button:has-text("Allow"), button:has-text("Approve")');
-        if (await consentBtn.isVisible({ timeout: 3000 }).catch(() => false)) {
-            await consentBtn.click();
+        const consentBtn = page.locator('form[action*="/oauth/authorize"] button[type="submit"]:has-text("Authorize"), button[type="submit"]:has-text("Authorize")');
+        if (await consentBtn.first().isVisible({ timeout: 3000 }).catch(() => false)) {
+            await consentBtn.first().click();
         }
 
         await page.waitForURL(/clinicstaging\.xoftwarex\.com\/app\/dcc/, { timeout: 20000 });

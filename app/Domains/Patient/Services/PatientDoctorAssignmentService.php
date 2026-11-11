@@ -84,7 +84,7 @@ class PatientDoctorAssignmentService
 
             $doctors[] = [
                 'id' => (int) $user->id,
-                'name' => 'Dr. '.trim("{$user->first_name} {$user->last_name}"),
+                'name' => User::formatDoctorName($user),
                 'full_name' => $user->full_name,
                 'specialization' => $profile->specialization ?? 'General Dentistry',
                 'license_number' => $profile->license_number,
@@ -186,7 +186,7 @@ class PatientDoctorAssignmentService
             return $created;
         });
 
-        $doctorName = 'Dr. '.trim("{$doctorUser->first_name} {$doctorUser->last_name}");
+        $doctorName = User::formatDoctorName($doctorUser);
 
         $this->auditService->logSecurityEvent(
             actorType: 'user',
@@ -369,7 +369,7 @@ class PatientDoctorAssignmentService
             ];
         });
 
-        $toDoctorName = 'Dr. '.trim("{$toDoctorUser->first_name} {$toDoctorUser->last_name}");
+        $toDoctorName = User::formatDoctorName($toDoctorUser);
 
         $this->auditService->logSecurityEvent(
             actorType: 'user',

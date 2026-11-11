@@ -503,5 +503,57 @@ class FlexibleOperationsModeAndAllInOneDoctorTest extends TestCase
         $resolver = app(CapabilityResolver::class);
         $this->assertFalse($resolver->can($doctor, 'queue.manage', $tenantCtx, $branchCtx));
     }
+
+    public function test_updating_team_member_accepts_team_based_operational_preset(): void
+    {
+        $fixture = $this->createSoloClinicFixture();
+        $tenant = $fixture['tenant'];
+        $makati = $fixture['makatiBranch'];
+        $owner = $fixture['owner'];
+
+        $staff = User::create([
+            'first_name' => 'Clara',
+            'last_name' => 'TeamDesk',
+            'role' => 'staff',
+            'status' => 'active',
+            'password' => 'Pass123!',
+        ]);
+        $staff->setEmailAddress('clara.team@dental.test');
+        $staff->save();
+
+        TenantMembership::create([
+            'tenant_id' => $tenant->id,
+            'user_id' => $staff->id,
+            'role' => 'staff',
+            'staff_category' => 'receptionist',
+            'status' => 'active',
+            'joined_at' => now(),
+        ]);
+        BranchMembership::create([
+            'tenant_id' => $tenant->id,
+            'branch_id' => $makati->id,
+            'user_id' => $staff->id,
+            'role' => 'staff',
+            'status' => 'active',
+        ]);
+
+        $this->actingAs($owner)->withSession([
+            'active_tenant_id' => $tenant->id,
+            'active_branch_id' => $makati->id,
+        ]);
+
+        $res = $this->patchJson("/app/foundation/members/{$staff->id}", [
+            'staff_category' => 'administrative_staff',
+            'operational_preset' => 'team_based',
+        ]);
+
+        $res->assertOk()->assertJsonPath('success', true);
+        $this->assertDatabaseHas('tenant_memberships', [
+            'tenant_id' => $tenant->id,
+            'user_id' => $staff->id,
+            'staff_category' => 'administrative_staff',
+            'operational_preset' => 'team_based',
+        ]);
+    }
 }
 

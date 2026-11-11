@@ -84,7 +84,7 @@ class StaffDashboardController extends Controller
             ->map(function ($doc) {
                 return [
                     'id' => (int) $doc->id,
-                    'name' => (string) preg_replace('/^(Dr\.\s*)+/i', 'Dr. ', trim("Dr. {$doc->first_name} {$doc->last_name}")),
+                    'name' => User::formatDoctorName($doc),
                     'specialization' => $doc->specialization ?? 'General Dentistry',
                     'license_number' => $doc->license_number,
                     'queue_status' => $doc->queue_status ?? 'available',
@@ -115,9 +115,9 @@ class StaffDashboardController extends Controller
                     'patient_phone' => $qt->patient?->phone_number,
                     'chart_number' => $qt->patient?->chart_number,
                     'dentist_user_id' => $qt->dentist_user_id ? (int) $qt->dentist_user_id : null,
-                    'dentist_name' => $qt->dentist ? (string) preg_replace('/^(Dr\.\s*)+/i', 'Dr. ', trim("Dr. {$qt->dentist->first_name} {$qt->dentist->last_name}")) : 'Unassigned',
+                    'dentist_name' => $qt->dentist ? User::formatDoctorName($qt->dentist) : 'Unassigned',
                     'scheduled_dentist_user_id' => $qt->scheduled_dentist_user_id ? (int) $qt->scheduled_dentist_user_id : null,
-                    'scheduled_dentist_name' => $qt->scheduledDentist ? (string) preg_replace('/^(Dr\.\s*)+/i', 'Dr. ', trim("Dr. {$qt->scheduledDentist->first_name} {$qt->scheduledDentist->last_name}")) : null,
+                    'scheduled_dentist_name' => $qt->scheduledDentist ? User::formatDoctorName($qt->scheduledDentist) : null,
                     'appointment_id' => $qt->appointment_id ? (int) $qt->appointment_id : null,
                     'walk_in_intake_id' => $qt->walk_in_intake_id ? (int) $qt->walk_in_intake_id : null,
                     'notes' => $qt->notes,
@@ -150,7 +150,7 @@ class StaffDashboardController extends Controller
                     'patient_phone' => $appt->patient?->phone_number,
                     'chart_number' => $appt->patient?->chart_number,
                     'dentist_user_id' => (int) $appt->dentist_user_id,
-                    'dentist_name' => $appt->dentist ? (string) preg_replace('/^(Dr\.\s*)+/i', 'Dr. ', trim("Dr. {$appt->dentist->first_name} {$appt->dentist->last_name}")) : 'Unknown',
+                    'dentist_name' => $appt->dentist ? User::formatDoctorName($appt->dentist, 'Unknown') : 'Unknown',
                     'has_active_ticket' => (bool) $activeTicket,
                     'active_ticket_code' => $activeTicket?->queue_code,
                     'active_ticket_id' => $activeTicket?->id,
@@ -175,7 +175,7 @@ class StaffDashboardController extends Controller
                     'patient_phone' => $intake->patient?->phone_number,
                     'chart_number' => $intake->patient?->chart_number,
                     'preferred_dentist_user_id' => $intake->preferred_dentist_user_id ? (int) $intake->preferred_dentist_user_id : null,
-                    'preferred_dentist_name' => $intake->preferredDentist ? trim("Dr. {$intake->preferredDentist->first_name} {$intake->preferredDentist->last_name}") : null,
+                    'preferred_dentist_name' => $intake->preferredDentist ? User::formatDoctorName($intake->preferredDentist) : null,
                     'arrived_at' => $intake->arrived_at ? $intake->arrived_at->format('h:i A') : null,
                     'notes' => $intake->notes,
                 ];

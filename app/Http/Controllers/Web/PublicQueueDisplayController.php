@@ -8,6 +8,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Branch;
 use App\Models\QueueTicket;
 use App\Models\Tenant;
+use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -149,9 +150,7 @@ class PublicQueueDisplayController extends Controller
             ->orderBy('started_at', 'desc')
             ->get()
             ->map(function (QueueTicket $t) {
-                $docName = $t->dentist
-                    ? trim("Dr. {$t->dentist->first_name} {$t->dentist->last_name}")
-                    : 'Attending Dentist';
+                $docName = User::formatDoctorName($t->dentist, 'Attending Dentist');
 
                 return [
                     'id' => (int) $t->id,
@@ -175,9 +174,7 @@ class PublicQueueDisplayController extends Controller
             ->orderBy('queue_number', 'asc')
             ->get()
             ->map(function (QueueTicket $t, int $index) {
-                $docName = $t->dentist
-                    ? trim("Dr. {$t->dentist->first_name} {$t->dentist->last_name}")
-                    : 'Any Available Doctor';
+                $docName = User::formatDoctorName($t->dentist, 'Any Available Doctor');
 
                 return [
                     'id' => (int) $t->id,
