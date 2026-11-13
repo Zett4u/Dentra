@@ -221,8 +221,10 @@ Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.acce
 Route::middleware(['auth', 'platform.operator'])->prefix('app/platform')->name('app.platform.')->group(function () {
     Route::get('/', [PlatformDashboardController::class, 'index'])->name('index');
     Route::get('/overview', [PlatformDashboardController::class, 'index'])->name('overview');
-    Route::get('/connection', [PlatformConnectionController::class, 'index'])->name('connection');
-    Route::get('/integrations/xoftware', [PlatformConnectionController::class, 'index'])->name('integrations.xoftware');
+
+    // Consolidated settings with connection console tab redirect
+    Route::get('/connection', fn () => redirect()->route('app.platform.settings', ['tab' => 'connection']))->name('connection');
+    Route::get('/integrations/xoftware', fn () => redirect()->route('app.platform.settings', ['tab' => 'connection']))->name('integrations.xoftware');
     Route::post('/integrations/xoftware/pairing-request', [PlatformConnectionController::class, 'generatePairingRequest'])->name('integrations.xoftware.pairing-request');
     Route::post('/integrations/xoftware/complete-pairing', [PlatformConnectionController::class, 'completePairing'])->name('integrations.xoftware.complete-pairing');
     Route::post('/integrations/xoftware/test-connection', [PlatformConnectionController::class, 'testConnection'])->name('integrations.xoftware.test-connection');
@@ -230,7 +232,7 @@ Route::middleware(['auth', 'platform.operator'])->prefix('app/platform')->name('
     Route::post('/integrations/xoftware/disconnect', [PlatformConnectionController::class, 'disconnect'])->name('integrations.xoftware.disconnect');
     Route::get('/integrations/xoftware/logs', [PlatformConnectionController::class, 'logs'])->name('integrations.xoftware.logs');
 
-    // Monitoring
+    // Monitoring (Consolidated health, HTTP telemetry, security, audit, incidents)
     Route::get('/monitoring', [PlatformMonitoringController::class, 'index'])->name('monitoring');
     Route::get('/monitoring/telemetry', [PlatformMonitoringController::class, 'telemetry'])->name('monitoring.telemetry');
     Route::post('/incidents', [PlatformMonitoringController::class, 'storeIncident'])->name('incidents.store');
@@ -240,6 +242,7 @@ Route::middleware(['auth', 'platform.operator'])->prefix('app/platform')->name('
     Route::get('/accounts', [PlatformAccountsController::class, 'index'])->name('accounts');
     Route::patch('/accounts/{user}/status', [PlatformAccountsController::class, 'updateStatus'])->name('accounts.status');
     Route::post('/accounts/invite', [PlatformAccountsController::class, 'invite'])->name('accounts.invite');
+    Route::post('/accounts/super-admin/invite', [PlatformAccountsController::class, 'inviteSuperAdmin'])->name('accounts.super-admin.invite');
 
     // Clinics & Branches Directory
     Route::get('/clinics', [PlatformClinicsController::class, 'index'])->name('clinics');
@@ -254,7 +257,7 @@ Route::middleware(['auth', 'platform.operator'])->prefix('app/platform')->name('
     Route::post('/support/{ticket}/reply', [PlatformSupportController::class, 'reply'])->name('support.reply');
     Route::patch('/support/{ticket}/status', [PlatformSupportController::class, 'updateStatus'])->name('support.status');
 
-    // Governance & Settings
-    Route::get('/audit', [PlatformAuditController::class, 'index'])->name('audit');
+    // Governance & Settings (Audit consolidated into Monitoring tab)
+    Route::get('/audit', fn () => redirect()->route('app.platform.monitoring', ['tab' => 'audit']))->name('audit');
     Route::get('/settings', [PlatformSettingsController::class, 'index'])->name('settings');
 });

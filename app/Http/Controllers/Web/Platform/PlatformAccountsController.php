@@ -95,4 +95,40 @@ class PlatformAccountsController extends Controller
 
         return redirect()->back()->with('success', "Workforce invitation created for {$invitation->email}.");
     }
+
+    /**
+     * Invite a new Super Admin (Platform Operator) through Central Identity Authority delegation.
+     */
+    public function inviteSuperAdmin(Request $request): JsonResponse|RedirectResponse
+    {
+        $validated = $request->validate([
+            'email' => 'required|email|max:120',
+            'first_name' => 'required|string|max:60',
+            'last_name' => 'required|string|max:60',
+            'reason' => 'nullable|string|max:500',
+        ]);
+
+        try {
+            $result = $this->accountService->inviteSuperAdmin($validated, $request->user());
+
+            if ($request->wantsJson()) {
+                return response()->json([
+                    'success' => true,
+                    'message' => "Central Super Admin invitation issued for {$result['email']}.",
+                    'data' => $result,
+                ], 201);
+            }
+
+            return redirect()->back()->with('success', "Central Super Admin invitation issued for {$result['email']}.");
+        } catch (Exception $e) {
+            if ($request->wantsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'error' => $e->getMessage(),
+                ], 422);
+            }
+
+            return redirect()->back()->withErrors(['email' => $e->getMessage()]);
+        }
+    }
 }

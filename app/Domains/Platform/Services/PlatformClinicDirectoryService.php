@@ -82,11 +82,11 @@ class PlatformClinicDirectoryService
         $sub = TenantSubscription::where('tenant_id', $tenant->id)->latest('id')->first();
 
         $memberships = TenantMembership::where('tenant_id', $tenant->id)
-            ->with(['user:id,first_name,last_name,email,status'])
+            ->with(['user:id,first_name,last_name,email_ciphertext,status'])
             ->get();
 
         $branchRows = $branches->map(function (Branch $b) use ($tenant) {
-            $patientCount = Patient::withoutGlobalScopes()->where('tenant_id', $tenant->id)->where('primary_branch_id', $b->id)->count();
+            $patientCount = Appointment::withoutGlobalScopes()->where('tenant_id', $tenant->id)->where('branch_id', $b->id)->distinct('patient_id')->count('patient_id');
             $assignedStaff = BranchMembership::where('tenant_id', $tenant->id)->where('branch_id', $b->id)->where('status', 'active')->count();
 
             return [

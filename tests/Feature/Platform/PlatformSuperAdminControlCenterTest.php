@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Platform;
 
+use App\Domains\Platform\Services\PlatformMonitoringService;
 use App\Domains\Platform\Services\PlatformSupportService;
 use App\Models\Branch;
 use App\Models\ExternalIdentity;
 use App\Models\Patient;
+use App\Models\SatelliteConnectionLog;
 use App\Models\SatellitePairingTrust;
 use App\Models\Tenant;
 use App\Models\TenantMembership;
@@ -361,16 +363,24 @@ class PlatformSuperAdminControlCenterTest extends TestCase
 
     public function test_11_platform_operator_can_view_audit_trail_and_settings(): void
     {
-        $resAudit = $this->actingAs($this->platformOperator)
+        // Consolidated audit trail in Monitoring
+        $resAuditTab = $this->actingAs($this->platformOperator)
             ->withSession($this->operatorSession())
-            ->get('/app/platform/audit');
+            ->get('/app/platform/monitoring?tab=audit');
 
-        $resAudit->assertStatus(200);
-        $resAudit->assertInertia(fn ($page) => $page
-            ->component('Platform/Audit')
-            ->has('auditTrail.events')
+        $resAuditTab->assertStatus(200);
+        $resAuditTab->assertInertia(fn ($page) => $page
+            ->component('Platform/Monitoring')
+            ->has('auditTrail')
         );
 
+        // Historical /app/platform/audit safely redirects to monitoring?tab=audit
+        $resAuditRedirect = $this->actingAs($this->platformOperator)
+            ->withSession($this->operatorSession())
+            ->get('/app/platform/audit');
+        $resAuditRedirect->assertRedirect('/app/platform/monitoring?tab=audit');
+
+        // Platform Settings
         $resSettings = $this->actingAs($this->platformOperator)
             ->withSession($this->operatorSession())
             ->get('/app/platform/settings');
@@ -380,5 +390,100 @@ class PlatformSuperAdminControlCenterTest extends TestCase
             ->component('Platform/Settings')
             ->has('settings.central_issuer')
         );
+
+        // Historical /app/platform/connection safely redirects to settings?tab=connection
+        $resConnRedirect = $this->actingAs($this->platformOperator)
+            ->withSession($this->operatorSession())
+            ->get('/app/platform/connection');
+        $resConnRedirect->assertRedirect('/app/platform/settings?tab=connection');
+    }
+
+    public function test_12_super_admin_invitation_contract_enforces_central_authority(): void
+    {
+        $response = $this->actingAs($this->platformOperator)
+            ->withSession($this->operatorSession())
+            ->postJson('/app/platform/accounts/super-admin/invite', [
+                'email' => 'new.superadmin@staging.xoftwarex.com',
+                'first_name' => 'New',
+                'last_name' => 'Operator',
+                'reason' => 'Authorized platform expansion',
+            ]);
+
+        $response->assertStatus(201);
+        $response->assertJson([
+            'success' => true,
+            'data' => [
+                'email' => 'new.superadmin@staging.xoftwarex.com',
+                'role' => 'platform_admin',
+                'status' => 'pending_central_acceptance',
+            ],
+        ]);
+
+        // Verify audit event recorded
+        $this->assertDatabaseHas('security_audit_events', [
+            'action' => 'platform.superadmin.invite_initiated',
+            'resource_id' => 'new.superadmin@staging.xoftwarex.com',
+        ]);
+    }
+
+    public function test_13_http_telemetry_captures_real_status_codes_and_avoids_zero(): void
+    {
+        // Seed logs with various HTTP statuses and internal events
+        SatelliteConnectionLog::create([
+            'event_type' => 'm2m_request_sent',
+            'direction' => 'outbound',
+            'status' => '200',
+            'latency_ms' => 14,
+            'endpoint' => '/api/v1/satellite/heartbeat',
+            'created_at' => now(),
+        ]);
+
+        SatelliteConnectionLog::create([
+            'event_type' => 'm2m_request_sent',
+            'direction' => 'outbound',
+            'status' => '302',
+            'latency_ms' => 18,
+            'endpoint' => '/auth/redirect',
+            'created_at' => now(),
+        ]);
+
+        SatelliteConnectionLog::create([
+            'event_type' => 'webhook_received',
+            'direction' => 'inbound',
+            'status' => '401',
+            'latency_ms' => 22,
+            'endpoint' => '/api/v1/webhooks/xoftware',
+            'created_at' => now(),
+        ]);
+
+        SatelliteConnectionLog::create([
+            'event_type' => 'm2m_request_failed',
+            'direction' => 'outbound',
+            'status' => '500',
+            'latency_ms' => 95,
+            'endpoint' => '/api/v1/satellite/assert',
+            'created_at' => now(),
+        ]);
+
+        SatelliteConnectionLog::create([
+            'event_type' => 'diagnostics_run',
+            'direction' => 'internal',
+            'status' => 'success',
+            'latency_ms' => 5,
+            'created_at' => now(),
+        ]);
+
+        $service = app(PlatformMonitoringService::class);
+        $telemetry = $service->getHttpTelemetry();
+
+        $this->assertGreaterThan(0, $telemetry['status_distribution']['2xx']);
+        $this->assertGreaterThan(0, $telemetry['status_distribution']['3xx']);
+        $this->assertGreaterThan(0, $telemetry['status_distribution']['4xx']);
+        $this->assertGreaterThan(0, $telemetry['status_distribution']['5xx']);
+
+        // Assert no event in recent_events has status 0
+        foreach ($telemetry['recent_events'] as $evt) {
+            $this->assertNotSame(0, $evt['status'], "Event status must never evaluate to numeric 0: {$evt['endpoint']}");
+        }
     }
 }

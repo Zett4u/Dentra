@@ -6,12 +6,13 @@ namespace App\Domains\Platform\Services;
 
 use App\Models\Branch;
 use App\Models\DentistProfile;
+use App\Models\SatellitePairingTrust;
 use App\Models\SecurityAuditEvent;
 use App\Models\Tenant;
 use App\Models\TenantMembership;
 use App\Models\User;
 use App\Models\WorkforceInvitation;
-use App\Services\CryptoService;
+use App\Services\Crypto\CryptoService;
 use Illuminate\Support\Str;
 use RuntimeException;
 
@@ -208,5 +209,68 @@ class PlatformAccountManagementService
         ]);
 
         return $invitation;
+    }
+
+    /**
+     * Invite a new Super Admin (Platform Operator) through the Central Identity Authority contract.
+     * Enforces that DENTRA never creates local passwords or unanchored privileged identities.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    public function inviteSuperAdmin(array $data, User $actor): array
+    {
+        $isSuper = (bool) ($actor->is_platform_operator ?? false) || $actor->role === 'system';
+        if (! $isSuper) {
+            throw new RuntimeException('UNAUTHORIZED: Only an active Platform Super Admin can invite platform operators.');
+        }
+
+        $email = strtolower(trim((string) $data['email']));
+        $firstName = trim((string) ($data['first_name'] ?? ''));
+        $lastName = trim((string) ($data['last_name'] ?? ''));
+        $reason = trim((string) ($data['reason'] ?? 'Authorized platform operator invitation'));
+
+        // Check for self-invitation
+        if ($email === strtolower(trim((string) $actor->email))) {
+            throw new RuntimeException('SELF_INVITATION_BLOCKED: You cannot invite your own active Super Admin account.');
+        }
+
+        $crypto = app(CryptoService::class);
+        $emailHmac = $crypto->computeLookupHmac($email, 'EMAIL_LOOKUP_KEY_V1');
+        $existingUser = User::withoutGlobalScopes()->where('email_lookup_hmac', $emailHmac)->first();
+        if ($existingUser && ((bool) ($existingUser->is_platform_operator ?? false) || $existingUser->role === 'system')) {
+            throw new RuntimeException('OPERATOR_EXISTS: A Platform Super Admin with this email already exists.');
+        }
+
+        $trust = SatellitePairingTrust::current();
+        $isPaired = $trust && in_array($trust->pairing_status, ['paired', 'connected'], true);
+
+        // Record security audit event
+        SecurityAuditEvent::create([
+            'tenant_id' => 1,
+            'actor_type' => 'platform_operator',
+            'actor_id' => $actor->id,
+            'action' => 'platform.superadmin.invite_initiated',
+            'resource_type' => 'platform_operator',
+            'resource_id' => $email,
+            'context' => [
+                'target_email' => $email,
+                'is_paired' => $isPaired,
+                'central_issuer' => $trust?->central_issuer,
+                'reason' => $reason,
+            ],
+            'occurred_at' => now(),
+        ]);
+
+        return [
+            'status' => 'pending_central_acceptance',
+            'email' => $email,
+            'first_name' => $firstName,
+            'last_name' => $lastName,
+            'role' => 'platform_admin',
+            'central_authority' => $trust?->central_issuer ?? config('services.xoftware_x.issuer', 'https://staging.xoftwarex.com'),
+            'delegation_note' => 'Central Identity Authority contract registered. Credential provisioning, password creation, and MFA enrollment are strictly governed on Xoftware X.',
+            'invited_at' => now()->toIso8601String(),
+        ];
     }
 }

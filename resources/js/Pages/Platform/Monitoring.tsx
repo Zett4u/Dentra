@@ -14,8 +14,11 @@ interface HttpEvent {
     id: number;
     method: string;
     endpoint: string;
-    status: number;
+    status: number | string;
+    is_http?: boolean;
     latency_ms: number;
+    direction?: string;
+    event_type?: string;
     timestamp: string;
 }
 
@@ -271,8 +274,24 @@ export default function PlatformMonitoring({
                                             <td className="py-2.5 px-4 font-bold text-slate-800">{evt.method}</td>
                                             <td className="py-2.5 px-4 text-slate-700 truncate max-w-xs">{evt.endpoint}</td>
                                             <td className="py-2.5 px-4 text-center">
-                                                <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${evt.status < 400 ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>
-                                                    {evt.status}
+                                                <span
+                                                    className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                                        typeof evt.status === 'number'
+                                                            ? evt.status >= 500
+                                                                ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                                                : evt.status >= 400
+                                                                ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                                                                : evt.status >= 300
+                                                                ? 'bg-sky-50 text-sky-700 border border-sky-200'
+                                                                : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                                            : evt.status === 'SUCCESS'
+                                                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                                            : evt.status === 'INTERNAL'
+                                                            ? 'bg-slate-100 text-slate-700 border border-slate-200'
+                                                            : 'bg-slate-100 text-slate-600 border border-slate-200'
+                                                    }`}
+                                                >
+                                                    {typeof evt.status === 'number' ? `HTTP ${evt.status}` : evt.status}
                                                 </span>
                                             </td>
                                             <td className="py-2.5 px-4 text-right text-slate-600">{evt.latency_ms}ms</td>

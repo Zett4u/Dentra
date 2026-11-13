@@ -418,19 +418,11 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                   implemented: true,
               },
               {
-                  id: 'platform-connection',
-                  label: 'Xoftware X Connection',
-                  href: '/app/platform/connection',
-                  icon: 'bi-cpu',
-                  active: activeSection === 'platform-connection' || activeSection === 'platform-integrations',
-                  implemented: true,
-              },
-              {
-                  id: 'platform-monitoring',
-                  label: 'Monitoring',
-                  href: '/app/platform/monitoring',
-                  icon: 'bi-activity',
-                  active: activeSection === 'platform-monitoring',
+                  id: 'platform-clinics',
+                  label: 'Clinics & Branches',
+                  href: '/app/platform/clinics',
+                  icon: 'bi-building',
+                  active: activeSection === 'platform-clinics',
                   implemented: true,
               },
               {
@@ -442,14 +434,6 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                   implemented: true,
               },
               {
-                  id: 'platform-clinics',
-                  label: 'Clinics & Branches',
-                  href: '/app/platform/clinics',
-                  icon: 'bi-building',
-                  active: activeSection === 'platform-clinics',
-                  implemented: true,
-              },
-              {
                   id: 'platform-support',
                   label: 'Support & Messages',
                   href: '/app/platform/support',
@@ -457,25 +441,25 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                   active: activeSection === 'platform-support',
                   implemented: true,
               },
+              {
+                  id: 'platform-monitoring',
+                  label: 'Monitoring',
+                  href: '/app/platform/monitoring',
+                  icon: 'bi-activity',
+                  active: activeSection === 'platform-monitoring' || activeSection === 'platform-audit',
+                  implemented: true,
+              },
           ]
         : [];
 
-    const platformGovernanceItems: NavItem[] = isPlatformOperator
+    const platformSystemItems: NavItem[] = isPlatformOperator
         ? [
-              {
-                  id: 'platform-audit',
-                  label: 'Audit & Security',
-                  href: '/app/platform/audit',
-                  icon: 'bi-shield-check',
-                  active: activeSection === 'platform-audit',
-                  implemented: true,
-              },
               {
                   id: 'platform-settings',
                   label: 'Platform Settings',
                   href: '/app/platform/settings',
                   icon: 'bi-sliders2',
-                  active: activeSection === 'platform-settings',
+                  active: activeSection === 'platform-settings' || activeSection === 'platform-connection',
                   implemented: true,
               },
           ]
@@ -483,8 +467,8 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
 
     const sections: { label: string; items: NavItem[] }[] = isPlatformOperator
         ? [
-              { label: 'Platform', items: platformItems },
-              { label: 'Governance', items: platformGovernanceItems },
+              { label: 'PLATFORM', items: platformItems },
+              { label: 'SYSTEM', items: platformSystemItems },
           ]
         : [
               { label: 'Core Operations', items: coreItems },

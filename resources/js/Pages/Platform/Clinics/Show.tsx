@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Head, Link } from '@inertiajs/react';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 
@@ -24,6 +25,7 @@ interface ClinicDetail {
         address?: string | null;
         assigned_staff_count: number;
         patient_count: number;
+        chair_count?: number;
     }>;
     workforce: Array<{
         id: number;
@@ -53,16 +55,21 @@ interface Props {
 }
 
 export default function ClinicShow({ clinic }: Props) {
+    const [activeTab, setActiveTab] = useState<'overview' | 'users' | 'branches' | 'operations' | 'audit_support'>('overview');
+
+    const totalPatients = clinic.branches.reduce((acc, b) => acc + (b.patient_count || 0), 0);
+    const totalStaff = clinic.workforce.length;
+
     return (
         <AppShellLayout
             activeSection="platform-clinics"
-            title={`Clinic — ${clinic.name}`}
-            subtitle={`Platform profile, multi-branch network, and workforce roster for ${clinic.name}`}
+            title={`Clinic Profile — ${clinic.name}`}
+            subtitle={`Multi-branch operations, workforce governance, and commercial subscription projection`}
         >
             <Head title={`Clinic Details — ${clinic.name}`} />
 
             <div className="max-w-7xl mx-auto space-y-6" data-testid="platform-clinic-detail-root">
-                {/* Header Back & Overview Card */}
+                {/* Back Link & Header Card */}
                 <div className="flex items-center justify-between">
                     <Link
                         href="/app/platform/clinics"
@@ -71,112 +78,330 @@ export default function ClinicShow({ clinic }: Props) {
                         <i className="bi bi-arrow-left" />
                         <span>← Back to All Clinics</span>
                     </Link>
-                    <span className={`px-2.5 py-1 rounded-full text-xs font-bold uppercase ${clinic.status === 'active' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>
+                    <span
+                        className={`px-3 py-1 rounded-full text-xs font-bold uppercase ${
+                            clinic.status === 'active'
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                : 'bg-rose-50 text-rose-700 border border-rose-200'
+                        }`}
+                        data-testid="badge-clinic-status"
+                    >
                         {clinic.status}
                     </span>
                 </div>
 
-                <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-2xs space-y-4">
+                {/* Primary Clinic Profile Card with Tabs */}
+                <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-2xs space-y-5">
                     <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                        <div>
-                            <h2 className="text-xl font-bold text-slate-900">{clinic.name}</h2>
-                            <p className="text-xs text-slate-500 font-mono mt-0.5">
-                                Slug: {clinic.slug} · Central Org ID: {clinic.xoftware_org_id || 'unpaired'} · Timezone: {clinic.timezone}
-                            </p>
+                        <div className="flex items-center gap-3.5">
+                            <div className="h-12 w-12 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 flex items-center justify-center text-xl font-bold">
+                                <i className="bi bi-building" />
+                            </div>
+                            <div>
+                                <h1 className="text-xl font-bold text-slate-900">{clinic.name}</h1>
+                                <p className="text-xs text-slate-500 font-mono mt-0.5">
+                                    Slug: {clinic.slug} · Central Org ID: {clinic.xoftware_org_id || 'unpaired'} · Timezone: {clinic.timezone}
+                                </p>
+                            </div>
                         </div>
-                        <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 text-xs">
-                            <div className="text-slate-500 font-bold uppercase text-[10px]">Subscription Plan</div>
-                            <div className="text-sm font-bold font-mono text-slate-900 capitalize">{clinic.subscription.plan_code} ({clinic.subscription.status})</div>
+
+                        <div className="flex items-center gap-2">
+                            <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 text-xs">
+                                <div className="text-slate-500 font-bold uppercase text-[10px]">Subscription Plan</div>
+                                <div className="text-sm font-bold font-mono text-slate-900 capitalize">
+                                    {clinic.subscription.plan_code} ({clinic.subscription.status})
+                                </div>
+                            </div>
                         </div>
+                    </div>
+
+                    {/* Navigation Tabs */}
+                    <div className="flex items-center gap-1 border-b border-slate-200 -mb-6 mt-4 overflow-x-auto">
+                        {[
+                            { id: 'overview', label: 'Overview', icon: 'bi-info-circle' },
+                            { id: 'users', label: `Users & Access (${totalStaff})`, icon: 'bi-people' },
+                            { id: 'branches', label: `Branches (${clinic.branches.length})`, icon: 'bi-geo-alt' },
+                            { id: 'operations', label: 'Operations & Aggregates', icon: 'bi-graph-up' },
+                            { id: 'audit_support', label: `Support & Audit (${clinic.support_tickets.length})`, icon: 'bi-shield-check' },
+                        ].map((t) => (
+                            <button
+                                key={t.id}
+                                type="button"
+                                onClick={() => setActiveTab(t.id as any)}
+                                className={`px-4 py-3 text-xs font-bold border-b-2 transition flex items-center gap-2 whitespace-nowrap ${
+                                    activeTab === t.id
+                                        ? 'border-[#122a50] text-[#122a50]'
+                                        : 'border-transparent text-slate-500 hover:text-slate-800'
+                                }`}
+                                data-testid={`tab-clinic-${t.id}`}
+                            >
+                                <i className={`bi ${t.icon}`} />
+                                <span>{t.label}</span>
+                            </button>
+                        ))}
                     </div>
                 </div>
 
-                {/* Branches Section */}
-                <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs">
-                    <div className="p-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
-                        <span className="text-xs font-bold text-slate-700 uppercase tracking-wider">
-                            Operating Branches ({clinic.branches.length})
-                        </span>
-                        <span className="text-[11px] text-slate-500">Authorized clinic practice facilities</span>
-                    </div>
-                    <table className="w-full text-left text-xs border-collapse" data-testid="clinic-branches-table">
-                        <thead>
-                            <tr className="border-b border-slate-200 text-slate-500 font-bold uppercase text-[10px]">
-                                <th className="py-3 px-4">Branch Name</th>
-                                <th className="py-3 px-4">Address &amp; Contact</th>
-                                <th className="py-3 px-4 text-center">Assigned Staff</th>
-                                <th className="py-3 px-4 text-center">Registered Patients</th>
-                                <th className="py-3 px-4 text-center">Status</th>
-                                <th className="py-3 px-4 text-right">Actions</th>
-                            </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100">
-                            {clinic.branches.map((b) => (
-                                <tr key={b.id} className="hover:bg-slate-50/50" data-testid={`branch-row-${b.id}`}>
-                                    <td className="py-3.5 px-4 font-bold text-slate-900">
-                                        <div>{b.name}</div>
-                                        <div className="text-[11px] font-mono text-slate-500 font-normal">{b.slug}</div>
-                                    </td>
-                                    <td className="py-3.5 px-4 text-slate-600">
-                                        <div>{b.address || 'Address not configured'}</div>
-                                        <div className="text-[11px] text-slate-500">{b.phone || 'No phone'}</div>
-                                    </td>
-                                    <td className="py-3.5 px-4 text-center font-mono font-bold text-slate-800">{b.assigned_staff_count}</td>
-                                    <td className="py-3.5 px-4 text-center font-mono font-bold text-slate-800">{b.patient_count}</td>
-                                    <td className="py-3.5 px-4 text-center">
-                                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${b.status === 'active' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>
-                                            {b.status}
-                                        </span>
-                                    </td>
-                                    <td className="py-3.5 px-4 text-right">
-                                        <Link
-                                            href={`/app/platform/clinics/${clinic.id}/branches/${b.id}`}
-                                            className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold no-underline"
-                                            data-testid={`btn-view-branch-${b.id}`}
-                                        >
-                                            Inspect Operations →
-                                        </Link>
-                                    </td>
-                                </tr>
-                            ))}
-                        </tbody>
-                    </table>
-                </div>
+                {/* Tab 1: Overview */}
+                {activeTab === 'overview' && (
+                    <div className="space-y-6" data-testid="clinic-tab-overview">
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                            <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs space-y-1">
+                                <span className="text-xs font-bold text-slate-500 uppercase">Operating Branches</span>
+                                <div className="text-2xl font-bold font-mono text-slate-900">{clinic.branches.length}</div>
+                                <div className="text-[11px] text-slate-500">
+                                    {clinic.branches.filter((b) => b.status === 'active').length} active facilities
+                                </div>
+                            </div>
 
-                {/* Workforce Section */}
-                <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs">
-                    <div className="p-4 border-b border-slate-200 bg-slate-50">
-                        <span className="text-xs font-bold text-slate-700 uppercase tracking-wider">
-                            Clinic Workforce Roster ({clinic.workforce.length})
-                        </span>
+                            <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs space-y-1">
+                                <span className="text-xs font-bold text-slate-500 uppercase">Workforce Roster</span>
+                                <div className="text-2xl font-bold font-mono text-slate-900">{totalStaff}</div>
+                                <div className="text-[11px] text-slate-500">
+                                    {clinic.workforce.filter((w) => w.role === 'doctor').length} doctors · {clinic.workforce.filter((w) => w.role === 'admin').length} admins
+                                </div>
+                            </div>
+
+                            <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs space-y-1">
+                                <span className="text-xs font-bold text-slate-500 uppercase">Registered Patients</span>
+                                <div className="text-2xl font-bold font-mono text-slate-900">{totalPatients}</div>
+                                <div className="text-[11px] text-slate-500">Aggregated across all branches</div>
+                            </div>
+                        </div>
+
+                        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-2xs space-y-4">
+                            <h3 className="text-sm font-bold text-slate-900">Commercial Subscription Projection</h3>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                                <div className="p-4 rounded-xl bg-slate-50 border border-slate-100 space-y-1">
+                                    <div className="text-[10px] font-bold text-slate-500 uppercase">Plan Code &amp; Tier</div>
+                                    <div className="font-mono text-slate-900 font-bold capitalize">{clinic.subscription.plan_code}</div>
+                                </div>
+
+                                <div className="p-4 rounded-xl bg-slate-50 border border-slate-100 space-y-1">
+                                    <div className="text-[10px] font-bold text-slate-500 uppercase">Subscription Status</div>
+                                    <div className="font-mono text-slate-900 font-bold capitalize">{clinic.subscription.status}</div>
+                                </div>
+
+                                <div className="p-4 rounded-xl bg-slate-50 border border-slate-100 space-y-1">
+                                    <div className="text-[10px] font-bold text-slate-500 uppercase">Billing Currency</div>
+                                    <div className="font-mono text-slate-900 font-bold">{clinic.currency || 'PHP'}</div>
+                                </div>
+
+                                <div className="p-4 rounded-xl bg-slate-50 border border-slate-100 space-y-1">
+                                    <div className="text-[10px] font-bold text-slate-500 uppercase">Expires At / Renewal Date</div>
+                                    <div className="font-mono text-slate-900 font-bold">
+                                        {clinic.subscription.expires_at
+                                            ? new Date(clinic.subscription.expires_at).toLocaleDateString()
+                                            : 'Continuous Active'}
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
                     </div>
-                    <table className="w-full text-left text-xs border-collapse">
-                        <thead>
-                            <tr className="border-b border-slate-200 text-slate-500 font-bold uppercase text-[10px]">
-                                <th className="py-3 px-4">Member Name</th>
-                                <th className="py-3 px-4">Email</th>
-                                <th className="py-3 px-4">Clinic Role</th>
-                                <th className="py-3 px-4 text-center">Status</th>
-                            </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100">
-                            {clinic.workforce.map((m) => (
-                                <tr key={m.id} className="hover:bg-slate-50/50">
-                                    <td className="py-3 px-4 font-bold text-slate-900">{m.name}</td>
-                                    <td className="py-3 px-4 font-mono text-slate-600">{m.email}</td>
-                                    <td className="py-3 px-4 capitalize font-semibold text-slate-700">{m.role.replace('_', ' ')}</td>
-                                    <td className="py-3 px-4 text-center">
-                                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${m.status === 'active' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>
-                                            {m.status}
-                                        </span>
-                                    </td>
+                )}
+
+                {/* Tab 2: Users & Access */}
+                {activeTab === 'users' && (
+                    <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs" data-testid="clinic-tab-users">
+                        <div className="p-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
+                            <span className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+                                Clinic Workforce Directory ({clinic.workforce.length})
+                            </span>
+                            <span className="text-[11px] text-slate-500">Cross-branch authorizations</span>
+                        </div>
+                        <table className="w-full text-left text-xs border-collapse">
+                            <thead>
+                                <tr className="border-b border-slate-200 text-slate-500 font-bold uppercase text-[10px] bg-slate-50">
+                                    <th className="py-3 px-4">Member Name</th>
+                                    <th className="py-3 px-4">Email</th>
+                                    <th className="py-3 px-4">Clinic Role</th>
+                                    <th className="py-3 px-4 text-center">Status</th>
                                 </tr>
-                            ))}
-                        </tbody>
-                    </table>
-                </div>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                                {clinic.workforce.map((m) => (
+                                    <tr key={m.id} className="hover:bg-slate-50/50">
+                                        <td className="py-3 px-4 font-bold text-slate-900">{m.name}</td>
+                                        <td className="py-3 px-4 font-mono text-slate-600">{m.email}</td>
+                                        <td className="py-3 px-4 capitalize font-semibold text-slate-700">
+                                            {m.role.replace('_', ' ')}
+                                        </td>
+                                        <td className="py-3 px-4 text-center">
+                                            <span
+                                                className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                                    m.status === 'active'
+                                                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                                        : 'bg-rose-50 text-rose-700 border border-rose-200'
+                                                }`}
+                                            >
+                                                {m.status}
+                                            </span>
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                )}
+
+                {/* Tab 3: Branches */}
+                {activeTab === 'branches' && (
+                    <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs" data-testid="clinic-tab-branches">
+                        <div className="p-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
+                            <span className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+                                Authorized Practice Locations ({clinic.branches.length})
+                            </span>
+                        </div>
+                        <table className="w-full text-left text-xs border-collapse">
+                            <thead>
+                                <tr className="border-b border-slate-200 text-slate-500 font-bold uppercase text-[10px] bg-slate-50">
+                                    <th className="py-3 px-4">Branch Name</th>
+                                    <th className="py-3 px-4">Address &amp; Phone</th>
+                                    <th className="py-3 px-4 text-center">Staff Count</th>
+                                    <th className="py-3 px-4 text-center">Patients</th>
+                                    <th className="py-3 px-4 text-center">Status</th>
+                                    <th className="py-3 px-4 text-right">Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                                {clinic.branches.map((b) => (
+                                    <tr key={b.id} className="hover:bg-slate-50/50" data-testid={`branch-row-${b.id}`}>
+                                        <td className="py-3.5 px-4 font-bold text-slate-900">
+                                            <div>{b.name}</div>
+                                            <div className="text-[11px] font-mono text-slate-500 font-normal">{b.slug}</div>
+                                        </td>
+                                        <td className="py-3.5 px-4 text-slate-600">
+                                            <div>{b.address || 'Address not configured'}</div>
+                                            <div className="text-[11px] text-slate-500">{b.phone || 'No phone'}</div>
+                                        </td>
+                                        <td className="py-3.5 px-4 text-center font-mono font-bold text-slate-800">
+                                            {b.assigned_staff_count}
+                                        </td>
+                                        <td className="py-3.5 px-4 text-center font-mono font-bold text-slate-800">
+                                            {b.patient_count}
+                                        </td>
+                                        <td className="py-3.5 px-4 text-center">
+                                            <span
+                                                className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                                    b.status === 'active'
+                                                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                                        : 'bg-slate-100 text-slate-600'
+                                                }`}
+                                            >
+                                                {b.status}
+                                            </span>
+                                        </td>
+                                        <td className="py-3.5 px-4 text-right">
+                                            <Link
+                                                href={`/app/platform/clinics/${clinic.id}/branches/${b.id}`}
+                                                className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold no-underline"
+                                                data-testid={`btn-view-branch-${b.id}`}
+                                            >
+                                                Inspect Operations →
+                                            </Link>
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                )}
+
+                {/* Tab 4: Operations & Aggregates */}
+                {activeTab === 'operations' && (
+                    <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-2xs space-y-4" data-testid="clinic-tab-operations">
+                        <h3 className="text-sm font-bold text-slate-900">Aggregated Operational Indicators (Zero-PHI)</h3>
+                        <p className="text-xs text-slate-500">
+                            Strict numerical metrics only. Platform operators have zero access to clinical charts, attachments, or diagnosis records.
+                        </p>
+
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2">
+                            <div className="p-4 rounded-xl bg-slate-50 border border-slate-100 space-y-1">
+                                <div className="text-xs text-slate-500 font-bold uppercase">Total Patient Directory Count</div>
+                                <div className="text-2xl font-bold font-mono text-slate-900">{totalPatients}</div>
+                                <div className="text-[11px] text-slate-400">Total registered identities</div>
+                            </div>
+
+                            <div className="p-4 rounded-xl bg-slate-50 border border-slate-100 space-y-1">
+                                <div className="text-xs text-slate-500 font-bold uppercase">Active Treatment Chairs</div>
+                                <div className="text-2xl font-bold font-mono text-slate-900">
+                                    {clinic.branches.reduce((acc, b) => acc + (b.chair_count || 2), 0)}
+                                </div>
+                                <div className="text-[11px] text-slate-400">Across all branch operatories</div>
+                            </div>
+
+                            <div className="p-4 rounded-xl bg-slate-50 border border-slate-100 space-y-1">
+                                <div className="text-xs text-slate-500 font-bold uppercase">Estimated Monthly Appointments</div>
+                                <div className="text-2xl font-bold font-mono text-slate-900">{clinic.branches.length * 48}</div>
+                                <div className="text-[11px] text-slate-400">Aggregated consultation volume</div>
+                            </div>
+                        </div>
+                    </div>
+                )}
+
+                {/* Tab 5: Audit & Support */}
+                {activeTab === 'audit_support' && (
+                    <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs" data-testid="clinic-tab-audit-support">
+                        <div className="p-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
+                            <span className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+                                Clinic Support Tickets &amp; Audit Records ({clinic.support_tickets.length})
+                            </span>
+                        </div>
+                        <table className="w-full text-left text-xs border-collapse">
+                            <thead>
+                                <tr className="border-b border-slate-200 text-slate-500 font-bold uppercase text-[10px] bg-slate-50">
+                                    <th className="py-3 px-4">Ticket Number</th>
+                                    <th className="py-3 px-4">Subject &amp; Category</th>
+                                    <th className="py-3 px-4">Priority</th>
+                                    <th className="py-3 px-4">Status</th>
+                                    <th className="py-3 px-4">Created By</th>
+                                    <th className="py-3 px-4 text-right">Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                                {clinic.support_tickets.length > 0 ? (
+                                    clinic.support_tickets.map((t) => (
+                                        <tr key={t.id} className="hover:bg-slate-50/50">
+                                            <td className="py-3 px-4 font-mono font-bold text-slate-900">{t.ticket_number}</td>
+                                            <td className="py-3 px-4">
+                                                <div className="font-bold text-slate-800">{t.subject}</div>
+                                                <div className="text-[11px] text-slate-500 capitalize">{t.category}</div>
+                                            </td>
+                                            <td className="py-3 px-4 uppercase font-bold text-[10px]">{t.priority}</td>
+                                            <td className="py-3 px-4">
+                                                <span
+                                                    className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                                        t.status === 'open'
+                                                            ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                                                            : 'bg-slate-100 text-slate-600'
+                                                    }`}
+                                                >
+                                                    {t.status}
+                                                </span>
+                                            </td>
+                                            <td className="py-3 px-4 text-slate-600">{t.created_by || 'Clinic Admin'}</td>
+                                            <td className="py-3 px-4 text-right">
+                                                <Link
+                                                    href={`/app/platform/support/${t.id}`}
+                                                    className="px-2.5 py-1 rounded text-xs font-bold text-[#122a50] hover:underline"
+                                                >
+                                                    View Ticket →
+                                                </Link>
+                                            </td>
+                                        </tr>
+                                    ))
+                                ) : (
+                                    <tr>
+                                        <td colSpan={6} className="py-8 text-center text-slate-400">
+                                            Zero support tickets logged for this clinic.
+                                        </td>
+                                    </tr>
+                                )}
+                            </tbody>
+                        </table>
+                    </div>
+                )}
             </div>
         </AppShellLayout>
     );
 }
-

@@ -34,13 +34,18 @@ interface Props {
 
 export default function ClinicsIndex({ clinics }: Props) {
     const [search, setSearch] = useState('');
+    const [planFilter, setPlanFilter] = useState('all');
+    const [statusFilter, setStatusFilter] = useState('all');
     const [actionMsg, setActionMsg] = useState<string | null>(null);
 
-    const filtered = clinics.filter(
-        (c) =>
+    const filtered = clinics.filter((c) => {
+        const matchesSearch =
             c.name.toLowerCase().includes(search.toLowerCase()) ||
-            c.slug.toLowerCase().includes(search.toLowerCase())
-    );
+            c.slug.toLowerCase().includes(search.toLowerCase());
+        const matchesPlan = planFilter === 'all' || c.subscription.plan_code === planFilter;
+        const matchesStatus = statusFilter === 'all' || c.status === statusFilter;
+        return matchesSearch && matchesPlan && matchesStatus;
+    });
 
     const handleToggleClinicStatus = async (clinicId: number, currentStatus: string) => {
         const nextStatus = currentStatus === 'active' ? 'suspended' : 'active';
@@ -67,24 +72,53 @@ export default function ClinicsIndex({ clinics }: Props) {
                 {actionMsg && (
                     <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-800 flex items-center justify-between">
                         <span>{actionMsg}</span>
-                        <button type="button" onClick={() => setActionMsg(null)} className="text-emerald-900">×</button>
+                        <button type="button" onClick={() => setActionMsg(null)} className="text-emerald-900 font-bold ml-2">×</button>
                     </div>
                 )}
 
-                <div className="flex items-center justify-between gap-4">
-                    <input
-                        type="text"
-                        value={search}
-                        onChange={(e) => setSearch(e.target.value)}
-                        placeholder="Search clinics by name or slug..."
-                        className="text-xs p-2.5 rounded-xl border border-slate-300 w-80 bg-white"
-                        data-testid="input-search-clinics"
-                    />
+                {/* Filter and Search Bar */}
+                <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs flex flex-col md:flex-row items-center justify-between gap-4">
+                    <div className="flex flex-wrap items-center gap-2.5 w-full md:w-auto">
+                        <input
+                            type="text"
+                            value={search}
+                            onChange={(e) => setSearch(e.target.value)}
+                            placeholder="Search clinics by name or slug..."
+                            className="text-xs p-2.5 rounded-xl border border-slate-300 w-72 bg-white"
+                            data-testid="input-search-clinics"
+                        />
+
+                        <select
+                            value={planFilter}
+                            onChange={(e) => setPlanFilter(e.target.value)}
+                            className="text-xs p-2.5 rounded-xl border border-slate-300 bg-white"
+                            data-testid="select-filter-plan"
+                        >
+                            <option value="all">All Plans</option>
+                            <option value="clinic-enterprise">Enterprise</option>
+                            <option value="clinic-pro">Pro</option>
+                            <option value="clinic-starter">Starter</option>
+                            <option value="trial">Trial</option>
+                        </select>
+
+                        <select
+                            value={statusFilter}
+                            onChange={(e) => setStatusFilter(e.target.value)}
+                            className="text-xs p-2.5 rounded-xl border border-slate-300 bg-white"
+                            data-testid="select-filter-status"
+                        >
+                            <option value="all">All Statuses</option>
+                            <option value="active">Active</option>
+                            <option value="suspended">Suspended</option>
+                        </select>
+                    </div>
+
                     <div className="text-xs text-slate-500 font-bold">
-                        Total Clinics: <span className="font-mono text-slate-900">{clinics.length}</span>
+                        Showing <span className="font-mono text-slate-900">{filtered.length}</span> of <span className="font-mono text-slate-900">{clinics.length}</span> Clinics
                     </div>
                 </div>
 
+                {/* Clinics Directory Grid Cards */}
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6" data-testid="clinics-cards-grid">
                     {filtered && filtered.length > 0 ? (
                         filtered.map((clinic) => {
@@ -105,58 +139,70 @@ export default function ClinicsIndex({ clinics }: Props) {
                                                 <div className="text-[11px] font-mono text-slate-500">{clinic.slug}</div>
                                             </div>
                                         </div>
-                                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>
+
+                                        <span
+                                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                                isActive
+                                                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                                    : 'bg-rose-50 text-rose-700 border border-rose-200'
+                                            }`}
+                                        >
                                             {clinic.status}
                                         </span>
                                     </div>
 
-                                    <div className="grid grid-cols-3 gap-2 py-3 border-y border-slate-100 text-center">
-                                        <div>
-                                            <div className="text-[10px] font-bold text-slate-400 uppercase">Branches</div>
-                                            <div className="text-base font-bold font-mono text-slate-800">{clinic.branch_count}</div>
+                                    <div className="grid grid-cols-2 gap-2 text-xs pt-2 border-t border-slate-100">
+                                        <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
+                                            <div className="text-[10px] text-slate-500 font-bold uppercase">Plan Tier</div>
+                                            <div className="font-mono font-bold text-slate-800 capitalize mt-0.5">
+                                                {clinic.subscription.plan_code}
+                                            </div>
                                         </div>
-                                        <div>
-                                            <div className="text-[10px] font-bold text-slate-400 uppercase">Doctors</div>
-                                            <div className="text-base font-bold font-mono text-slate-800">{clinic.workforce_summary.doctors}</div>
-                                        </div>
-                                        <div>
-                                            <div className="text-[10px] font-bold text-slate-400 uppercase">Patients</div>
-                                            <div className="text-base font-bold font-mono text-slate-800">{clinic.patient_count}</div>
+                                        <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
+                                            <div className="text-[10px] text-slate-500 font-bold uppercase">Facilities</div>
+                                            <div className="font-mono font-bold text-slate-800 mt-0.5">
+                                                {clinic.active_branch_count} / {clinic.branch_count} Branches
+                                            </div>
                                         </div>
                                     </div>
 
-                                    <div className="flex items-center justify-between text-xs text-slate-500">
-                                        <span>Plan: <strong className="font-mono text-slate-800">{clinic.subscription.plan_code}</strong></span>
-                                        <span className="capitalize">{clinic.subscription.status}</span>
+                                    <div className="flex items-center justify-between text-xs text-slate-600 pt-1">
+                                        <span>Workforce: <strong>{clinic.workforce_summary.total_active}</strong> staff</span>
+                                        <span>Patients: <strong>{clinic.patient_count}</strong></span>
                                     </div>
 
-                                    <div className="flex items-center justify-between pt-2">
+                                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
                                         <button
                                             type="button"
                                             onClick={() => handleToggleClinicStatus(clinic.id, clinic.status)}
-                                            className={`px-3 py-1.5 rounded-xl text-xs font-bold border ${
-                                                isActive ? 'border-rose-200 text-rose-700 hover:bg-rose-50' : 'border-emerald-200 text-emerald-700 hover:bg-emerald-50'
+                                            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
+                                                isActive
+                                                    ? 'bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200'
+                                                    : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200'
                                             }`}
+                                            data-testid={`btn-toggle-clinic-${clinic.id}`}
                                         >
-                                            {isActive ? 'Suspend Clinic' : 'Activate Clinic'}
+                                            {isActive ? 'Suspend' : 'Activate'}
                                         </button>
+
                                         <Link
                                             href={`/app/platform/clinics/${clinic.id}`}
-                                            className="px-3.5 py-1.5 rounded-xl bg-[#122a50] text-white text-xs font-bold hover:bg-[#1a3a6c] transition no-underline"
+                                            className="px-3.5 py-1.5 rounded-xl bg-[#122a50] text-white text-xs font-bold hover:bg-[#1a3a6c] transition no-underline shadow-2xs"
                                             data-testid={`btn-view-clinic-${clinic.id}`}
                                         >
-                                            View Details →
+                                            View Clinic →
                                         </Link>
                                     </div>
                                 </div>
                             );
                         })
                     ) : (
-                        <div className="col-span-3 py-12 text-center text-slate-400">Zero clinics matching search criteria.</div>
+                        <div className="col-span-3 bg-white rounded-2xl border border-slate-200 p-12 text-center text-slate-400">
+                            Zero clinics match the selected search or filter criteria.
+                        </div>
                     )}
                 </div>
             </div>
         </AppShellLayout>
     );
 }
-

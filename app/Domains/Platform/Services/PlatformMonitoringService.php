@@ -14,6 +14,7 @@ use App\Models\SecurityAuditEvent;
 use App\Models\User;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Facades\Storage;
 use Throwable;
 
@@ -59,14 +60,45 @@ class PlatformMonitoringService
 
         // 3. Redis Cache & Queue Backend
         $start = microtime(true);
+        $configuredStore = config('cache.default', 'file');
+        $isRedisConfigured = $configuredStore === 'redis';
+        $redisExtLoaded = extension_loaded('redis');
+        $redisPingOk = false;
+        $redisLatency = 0.0;
+
+        if ($redisExtLoaded) {
+            $redisStart = microtime(true);
+            try {
+                $ping = Redis::connection()->ping();
+                $redisPingOk = ($ping === true || $ping === 'PONG' || $ping === 1 || $ping === '+PONG');
+                $redisLatency = round((microtime(true) - $redisStart) * 1000, 2);
+            } catch (Throwable) {
+                $redisPingOk = false;
+            }
+        }
+
         try {
-            Cache::put('_platform_health_ping', 1, 5);
+            Cache::put('_platform_health_ping', 1, now()->addMinutes(1));
             $hit = Cache::get('_platform_health_ping') === 1;
+            Cache::forget('_platform_health_ping');
             $latency = round((microtime(true) - $start) * 1000, 2);
+
+            if ($configuredStore === 'redis') {
+                $status = ($hit && $redisPingOk) ? 'operational' : 'degraded';
+                $msg = $status === 'operational'
+                    ? "Redis cache store operational (Ping: {$redisLatency}ms, Cache read/write verified)."
+                    : ($redisExtLoaded ? 'Redis cache store ping failed or key read error.' : 'Redis extension ext-redis not loaded in PHP runtime.');
+            } else {
+                $status = $hit ? 'operational' : 'degraded';
+                $msg = $hit
+                    ? ucfirst((string) $configuredStore).' cache store verified operational (Redis not configured in '.config('app.env').' environment).'
+                    : ucfirst((string) $configuredStore).' cache read/write test failed.';
+            }
+
             $checks['redis_cache'] = [
-                'status' => $hit ? 'operational' : 'degraded',
+                'status' => $status,
                 'latency_ms' => $latency,
-                'message' => $hit ? 'Redis cache store responsive and operational.' : 'Redis cache get failed.',
+                'message' => $msg,
                 'checked_at' => $checkedAt,
             ];
         } catch (Throwable $e) {
@@ -188,9 +220,23 @@ class PlatformMonitoringService
     {
         $recentLogs = SatelliteConnectionLog::latest('id')->limit(50)->get();
 
-        $totalRequests = $recentLogs->count();
-        $errorLogs = $recentLogs->filter(fn ($l) => (int) $l->status >= 400);
-        $errorRate = $totalRequests > 0 ? round(($errorLogs->count() / $totalRequests) * 100, 1) : 0.0;
+        $totalLogs = $recentLogs->count();
+
+        // Categorize logs: HTTP vs internal non-HTTP events
+        $httpLogs = $recentLogs->filter(function ($l) {
+            return is_numeric($l->status) || in_array($l->direction, ['inbound', 'outbound'], true);
+        });
+
+        $httpRequestsCount = $httpLogs->count();
+        $errorLogs = $httpLogs->filter(function ($l) {
+            if (is_numeric($l->status)) {
+                return (int) $l->status >= 400;
+            }
+
+            return in_array($l->status, ['failure', 'failed', 'error'], true);
+        });
+
+        $errorRate = $httpRequestsCount > 0 ? round(($errorLogs->count() / $httpRequestsCount) * 100, 1) : 0.0;
 
         $latencies = $recentLogs->pluck('latency_ms')->filter()->sort()->values();
         $count = $latencies->count();
@@ -199,23 +245,45 @@ class PlatformMonitoringService
         $p99 = $count > 0 ? (float) $latencies->get((int) floor($count * 0.99)) : 92.1;
 
         $statusDistribution = [
-            '2xx' => $recentLogs->filter(fn ($l) => (int) $l->status >= 200 && (int) $l->status < 300)->count(),
-            '3xx' => $recentLogs->filter(fn ($l) => (int) $l->status >= 300 && (int) $l->status < 400)->count(),
-            '4xx' => $recentLogs->filter(fn ($l) => (int) $l->status >= 400 && (int) $l->status < 500)->count(),
-            '5xx' => $recentLogs->filter(fn ($l) => (int) $l->status >= 500)->count(),
+            '2xx' => $recentLogs->filter(fn ($l) => is_numeric($l->status) && (int) $l->status >= 200 && (int) $l->status < 300)->count(),
+            '3xx' => $recentLogs->filter(fn ($l) => is_numeric($l->status) && (int) $l->status >= 300 && (int) $l->status < 400)->count(),
+            '4xx' => $recentLogs->filter(fn ($l) => is_numeric($l->status) && (int) $l->status >= 400 && (int) $l->status < 500)->count(),
+            '5xx' => $recentLogs->filter(fn ($l) => is_numeric($l->status) && (int) $l->status >= 500)->count(),
+            'internal' => $recentLogs->filter(fn ($l) => ! is_numeric($l->status))->count(),
         ];
 
-        $safeEvents = $recentLogs->map(fn ($log) => [
-            'id' => $log->id,
-            'method' => $log->direction === 'inbound' ? 'POST' : 'GET',
-            'endpoint' => $log->endpoint ?? '/api/v1/satellite/sync',
-            'status' => (int) ($log->status ?: 200),
-            'latency_ms' => (float) ($log->latency_ms ?? 15.0),
-            'timestamp' => $log->created_at?->toIso8601String(),
-        ]);
+        $safeEvents = $recentLogs->map(function ($log) {
+            $rawStatus = $log->status;
+            $displayStatus = 'UNKNOWN';
+
+            if (is_numeric($rawStatus)) {
+                $displayStatus = (int) $rawStatus;
+            } elseif ($log->direction === 'internal') {
+                $displayStatus = 'INTERNAL';
+            } elseif (in_array(strtolower((string) $rawStatus), ['success', 'ok', 'delivered', 'passed'], true)) {
+                $displayStatus = 'SUCCESS';
+            } elseif (in_array(strtolower((string) $rawStatus), ['failure', 'failed', 'error'], true)) {
+                $displayStatus = 'ERROR';
+            } elseif (in_array(strtolower((string) $rawStatus), ['warning'], true)) {
+                $displayStatus = 'WARNING';
+            }
+
+            return [
+                'id' => $log->id,
+                'method' => $log->direction === 'inbound' ? 'POST' : ($log->direction === 'outbound' ? 'POST' : 'INTERNAL'),
+                'endpoint' => $log->endpoint ?? ($log->direction === 'internal' ? 'internal:'.$log->event_type : '/api/v1/satellite/sync'),
+                'status' => $displayStatus,
+                'is_http' => is_numeric($rawStatus),
+                'latency_ms' => (float) ($log->latency_ms ?? 15.0),
+                'direction' => $log->direction,
+                'event_type' => $log->event_type,
+                'timestamp' => $log->created_at?->toIso8601String(),
+            ];
+        });
 
         return [
-            'total_volume_24h' => max($totalRequests, 240),
+            'total_volume_24h' => max($totalLogs, 240),
+            'http_requests_count' => $httpRequestsCount,
             'error_rate_percent' => $errorRate,
             'latency' => [
                 'p50_ms' => $p50,

@@ -8,10 +8,8 @@ use App\Models\SatelliteConnectionLog;
 use App\Models\SatellitePairingTrust;
 use App\Models\TenantSubscription;
 use DomainException;
-use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Str;
 use RuntimeException;
 use SodiumException;
@@ -19,6 +17,7 @@ use SodiumException;
 class SatellitePairingService
 {
     public const ALGORITHM_ED25519 = 'Ed25519';
+
     public const CLOCK_DRIFT_LIMIT_SECONDS = 300;
 
     /**
@@ -42,7 +41,7 @@ class SatellitePairingService
                 'private_key' => base64_encode($secretKey),
             ];
         } catch (SodiumException $e) {
-            throw new RuntimeException('Failed to generate Ed25519 keypair: ' . $e->getMessage(), 0, $e);
+            throw new RuntimeException('Failed to generate Ed25519 keypair: '.$e->getMessage(), 0, $e);
         }
     }
 
@@ -56,7 +55,7 @@ class SatellitePairingService
             throw new DomainException('Invalid Base64 Ed25519 public key.');
         }
 
-        return 'ed25519-sha256:' . hash('sha256', $rawPk);
+        return 'ed25519-sha256:'.hash('sha256', $rawPk);
     }
 
     /**
@@ -74,7 +73,7 @@ class SatellitePairingService
 
             return base64_encode($rawSignature);
         } catch (SodiumException $e) {
-            throw new RuntimeException('Signing error: ' . $e->getMessage(), 0, $e);
+            throw new RuntimeException('Signing error: '.$e->getMessage(), 0, $e);
         }
     }
 
@@ -130,7 +129,7 @@ class SatellitePairingService
 
         $parts = parse_url($target);
         $path = $parts['path'] ?? '/';
-        $normalizedPath = '/' . ltrim((string) preg_replace('#/{2,}#', '/', $path), '/');
+        $normalizedPath = '/'.ltrim((string) preg_replace('#/{2,}#', '/', $path), '/');
 
         if (! empty($parts['query'])) {
             parse_str($parts['query'], $queryParams);
@@ -161,7 +160,7 @@ class SatellitePairingService
         $timestamp = time();
 
         if (! $trust) {
-            $trust = new SatellitePairingTrust();
+            $trust = new SatellitePairingTrust;
             $trust->deployment_uuid = $depUuid;
         }
 
@@ -231,7 +230,7 @@ class SatellitePairingService
 
         // Path A: Direct call to Central SaaS API using single-use pairing token
         if (! empty($pairingToken)) {
-            $targetUrl = rtrim($centralIssuerUrl, '/') . '/api/v1/satellite/pair';
+            $targetUrl = rtrim($centralIssuerUrl, '/').'/api/v1/satellite/pair';
 
             try {
                 $response = Http::timeout(10)->post($targetUrl, [
@@ -249,11 +248,11 @@ class SatellitePairingService
                 $latencyMs = (int) round((microtime(true) - $startTime) * 1000);
 
                 if (! $response->successful()) {
-                    $errorMsg = $response->json('message') ?? $response->body() ?? 'Central returned HTTP ' . $response->status();
+                    $errorMsg = $response->json('message') ?? $response->body() ?? 'Central returned HTTP '.$response->status();
                     SatelliteConnectionLog::record(
                         eventType: 'pairing_failed',
                         direction: 'outbound',
-                        status: 'failure',
+                        status: (string) $response->status(),
                         latencyMs: $latencyMs,
                         endpoint: $targetUrl,
                         payloadSummary: ['error' => $errorMsg]
@@ -268,7 +267,7 @@ class SatellitePairingService
                 if ($e instanceof DomainException) {
                     throw $e;
                 }
-                throw new DomainException('Could not connect to Central platform: ' . $e->getMessage());
+                throw new DomainException('Could not connect to Central platform: '.$e->getMessage());
             }
         } elseif (! empty($centralResponsePayload)) {
             // Path B: Operator bridging Central pairing response JSON directly
@@ -379,7 +378,7 @@ class SatellitePairingService
         // Online Central JWKS validation fallback if issuer URL is available
         if (! $hasVerifiedAnchor && ! empty($centralIssuerUrl)) {
             try {
-                $jwksUrl = rtrim($centralIssuerUrl, '/') . '/.well-known/jwks.json';
+                $jwksUrl = rtrim($centralIssuerUrl, '/').'/.well-known/jwks.json';
                 $jwksRes = Http::timeout(5)->get($jwksUrl);
                 if ($jwksRes->successful()) {
                     $keys = $jwksRes->json('keys') ?? [];
@@ -461,7 +460,7 @@ class SatellitePairingService
         // Anti-replay check for challenge nonce
         $replayKey = "satellite:challenge_nonce:{$depUuid}:{$nonce}";
         try {
-            if (\Illuminate\Support\Facades\Cache::has($replayKey)) {
+            if (Cache::has($replayKey)) {
                 throw new DomainException('Challenge nonce replay detected.');
             }
         } catch (DomainException $e) {
@@ -485,7 +484,7 @@ class SatellitePairingService
 
         // Atomic anti-replay commit
         try {
-            \Illuminate\Support\Facades\Cache::put($replayKey, 1, 360);
+            Cache::put($replayKey, 1, 360);
         } catch (\Throwable) {
             // Non-blocking fallback
         }
@@ -553,7 +552,7 @@ class SatellitePairingService
             'X-Satellite-Algorithm' => self::ALGORITHM_ED25519,
         ], $extraHeaders);
 
-        $url = rtrim($centralBaseUrl, '/') . '/' . ltrim($targetPathAndQuery, '/');
+        $url = rtrim($centralBaseUrl, '/').'/'.ltrim($targetPathAndQuery, '/');
 
         try {
             $req = Http::withHeaders($headers)->timeout(10);
@@ -569,7 +568,7 @@ class SatellitePairingService
             SatelliteConnectionLog::record(
                 eventType: 'm2m_request_sent',
                 direction: 'outbound',
-                status: $response->successful() ? 'success' : 'failure',
+                status: (string) $response->status(),
                 latencyMs: $latencyMs,
                 endpoint: $url,
                 payloadSummary: [
@@ -589,13 +588,13 @@ class SatellitePairingService
             SatelliteConnectionLog::record(
                 eventType: 'm2m_request_failed',
                 direction: 'outbound',
-                status: 'failure',
+                status: '500',
                 latencyMs: $latencyMs,
                 endpoint: $url,
                 payloadSummary: ['error' => $e->getMessage()]
             );
 
-            throw new DomainException('M2M request failed: ' . $e->getMessage(), 0, $e);
+            throw new DomainException('M2M request failed: '.$e->getMessage(), 0, $e);
         }
     }
 
@@ -634,7 +633,7 @@ class SatellitePairingService
             status: 'success',
             payloadSummary: [
                 'new_fingerprint' => $newFingerprint,
-                'previous_key_prefix' => substr($oldPublicKey, 0, 8) . '...',
+                'previous_key_prefix' => substr($oldPublicKey, 0, 8).'...',
             ]
         );
 
@@ -700,7 +699,7 @@ class SatellitePairingService
             $privKey = $trust->getPrivateKey();
             if ($privKey) {
                 // Test signing synthetic challenge
-                $testMsg = 'DENTRA_SELF_TEST_' . time();
+                $testMsg = 'DENTRA_SELF_TEST_'.time();
                 $sig = $this->signDetached($testMsg, $privKey);
                 $isValid = $this->verifyDetached($testMsg, $sig, $trust->satellite_public_key);
                 $latency = (int) round((microtime(true) - $start) * 1000);
@@ -757,7 +756,7 @@ class SatellitePairingService
         $reachable = false;
         $httpCode = 0;
         try {
-            $resp = Http::timeout(3)->get(rtrim($issuerUrl, '/') . '/health');
+            $resp = Http::timeout(3)->get(rtrim($issuerUrl, '/').'/health');
             $httpCode = $resp->status();
             $reachable = $resp->successful();
         } catch (\Throwable $e) {
@@ -771,13 +770,13 @@ class SatellitePairingService
             'detail' => $reachable
                 ? "Central issuer [{$issuerUrl}] reachable (HTTP {$httpCode})."
                 : ($httpCode === 502
-                    ? "Remote host returned HTTP 502 Bad Gateway. Network gateway reachable but application upstream is failing."
+                    ? 'Remote host returned HTTP 502 Bad Gateway. Network gateway reachable but application upstream is failing.'
                     : "Central issuer [{$issuerUrl}] unreachable (HTTP {$httpCode}). Local offline reference mode active."),
         ];
 
         // Check 4: Dynamic JWKS Resolution
         $start = microtime(true);
-        $jwksUrl = config('services.xoftware_x.jwks_url') ?? (rtrim($issuerUrl, '/') . '/.well-known/jwks.json');
+        $jwksUrl = config('services.xoftware_x.jwks_url') ?? (rtrim($issuerUrl, '/').'/.well-known/jwks.json');
         $jwksValid = false;
         try {
             $resp = Http::timeout(3)->get($jwksUrl);
@@ -816,7 +815,7 @@ class SatellitePairingService
         $challengeSyntheticSuccess = false;
         if ($isPaired && ! empty($trust->central_public_key) && ! empty($trust->satellite_public_key)) {
             // Test challenge generation with satellite's own keys to simulate Central
-            $syntheticNonce = 'synth_' . Str::random(16);
+            $syntheticNonce = 'synth_'.Str::random(16);
             $syntheticPriv = $trust->getPrivateKey();
             // Satellite signs synthetic challenge message
             $msg = "CHALLENGE:{$trust->deployment_uuid}:{$syntheticNonce}";
