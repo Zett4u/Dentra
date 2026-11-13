@@ -131,17 +131,20 @@ class PlatformAuthorizationService
 
         $statusUrl = "{$centralBaseUrl}/api/v1/satellite/operator-status";
         $now = now()->timestamp;
+        $nonce = bin2hex(random_bytes(16));
         $payload = [
             'deployment_uuid' => $depUuid,
             'sub' => $sub,
         ];
 
         // Prepare M2M signed headers (per CR-2026-11-10-04 mutual trust specification)
+        // Passes explicit single-use cryptographic nonce to prevent replay cache collisions on rapid navigation/refreshes.
         $headers = [
             'Content-Type' => 'application/json',
             'Accept' => 'application/json',
             'X-Satellite-Deployment' => $depUuid,
             'X-Satellite-Timestamp' => (string) $now,
+            'X-Satellite-Nonce' => $nonce,
         ];
 
         $trust = SatellitePairingTrust::current();
@@ -149,7 +152,7 @@ class PlatformAuthorizationService
             try {
                 $rawSecretKey = base64_decode(Crypt::decryptString($trust->satellite_private_key_ciphertext), true);
                 if ($rawSecretKey !== false && function_exists('sodium_crypto_sign_detached')) {
-                    $message = "OPERATOR_STATUS:{$depUuid}:{$sub}:{$now}";
+                    $message = "OPERATOR_STATUS:{$depUuid}:{$sub}:{$now}:{$nonce}";
                     $signature = base64_encode(sodium_crypto_sign_detached($message, $rawSecretKey));
                     $headers['X-Satellite-Signature'] = $signature;
                 }
