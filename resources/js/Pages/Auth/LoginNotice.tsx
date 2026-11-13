@@ -321,6 +321,15 @@ export default function LoginNotice({
                                         Sign In as Doctor (PoC)
                                     </Button>
                                     <Button
+                                        data-testid="dev-login-superadmin"
+                                        variant="outline"
+                                        size="sm"
+                                        className="text-xs justify-center text-indigo-400 border-indigo-500/30 hover:bg-indigo-500/10"
+                                        onClick={() => handleDevLogin('platform_operator', '/app/platform')}
+                                    >
+                                        Sign In as Super Admin (Platform)
+                                    </Button>
+                                    <Button
                                         variant="outline"
                                         size="sm"
                                         className="text-xs justify-center"
