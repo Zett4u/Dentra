@@ -35,7 +35,7 @@ class SatelliteChallengeTest extends TestCase
         $trust->save();
 
         // 2. Central generates cryptographic challenge
-        $nonce = 'test_nonce_' . uniqid();
+        $nonce = 'test_nonce_'.uniqid();
         $timestamp = time();
         $centralMessage = "CHALLENGE:{$trust->deployment_uuid}:{$nonce}";
         $centralSig = $this->service->signDetached($centralMessage, $centralKeys['private_key']);
@@ -83,7 +83,7 @@ class SatelliteChallengeTest extends TestCase
         $trust->pairing_status = 'paired';
         $trust->save();
 
-        $nonce = 'forged_nonce_' . uniqid();
+        $nonce = 'forged_nonce_'.uniqid();
         $centralMessage = "CHALLENGE:{$trust->deployment_uuid}:{$nonce}";
         // Signed with forged key!
         $forgedSig = $this->service->signDetached($centralMessage, $otherKeys['private_key']);
@@ -112,7 +112,7 @@ class SatelliteChallengeTest extends TestCase
         $trust->pairing_status = 'paired';
         $trust->save();
 
-        $nonce = 'nonce_skew_' . uniqid();
+        $nonce = 'nonce_skew_'.uniqid();
         $staleTimestamp = time() - 3600; // 1 hour in the past
         $centralMessage = "CHALLENGE:{$trust->deployment_uuid}:{$nonce}";
         $centralSig = $this->service->signDetached($centralMessage, $centralKeys['private_key']);
@@ -132,4 +132,3 @@ class SatelliteChallengeTest extends TestCase
             ]);
     }
 }
-

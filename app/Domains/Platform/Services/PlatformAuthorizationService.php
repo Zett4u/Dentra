@@ -15,12 +15,13 @@ use Illuminate\Support\Facades\Log;
 class PlatformAuthorizationService
 {
     public const CAPABILITY_PLATFORM_MANAGE = 'dentra.platform.manage';
+
     public const VERIFICATION_TTL_SECONDS = 60;
 
     /**
      * Validate platform authorization claims from OIDC ID Token or UserInfo response.
      *
-     * @param array<string, mixed> $claims
+     * @param  array<string, mixed>  $claims
      */
     public function validatePlatformClaims(array $claims): PlatformAuthorizationResult
     {
@@ -54,7 +55,7 @@ class PlatformAuthorizationService
         if ($capability !== self::CAPABILITY_PLATFORM_MANAGE) {
             return PlatformAuthorizationResult::denied(
                 'ERR_UNAUTHORIZED_CAPABILITY',
-                "Unauthorized platform capability [{$capability}]. Required: [" . self::CAPABILITY_PLATFORM_MANAGE . "]."
+                "Unauthorized platform capability [{$capability}]. Required: [".self::CAPABILITY_PLATFORM_MANAGE.'].'
             );
         }
 
@@ -191,7 +192,7 @@ class PlatformAuthorizationService
             if (($data['capability'] ?? '') !== self::CAPABILITY_PLATFORM_MANAGE) {
                 return PlatformAuthorizationResult::denied(
                     'ERR_UNAUTHORIZED_CAPABILITY',
-                    'Central reports missing ' . self::CAPABILITY_PLATFORM_MANAGE . ' capability.'
+                    'Central reports missing '.self::CAPABILITY_PLATFORM_MANAGE.' capability.'
                 );
             }
 

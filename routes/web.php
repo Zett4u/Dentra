@@ -22,6 +22,13 @@ use App\Http\Controllers\Web\PatientDirectoryController;
 use App\Http\Controllers\Web\PatientPackageController;
 use App\Http\Controllers\Web\PatientRegistrationController;
 use App\Http\Controllers\Web\PlatformConnectionController;
+use App\Http\Controllers\Web\Platform\PlatformAccountsController;
+use App\Http\Controllers\Web\Platform\PlatformAuditController;
+use App\Http\Controllers\Web\Platform\PlatformClinicsController;
+use App\Http\Controllers\Web\Platform\PlatformDashboardController;
+use App\Http\Controllers\Web\Platform\PlatformMonitoringController;
+use App\Http\Controllers\Web\Platform\PlatformSettingsController;
+use App\Http\Controllers\Web\Platform\PlatformSupportController;
 use App\Http\Controllers\Web\ProcedureTemplateController;
 use App\Http\Controllers\Web\PublicQueueDisplayController;
 use App\Http\Controllers\Web\QueueTicketController;
@@ -211,13 +218,43 @@ Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.acce
 });
 
 // Restricted Platform Operations & Satellite Integration (Platform Operator only, zero PHI/clinical access)
-Route::middleware(['auth', 'platform.operator'])->prefix('app/platform')->group(function () {
-    Route::get('/', fn () => redirect()->route('app.platform.integrations.xoftware'))->name('app.platform.index');
-    Route::get('/integrations/xoftware', [PlatformConnectionController::class, 'index'])->name('app.platform.integrations.xoftware');
-    Route::post('/integrations/xoftware/pairing-request', [PlatformConnectionController::class, 'generatePairingRequest'])->name('app.platform.integrations.xoftware.pairing-request');
-    Route::post('/integrations/xoftware/complete-pairing', [PlatformConnectionController::class, 'completePairing'])->name('app.platform.integrations.xoftware.complete-pairing');
-    Route::post('/integrations/xoftware/test-connection', [PlatformConnectionController::class, 'testConnection'])->name('app.platform.integrations.xoftware.test-connection');
-    Route::post('/integrations/xoftware/rotate-keys', [PlatformConnectionController::class, 'rotateKeys'])->name('app.platform.integrations.xoftware.rotate-keys');
-    Route::post('/integrations/xoftware/disconnect', [PlatformConnectionController::class, 'disconnect'])->name('app.platform.integrations.xoftware.disconnect');
-    Route::get('/integrations/xoftware/logs', [PlatformConnectionController::class, 'logs'])->name('app.platform.integrations.xoftware.logs');
+Route::middleware(['auth', 'platform.operator'])->prefix('app/platform')->name('app.platform.')->group(function () {
+    Route::get('/', [PlatformDashboardController::class, 'index'])->name('index');
+    Route::get('/overview', [PlatformDashboardController::class, 'index'])->name('overview');
+    Route::get('/connection', [PlatformConnectionController::class, 'index'])->name('connection');
+    Route::get('/integrations/xoftware', [PlatformConnectionController::class, 'index'])->name('integrations.xoftware');
+    Route::post('/integrations/xoftware/pairing-request', [PlatformConnectionController::class, 'generatePairingRequest'])->name('integrations.xoftware.pairing-request');
+    Route::post('/integrations/xoftware/complete-pairing', [PlatformConnectionController::class, 'completePairing'])->name('integrations.xoftware.complete-pairing');
+    Route::post('/integrations/xoftware/test-connection', [PlatformConnectionController::class, 'testConnection'])->name('integrations.xoftware.test-connection');
+    Route::post('/integrations/xoftware/rotate-keys', [PlatformConnectionController::class, 'rotateKeys'])->name('integrations.xoftware.rotate-keys');
+    Route::post('/integrations/xoftware/disconnect', [PlatformConnectionController::class, 'disconnect'])->name('integrations.xoftware.disconnect');
+    Route::get('/integrations/xoftware/logs', [PlatformConnectionController::class, 'logs'])->name('integrations.xoftware.logs');
+
+    // Monitoring
+    Route::get('/monitoring', [PlatformMonitoringController::class, 'index'])->name('monitoring');
+    Route::get('/monitoring/telemetry', [PlatformMonitoringController::class, 'telemetry'])->name('monitoring.telemetry');
+    Route::post('/incidents', [PlatformMonitoringController::class, 'storeIncident'])->name('incidents.store');
+    Route::patch('/incidents/{incident}', [PlatformMonitoringController::class, 'updateIncident'])->name('incidents.update');
+
+    // Account Management
+    Route::get('/accounts', [PlatformAccountsController::class, 'index'])->name('accounts');
+    Route::patch('/accounts/{user}/status', [PlatformAccountsController::class, 'updateStatus'])->name('accounts.status');
+    Route::post('/accounts/invite', [PlatformAccountsController::class, 'invite'])->name('accounts.invite');
+
+    // Clinics & Branches Directory
+    Route::get('/clinics', [PlatformClinicsController::class, 'index'])->name('clinics');
+    Route::get('/clinics/{clinic}', [PlatformClinicsController::class, 'showClinic'])->name('clinics.show');
+    Route::get('/clinics/{clinic}/branches/{branch}', [PlatformClinicsController::class, 'showBranch'])->name('clinics.branch.show');
+    Route::patch('/clinics/{clinic}/status', [PlatformClinicsController::class, 'updateClinicStatus'])->name('clinics.status');
+
+    // Support & Messages
+    Route::get('/support', [PlatformSupportController::class, 'index'])->name('support');
+    Route::post('/support', [PlatformSupportController::class, 'store'])->name('support.store');
+    Route::get('/support/{ticket}', [PlatformSupportController::class, 'show'])->name('support.show');
+    Route::post('/support/{ticket}/reply', [PlatformSupportController::class, 'reply'])->name('support.reply');
+    Route::patch('/support/{ticket}/status', [PlatformSupportController::class, 'updateStatus'])->name('support.status');
+
+    // Governance & Settings
+    Route::get('/audit', [PlatformAuditController::class, 'index'])->name('audit');
+    Route::get('/settings', [PlatformSettingsController::class, 'index'])->name('settings');
 });

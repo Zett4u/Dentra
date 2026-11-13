@@ -10,12 +10,12 @@ use App\Models\Branch;
 use App\Models\ExternalIdentity;
 use App\Models\Patient;
 use App\Models\SatellitePairingTrust;
-use App\Models\SecurityAuditEvent;
 use App\Models\Tenant;
 use App\Models\TenantMembership;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -24,8 +24,11 @@ class UnifiedSuperAdminSsoTest extends TestCase
     use RefreshDatabase;
 
     private string $secretKey;
+
     private string $publicKey;
+
     private string $kid;
+
     private string $deploymentUuid;
 
     protected function setUp(): void
@@ -68,7 +71,7 @@ class UnifiedSuperAdminSsoTest extends TestCase
             'deployment_name' => 'DENTRA Staging',
             'environment' => 'staging',
             'satellite_public_key' => base64_encode($satPublicKey),
-            'satellite_private_key_ciphertext' => \Illuminate\Support\Facades\Crypt::encryptString(base64_encode($satSecretKey)),
+            'satellite_private_key_ciphertext' => Crypt::encryptString(base64_encode($satSecretKey)),
             'central_issuer' => 'https://staging.xoftwarex.com',
             'pairing_status' => 'paired',
         ]);
@@ -84,12 +87,12 @@ class UnifiedSuperAdminSsoTest extends TestCase
 
         $payload = array_merge([
             'iss' => 'https://staging.xoftwarex.com',
-            'sub' => 'usr_superadmin_' . uniqid(),
+            'sub' => 'usr_superadmin_'.uniqid(),
             'aud' => 'dentra_staging_client',
             'iat' => now()->timestamp,
             'exp' => now()->timestamp + 900,
             'name' => 'Alexander Vance',
-            'email' => 'superadmin.' . uniqid() . '@xoftware.internal',
+            'email' => 'superadmin.'.uniqid().'@xoftware.internal',
         ], $customClaims);
 
         $validator = app(XoftwareJwtValidator::class);
@@ -254,7 +257,7 @@ class UnifiedSuperAdminSsoTest extends TestCase
         $user = User::create([
             'first_name' => 'Platform',
             'last_name' => 'Operator',
-            'email' => 'operator.' . uniqid() . '@xoftware.internal',
+            'email' => 'operator.'.uniqid().'@xoftware.internal',
             'password' => bcrypt('password123'),
             'role' => 'staff',
             'status' => 'active',
@@ -349,7 +352,7 @@ class UnifiedSuperAdminSsoTest extends TestCase
         $user = User::create([
             'first_name' => 'Suspended',
             'last_name' => 'Admin',
-            'email' => 'suspended.' . uniqid() . '@xoftware.internal',
+            'email' => 'suspended.'.uniqid().'@xoftware.internal',
             'password' => bcrypt('password123'),
             'role' => 'staff',
             'status' => 'active',
@@ -413,7 +416,7 @@ class UnifiedSuperAdminSsoTest extends TestCase
         $owner = User::create([
             'first_name' => 'Clinic',
             'last_name' => 'Owner',
-            'email' => 'owner.' . uniqid() . '@customer.test',
+            'email' => 'owner.'.uniqid().'@customer.test',
             'password' => bcrypt('password123'),
             'role' => 'admin',
             'status' => 'active',
@@ -471,14 +474,14 @@ class UnifiedSuperAdminSsoTest extends TestCase
     {
         $tenant = Tenant::create([
             'name' => 'Practice Clinic',
-            'slug' => 'practice-' . uniqid(),
+            'slug' => 'practice-'.uniqid(),
             'status' => 'active',
         ]);
 
         $admin = User::create([
             'first_name' => 'Clinic',
             'last_name' => 'Admin',
-            'email' => 'admin.' . uniqid() . '@practice.test',
+            'email' => 'admin.'.uniqid().'@practice.test',
             'password' => bcrypt('password123'),
             'role' => 'admin',
             'status' => 'active',
@@ -685,7 +688,7 @@ class UnifiedSuperAdminSsoTest extends TestCase
         $user = User::create([
             'first_name' => 'Session',
             'last_name' => 'Operator',
-            'email' => 'session.' . uniqid() . '@xoftware.internal',
+            'email' => 'session.'.uniqid().'@xoftware.internal',
             'password' => bcrypt('password123'),
             'role' => 'staff',
             'status' => 'active',
@@ -726,7 +729,7 @@ class UnifiedSuperAdminSsoTest extends TestCase
         $user = User::create([
             'first_name' => 'Network',
             'last_name' => 'Test',
-            'email' => 'net.' . uniqid() . '@xoftware.internal',
+            'email' => 'net.'.uniqid().'@xoftware.internal',
             'password' => bcrypt('password123'),
             'role' => 'staff',
             'status' => 'active',
@@ -764,7 +767,7 @@ class UnifiedSuperAdminSsoTest extends TestCase
         $user = User::create([
             'first_name' => 'Stale',
             'last_name' => 'Flag',
-            'email' => 'stale.' . uniqid() . '@xoftware.internal',
+            'email' => 'stale.'.uniqid().'@xoftware.internal',
             'password' => bcrypt('password123'),
             'role' => 'staff',
             'status' => 'active',
@@ -826,7 +829,7 @@ class UnifiedSuperAdminSsoTest extends TestCase
     {
         $tenant = Tenant::create([
             'name' => 'Strict Privacy Dental',
-            'slug' => 'privacy-clinic-' . uniqid(),
+            'slug' => 'privacy-clinic-'.uniqid(),
             'status' => 'active',
         ]);
 
@@ -844,7 +847,7 @@ class UnifiedSuperAdminSsoTest extends TestCase
         $operator = User::create([
             'first_name' => 'Central',
             'last_name' => 'Superadmin',
-            'email' => 'admin.' . uniqid() . '@xoftware.internal',
+            'email' => 'admin.'.uniqid().'@xoftware.internal',
             'password' => bcrypt('password123'),
             'role' => 'staff',
             'status' => 'active',
@@ -900,7 +903,7 @@ class UnifiedSuperAdminSsoTest extends TestCase
         $systemUser = User::create([
             'first_name' => 'Break',
             'last_name' => 'Glass',
-            'email' => 'breakglass.' . uniqid() . '@xoftware.internal',
+            'email' => 'breakglass.'.uniqid().'@xoftware.internal',
             'password' => bcrypt('password123'),
             'role' => 'system',
             'status' => 'active',

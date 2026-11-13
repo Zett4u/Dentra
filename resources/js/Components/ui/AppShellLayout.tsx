@@ -42,7 +42,15 @@ export interface AppShellLayoutProps {
         | 'admin-settings'
         | 'admin-preferences'
         | 'admin-exports'
-        | 'platform-integrations';
+        | 'platform-integrations'
+        | 'platform-overview'
+        | 'platform-connection'
+        | 'platform-monitoring'
+        | 'platform-accounts'
+        | 'platform-clinics'
+        | 'platform-support'
+        | 'platform-audit'
+        | 'platform-settings';
     title?: string;
     subtitle?: string;
     children: React.ReactNode;
@@ -204,9 +212,23 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                                     ? 'Management Reports'
                                     : activeSection === 'admin-settings' || activeSection === 'admin-preferences'
                                       ? 'Clinic Settings'
-                                      : activeSection === 'platform-integrations'
-                                        ? 'Platform Operations & Satellite Pairing'
-                                        : 'Dashboard');
+                                      : activeSection === 'platform-overview'
+                                        ? 'Platform Overview'
+                                        : activeSection === 'platform-connection' || activeSection === 'platform-integrations'
+                                          ? 'Xoftware X Connection'
+                                          : activeSection === 'platform-monitoring'
+                                            ? 'DENTRA Monitoring'
+                                            : activeSection === 'platform-accounts'
+                                              ? 'Account Management'
+                                              : activeSection === 'platform-clinics'
+                                                ? 'Clinics & Branches'
+                                                : activeSection === 'platform-support'
+                                                  ? 'Support & Messages'
+                                                  : activeSection === 'platform-audit'
+                                                    ? 'Audit & Security'
+                                                    : activeSection === 'platform-settings'
+                                                      ? 'Platform Settings'
+                                                      : 'Dashboard');
 
     interface NavItem {
         id: string;
@@ -384,25 +406,92 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
         ...(canSeeAudit ? [{ id: 'audit-logs', label: 'Audit & Activity Logs', href: '/app/audit-logs', icon: 'bi-shield-check', active: activeSection === 'audit', implemented: true }] : []),
     ];
 
-    const isPlatformOperator = Boolean(resolvedUser?.is_platform_operator);
-    const platformItems: NavItem[] = [
-        ...(isPlatformOperator ? [{
-            id: 'platform-integrations',
-            label: 'Xoftware X Connection',
-            href: '/app/platform/integrations/xoftware',
-            icon: 'bi-cpu',
-            active: activeSection === 'platform-integrations',
-            implemented: true,
-        }] : []),
-    ];
+    const isPlatformOperator = Boolean(resolvedUser?.is_platform_operator || resolvedUser?.role === 'system');
+    const platformItems: NavItem[] = isPlatformOperator
+        ? [
+              {
+                  id: 'platform-overview',
+                  label: 'Overview',
+                  href: '/app/platform',
+                  icon: 'bi-grid-1x2',
+                  active: activeSection === 'platform-overview' || activeSection === 'overview',
+                  implemented: true,
+              },
+              {
+                  id: 'platform-connection',
+                  label: 'Xoftware X Connection',
+                  href: '/app/platform/connection',
+                  icon: 'bi-cpu',
+                  active: activeSection === 'platform-connection' || activeSection === 'platform-integrations',
+                  implemented: true,
+              },
+              {
+                  id: 'platform-monitoring',
+                  label: 'Monitoring',
+                  href: '/app/platform/monitoring',
+                  icon: 'bi-activity',
+                  active: activeSection === 'platform-monitoring',
+                  implemented: true,
+              },
+              {
+                  id: 'platform-accounts',
+                  label: 'Account Management',
+                  href: '/app/platform/accounts',
+                  icon: 'bi-people',
+                  active: activeSection === 'platform-accounts',
+                  implemented: true,
+              },
+              {
+                  id: 'platform-clinics',
+                  label: 'Clinics & Branches',
+                  href: '/app/platform/clinics',
+                  icon: 'bi-building',
+                  active: activeSection === 'platform-clinics',
+                  implemented: true,
+              },
+              {
+                  id: 'platform-support',
+                  label: 'Support & Messages',
+                  href: '/app/platform/support',
+                  icon: 'bi-chat-left-text',
+                  active: activeSection === 'platform-support',
+                  implemented: true,
+              },
+          ]
+        : [];
 
-    const sections: { label: string; items: NavItem[] }[] = [
-        { label: 'Core Operations', items: coreItems },
-        ...(patientItems.length > 0 ? [{ label: 'Patients', items: patientItems }] : []),
-        ...(financialItems.length > 0 ? [{ label: 'Financial', items: financialItems }] : []),
-        ...(adminItems.length > 0 ? [{ label: 'Administration', items: adminItems }] : []),
-        ...(platformItems.length > 0 ? [{ label: 'Platform Operations', items: platformItems }] : []),
-    ];
+    const platformGovernanceItems: NavItem[] = isPlatformOperator
+        ? [
+              {
+                  id: 'platform-audit',
+                  label: 'Audit & Security',
+                  href: '/app/platform/audit',
+                  icon: 'bi-shield-check',
+                  active: activeSection === 'platform-audit',
+                  implemented: true,
+              },
+              {
+                  id: 'platform-settings',
+                  label: 'Platform Settings',
+                  href: '/app/platform/settings',
+                  icon: 'bi-sliders2',
+                  active: activeSection === 'platform-settings',
+                  implemented: true,
+              },
+          ]
+        : [];
+
+    const sections: { label: string; items: NavItem[] }[] = isPlatformOperator
+        ? [
+              { label: 'Platform', items: platformItems },
+              { label: 'Governance', items: platformGovernanceItems },
+          ]
+        : [
+              { label: 'Core Operations', items: coreItems },
+              ...(patientItems.length > 0 ? [{ label: 'Patients', items: patientItems }] : []),
+              ...(financialItems.length > 0 ? [{ label: 'Financial', items: financialItems }] : []),
+              ...(adminItems.length > 0 ? [{ label: 'Administration', items: adminItems }] : []),
+          ];
 
     const toggleSidebar = () => {
         if (typeof window !== 'undefined' && window.innerWidth < 1024) {
@@ -460,15 +549,15 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                     <div className={['flex h-16 shrink-0 items-center border-b border-[#cbd5e1] bg-[#f1f5f9] gap-2', labelsVisible ? 'px-3' : 'lg:justify-center lg:px-0 px-3'].join(' ')}>
                         {labelsVisible && (
                             <Link
-                                href={isAdmin ? '/app/admin' : '/app/foundation'}
+                                href={isPlatformOperator ? '/app/platform' : (isAdmin ? '/app/admin' : '/app/foundation')}
                                 className="flex min-w-0 flex-1 items-center gap-2 no-underline"
-                                aria-label={`${brandName} home`}
+                                aria-label={isPlatformOperator ? 'DENTRA Platform Control Center' : `${brandName} home`}
                             >
-                                <span className="flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-lg bg-[#122a50] text-xs font-bold text-[#c5a059]">
-                                    DDA
+                                <span className={`flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-lg ${isPlatformOperator ? 'bg-purple-950 text-purple-300' : 'bg-[#122a50] text-[#c5a059]'} text-xs font-bold`}>
+                                    {isPlatformOperator ? 'XOP' : 'DDA'}
                                 </span>
                                 <span className="block truncate text-[0.8125rem] font-bold leading-tight text-slate-900">
-                                    {brandName}
+                                    {isPlatformOperator ? 'Platform Control' : brandName}
                                 </span>
                             </Link>
                         )}
@@ -639,43 +728,55 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                                         {userName}
                                     </div>
                                     <div className="text-xs text-slate-500 flex items-center gap-1.5 mt-0.5">
-                                        <span data-testid="role-context-badge" className="font-semibold text-[#122a50]">
-                                            Role: {effectiveRole}
+                                        <span data-testid="role-context-badge" className={`font-semibold ${isPlatformOperator ? 'text-purple-700' : 'text-[#122a50]'}`}>
+                                            Role: {isPlatformOperator ? 'super_admin' : effectiveRole}
                                         </span>
                                         <span>•</span>
-                                        <span>{userRole}</span>
+                                        <span>{isPlatformOperator ? 'Platform Operator' : userRole}</span>
                                     </div>
                                 </div>
 
                                 <div className="flex flex-col gap-2 px-4 py-3 border-b border-slate-100">
-                                    {resolvedTenant && (
+                                    {isPlatformOperator ? (
                                         <div className="space-y-1">
-                                            <span data-testid="tenant-context-badge" className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
-                                                <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
-                                                <span>Tenant: {resolvedTenant.name}</span>
+                                            <span data-testid="tenant-context-badge" className="inline-flex items-center gap-1.5 text-xs font-semibold text-purple-700">
+                                                <span className="h-2 w-2 rounded-full bg-purple-500" aria-hidden="true" />
+                                                <span>Authority: Central Xoftware X Control Plane</span>
                                             </span>
-                                            {availableTenants.length > 1 && (
-                                                <div className="pt-1">
-                                                    <label htmlFor="switch-tenant-select" className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                                                        Switch Clinic Organization
-                                                    </label>
-                                                    <select
-                                                        id="switch-tenant-select"
-                                                        data-testid="switch-tenant-select"
-                                                        disabled={isSwitchingContext}
-                                                        value={resolvedTenant.id}
-                                                        onChange={(e) => handleSwitchTenant(Number(e.target.value))}
-                                                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800"
-                                                    >
-                                                        {availableTenants.map((t) => (
-                                                            <option key={t.id} value={t.id}>
-                                                                {t.name} ({t.role})
-                                                            </option>
-                                                        ))}
-                                                    </select>
-                                                </div>
-                                            )}
+                                            <div className="text-[11px] text-slate-500">
+                                                Authenticated via Central OIDC &amp; Verified MFA
+                                            </div>
                                         </div>
+                                    ) : (
+                                        resolvedTenant && (
+                                            <div className="space-y-1">
+                                                <span data-testid="tenant-context-badge" className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                                                    <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
+                                                    <span>Tenant: {resolvedTenant.name}</span>
+                                                </span>
+                                                {availableTenants.length > 1 && (
+                                                    <div className="pt-1">
+                                                        <label htmlFor="switch-tenant-select" className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                                                            Switch Clinic Organization
+                                                        </label>
+                                                        <select
+                                                            id="switch-tenant-select"
+                                                            data-testid="switch-tenant-select"
+                                                            disabled={isSwitchingContext}
+                                                            value={resolvedTenant.id}
+                                                            onChange={(e) => handleSwitchTenant(Number(e.target.value))}
+                                                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800"
+                                                        >
+                                                            {availableTenants.map((t) => (
+                                                                <option key={t.id} value={t.id}>
+                                                                    {t.name} ({t.role})
+                                                                </option>
+                                                            ))}
+                                                        </select>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        )
                                     )}
 
                                     {resolvedBranch && (

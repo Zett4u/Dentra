@@ -15,6 +15,7 @@ class SatellitePairingTest extends TestCase
     use DatabaseTransactions;
 
     private User $operator;
+
     private SatellitePairingService $service;
 
     protected function setUp(): void
@@ -27,7 +28,7 @@ class SatellitePairingTest extends TestCase
         $this->operator = User::create([
             'first_name' => 'Platform',
             'last_name' => 'Operator',
-            'email' => 'operator.' . uniqid() . '@xoftware.internal',
+            'email' => 'operator.'.uniqid().'@xoftware.internal',
             'password' => bcrypt('password123'),
             'role' => 'system',
             'status' => 'active',

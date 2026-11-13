@@ -16,9 +16,13 @@ class PlatformOperatorIsolationTest extends TestCase
     use DatabaseTransactions;
 
     private Tenant $tenant;
+
     private Branch $branch;
+
     private User $clinicAdmin;
+
     private User $doctor;
+
     private User $platformOperator;
 
     protected function setUp(): void
@@ -27,13 +31,13 @@ class PlatformOperatorIsolationTest extends TestCase
 
         $this->tenant = Tenant::create([
             'name' => 'Isolation Clinic Group',
-            'slug' => 'iso-clinic-' . uniqid(),
+            'slug' => 'iso-clinic-'.uniqid(),
         ]);
 
         $this->branch = Branch::create([
             'tenant_id' => $this->tenant->id,
             'name' => 'Main Branch',
-            'slug' => 'main-branch-' . uniqid(),
+            'slug' => 'main-branch-'.uniqid(),
             'status' => 'active',
         ]);
 
@@ -41,7 +45,7 @@ class PlatformOperatorIsolationTest extends TestCase
         $this->clinicAdmin = User::create([
             'first_name' => 'Clinic',
             'last_name' => 'Admin',
-            'email' => 'admin.' . uniqid() . '@clinic.test',
+            'email' => 'admin.'.uniqid().'@clinic.test',
             'password' => bcrypt('password123'),
             'role' => 'admin',
             'status' => 'active',
@@ -58,7 +62,7 @@ class PlatformOperatorIsolationTest extends TestCase
         $this->doctor = User::create([
             'first_name' => 'Doctor',
             'last_name' => 'Who',
-            'email' => 'doctor.' . uniqid() . '@clinic.test',
+            'email' => 'doctor.'.uniqid().'@clinic.test',
             'password' => bcrypt('password123'),
             'role' => 'doctor',
             'status' => 'active',
@@ -75,7 +79,7 @@ class PlatformOperatorIsolationTest extends TestCase
         $this->platformOperator = User::create([
             'first_name' => 'Platform',
             'last_name' => 'Engineer',
-            'email' => 'operator.' . uniqid() . '@xoftware.internal',
+            'email' => 'operator.'.uniqid().'@xoftware.internal',
             'password' => bcrypt('password123'),
             'role' => 'system',
             'status' => 'active',
@@ -112,7 +116,7 @@ class PlatformOperatorIsolationTest extends TestCase
 
     public function test_artisan_command_provisions_platform_operator_cleanly(): void
     {
-        $email = 'new_operator_' . uniqid() . '@xoftware.internal';
+        $email = 'new_operator_'.uniqid().'@xoftware.internal';
 
         $this->artisan('dentra:platform-operator:create', [
             '--email' => $email,

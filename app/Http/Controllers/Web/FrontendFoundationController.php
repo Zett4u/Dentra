@@ -22,6 +22,7 @@ use App\Models\DentistSchedule;
 use App\Models\Patient;
 use App\Models\PatientBranchAssignment;
 use App\Models\ProcedureTemplate;
+use App\Models\SatellitePairingTrust;
 use App\Models\SecurityAuditEvent;
 use App\Models\Tenant;
 use App\Models\TenantMembership;
@@ -2707,12 +2708,22 @@ class FrontendFoundationController extends Controller
         $request->session()->regenerate();
         if ($role === 'platform_operator') {
             $request->session()->forget(['active_tenant_id', 'active_branch_id']);
+            $trust = SatellitePairingTrust::current();
+            $request->session()->put('platform_operator_auth', [
+                'sub' => 'usr_dev_superadmin',
+                'capability' => 'dentra.platform.manage',
+                'role' => 'platform_super_admin',
+                'deployment_uuid' => $trust?->deployment_uuid ?? 'dev_deployment_local',
+                'environment' => config('app.env', 'staging'),
+                'mfa_verified' => true,
+                'verified_at' => now()->timestamp,
+            ]);
         } else {
             $request->session()->put('active_tenant_id', $tenant->id);
             $request->session()->put('active_branch_id', (int) $branch->id);
         }
 
-        $defaultRedirect = $role === 'platform_operator' ? '/app/platform/integrations/xoftware' : '/app/foundation';
+        $defaultRedirect = $role === 'platform_operator' ? '/app/platform' : '/app/foundation';
         $redirectTo = (string) $request->input('redirect_to', $defaultRedirect);
         if (! str_starts_with($redirectTo, '/app/')) {
             $redirectTo = $defaultRedirect;
