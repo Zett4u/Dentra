@@ -70,12 +70,16 @@ Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.acce
     Route::get('/foundation', [ClinicAdminController::class, 'dashboard'])->name('app.foundation');
     Route::prefix('admin')->name('app.admin.')->group(function () {
         Route::get('/', [ClinicAdminController::class, 'dashboard'])->name('dashboard');
+        Route::get('/staff', [ClinicAdminController::class, 'staff'])->name('staff');
         Route::get('/team', [ClinicAdminController::class, 'team'])->name('team');
         Route::get('/invitations', [ClinicAdminController::class, 'invitations'])->name('invitations');
         Route::get('/doctors', [ClinicAdminController::class, 'doctors'])->name('doctors');
+        Route::get('/schedules', [ClinicAdminController::class, 'schedules'])->name('schedules');
         Route::get('/staff-matrix', [ClinicAdminController::class, 'staffMatrix'])->name('staff_matrix');
         Route::get('/branches', [ClinicAdminController::class, 'branches'])->name('branches');
         Route::get('/roles', [ClinicAdminController::class, 'roles'])->name('roles');
+        Route::get('/reports', [ClinicAdminController::class, 'reports'])->name('reports');
+        Route::get('/settings', [ClinicAdminController::class, 'settings'])->name('settings');
         Route::get('/preferences', [ClinicAdminController::class, 'preferences'])->name('preferences');
         Route::get('/exports', [ClinicAdminController::class, 'exports'])->name('exports');
     });

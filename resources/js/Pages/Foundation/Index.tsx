@@ -1,13 +1,7 @@
-import { useState } from 'react';
+import { useEffect } from 'react';
 import { Head, Link, router } from '@inertiajs/react';
-import { AdminModuleNav } from '@/Components/Admin/AdminModuleNav';
-import { BranchFormModal } from '@/Components/Admin/BranchFormModal';
-import { InviteTeamModal } from '@/Components/Admin/InviteTeamModal';
-import {
-    formatMoney,
-    type AdminBaseProps,
-    type DashboardOverviewData,
-} from '@/Components/Admin/types';
+import AdminDashboard from '@/Pages/Admin/Dashboard';
+import { type AdminBaseProps, type DashboardOverviewData } from '@/Components/Admin/types';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { PageHeader } from '@/Components/ui/PageHeader';
 
@@ -16,19 +10,18 @@ export interface FoundationPageProps extends AdminBaseProps {
     architecture?: Record<string, unknown>;
 }
 
-export default function FoundationIndex({
-    auth,
-    tenant,
-    branch,
-    capabilities,
-    navigation,
-    effectiveAccess,
-    isAdmin,
-    adminPermissions,
-    dashboard = null,
-    branches = [],
-    seatGovernance = null,
-}: FoundationPageProps) {
+export default function FoundationIndex(props: FoundationPageProps) {
+    const {
+        auth,
+        tenant,
+        branch,
+        capabilities,
+        navigation,
+        effectiveAccess,
+        isAdmin,
+        dashboard = null,
+    } = props;
+
     const resolvedRole =
         effectiveAccess?.role ??
         navigation?.effective_access?.role ??
@@ -41,122 +34,20 @@ export default function FoundationIndex({
             ? isAdmin
             : Boolean(dashboard || ['org_owner', 'admin', 'branch_admin'].includes(resolvedRole));
 
-    const isReadOnly = Boolean(
-        effectiveAccess?.is_read_only ??
-            navigation?.effective_access?.is_read_only ??
-            navigation?.is_read_only ??
-            false
-    );
-
-    const canInviteStaff = Boolean(
-        resolvedIsAdmin && !isReadOnly && (adminPermissions?.can_invite_staff ?? true)
-    );
-    const canCreateBranches = Boolean(
-        resolvedIsAdmin &&
-            !isReadOnly &&
-            (adminPermissions?.can_create_branches ?? ['org_owner', 'admin'].includes(resolvedRole))
-    );
-
-    const [showInviteModal, setShowInviteModal] = useState(false);
-    const [showAddBranchModal, setShowAddBranchModal] = useState(false);
-    const [actionMessage, setActionMessage] = useState<string | null>(null);
-    const [actionError, setActionError] = useState<string | null>(null);
-
-    const handleScopeChange = (nextScope: 'branch' | 'tenant', nextBranchId?: number | null) => {
-        const params: Record<string, string | number> = { scope: nextScope };
-        if (nextScope === 'branch' && nextBranchId) {
-            params.branch_id = nextBranchId;
+    useEffect(() => {
+        if (typeof window !== 'undefined' && resolvedIsAdmin && window.location.hash === '#team-section') {
+            router.visit('/app/admin/staff', { replace: true });
         }
-        router.get('/app/foundation', params, {
-            preserveState: true,
-            preserveScroll: true,
-        });
-    };
+    }, [resolvedIsAdmin]);
 
-    const reloadDashboard = () => {
-        router.reload({ only: ['dashboard', 'branches', 'seatGovernance', 'branch'] });
-    };
+    if (resolvedIsAdmin) {
+        return <AdminDashboard {...props} />;
+    }
 
+    const navItems = (navigation?.items ?? []).filter((item) => item.enabled);
     const permittedCapabilityList = Object.entries(capabilities ?? {})
         .filter(([, allowed]) => Boolean(allowed))
         .map(([cap]) => cap);
-
-    if (!resolvedIsAdmin) {
-        const navItems = (navigation?.items ?? []).filter((item) => item.enabled);
-
-        return (
-            <AppShellLayout
-                user={auth?.user ?? null}
-                tenant={tenant}
-                branch={branch}
-                capabilities={capabilities}
-                navigation={navigation}
-                effectiveAccess={effectiveAccess}
-                activeSection="dashboard"
-                title="Practice Workspace Overview"
-            >
-                <Head title="Practice Workspace · DENTRA" />
-
-                <PageHeader
-                    eyebrow={`Clinic Workspace · ${tenant?.name || 'Dental Practice'}`}
-                    title="Practice Workspace & Role Summary"
-                    subtitle="Access your assigned clinical, scheduling, or reception workflows below."
-                    badge={
-                        <span
-                            data-testid="foundation-badge"
-                            className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-slate-100 text-slate-800 border border-slate-200"
-                        >
-                            {resolvedRole.replace('_', ' ')}
-                        </span>
-                    }
-                />
-
-                <div className="space-y-6 mt-4">
-                    <div className="flex flex-wrap gap-2 text-xs">
-                        <span className="px-3 py-1 rounded-full bg-white border border-slate-200 font-semibold text-slate-700">
-                            Tenant: {tenant?.name ?? 'Active Clinic'}
-                        </span>
-                        <span className="px-3 py-1 rounded-full bg-white border border-slate-200 font-semibold text-slate-700">
-                            Branch: {branch?.name ?? 'Assigned Branch'}
-                        </span>
-                        <span className="px-3 py-1 rounded-full bg-white border border-slate-200 font-semibold text-slate-700">
-                            Role: {resolvedRole}
-                        </span>
-                    </div>
-
-                    <div data-testid="permitted-capabilities-list" className="sr-only">
-                        {permittedCapabilityList.join(', ')}
-                    </div>
-
-                    <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-2xs">
-                        <h2 className="text-sm font-bold text-slate-900 mb-3">Available Operational Workspaces</h2>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                            {navItems.map((item) => (
-                                <Link
-                                    key={item.id}
-                                    href={item.route}
-                                    className="flex items-center justify-between p-4 rounded-xl border border-slate-200 hover:border-[#122a50] hover:bg-slate-50 transition no-underline"
-                                >
-                                    <span className="text-xs font-bold text-slate-800">{item.label}</span>
-                                    <i className="bi bi-arrow-right text-slate-400" />
-                                </Link>
-                            ))}
-                        </div>
-                    </div>
-                </div>
-            </AppShellLayout>
-        );
-    }
-
-    const appts = dashboard?.appointments;
-    const queue = dashboard?.queue;
-    const staff = dashboard?.doctors_and_staff;
-    const collections = dashboard?.collections;
-    const followUps = dashboard?.follow_ups;
-    const alerts = dashboard?.alerts ?? [];
-    const activity = dashboard?.recent_activity ?? [];
-    const scope = dashboard?.scope;
-    const currency = collections?.currency ?? tenant?.currency ?? 'PHP';
 
     return (
         <AppShellLayout
@@ -167,562 +58,65 @@ export default function FoundationIndex({
             navigation={navigation}
             effectiveAccess={effectiveAccess}
             activeSection="dashboard"
-            title="Clinic Admin Dashboard"
+            title="Practice Workspace Overview"
         >
-            <Head title="Clinic Admin Dashboard · DENTRA" />
-
-            <div data-testid="permitted-capabilities-list" className="sr-only">
-                {permittedCapabilityList.join(', ')}
-            </div>
+            <Head title="Practice Workspace · DENTRA" />
 
             <PageHeader
-                eyebrow={`Clinic Administration · ${tenant?.name || 'Dental Practice'}`}
-                title="Clinic Admin Dashboard"
-                subtitle="Live operational overview across today's appointments, queue traffic, clinician readiness, collections, recalls, and alerts."
-                badge={
-                    <span
-                        data-testid="foundation-badge"
-                        className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-emerald-100 text-emerald-800 border border-emerald-300"
-                    >
-                        {seatGovernance?.plan_code
-                            ? seatGovernance.plan_code.replace('dentra_', 'DENTRA ').toUpperCase()
-                            : 'Active Clinic'}
-                    </span>
-                }
-                actions={
-                    <div className="flex flex-wrap items-center gap-2">
-                        {canInviteStaff && (
-                            <button
-                                type="button"
-                                data-testid="btn-invite-team-member"
-                                onClick={() => setShowInviteModal(true)}
-                                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#122a50] hover:bg-slate-800 text-white font-bold text-xs rounded-xl shadow-xs transition"
-                            >
-                                <i className="bi bi-person-plus-fill" />
-                                <span>Invite Team Member</span>
-                            </button>
-                        )}
-                        {canCreateBranches && (
-                            <button
-                                type="button"
-                                data-testid="btn-add-branch"
-                                onClick={() => setShowAddBranchModal(true)}
-                                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-xs transition"
-                            >
-                                <i className="bi bi-building-add" />
-                                <span>Add Branch</span>
-                            </button>
-                        )}
-                    </div>
-                }
+                eyebrow={`Clinical Workspace · ${tenant?.name || 'Dental Practice'}`}
+                title="Practice Workspace & Role Summary"
+                subtitle="Your active tenant, branch standing, and permitted clinical or operational modules."
             />
 
-            <div className="space-y-6 mt-4" data-testid="admin-dashboard-overview">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex flex-wrap items-center gap-2 text-xs">
-                        <span data-testid="dashboard-scope-tenant-pill" className="px-2.5 py-1 rounded-full bg-white border border-slate-200 font-semibold text-slate-700">
-                            Tenant: {tenant?.name ?? 'Practice'}
-                        </span>
-                        <span data-testid="dashboard-scope-branch-pill" className="px-2.5 py-1 rounded-full bg-white border border-slate-200 font-semibold text-slate-700">
-                            Scope: {scope?.branch_name ?? branch?.name ?? 'Main Branch'}
-                        </span>
-                        <span data-testid="dashboard-scope-role-pill" className="px-2.5 py-1 rounded-full bg-white border border-slate-200 font-semibold text-slate-700">
-                            Role: {resolvedRole}
-                        </span>
+            <div className="space-y-6 mt-4" data-testid="non-admin-workspace-overview">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs">
+                        <div className="text-[11px] font-bold uppercase text-slate-500">Active Branch</div>
+                        <div className="text-lg font-bold text-slate-900 mt-1">{branch?.name ?? 'Main Clinic'}</div>
+                        <div className="text-xs text-slate-500 mt-0.5">{tenant?.name ?? 'Practice'}</div>
                     </div>
-
-                    {scope && (
-                        <div className="flex flex-wrap items-center gap-2" data-testid="dashboard-scope-switcher">
-                            {scope.can_toggle_tenant_scope && (
-                                <div className="inline-flex rounded-xl border border-slate-200 bg-white p-0.5 text-xs">
-                                    <button
-                                        type="button"
-                                        data-testid="scope-btn-branch"
-                                        onClick={() => handleScopeChange('branch', scope.branch_id ?? branch?.id ?? branches[0]?.id)}
-                                        className={`px-3 py-1.5 rounded-lg font-bold transition ${
-                                            scope.mode === 'branch'
-                                                ? 'bg-[#122a50] text-white'
-                                                : 'text-slate-600 hover:bg-slate-50'
-                                        }`}
-                                    >
-                                        Active Branch
-                                    </button>
-                                    <button
-                                        type="button"
-                                        data-testid="scope-btn-tenant"
-                                        onClick={() => handleScopeChange('tenant')}
-                                        className={`px-3 py-1.5 rounded-lg font-bold transition ${
-                                            scope.mode === 'tenant'
-                                                ? 'bg-[#122a50] text-white'
-                                                : 'text-slate-600 hover:bg-slate-50'
-                                        }`}
-                                    >
-                                        All Clinic Branches
-                                    </button>
-                                </div>
-                            )}
-                            {branches.length > 0 && (
-                                <select
-                                    aria-label="Filter dashboard by branch"
-                                    data-testid="dashboard-branch-filter"
-                                    value={scope.mode === 'tenant' ? 'all' : String(scope.branch_id ?? branch?.id ?? branches[0]?.id ?? '')}
-                                    onChange={(e) => {
-                                        const val = e.target.value;
-                                        if (val === 'all') {
-                                            handleScopeChange('tenant');
-                                        } else {
-                                            handleScopeChange('branch', Number(val));
-                                        }
-                                    }}
-                                    className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700"
+                    <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs">
+                        <div className="text-[11px] font-bold uppercase text-slate-500">Your Standing</div>
+                        <div className="text-lg font-bold text-slate-900 mt-1 capitalize">
+                            {resolvedRole.replace('_', ' ')}
+                        </div>
+                        <div className="text-xs text-slate-500 mt-0.5">
+                            Permissions: {permittedCapabilityList.length} enabled capability(ies)
+                        </div>
+                        <div className="mt-2 flex flex-wrap gap-1" data-testid="permitted-capabilities-list">
+                            {permittedCapabilityList.slice(0, 6).map((cap) => (
+                                <span
+                                    key={cap}
+                                    className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-mono text-[10px]"
                                 >
-                                    {scope.can_toggle_tenant_scope && <option value="all">All Clinic Branches</option>}
-                                    {branches.map((b) => (
-                                        <option key={b.id} value={String(b.id)}>
-                                            {b.name}
-                                        </option>
-                                    ))}
-                                </select>
-                            )}
-                        </div>
-                    )}
-                </div>
-
-                <AdminModuleNav
-                    activeModule="dashboard"
-                    seatGovernance={seatGovernance}
-                    adminPermissions={adminPermissions}
-                    actionMessage={actionMessage}
-                    actionError={actionError}
-                    isReadOnly={isReadOnly}
-                />
-
-                {/* Top Operational Summary Grid */}
-                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
-                    {/* 1. Today's Appointments */}
-                    <section
-                        data-testid="card-appointments-summary"
-                        className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs flex flex-col justify-between"
-                    >
-                        <div>
-                            <div className="flex items-center justify-between">
-                                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                                    Today&apos;s Appointments
+                                    {cap}
                                 </span>
-                                <i className="bi bi-calendar2-check text-indigo-600 text-lg" aria-hidden="true" />
-                            </div>
-                            <div className="mt-2 flex items-baseline gap-2">
-                                <span className="text-3xl font-extrabold text-slate-900 font-mono">
-                                    {appts?.today_total ?? 0}
-                                </span>
-                                <span className="text-xs text-slate-500">scheduled today</span>
-                            </div>
-                            <div className="mt-3 grid grid-cols-2 gap-2 text-[11px] text-slate-600">
-                                <div className="rounded-lg bg-emerald-50 px-2.5 py-1.5">
-                                    <span className="font-bold text-emerald-800">{appts?.confirmed ?? 0}</span> Confirmed
-                                </div>
-                                <div className="rounded-lg bg-amber-50 px-2.5 py-1.5">
-                                    <span className="font-bold text-amber-800">{appts?.pending_confirmation ?? 0}</span> Pending
-                                </div>
-                                <div className="rounded-lg bg-blue-50 px-2.5 py-1.5">
-                                    <span className="font-bold text-blue-800">{appts?.in_clinic ?? 0}</span> In Clinic
-                                </div>
-                                <div className="rounded-lg bg-slate-100 px-2.5 py-1.5">
-                                    <span className="font-bold text-slate-800">{appts?.upcoming_7_days ?? 0}</span> Next 7d
-                                </div>
-                            </div>
+                            ))}
                         </div>
-                        <Link
-                            href="/app/calendar"
-                            className="mt-4 inline-flex items-center gap-1 text-xs font-bold text-[#122a50] hover:underline no-underline"
-                        >
-                            <span>Open Appointment Calendar</span>
-                            <i className="bi bi-arrow-right" />
-                        </Link>
-                    </section>
-
-                    {/* 2. Live Queue & Waiting Room */}
-                    <section
-                        data-testid="card-queue-summary"
-                        className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs flex flex-col justify-between"
-                    >
-                        <div>
-                            <div className="flex items-center justify-between">
-                                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                                    Live Waiting-Room Queue
-                                </span>
-                                <i className="bi bi-people text-sky-600 text-lg" aria-hidden="true" />
-                            </div>
-
-                            {queue?.entitled === false ? (
-                                <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
-                                    <div className="font-bold text-slate-800">Pro Plan Feature</div>
-                                    <p className="mt-1 text-[11px]">
-                                        Live chairside queue management unlocks with Clinic Pro plans.
-                                    </p>
-                                </div>
-                            ) : (
-                                <>
-                                    <div className="mt-2 flex items-baseline gap-2">
-                                        <span className="text-3xl font-extrabold text-slate-900 font-mono">
-                                            {queue?.active_tickets ?? 0}
-                                        </span>
-                                        <span className="text-xs text-slate-500">active patients</span>
-                                    </div>
-                                    <div className="mt-3 grid grid-cols-2 gap-2 text-[11px] text-slate-600">
-                                        <div className="rounded-lg bg-amber-50 px-2.5 py-1.5">
-                                            <span className="font-bold text-amber-800">{queue?.waiting ?? 0}</span> Waiting
-                                        </div>
-                                        <div className="rounded-lg bg-sky-50 px-2.5 py-1.5">
-                                            <span className="font-bold text-sky-800">{queue?.in_consultation ?? 0}</span> Serving
-                                        </div>
-                                        <div className="rounded-lg bg-emerald-50 px-2.5 py-1.5">
-                                            <span className="font-bold text-emerald-800">{queue?.completed_today ?? 0}</span> Served
-                                        </div>
-                                        <div className="rounded-lg bg-slate-100 px-2.5 py-1.5">
-                                            <span className="font-bold text-slate-800">{queue?.walk_ins_today ?? 0}</span> Walk-Ins
-                                        </div>
-                                    </div>
-                                </>
-                            )}
-                        </div>
-                        {queue?.entitled !== false && (
-                            <Link
-                                href="/app/staff/dashboard"
-                                className="mt-4 inline-flex items-center gap-1 text-xs font-bold text-[#122a50] hover:underline no-underline"
-                            >
-                                <span>Open Live Queue Desk</span>
-                                <i className="bi bi-arrow-right" />
-                            </Link>
-                        )}
-                    </section>
-
-                    {/* 3. Collections & Balances */}
-                    <section
-                        data-testid="card-collections-summary"
-                        className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs flex flex-col justify-between"
-                    >
-                        <div>
-                            <div className="flex items-center justify-between">
-                                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                                    Collections &amp; Balances
-                                </span>
-                                <i className="bi bi-cash-coin text-emerald-600 text-lg" aria-hidden="true" />
-                            </div>
-
-                            {collections?.entitled === false ? (
-                                <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
-                                    <div className="font-bold text-slate-800">Pro Plan Feature</div>
-                                    <p className="mt-1 text-[11px]">
-                                        Billing totals, collections, and package ledgers require Clinic Pro.
-                                    </p>
-                                </div>
-                            ) : (
-                                <>
-                                    <div className="mt-2">
-                                        <div className="text-2xl font-extrabold text-emerald-700 font-mono">
-                                            {formatMoney(collections?.today_collected ?? 0, currency)}
-                                        </div>
-                                        <div className="text-[11px] text-slate-500">
-                                            Collected today ({collections?.today_transactions_count ?? 0} payment(s))
-                                        </div>
-                                    </div>
-                                    <div className="mt-3 space-y-1.5 text-[11px]">
-                                        <div className="flex items-center justify-between rounded-lg bg-slate-50 px-2.5 py-1.5">
-                                            <span className="text-slate-600">Month-to-Date</span>
-                                            <span className="font-mono font-bold text-slate-900">
-                                                {formatMoney(collections?.month_collected ?? 0, currency)}
-                                            </span>
-                                        </div>
-                                        <div className="flex items-center justify-between rounded-lg bg-amber-50 px-2.5 py-1.5">
-                                            <span className="text-amber-900">
-                                                Open Balances ({collections?.open_invoices_count ?? 0})
-                                            </span>
-                                            <span className="font-mono font-bold text-amber-900">
-                                                {formatMoney(collections?.outstanding_balance ?? 0, currency)}
-                                            </span>
-                                        </div>
-                                    </div>
-                                </>
-                            )}
-                        </div>
-                        {collections?.entitled !== false && (
-                            <Link
-                                href="/app/billing"
-                                className="mt-4 inline-flex items-center gap-1 text-xs font-bold text-[#122a50] hover:underline no-underline"
-                            >
-                                <span>Open Billing &amp; Invoices</span>
-                                <i className="bi bi-arrow-right" />
-                            </Link>
-                        )}
-                    </section>
-
-                    {/* 4. Pending Follow-Ups & Recalls */}
-                    <section
-                        data-testid="card-followups-summary"
-                        className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs flex flex-col justify-between"
-                    >
-                        <div>
-                            <div className="flex items-center justify-between">
-                                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                                    Follow-Ups &amp; Recalls
-                                </span>
-                                <i className="bi bi-arrow-repeat text-teal-600 text-lg" aria-hidden="true" />
-                            </div>
-                            <div className="mt-2 flex items-baseline gap-2">
-                                <span className="text-3xl font-extrabold text-slate-900 font-mono">
-                                    {followUps?.pending_total ?? 0}
-                                </span>
-                                <span className="text-xs text-slate-500">open recalls</span>
-                            </div>
-                            <div className="mt-3 grid grid-cols-2 gap-2 text-[11px] text-slate-600">
-                                <div className="rounded-lg bg-rose-50 px-2.5 py-1.5">
-                                    <span className="font-bold text-rose-800">{followUps?.overdue ?? 0}</span> Overdue
-                                </div>
-                                <div className="rounded-lg bg-amber-50 px-2.5 py-1.5">
-                                    <span className="font-bold text-amber-800">{followUps?.due_today ?? 0}</span> Due Today
-                                </div>
-                                <div className="col-span-2 rounded-lg bg-slate-100 px-2.5 py-1.5">
-                                    <span className="font-bold text-slate-800">
-                                        {followUps?.unconfirmed_appointments ?? 0}
-                                    </span>{' '}
-                                    Unconfirmed bookings (next 7 days)
-                                </div>
-                            </div>
-                        </div>
-                        <Link
-                            href="/app/follow-ups"
-                            className="mt-4 inline-flex items-center gap-1 text-xs font-bold text-[#122a50] hover:underline no-underline"
-                        >
-                            <span>Open Follow-Up Center</span>
-                            <i className="bi bi-arrow-right" />
-                        </Link>
-                    </section>
-                </div>
-
-                {/* Middle Row: Doctors & Operational Staffing + Important Administrative Alerts */}
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                    {/* 5. Available Doctors & Operational Staffing */}
-                    <section
-                        data-testid="card-doctors-summary"
-                        className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs flex flex-col justify-between"
-                    >
-                        <div>
-                            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                                <div>
-                                    <h2 className="text-sm font-bold text-slate-900">
-                                        Doctors &amp; Operational Staffing
-                                    </h2>
-                                    <p className="text-[11px] text-slate-500">
-                                        {staff?.verified_doctors ?? 0} verified doctor(s) · {staff?.active_staff ?? 0} support staff in current scope
-                                    </p>
-                                </div>
-                                <Link
-                                    href="/app/admin/doctors"
-                                    className="text-xs font-bold text-[#122a50] hover:underline no-underline"
-                                >
-                                    Doctors &amp; Schedules →
-                                </Link>
-                            </div>
-
-                            <div className="grid grid-cols-3 gap-2 my-3 text-center text-[11px]">
-                                <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-2">
-                                    <div className="text-lg font-extrabold text-emerald-800 font-mono">
-                                        {staff?.available_doctors_now ?? 0}
-                                    </div>
-                                    <div className="font-semibold text-emerald-700">Available</div>
-                                </div>
-                                <div className="rounded-xl bg-amber-50 border border-amber-200 p-2">
-                                    <div className="text-lg font-extrabold text-amber-800 font-mono">
-                                        {(staff?.busy_or_on_break_doctors ?? 0) + (staff?.on_leave_today_doctors ?? 0)}
-                                    </div>
-                                    <div className="font-semibold text-amber-700">Busy / Leave</div>
-                                </div>
-                                <div className="rounded-xl bg-slate-50 border border-slate-200 p-2">
-                                    <div className="text-lg font-extrabold text-slate-800 font-mono">
-                                        {staff?.unverified_doctors ?? 0}
-                                    </div>
-                                    <div className="font-semibold text-slate-600">Unverified PRC</div>
-                                </div>
-                            </div>
-
-                            {staff?.preview && staff.preview.length > 0 ? (
-                                <ul className="divide-y divide-slate-100 text-xs">
-                                    {staff.preview.map((doc) => (
-                                        <li key={doc.user_id} className="py-2 flex items-center justify-between gap-2">
-                                            <div className="min-w-0">
-                                                <div className="font-bold text-slate-900 truncate">{doc.name}</div>
-                                                <div className="text-[11px] text-slate-500 truncate">
-                                                    {doc.specialization}
-                                                    {doc.chair_assignment ? ` · ${doc.chair_assignment}` : ''}
-                                                </div>
-                                            </div>
-                                            <div className="flex items-center gap-1.5 shrink-0">
-                                                {!doc.is_verified && (
-                                                    <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold uppercase">
-                                                        Unverified
-                                                    </span>
-                                                )}
-                                                <span
-                                                    className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                                                        doc.queue_status === 'available'
-                                                            ? 'bg-emerald-100 text-emerald-800'
-                                                            : doc.queue_status === 'on_leave'
-                                                              ? 'bg-rose-100 text-rose-800'
-                                                              : 'bg-slate-100 text-slate-600'
-                                                    }`}
-                                                >
-                                                    {doc.queue_status.replace('_', ' ')}
-                                                </span>
-                                            </div>
-                                        </li>
-                                    ))}
-                                </ul>
-                            ) : (
-                                <p className="py-4 text-center text-xs text-slate-400 italic">
-                                    No active dentists assigned in the selected scope.
-                                </p>
-                            )}
-                        </div>
-                    </section>
-
-                    {/* 6. Administrative Alerts */}
-                    <section
-                        data-testid="card-admin-alerts"
-                        className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs flex flex-col justify-between"
-                    >
-                        <div>
-                            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                                <div>
-                                    <h2 className="text-sm font-bold text-slate-900">Administrative Alerts</h2>
-                                    <p className="text-[11px] text-slate-500">
-                                        Actionable governance, credentialing, delivery, and capacity notices.
-                                    </p>
-                                </div>
-                                <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-mono text-xs font-bold">
-                                    {alerts.length}
-                                </span>
-                            </div>
-
-                            {alerts.length === 0 ? (
-                                <div className="py-8 text-center text-xs text-slate-500">
-                                    <i className="bi bi-shield-check text-2xl text-emerald-500 block mb-2" />
-                                    No urgent administrative alerts in this scope.
-                                </div>
-                            ) : (
-                                <ul className="space-y-2.5 mt-3">
-                                    {alerts.map((alert) => (
-                                        <li
-                                            key={alert.id}
-                                            className={`rounded-xl border p-3 text-xs flex items-start justify-between gap-3 ${
-                                                alert.severity === 'critical'
-                                                    ? 'border-rose-200 bg-rose-50 text-rose-950'
-                                                    : alert.severity === 'warning'
-                                                      ? 'border-amber-200 bg-amber-50 text-amber-950'
-                                                      : 'border-blue-200 bg-blue-50 text-blue-950'
-                                            }`}
-                                        >
-                                            <div>
-                                                <div className="font-bold">{alert.title}</div>
-                                                <p className="mt-0.5 text-[11px] opacity-90">{alert.description}</p>
-                                            </div>
-                                            <Link
-                                                href={alert.href}
-                                                className="shrink-0 px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-bold text-slate-800 hover:bg-slate-50 no-underline"
-                                            >
-                                                {alert.action_label}
-                                            </Link>
-                                        </li>
-                                    ))}
-                                </ul>
-                            )}
-                        </div>
-                    </section>
-                </div>
-
-                {/* Bottom Row: Recent Authorized Operational Activity */}
-                <section
-                    data-testid="card-recent-activity"
-                    className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs"
-                >
-                    <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-3">
-                        <div>
-                            <h2 className="text-sm font-bold text-slate-900">Recent Operational Activity</h2>
-                            <p className="text-[11px] text-slate-500">
-                                PHI-scrubbed administrative and security activity within your authorized clinic scope.
-                            </p>
-                        </div>
-                        <Link
-                            href="/app/audit-logs"
-                            className="text-xs font-bold text-[#122a50] hover:underline no-underline"
-                        >
-                            Full Audit Trail →
-                        </Link>
                     </div>
+                    <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs">
+                        <div className="text-[11px] font-bold uppercase text-slate-500">Available Modules</div>
+                        <div className="text-lg font-bold text-slate-900 mt-1">{navItems.length}</div>
+                        <div className="text-xs text-slate-500 mt-0.5">Scoped to your role &amp; subscription plan</div>
+                    </div>
+                </div>
 
-                    {activity.length === 0 ? (
-                        <p className="py-6 text-center text-xs text-slate-400 italic">
-                            No recent authorized audit events recorded yet.
-                        </p>
-                    ) : (
-                        <div className="overflow-x-auto">
-                            <table className="w-full text-left text-xs border-collapse">
-                                <thead>
-                                    <tr className="text-slate-500 font-bold uppercase text-[10px] border-b border-slate-100">
-                                        <th className="py-2 pr-4">Activity</th>
-                                        <th className="py-2 pr-4">Event Code</th>
-                                        <th className="py-2 pr-4">Actor</th>
-                                        <th className="py-2 text-right">Recorded</th>
-                                    </tr>
-                                </thead>
-                                <tbody className="divide-y divide-slate-100">
-                                    {activity.map((item) => (
-                                        <tr key={item.id}>
-                                            <td className="py-2.5 pr-4 font-semibold text-slate-800">{item.summary}</td>
-                                            <td className="py-2.5 pr-4 font-mono text-[11px] text-slate-500">{item.action}</td>
-                                            <td className="py-2.5 pr-4 text-slate-700">{item.actor_name}</td>
-                                            <td className="py-2.5 text-right text-[11px] text-slate-500 font-mono">
-                                                {item.occurred_at ? new Date(item.occurred_at).toLocaleString() : '—'}
-                                            </td>
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            </table>
-                        </div>
-                    )}
-                </section>
+                <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs">
+                    <h2 className="text-sm font-bold text-slate-900 mb-3">Quick Access</h2>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                        {navItems.map((item) => (
+                            <Link
+                                key={item.id}
+                                href={item.route}
+                                className="flex items-center gap-3 p-3.5 rounded-xl border border-slate-200 hover:border-[#122a50] hover:bg-slate-50 transition no-underline"
+                            >
+                                <i className={`bi ${item.icon} text-lg text-[#122a50]`} aria-hidden="true" />
+                                <span className="text-xs font-bold text-slate-800">{item.label}</span>
+                            </Link>
+                        ))}
+                    </div>
+                </div>
             </div>
-
-            <InviteTeamModal
-                isOpen={showInviteModal}
-                branches={branches}
-                allowAdminRoles={['org_owner', 'admin'].includes(resolvedRole)}
-                onClose={() => setShowInviteModal(false)}
-                onSuccess={(msg) => {
-                    setActionError(null);
-                    setActionMessage(msg);
-                    reloadDashboard();
-                }}
-                onError={(err) => {
-                    setActionMessage(null);
-                    setActionError(err);
-                }}
-            />
-
-            <BranchFormModal
-                isOpen={showAddBranchModal}
-                editingBranch={null}
-                onClose={() => setShowAddBranchModal(false)}
-                onSuccess={(msg) => {
-                    setActionError(null);
-                    setActionMessage(msg);
-                    reloadDashboard();
-                }}
-                onError={(err) => {
-                    setActionMessage(null);
-                    setActionError(err);
-                }}
-            />
         </AppShellLayout>
     );
 }

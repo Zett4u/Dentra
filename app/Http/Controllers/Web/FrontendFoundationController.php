@@ -8,6 +8,7 @@ use App\Domains\Export\Contracts\DataExportAuthorization;
 use App\Domains\Export\Contracts\TenantDataExport;
 use App\Domains\Notification\Services\TransactionalEmailService;
 use App\Domains\Patient\Services\PatientCryptoService;
+use App\Domains\Patient\Services\PatientDirectoryService;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Domains\Subscription\Enums\SubscriptionState;
 use App\Domains\Subscription\Services\CapabilityResolverService;
@@ -20,6 +21,7 @@ use App\Models\DentistProfile;
 use App\Models\DentistSchedule;
 use App\Models\Patient;
 use App\Models\PatientBranchAssignment;
+use App\Models\ProcedureTemplate;
 use App\Models\SecurityAuditEvent;
 use App\Models\Tenant;
 use App\Models\TenantMembership;
@@ -239,7 +241,7 @@ class FrontendFoundationController extends Controller
             ->limit(100)
             ->get();
 
-        $members = $allTenantMemberships->map(function (TenantMembership $m) use ($tenantId, $tenantContext, $allBranchMemberships, $dentists, $recentAuditByActor) {
+        $members = $allTenantMemberships->map(function (TenantMembership $m) use ($tenantContext, $allBranchMemberships, $dentists, $recentAuditByActor) {
             $u = $m->user;
             if (! $u) {
                 return null;
@@ -261,6 +263,7 @@ class FrontendFoundationController extends Controller
             $memberLogs = $recentAuditByActor
                 ->filter(function (SecurityAuditEvent $log) use ($u) {
                     $ctx = is_array($log->context) ? $log->context : [];
+
                     return (int) $log->actor_id === (int) $u->id
                         || (isset($ctx['target_user_id']) && (int) $ctx['target_user_id'] === (int) $u->id);
                 })
@@ -381,11 +384,11 @@ class FrontendFoundationController extends Controller
             'reply_to_email' => $tenantModel?->reply_to_email,
         ];
 
-        $procedureTemplates = \App\Models\ProcedureTemplate::where('tenant_id', $tenantId)
+        $procedureTemplates = ProcedureTemplate::where('tenant_id', $tenantId)
             ->orderBy('sort_order')
             ->orderBy('finding_text')
             ->get()
-            ->map(fn (\App\Models\ProcedureTemplate $pt) => [
+            ->map(fn (ProcedureTemplate $pt) => [
                 'id' => (int) $pt->id,
                 'trigger_keyword' => $pt->trigger_keyword,
                 'finding_text' => $pt->finding_text,
@@ -661,8 +664,8 @@ class FrontendFoundationController extends Controller
         $actor = $request->user();
 
         $membership = $actor?->getActiveTenantMembership($tenantId);
-        if (! $membership || ! in_array($membership->role, ['org_owner', 'admin', 'branch_admin'], true)) {
-            abort(403, 'UNAUTHORIZED_ADMIN: Clinic Administrator standing required to update clinical preferences.');
+        if (! $membership || ! in_array($membership->role, ['org_owner', 'admin'], true)) {
+            abort(403, 'UNAUTHORIZED_ADMIN: Clinic Owner or Clinic Administrator standing required to update clinic-wide settings and clinical preferences.');
         }
 
         $validated = $request->validate([
@@ -745,7 +748,7 @@ class FrontendFoundationController extends Controller
             'tooth_number_hint' => 'nullable|string|max:30',
         ]);
 
-        $template = \App\Models\ProcedureTemplate::updateOrCreate(
+        $template = ProcedureTemplate::updateOrCreate(
             [
                 'tenant_id' => $tenantId,
                 'trigger_keyword' => strtolower(trim($validated['trigger_keyword'])),
@@ -1224,6 +1227,7 @@ class FrontendFoundationController extends Controller
             if ($request->wantsJson()) {
                 return response()->json(['valid' => false, 'reason' => 'NOT_FOUND'], 404);
             }
+
             return redirect()->route('login', ['error' => 'INVITATION_NOT_FOUND']);
         }
 
@@ -1410,10 +1414,29 @@ class FrontendFoundationController extends Controller
             abort(403, 'OWNER_PROTECTION: Only a Clinic Owner can modify another Clinic Owner membership.');
         }
 
-        // Governance Rule 2: Branch Manager scope
+        // Governance Rule 2: Branch Manager scope — actor must share an active branch with target & cannot modify admins
+        $actorBranchIds = [];
         if ($actorMembership->role === 'branch_admin') {
             if (in_array($targetMembership->role, ['org_owner', 'admin', 'branch_admin'], true)) {
                 abort(403, 'UNAUTHORIZED_BRANCH_ADMIN: Branch Managers cannot modify Owners, Administrators, or other Branch Managers.');
+            }
+
+            $actorBranchIds = BranchMembership::where('tenant_id', $tenantId)
+                ->where('user_id', $actor->id)
+                ->where('status', 'active')
+                ->pluck('branch_id')
+                ->map(fn ($id) => (int) $id)
+                ->values()
+                ->all();
+
+            $sharesBranch = BranchMembership::where('tenant_id', $tenantId)
+                ->where('user_id', $targetUser->id)
+                ->where('status', 'active')
+                ->whereIn('branch_id', $actorBranchIds ?: [0])
+                ->exists();
+
+            if (! $sharesBranch) {
+                abort(403, 'UNAUTHORIZED_BRANCH_SCOPE: Branch Managers can only update staff and doctors assigned to their own branch.');
             }
         }
 
@@ -1479,9 +1502,19 @@ class FrontendFoundationController extends Controller
 
         // Sync branch assignments if provided
         if (array_key_exists('branch_ids', $validated) && is_array($validated['branch_ids'])) {
+            $requestedBranchIds = array_values(array_unique(array_map('intval', $validated['branch_ids'])));
+
+            if ($actorMembership->role === 'branch_admin') {
+                foreach ($requestedBranchIds as $reqBranchId) {
+                    if (! in_array($reqBranchId, $actorBranchIds, true)) {
+                        abort(403, 'UNAUTHORIZED_BRANCH_SCOPE: Branch Managers can only assign memberships within their own branch.');
+                    }
+                }
+            }
+
             $validBranchIds = Branch::withoutGlobalScopes()
                 ->where('tenant_id', $tenantId)
-                ->whereIn('id', $validated['branch_ids'])
+                ->whereIn('id', $requestedBranchIds ?: [0])
                 ->pluck('id')
                 ->map(fn ($id) => (int) $id)
                 ->values()
@@ -1489,16 +1522,37 @@ class FrontendFoundationController extends Controller
 
             $branchRole = in_array($newRole, ['org_owner', 'admin', 'branch_admin'], true) ? 'branch_admin' : $newRole;
 
-            BranchMembership::where('tenant_id', $tenantId)
+            $deleteQuery = BranchMembership::where('tenant_id', $tenantId)
                 ->where('user_id', $targetUser->id)
-                ->whereNotIn('branch_id', $validBranchIds)
-                ->delete();
+                ->whereNotIn('branch_id', $validBranchIds ?: [0]);
+
+            if ($actorMembership->role === 'branch_admin') {
+                $deleteQuery->whereIn('branch_id', $actorBranchIds ?: [0]);
+            }
+
+            $deleteQuery->delete();
 
             foreach ($validBranchIds as $bId) {
                 BranchMembership::updateOrCreate(
                     ['tenant_id' => $tenantId, 'branch_id' => $bId, 'user_id' => $targetUser->id],
                     ['role' => $branchRole, 'status' => 'active']
                 );
+            }
+        }
+
+        if (! empty($validated['primary_branch_id'])) {
+            $requestedPrimaryBranchId = (int) $validated['primary_branch_id'];
+            $primaryBranchBelongsToTenant = Branch::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('id', $requestedPrimaryBranchId)
+                ->exists();
+
+            if (! $primaryBranchBelongsToTenant) {
+                abort(403, 'CROSS_TENANT_BRANCH_DENIED: Primary branch does not belong to the active clinic.');
+            }
+
+            if ($actorMembership->role === 'branch_admin' && ! in_array($requestedPrimaryBranchId, $actorBranchIds, true)) {
+                abort(403, 'UNAUTHORIZED_BRANCH_SCOPE: Branch Managers cannot set primary branch outside their authorized branch.');
             }
         }
 
@@ -1519,6 +1573,9 @@ class FrontendFoundationController extends Controller
         if (array_key_exists('branch_capabilities', $validated) && is_array($validated['branch_capabilities'])) {
             foreach ($validated['branch_capabilities'] as $bCap) {
                 $bId = (int) $bCap['branch_id'];
+                if ($actorMembership->role === 'branch_admin' && ! in_array($bId, $actorBranchIds, true)) {
+                    abort(403, 'UNAUTHORIZED_BRANCH_SCOPE: Branch Managers cannot modify capabilities for another branch.');
+                }
                 $bm = BranchMembership::where('tenant_id', $tenantId)
                     ->where('user_id', $targetUser->id)
                     ->where('branch_id', $bId)
@@ -1837,6 +1894,14 @@ class FrontendFoundationController extends Controller
         }
 
         $targetUser = User::findOrFail($userId);
+        $targetMembership = TenantMembership::where('tenant_id', $tenantId)
+            ->where('user_id', $targetUser->id)
+            ->where('status', 'active')
+            ->first();
+
+        if (! $targetMembership || $targetMembership->role !== 'doctor') {
+            abort(403, 'CROSS_TENANT_OR_NON_DOCTOR_DENIED: Target user must hold an active doctor membership in this clinic.');
+        }
 
         $validated = $request->validate([
             'license_number' => 'required|string|max:100',
@@ -1851,6 +1916,16 @@ class FrontendFoundationController extends Controller
             'leave_dates' => 'nullable|array',
             'leave_dates.*' => 'date_format:Y-m-d',
         ]);
+
+        if (! empty($validated['primary_branch_id'])) {
+            $branchExists = Branch::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('id', (int) $validated['primary_branch_id'])
+                ->exists();
+            if (! $branchExists) {
+                abort(403, 'CROSS_TENANT_BRANCH_DENIED: Primary branch does not belong to the active clinic.');
+            }
+        }
 
         $profile = DentistProfile::firstOrCreate(
             ['tenant_id' => $tenantId, 'user_id' => $targetUser->id],
@@ -1925,6 +2000,14 @@ class FrontendFoundationController extends Controller
         }
 
         $targetUser = User::findOrFail($userId);
+        $targetMembership = TenantMembership::where('tenant_id', $tenantId)
+            ->where('user_id', $targetUser->id)
+            ->where('status', 'active')
+            ->first();
+
+        if (! $targetMembership || $targetMembership->role !== 'doctor') {
+            abort(403, 'CROSS_TENANT_OR_NON_DOCTOR_DENIED: Target user must hold an active doctor membership in this clinic.');
+        }
 
         $validated = $request->validate([
             'branch_id' => 'required|integer',
@@ -1959,6 +2042,17 @@ class FrontendFoundationController extends Controller
         ]);
 
         $branch = Branch::withoutGlobalScopes()->where('tenant_id', $tenantId)->findOrFail((int) $validated['branch_id']);
+
+        if ($membership->role === 'branch_admin') {
+            $actorHasBranch = BranchMembership::where('tenant_id', $tenantId)
+                ->where('branch_id', $branch->id)
+                ->where('user_id', $actor->id)
+                ->where('status', 'active')
+                ->exists();
+            if (! $actorHasBranch) {
+                abort(403, 'UNAUTHORIZED_BRANCH_SCOPE: Branch Managers can only update schedules for their own assigned branch.');
+            }
+        }
 
         $schedule = DentistSchedule::withoutGlobalScopes()->updateOrCreate(
             [
@@ -2045,6 +2139,13 @@ class FrontendFoundationController extends Controller
         }
 
         $targetUser = User::findOrFail($userId);
+        $targetMembership = TenantMembership::where('tenant_id', $tenantId)
+            ->where('user_id', $targetUser->id)
+            ->where('status', 'active')
+            ->first();
+        if (! $targetMembership || $targetMembership->role !== 'doctor') {
+            abort(403, 'CROSS_TENANT_OR_NON_DOCTOR_DENIED: Target user must hold an active doctor membership in this clinic.');
+        }
         $profile = DentistProfile::where('tenant_id', $tenantId)->where('user_id', $targetUser->id)->firstOrFail();
 
         // Domain method enforces doctor cannot self-verify and platform admin cannot verify
@@ -2093,6 +2194,13 @@ class FrontendFoundationController extends Controller
         }
 
         $targetUser = User::findOrFail($userId);
+        $targetMembership = TenantMembership::where('tenant_id', $tenantId)
+            ->where('user_id', $targetUser->id)
+            ->where('status', 'active')
+            ->first();
+        if (! $targetMembership || $targetMembership->role !== 'doctor') {
+            abort(403, 'CROSS_TENANT_OR_NON_DOCTOR_DENIED: Target user must hold an active doctor membership in this clinic.');
+        }
         $profile = DentistProfile::where('tenant_id', $tenantId)->where('user_id', $targetUser->id)->firstOrFail();
 
         $profile->revoke($actor);
@@ -2140,9 +2248,19 @@ class FrontendFoundationController extends Controller
 
         $branch = Branch::withoutGlobalScopes()->where('tenant_id', $tenantId)->findOrFail($validated['branch_id']);
         $targetUser = User::findOrFail($validated['user_id']);
-        $targetTenantMem = TenantMembership::where('tenant_id', $tenantId)->where('user_id', $targetUser->id)->first();
+        $targetTenantMem = TenantMembership::where('tenant_id', $tenantId)
+            ->where('user_id', $targetUser->id)
+            ->where('status', 'active')
+            ->first();
+
+        if (! $targetTenantMem) {
+            abort(403, 'CROSS_TENANT_MEMBERSHIP_REQUIRED: Target user does not hold an active membership in this clinic.');
+        }
 
         if ($membership->role === 'branch_admin') {
+            if (in_array($targetTenantMem->role, ['org_owner', 'admin', 'branch_admin'], true)) {
+                abort(403, 'UNAUTHORIZED_BRANCH_ADMIN: Branch Managers cannot alter Owner or Administrator branch assignments.');
+            }
             $actorHasBranch = BranchMembership::where('tenant_id', $tenantId)
                 ->where('branch_id', $branch->id)
                 ->where('user_id', $actor->id)
@@ -2291,7 +2409,7 @@ class FrontendFoundationController extends Controller
             abort(403, 'TENANT_CONTEXT_REQUIRED');
         }
 
-        $canAccessDirectory = app(\App\Domains\Patient\Services\PatientDirectoryService::class)
+        $canAccessDirectory = app(PatientDirectoryService::class)
             ->canAccessDirectory($user, $tenantContext, $branchContext);
 
         if (

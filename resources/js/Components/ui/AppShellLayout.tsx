@@ -17,7 +17,32 @@ export interface AppShellLayoutProps {
     capabilities?: Record<string, boolean> | null;
     navigation?: NavigationModel | null;
     effectiveAccess?: EffectiveAccessProjection | null;
-    activeSection?: 'foundation' | 'dashboard' | 'overview' | 'patients' | 'calendar' | 'reception' | 'dcc' | 'follow-up' | 'packages' | 'billing' | 'audit' | 'admin-team' | 'admin-invitations' | 'admin-doctors' | 'admin-staff-matrix' | 'admin-branches' | 'admin-roles' | 'admin-preferences' | 'admin-exports' | 'platform-integrations';
+    activeSection?:
+        | 'foundation'
+        | 'dashboard'
+        | 'overview'
+        | 'patients'
+        | 'calendar'
+        | 'reception'
+        | 'dcc'
+        | 'follow-up'
+        | 'packages'
+        | 'billing'
+        | 'audit'
+        | 'admin-dashboard'
+        | 'admin-staff'
+        | 'admin-team'
+        | 'admin-invitations'
+        | 'admin-doctors'
+        | 'admin-schedules'
+        | 'admin-staff-matrix'
+        | 'admin-branches'
+        | 'admin-roles'
+        | 'admin-reports'
+        | 'admin-settings'
+        | 'admin-preferences'
+        | 'admin-exports'
+        | 'platform-integrations';
     title?: string;
     subtitle?: string;
     children: React.ReactNode;
@@ -160,9 +185,28 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                     ? 'Clinic Packages'
                     : activeSection === 'audit'
                       ? 'Audit & Activity Logs'
-                      : activeSection === 'platform-integrations'
-                        ? 'Platform Operations & Satellite Pairing'
-                        : 'Dashboard');
+                      : activeSection === 'admin-dashboard'
+                        ? 'Clinic Admin Dashboard'
+                        : activeSection === 'admin-staff' ||
+                            activeSection === 'admin-team' ||
+                            activeSection === 'admin-invitations' ||
+                            activeSection === 'admin-staff-matrix'
+                          ? 'Staff Management'
+                          : activeSection === 'admin-doctors'
+                            ? 'Doctors & Verification'
+                            : activeSection === 'admin-schedules'
+                              ? 'Workforce Schedules'
+                              : activeSection === 'admin-branches'
+                                ? 'Branch Management'
+                                : activeSection === 'admin-roles'
+                                  ? 'Roles & Permissions'
+                                  : activeSection === 'admin-reports' || activeSection === 'admin-exports'
+                                    ? 'Management Reports'
+                                    : activeSection === 'admin-settings' || activeSection === 'admin-preferences'
+                                      ? 'Clinic Settings'
+                                      : activeSection === 'platform-integrations'
+                                        ? 'Platform Operations & Satellite Pairing'
+                                        : 'Dashboard');
 
     interface NavItem {
         id: string;
@@ -209,18 +253,34 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
     const canSeeAudit = serverModules
         ? serverModules.audit
         : Boolean(isAdmin || userCaps['settings.manage']);
+    const isTenantWideAdminRole = ['org_owner', 'admin'].includes(effectiveRole);
+    const canSeeReports = Boolean(canSeeAdmin && (userCaps['reports.view'] ?? true));
+    const canSeeSettings = Boolean(canSeeAdmin && isTenantWideAdminRole);
 
-    const isTeamHashActive =
-        activeSection === 'admin-team' ||
-        (typeof window !== 'undefined' && window.location.hash === '#team-section');
-    const isDashboardActive =
-        (activeSection === 'foundation' || activeSection === 'dashboard' || activeSection === 'overview') &&
-        !isTeamHashActive;
+    const isAdminDashboardActive =
+        activeSection === 'admin-dashboard' ||
+        activeSection === 'foundation' ||
+        activeSection === 'dashboard';
+    const isNonAdminDashboardActive =
+        activeSection === 'foundation' ||
+        activeSection === 'dashboard' ||
+        activeSection === 'overview';
 
     const canSeeDashboard = Boolean(tenant);
 
     const coreItems: NavItem[] = [
-        ...(canSeeDashboard ? [{ id: 'dashboard', label: 'Dashboard', href: '/app/foundation', icon: 'bi-speedometer2', active: isDashboardActive, implemented: true }] : []),
+        ...(!isAdmin && canSeeDashboard
+            ? [
+                  {
+                      id: 'dashboard',
+                      label: 'Dashboard',
+                      href: isDoctor ? '/app/dcc' : '/app/foundation',
+                      icon: 'bi-speedometer2',
+                      active: isNonAdminDashboardActive,
+                      implemented: true,
+                  },
+              ]
+            : []),
         ...(canSeeReception ? [{ id: 'reception', label: 'Reception / Queue', href: '/app/staff/dashboard', icon: 'bi-clipboard2-pulse', active: activeSection === 'reception', implemented: true }] : []),
         ...(canSeeDcc ? [{ id: 'dcc', label: 'Doctor Command Center', href: '/app/dcc', icon: 'bi-hospital', active: activeSection === 'dcc', implemented: true }] : []),
         ...(canSeeCalendar ? [{ id: 'calendar', label: 'Calendar', href: '/app/calendar', icon: 'bi-calendar-week', active: activeSection === 'calendar', implemented: true }] : []),
@@ -239,50 +299,82 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
     const adminItems: NavItem[] = [
         ...(canSeeAdmin
             ? [
+                  ...(canSeeDashboard
+                      ? [
+                            {
+                                id: 'dashboard',
+                                label: 'Admin Dashboard',
+                                href: '/app/admin',
+                                icon: 'bi-speedometer2',
+                                active: isAdminDashboardActive,
+                                implemented: true,
+                            },
+                        ]
+                      : []),
                   {
                       id: 'admin-team',
-                      label: 'Team & Branches',
-                      href: '/app/admin/team',
-                      icon: 'bi-people',
+                      label: 'Staff Management',
+                      href: '/app/admin/staff',
+                      icon: 'bi-people-fill',
                       active:
+                          activeSection === 'admin-staff' ||
                           activeSection === 'admin-team' ||
                           activeSection === 'admin-invitations' ||
-                          activeSection === 'admin-staff-matrix' ||
-                          activeSection === 'admin-roles',
+                          activeSection === 'admin-staff-matrix',
                       implemented: true,
                   },
                   {
                       id: 'admin-doctors',
-                      label: 'Doctors & Schedules',
+                      label: 'Doctors & Verification',
                       href: '/app/admin/doctors',
-                      icon: 'bi-person-badge',
+                      icon: 'bi-person-badge-fill',
                       active: activeSection === 'admin-doctors',
                       implemented: true,
                   },
                   {
+                      id: 'admin-schedules',
+                      label: 'Workforce Schedules',
+                      href: '/app/admin/schedules',
+                      icon: 'bi-calendar-week-fill',
+                      active: activeSection === 'admin-schedules',
+                      implemented: true,
+                  },
+                  {
                       id: 'admin-branches',
-                      label: 'Operational Branches',
+                      label: 'Branch Management',
                       href: '/app/admin/branches',
-                      icon: 'bi-building',
+                      icon: 'bi-building-fill',
                       active: activeSection === 'admin-branches',
                       implemented: true,
                   },
                   {
-                      id: 'admin-preferences',
-                      label: 'Clinic Settings',
-                      href: '/app/admin/preferences',
-                      icon: 'bi-sliders',
-                      active: activeSection === 'admin-preferences',
+                      id: 'admin-roles',
+                      label: 'Roles & Permissions',
+                      href: '/app/admin/roles',
+                      icon: 'bi-shield-lock-fill',
+                      active: activeSection === 'admin-roles',
                       implemented: true,
                   },
-                  ...(resolvedEffectiveAccess?.can_export || resolvedCapabilities?.['data.export']
+                  ...(canSeeReports
                       ? [
                             {
-                                id: 'admin-exports',
-                                label: 'Data Exports',
-                                href: '/app/admin/exports',
-                                icon: 'bi-cloud-arrow-down',
-                                active: activeSection === 'admin-exports',
+                                id: 'admin-reports',
+                                label: 'Management Reports',
+                                href: '/app/admin/reports',
+                                icon: 'bi-graph-up-arrow',
+                                active: activeSection === 'admin-reports' || activeSection === 'admin-exports',
+                                implemented: true,
+                            },
+                        ]
+                      : []),
+                  ...(canSeeSettings
+                      ? [
+                            {
+                                id: 'admin-settings',
+                                label: 'Clinic Settings',
+                                href: '/app/admin/settings',
+                                icon: 'bi-sliders2',
+                                active: activeSection === 'admin-settings' || activeSection === 'admin-preferences',
                                 implemented: true,
                             },
                         ]
@@ -368,7 +460,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                     <div className={['flex h-16 shrink-0 items-center border-b border-[#cbd5e1] bg-[#f1f5f9] gap-2', labelsVisible ? 'px-3' : 'lg:justify-center lg:px-0 px-3'].join(' ')}>
                         {labelsVisible && (
                             <Link
-                                href="/app/foundation"
+                                href={isAdmin ? '/app/admin' : '/app/foundation'}
                                 className="flex min-w-0 flex-1 items-center gap-2 no-underline"
                                 aria-label={`${brandName} home`}
                             >

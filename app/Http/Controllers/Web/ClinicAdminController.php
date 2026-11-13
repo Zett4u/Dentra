@@ -14,16 +14,20 @@ use Inertia\Response;
 class ClinicAdminController extends Controller
 {
     private const LEGACY_TAB_REDIRECTS = [
+        'staff' => 'app.admin.staff',
         'team' => 'app.admin.team',
         'invitations' => 'app.admin.invitations',
         'dentists' => 'app.admin.doctors',
         'doctors' => 'app.admin.doctors',
-        'staff' => 'app.admin.staff_matrix',
+        'schedules' => 'app.admin.schedules',
         'staff-matrix' => 'app.admin.staff_matrix',
         'branches' => 'app.admin.branches',
         'roles' => 'app.admin.roles',
+        'reports' => 'app.admin.reports',
+        'settings' => 'app.admin.settings',
         'preferences' => 'app.admin.preferences',
         'exports' => 'app.admin.exports',
+        'audit-logs' => 'app.audit.logs',
     ];
 
     public function __construct(
@@ -31,7 +35,7 @@ class ClinicAdminController extends Controller
     ) {}
 
     /**
-     * Render the Clinic Admin Dashboard (/app/foundation and /app/admin)
+     * Render the Clinic Admin Dashboard (/app/admin and /app/foundation)
      * or a capability-scoped safe landing overview for non-admin users.
      */
     public function dashboard(Request $request): Response|RedirectResponse
@@ -53,13 +57,85 @@ class ClinicAdminController extends Controller
             ]);
         }
 
-        return Inertia::render('Foundation/Index', [
+        return Inertia::render('Admin/Dashboard', [
             'isAdmin' => true,
             'adminPermissions' => $ctx['permissions'],
             'dashboard' => $this->workspaceService->buildDashboardOverview($tenantId, $ctx),
             'branches' => $this->workspaceService->getBranchesData($tenantId, $ctx),
             'seatGovernance' => $this->workspaceService->resolveTenantQuotas($tenantId),
         ]);
+    }
+
+    /**
+     * Render Unified Staff Management Workspace (/app/admin/staff).
+     */
+    public function staff(Request $request): Response
+    {
+        [$tenantId, , $ctx] = $this->resolveAdminContext($request);
+        $this->workspaceService->authorizeAdminModule($ctx);
+
+        $view = (string) $request->query('view', 'directory');
+        if (! in_array($view, ['directory', 'invitations', 'matrix'], true)) {
+            $view = 'directory';
+        }
+
+        return Inertia::render('Admin/Staff', [
+            'adminPermissions' => $ctx['permissions'],
+            'members' => $this->workspaceService->getMembersData($tenantId, $ctx),
+            'invitations' => $this->workspaceService->getInvitationsData($tenantId, $ctx),
+            'branches' => $this->workspaceService->getBranchesData($tenantId, $ctx),
+            'seatGovernance' => $this->workspaceService->resolveTenantQuotas($tenantId),
+            'initialView' => $view,
+        ]);
+    }
+
+    /**
+     * Render Workforce & Doctor Schedules Workspace (/app/admin/schedules).
+     */
+    public function schedules(Request $request): Response
+    {
+        [$tenantId, , $ctx] = $this->resolveAdminContext($request);
+        $this->workspaceService->authorizeAdminModule($ctx);
+
+        return Inertia::render('Admin/Schedules', [
+            'adminPermissions' => $ctx['permissions'],
+            'dentists' => $this->workspaceService->getDentistsData($tenantId, $ctx),
+            'branches' => $this->workspaceService->getBranchesData($tenantId, $ctx),
+            'scheduleSummary' => $this->workspaceService->getSchedulesSummary($tenantId, $ctx),
+            'seatGovernance' => $this->workspaceService->resolveTenantQuotas($tenantId),
+        ]);
+    }
+
+    /**
+     * Render Authorized Management Reports Workspace (/app/admin/reports).
+     */
+    public function reports(Request $request): Response
+    {
+        [$tenantId, , $ctx] = $this->resolveAdminContext($request);
+        $this->workspaceService->authorizeAdminModule($ctx);
+
+        if (! ($ctx['permissions']['can_view_reports'] ?? false)) {
+            abort(403, 'UNAUTHORIZED_REPORTS: Management reporting capability is required.');
+        }
+
+        $canExport = (bool) ($ctx['permissions']['can_export_data'] ?? false);
+
+        return Inertia::render('Admin/Reports', [
+            'adminPermissions' => $ctx['permissions'],
+            'reports' => $this->workspaceService->getReportsData($tenantId, $ctx),
+            'branches' => $this->workspaceService->getBranchesData($tenantId, $ctx),
+            'scope' => $ctx['scope'],
+            'exports' => $canExport ? $this->workspaceService->getExportsData($tenantId) : [],
+            'seatGovernance' => $this->workspaceService->resolveTenantQuotas($tenantId),
+        ]);
+    }
+
+    /**
+     * Render Canonical Clinic Settings (/app/admin/settings).
+     */
+    public function settings(Request $request): Response
+    {
+        return $this->preferences($request);
     }
 
     /**
@@ -161,7 +237,7 @@ class ClinicAdminController extends Controller
     public function preferences(Request $request): Response
     {
         [$tenantId, , $ctx] = $this->resolveAdminContext($request);
-        $this->workspaceService->authorizeAdminModule($ctx);
+        $this->workspaceService->authorizeAdminModule($ctx, requireTenantWide: true);
 
         $prefs = $this->workspaceService->getPreferencesData($tenantId);
 

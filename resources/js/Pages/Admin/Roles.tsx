@@ -1,4 +1,4 @@
-import { Head } from '@inertiajs/react';
+import { Head, Link } from '@inertiajs/react';
 import { AdminModuleNav } from '@/Components/Admin/AdminModuleNav';
 import type { AdminBaseProps } from '@/Components/Admin/types';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
@@ -27,14 +27,24 @@ export default function AdminRoles({
             navigation={navigation}
             effectiveAccess={effectiveAccess}
             activeSection="admin-roles"
-            title="Roles & Permissions Matrix"
+            title="Roles & Permissions"
         >
-            <Head title="Roles & Permissions · Clinic Administration" />
+            <Head title="Roles & Permissions · Clinic Admin · DENTRA" />
 
             <PageHeader
                 eyebrow={`Clinic Administration · ${tenant?.name || 'Dental Practice'}`}
-                title="Authoritative Clinic Roles, Clinical Standing & Permission Matrix"
-                subtitle="Clinical encounter signing, odontogram writes, and prescribing require verified PRC standing and are never granted automatically to non-clinical administrators."
+                title="Roles, Clinical Standing &amp; Permission Governance"
+                subtitle="Canonical Laravel tenant roles, delegated capabilities, and hard server-enforced boundaries between administration and clinical authority."
+                actions={
+                    <Link
+                        href="/app/admin/staff"
+                        data-testid="btn-configure-member-roles"
+                        className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#122a50] hover:bg-slate-800 text-white font-bold text-xs rounded-xl shadow-xs transition no-underline"
+                    >
+                        <i className="bi bi-people-fill" aria-hidden="true" />
+                        <span>Assign Roles &amp; Capabilities</span>
+                    </Link>
+                }
             />
 
             <div className="space-y-6 mt-4">
@@ -44,6 +54,30 @@ export default function AdminRoles({
                     adminPermissions={adminPermissions}
                     isReadOnly={isReadOnly}
                 />
+
+                <div
+                    data-testid="rbac-guardrails-banner"
+                    className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs"
+                >
+                    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
+                        <div className="font-bold text-slate-900">Clinical Chart Isolation</div>
+                        <p className="mt-1 text-[11px] text-slate-600 leading-relaxed">
+                            Clinic Owners, Admins, Branch Managers, Receptionists, and Billing personnel cannot edit SOAP notes, prescribe, or write clinical odontogram findings without verified PRC Dentist standing.
+                        </p>
+                    </div>
+                    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
+                        <div className="font-bold text-slate-900">Non-Delegable Governance Boundaries</div>
+                        <p className="mt-1 text-[11px] text-slate-600 leading-relaxed">
+                            Server policy blocks self-escalation, receptionists voiding finalized invoices without authorization, branch managers modifying other branches, or granting Central Platform Super Admin access.
+                        </p>
+                    </div>
+                    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
+                        <div className="font-bold text-slate-900">Platform Operator Clinical Separation</div>
+                        <p className="mt-1 text-[11px] text-slate-600 leading-relaxed">
+                            Central Platform Operators remain strictly isolated from clinic patient records, billing ledgers, audit logs, and clinic admin pages.
+                        </p>
+                    </div>
+                </div>
 
                 {seatGovernance && (
                     <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs" data-testid="roles-permissions-matrix">

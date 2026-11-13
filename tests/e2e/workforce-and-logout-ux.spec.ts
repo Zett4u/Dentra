@@ -37,11 +37,11 @@ test.describe('DENTRA V2 — P0 Clinic Workforce Management & Single Canonical L
         // Close menu
         await page.getByTestId('user-menu-button').click();
 
-        // 3. Verify Seat & Branch Quota Banner and navigate to Team & Users module
+        // 3. Verify Seat & Branch Quota Banner and navigate to Staff Management module
         await expect(page.getByTestId('seat-quota-banner')).toBeVisible();
-        await expect(page.getByTestId('tab-team')).toBeVisible();
-        await page.getByTestId('tab-team').click();
-        await page.waitForURL('**/app/admin/team');
+        await expect(page.locator('a[data-sidebar-id="admin-team"]')).toBeVisible();
+        await page.locator('a[data-sidebar-id="admin-team"]').click();
+        await page.waitForURL('**/app/admin/staff');
         await expect(page.getByTestId('team-members-table')).toBeVisible();
 
         await page.screenshot({
@@ -68,8 +68,8 @@ test.describe('DENTRA V2 — P0 Clinic Workforce Management & Single Canonical L
         await page.getByTestId('btn-submit-invitation').click();
         await expect(page.getByTestId('invite-team-modal')).toBeHidden();
 
-        // Switch to Invitations Tab and verify pending invitation row
-        await page.getByTestId('tab-invitations').click();
+        // Switch to Invitations view and verify pending invitation row
+        await page.getByTestId('staff-view-invitations').click();
         await expect(page.getByTestId('invitations-table')).toContainText(uniqueEmail);
 
         await page.screenshot({
@@ -77,8 +77,8 @@ test.describe('DENTRA V2 — P0 Clinic Workforce Management & Single Canonical L
             fullPage: true,
         });
 
-        // 5. Open Team & Users tab and open Member Detail & Capabilities Drawer
-        await page.getByTestId('tab-team').click();
+        // 5. Switch back to Staff Directory and open Member Detail & Capabilities Drawer
+        await page.getByTestId('staff-view-directory').click();
         const firstManageBtn = page.locator('[data-testid^="btn-manage-member-"]').first();
         await firstManageBtn.click();
         await expect(page.getByTestId('member-detail-drawer')).toBeVisible();
@@ -91,9 +91,10 @@ test.describe('DENTRA V2 — P0 Clinic Workforce Management & Single Canonical L
         await page.keyboard.press('Escape');
         await expect(page.getByTestId('member-detail-drawer')).toBeHidden();
 
-        // 6. Open Doctors & Schedules Tab, open Weekly Schedule Modal & Save
-        await page.getByTestId('tab-dentists').click();
-        const firstScheduleBtn = page.locator('[data-testid^="btn-schedule-dentist-"]').first();
+        // 6. Open Workforce Schedules module, open Weekly Schedule Modal & Save
+        await page.locator('a[data-sidebar-id="admin-schedules"]').click();
+        await page.waitForURL('**/app/admin/schedules');
+        const firstScheduleBtn = page.locator('[data-testid^="btn-configure-schedule-"]').first();
         await firstScheduleBtn.click();
         await expect(page.getByTestId('dentist-schedule-modal')).toBeVisible();
 
@@ -105,8 +106,9 @@ test.describe('DENTRA V2 — P0 Clinic Workforce Management & Single Canonical L
         await page.getByTestId('btn-submit-dentist-schedule').click();
         await expect(page.getByTestId('dentist-schedule-modal')).toBeHidden();
 
-        // 7. Open Roles & Permissions Matrix Tab
-        await page.getByTestId('tab-roles').click();
+        // 7. Open Roles & Permissions Matrix Page
+        await page.locator('a[data-sidebar-id="admin-roles"]').click();
+        await page.waitForURL('**/app/admin/roles');
         await expect(page.getByTestId('roles-permissions-matrix')).toBeVisible();
         await expect(page.getByTestId('roles-permissions-matrix')).toContainText('Clinical Encounter Sign-Off & Prescribing');
 
@@ -151,8 +153,9 @@ test.describe('DENTRA V2 — P0 Clinic Workforce Management & Single Canonical L
         await page.getByTestId('dev-login-org_owner').click();
         await page.waitForURL('**/app/foundation');
 
-        // 2. Open Clinic Preferences Tab and configure Solo Practice / All-in-One Operations Mode
-        await page.getByTestId('tab-preferences').click();
+        // 2. Open Clinic Settings Page and configure Solo Practice / All-in-One Operations Mode
+        await page.locator('a[data-sidebar-id="admin-settings"]').click();
+        await page.waitForURL('**/app/admin/settings');
         await expect(page.getByTestId('operations-mode-card')).toBeVisible();
 
         // Select Solo Practice / All-in-One mode
@@ -167,8 +170,9 @@ test.describe('DENTRA V2 — P0 Clinic Workforce Management & Single Canonical L
             fullPage: false,
         });
 
-        // 3. Switch to Team & Users Tab and inspect Doctor Preset Configuration
-        await page.getByTestId('tab-team').click();
+        // 3. Switch to Staff Management Page and inspect Doctor Preset Configuration
+        await page.locator('a[data-sidebar-id="admin-team"]').click();
+        await page.waitForURL('**/app/admin/staff');
         await expect(page.getByTestId('team-members-table')).toBeVisible();
 
         // Find doctor row in team table

@@ -452,7 +452,7 @@ class ClinicAdminModularDashboardTest extends TestCase
         $resBranch = $this->get('/app/foundation');
         $resBranch->assertOk();
         $resBranch->assertInertia(fn (Assert $page) => $page
-            ->component('Foundation/Index')
+            ->component('Admin/Dashboard')
             ->where('isAdmin', true)
             ->where('dashboard.scope.mode', 'branch')
             ->where('dashboard.scope.branch_id', $branch1->id)
@@ -485,7 +485,7 @@ class ClinicAdminModularDashboardTest extends TestCase
         $resTenant = $this->get('/app/admin?scope=tenant');
         $resTenant->assertOk();
         $resTenant->assertInertia(fn (Assert $page) => $page
-            ->component('Foundation/Index')
+            ->component('Admin/Dashboard')
             ->where('dashboard.scope.mode', 'tenant')
             ->where('dashboard.appointments.today_total', 2)
             ->where('dashboard.queue.completed_today', 1)
@@ -529,6 +529,22 @@ class ClinicAdminModularDashboardTest extends TestCase
             'active_branch_id' => $branch1->id,
         ]);
 
+        $this->get('/app/admin')->assertOk()->assertInertia(fn (Assert $p) => $p
+            ->component('Admin/Dashboard')
+            ->has('dashboard.appointments')
+            ->has('dashboard.queue')
+            ->has('dashboard.doctors_and_staff')
+            ->has('dashboard.collections')
+            ->has('dashboard.follow_ups')
+        );
+
+        $this->get('/app/admin/staff')->assertOk()->assertInertia(fn (Assert $p) => $p
+            ->component('Admin/Staff')
+            ->has('members', 5)
+            ->has('branches', 2)
+            ->missing('dashboard')
+        );
+
         $this->get('/app/admin/team')->assertOk()->assertInertia(fn (Assert $p) => $p
             ->component('Admin/Team')
             ->has('members', 5)
@@ -549,6 +565,13 @@ class ClinicAdminModularDashboardTest extends TestCase
             ->missing('procedureTemplates')
         );
 
+        $this->get('/app/admin/schedules')->assertOk()->assertInertia(fn (Assert $p) => $p
+            ->component('Admin/Schedules')
+            ->has('dentists', 2)
+            ->has('scheduleSummary')
+            ->has('branches', 2)
+        );
+
         $this->get('/app/admin/staff-matrix')->assertOk()->assertInertia(fn (Assert $p) => $p
             ->component('Admin/StaffMatrix')
             ->has('members', 5)
@@ -567,6 +590,25 @@ class ClinicAdminModularDashboardTest extends TestCase
             ->missing('members')
         );
 
+        $this->get('/app/admin/reports')->assertOk()->assertInertia(fn (Assert $p) => $p
+            ->component('Admin/Reports')
+            ->has('reports.branch_breakdown', 1)
+            ->has('exports', 1)
+            ->where('adminPermissions.can_view_reports', true)
+        );
+
+        $this->get('/app/admin/reports?scope=tenant')->assertOk()->assertInertia(fn (Assert $p) => $p
+            ->component('Admin/Reports')
+            ->has('reports.branch_breakdown', 2)
+        );
+
+        $this->get('/app/admin/settings')->assertOk()->assertInertia(fn (Assert $p) => $p
+            ->component('Admin/Preferences')
+            ->has('procedureTemplates', 1)
+            ->where('clinicSettings.operations_mode', 'team_based')
+            ->missing('members')
+        );
+
         $this->get('/app/admin/preferences')->assertOk()->assertInertia(fn (Assert $p) => $p
             ->component('Admin/Preferences')
             ->has('procedureTemplates', 1)
@@ -581,9 +623,13 @@ class ClinicAdminModularDashboardTest extends TestCase
         );
 
         // Legacy query param redirects cleanly
+        $this->get('/app/foundation?tab=staff')->assertRedirect('/app/admin/staff');
         $this->get('/app/foundation?tab=team')->assertRedirect('/app/admin/team');
         $this->get('/app/foundation?tab=dentists')->assertRedirect('/app/admin/doctors');
+        $this->get('/app/foundation?tab=schedules')->assertRedirect('/app/admin/schedules');
         $this->get('/app/foundation?tab=branches')->assertRedirect('/app/admin/branches');
+        $this->get('/app/foundation?tab=reports')->assertRedirect('/app/admin/reports');
+        $this->get('/app/foundation?tab=settings')->assertRedirect('/app/admin/settings');
         $this->get('/app/foundation?tab=exports')->assertRedirect('/app/admin/exports');
     }
 
@@ -598,12 +644,16 @@ class ClinicAdminModularDashboardTest extends TestCase
         $branchAdmin = $fx['branchAdmin'];
 
         $modules = [
+            '/app/admin/staff',
             '/app/admin/team',
             '/app/admin/invitations',
             '/app/admin/doctors',
+            '/app/admin/schedules',
             '/app/admin/staff-matrix',
             '/app/admin/branches',
             '/app/admin/roles',
+            '/app/admin/reports',
+            '/app/admin/settings',
             '/app/admin/preferences',
             '/app/admin/exports',
         ];
@@ -724,5 +774,193 @@ class ClinicAdminModularDashboardTest extends TestCase
         );
 
         $this->get('/app/admin/exports')->assertOk();
+    }
+
+    public function test_branch_admin_and_cross_tenant_idor_and_self_escalation_are_blocked(): void
+    {
+        $fx = $this->createMultiBranchProFixture();
+        $tenant = $fx['tenant'];
+        $branch1 = $fx['branch1'];
+        $branch2 = $fx['branch2'];
+        $owner = $fx['owner'];
+        $branchAdmin = $fx['branchAdmin'];
+        $staff = $fx['staff'];
+        $unverifiedDoc = $fx['unverifiedDoc'];
+
+        // Second completely separate clinic for cross-tenant IDOR verification
+        $otherTenant = Tenant::create([
+            'name' => 'External Smile Studio',
+            'slug' => 'external-smile-'.uniqid(),
+            'status' => 'active',
+            'timezone' => 'Asia/Manila',
+            'currency' => 'PHP',
+        ]);
+        $otherBranch = Branch::create([
+            'tenant_id' => $otherTenant->id,
+            'name' => 'External Main',
+            'slug' => 'external-main',
+            'status' => 'active',
+        ]);
+        $otherDoc = $this->makeUser('External', 'Doc', 'doctor', 'extdoc');
+        TenantMembership::create([
+            'tenant_id' => $otherTenant->id,
+            'user_id' => $otherDoc->id,
+            'role' => 'doctor',
+            'primary_branch_id' => $otherBranch->id,
+            'status' => 'active',
+            'joined_at' => now(),
+        ]);
+
+        // Seed branch-scoped security audit events on Branch 1 vs Branch 2
+        SecurityAuditEvent::create([
+            'tenant_id' => $tenant->id,
+            'actor_type' => 'user',
+            'actor_id' => $owner->id,
+            'action' => 'branch1.audit.marker',
+            'resource_type' => 'branch',
+            'resource_id' => (string) $branch1->id,
+            'context' => ['branch_id' => $branch1->id],
+            'occurred_at' => now(),
+        ]);
+        SecurityAuditEvent::create([
+            'tenant_id' => $tenant->id,
+            'actor_type' => 'user',
+            'actor_id' => $owner->id,
+            'action' => 'branch2.audit.marker',
+            'resource_type' => 'branch',
+            'resource_id' => (string) $branch2->id,
+            'context' => ['branch_id' => $branch2->id],
+            'occurred_at' => now(),
+        ]);
+
+        // 1. Branch Manager cannot access tenant-wide settings/preferences or tenant-scoped reports
+        $this->actingAs($branchAdmin)->withSession([
+            'active_tenant_id' => $tenant->id,
+            'active_branch_id' => $branch1->id,
+        ]);
+
+        $this->get('/app/admin/settings')->assertForbidden();
+        $this->get('/app/admin/preferences')->assertForbidden();
+        $this->post('/app/foundation/preferences', ['operations_mode' => 'solo'])->assertForbidden();
+        $this->get('/app/admin/reports?scope=tenant')->assertForbidden();
+
+        // Branch Manager cannot modify members exclusively outside their branch, promote org_owner,
+        // assign staff into another branch, or edit schedule in Branch 2.
+        $this->patchJson("/app/foundation/members/{$unverifiedDoc->id}", [
+            'role' => 'staff',
+        ])->assertForbidden();
+
+        $this->postJson('/app/foundation/staff/assign-branch', [
+            'user_id' => $staff->id,
+            'branch_id' => $branch2->id,
+            'assigned' => true,
+            'role' => 'staff',
+        ])->assertForbidden();
+
+        $this->postJson('/app/foundation/staff/assign-branch', [
+            'user_id' => $owner->id,
+            'branch_id' => $branch1->id,
+            'assigned' => true,
+            'role' => 'staff',
+        ])->assertForbidden();
+
+        $this->postJson("/app/foundation/dentists/{$unverifiedDoc->id}/schedule", [
+            'branch_id' => $branch2->id,
+            'mon_working' => true,
+            'mon_start' => '09:00',
+            'mon_end' => '17:00',
+            'tue_working' => true,
+            'tue_start' => '09:00',
+            'tue_end' => '17:00',
+            'wed_working' => true,
+            'wed_start' => '09:00',
+            'wed_end' => '17:00',
+            'thu_working' => true,
+            'thu_start' => '09:00',
+            'thu_end' => '17:00',
+            'fri_working' => true,
+            'fri_start' => '09:00',
+            'fri_end' => '17:00',
+            'sat_working' => false,
+            'sat_start' => '09:00',
+            'sat_end' => '13:00',
+            'sun_working' => false,
+            'sun_start' => '09:00',
+            'sun_end' => '12:00',
+        ])->assertForbidden();
+
+        // Branch Manager audit trail is filtered strictly to authorized branches
+        $this->get('/app/audit-logs')->assertOk()->assertInertia(function (Assert $page) {
+            $events = collect($page->toArray()['props']['events'] ?? []);
+            $this->assertTrue($events->contains(fn ($e) => ($e['action'] ?? null) === 'branch1.audit.marker'));
+            $this->assertFalse($events->contains(fn ($e) => ($e['action'] ?? null) === 'branch2.audit.marker'));
+        });
+
+        // Self-modification blocked
+        $this->patchJson("/app/foundation/members/{$branchAdmin->id}", [
+            'role' => 'admin',
+        ])->assertForbidden();
+
+        // 2. Org Owner cannot IDOR mutate users belonging to another tenant
+        $this->actingAs($owner)->withSession([
+            'active_tenant_id' => $tenant->id,
+            'active_branch_id' => $branch1->id,
+        ]);
+
+        $this->patchJson("/app/foundation/members/{$otherDoc->id}", ['role' => 'staff'])->assertNotFound();
+        $this->postJson("/app/foundation/dentists/{$otherDoc->id}/credentials", [
+            'license_number' => 'IDOR-999',
+        ])->assertForbidden();
+        $this->postJson("/app/foundation/dentists/{$otherDoc->id}/verify", [])->assertForbidden();
+        $this->postJson("/app/foundation/dentists/{$otherDoc->id}/revoke", ['reason' => 'test'])->assertForbidden();
+        $this->postJson('/app/foundation/staff/assign-branch', [
+            'user_id' => $otherDoc->id,
+            'branch_id' => $branch1->id,
+            'assigned' => true,
+            'role' => 'doctor',
+        ])->assertForbidden();
+    }
+
+    public function test_stale_session_role_revocation_and_platform_operator_isolation_on_admin_and_audit_routes(): void
+    {
+        $fx = $this->createMultiBranchProFixture();
+        $tenant = $fx['tenant'];
+        $branch1 = $fx['branch1'];
+        $branchAdmin = $fx['branchAdmin'];
+
+        $this->actingAs($branchAdmin)->withSession([
+            'active_tenant_id' => $tenant->id,
+            'active_branch_id' => $branch1->id,
+        ]);
+
+        $this->get('/app/admin/staff')->assertOk();
+        $this->get('/app/audit-logs')->assertOk();
+
+        // Revoke membership mid-session: even though session stays logged in, admin & audit access stop immediately
+        TenantMembership::where('tenant_id', $tenant->id)
+            ->where('user_id', $branchAdmin->id)
+            ->update(['status' => 'suspended']);
+
+        $this->get('/app/admin/staff')->assertForbidden();
+        $this->get('/app/audit-logs')->assertForbidden();
+        $this->postJson('/app/foundation/invitations', [
+            'email' => 'revoked-invite@dentra-test.ph',
+            'role' => 'staff',
+            'branch_id' => $branch1->id,
+        ])->assertForbidden();
+
+        // Platform Operator must never enter tenant Clinic Admin or Audit Logs routes
+        $platformOp = $this->makeUser('Central', 'Operator', 'system', 'sysop');
+        $platformOp->forceFill(['is_platform_operator' => true])->save();
+
+        $this->actingAs($platformOp)->withSession([
+            'active_tenant_id' => $tenant->id,
+            'active_branch_id' => $branch1->id,
+        ]);
+
+        $this->get('/app/admin')->assertForbidden();
+        $this->get('/app/admin/staff')->assertForbidden();
+        $this->get('/app/admin/reports')->assertForbidden();
+        $this->get('/app/audit-logs')->assertForbidden();
     }
 }

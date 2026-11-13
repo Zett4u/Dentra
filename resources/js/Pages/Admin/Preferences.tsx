@@ -102,20 +102,20 @@ export default function AdminPreferences({
             capabilities={capabilities}
             navigation={navigation}
             effectiveAccess={effectiveAccess}
-            activeSection="admin-preferences"
-            title="Clinic Settings & Fee Catalog"
+            activeSection="admin-settings"
+            title="Clinic Settings"
         >
-            <Head title="Clinic Settings & Fee Catalog · Clinic Administration" />
+            <Head title="Clinic Settings & Fee Catalog · Clinic Admin · DENTRA" />
 
             <PageHeader
                 eyebrow={`Clinic Administration · ${tenant?.name || 'Dental Practice'}`}
-                title="Clinical Preferences, Operations Mode & Fee Catalog"
+                title="Clinic Settings, Clinical Preferences &amp; Fee Catalog"
                 subtitle="Configure workflow structure (Solo / Team / Hybrid), default encounter charting view, reply-to routing, and clinic service fees."
             />
 
             <div className="space-y-6 mt-4">
                 <AdminModuleNav
-                    activeModule="preferences"
+                    activeModule="settings"
                     seatGovernance={seatGovernance}
                     adminPermissions={adminPermissions}
                     actionMessage={actionMessage}

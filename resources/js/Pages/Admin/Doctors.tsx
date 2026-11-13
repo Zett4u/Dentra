@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Head, router } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import axios from 'axios';
 import { AdminModuleNav } from '@/Components/Admin/AdminModuleNav';
 import { DentistCredentialsModal } from '@/Components/Admin/DentistCredentialsModal';
@@ -84,14 +84,24 @@ export default function AdminDoctors({
             navigation={navigation}
             effectiveAccess={effectiveAccess}
             activeSection="admin-doctors"
-            title="Doctors, PRC Credentials & Schedules"
+            title="Doctors & Verification"
         >
-            <Head title="Doctors & Schedules · Clinic Administration" />
+            <Head title="Doctors & Verification · Clinic Admin · DENTRA" />
 
             <PageHeader
                 eyebrow={`Clinic Administration · ${tenant?.name || 'Dental Practice'}`}
-                title="Doctors, PRC Credentialing & Branch Schedules"
+                title="Doctors &amp; PRC Credential Verification"
                 subtitle="Only verified doctors with valid PRC license numbers can conduct encounters, chart odontograms, or issue prescriptions."
+                actions={
+                    <Link
+                        href="/app/admin/schedules"
+                        data-testid="btn-open-schedules-grid"
+                        className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#122a50] hover:bg-slate-800 text-white font-bold text-xs rounded-xl shadow-xs transition no-underline"
+                    >
+                        <i className="bi bi-calendar-week-fill" aria-hidden="true" />
+                        <span>Workforce Schedules</span>
+                    </Link>
+                }
             />
 
             <div className="space-y-6 mt-4">

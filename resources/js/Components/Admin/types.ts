@@ -191,7 +191,47 @@ export interface AdminPermissions {
     can_edit_branches: boolean;
     can_toggle_branches: boolean;
     can_manage_preferences: boolean;
+    can_manage_roles?: boolean;
+    can_manage_schedules?: boolean;
+    can_view_reports?: boolean;
     can_export_data: boolean;
+}
+
+export interface ScheduleSummaryData {
+    today: string;
+    timezone: string;
+    total_doctors: number;
+    configured_branch_schedules: number;
+    on_leave_today_count: number;
+    upcoming_appointments_total: number;
+}
+
+export interface ReportBranchRow {
+    branch_id: number;
+    branch_name: string;
+    status: string;
+    today_appointments: number;
+    active_queue: number | null;
+    month_collected: number | null;
+    outstanding_balance: number | null;
+    pending_follow_ups: number;
+    active_workforce: number;
+}
+
+export interface ReportsWorkspaceData {
+    generated_at: string;
+    currency: string;
+    overview: DashboardOverviewData;
+    branch_breakdown: ReportBranchRow[];
+    notification_health: {
+        sent_30d: number;
+        failed_30d: number;
+    };
+    entitlements: {
+        has_billing: boolean;
+        has_queue: boolean;
+        can_export_data: boolean;
+    };
 }
 
 export interface DashboardAlertItem {

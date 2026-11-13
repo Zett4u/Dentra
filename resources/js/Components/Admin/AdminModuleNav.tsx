@@ -4,12 +4,15 @@ import type { AdminPermissions, SeatGovernanceProps } from './types';
 
 export type AdminModuleKey =
     | 'dashboard'
+    | 'staff'
     | 'team'
     | 'invitations'
     | 'doctors'
-    | 'staff'
+    | 'schedules'
     | 'branches'
     | 'roles'
+    | 'reports'
+    | 'settings'
     | 'preferences'
     | 'exports';
 
@@ -22,24 +25,20 @@ interface AdminModuleNavProps {
     isReadOnly?: boolean;
 }
 
-const MODULES: Array<{
-    key: AdminModuleKey;
-    label: string;
-    href: string;
-    icon: string;
-    testId: string;
-    requireExportPerm?: boolean;
-}> = [
-    { key: 'dashboard', label: 'Admin Dashboard', href: '/app/foundation', icon: 'bi-speedometer2', testId: 'tab-dashboard' },
-    { key: 'team', label: 'Team & Users', href: '/app/admin/team', icon: 'bi-people-fill', testId: 'tab-team' },
-    { key: 'invitations', label: 'Invitations', href: '/app/admin/invitations', icon: 'bi-envelope-paper-fill', testId: 'tab-invitations' },
-    { key: 'doctors', label: 'Doctors & Schedules', href: '/app/admin/doctors', icon: 'bi-person-badge-fill', testId: 'tab-dentists' },
-    { key: 'staff', label: 'Staff & Branch Matrix', href: '/app/admin/staff-matrix', icon: 'bi-diagram-3-fill', testId: 'tab-staff' },
-    { key: 'branches', label: 'Branches', href: '/app/admin/branches', icon: 'bi-building-fill', testId: 'tab-branches' },
-    { key: 'roles', label: 'Roles & Permissions', href: '/app/admin/roles', icon: 'bi-shield-lock-fill', testId: 'tab-roles' },
-    { key: 'preferences', label: 'Clinical Preferences & Catalog', href: '/app/admin/preferences', icon: 'bi-sliders', testId: 'tab-preferences' },
-    { key: 'exports', label: 'Data Exports', href: '/app/admin/exports', icon: 'bi-cloud-arrow-down-fill', testId: 'tab-exports', requireExportPerm: true },
-];
+const MODULE_LABELS: Record<AdminModuleKey, string> = {
+    dashboard: 'Admin Dashboard',
+    staff: 'Staff Management',
+    team: 'Staff Directory',
+    invitations: 'Workforce Invitations',
+    doctors: 'Doctors & Verification',
+    schedules: 'Workforce Schedules',
+    branches: 'Branch Management',
+    roles: 'Roles & Permissions',
+    reports: 'Management Reports',
+    settings: 'Clinic Settings',
+    preferences: 'Clinic Settings',
+    exports: 'Cryptographic Data Exports',
+};
 
 export const AdminModuleNav: React.FC<AdminModuleNavProps> = ({
     activeModule,
@@ -49,31 +48,59 @@ export const AdminModuleNav: React.FC<AdminModuleNavProps> = ({
     actionError,
     isReadOnly = false,
 }) => {
-    const visibleModules = MODULES.filter(
-        (m) => !m.requireExportPerm || (adminPermissions?.can_export_data ?? false)
-    );
+    const currentLabel = MODULE_LABELS[activeModule] ?? 'Clinic Administration';
 
     return (
         <div className="space-y-4">
+            {activeModule !== 'dashboard' && (
+                <nav
+                    aria-label="Clinic Administration Breadcrumb"
+                    data-testid="admin-breadcrumb"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs shadow-2xs"
+                >
+                    <div className="flex items-center gap-2 text-slate-500">
+                        <Link
+                            href="/app/admin"
+                            data-testid="breadcrumb-admin-home"
+                            className="inline-flex items-center gap-1.5 font-semibold text-[#122a50] hover:underline no-underline"
+                        >
+                            <i className="bi bi-speedometer2" aria-hidden="true" />
+                            <span>Admin Dashboard</span>
+                        </Link>
+                        <i className="bi bi-chevron-right text-[10px] text-slate-400" aria-hidden="true" />
+                        <span className="font-bold text-slate-900">{currentLabel}</span>
+                    </div>
+                    <Link
+                        href="/app/admin"
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 no-underline"
+                    >
+                        <i className="bi bi-arrow-left" aria-hidden="true" />
+                        <span>Back to Overview</span>
+                    </Link>
+                </nav>
+            )}
+
             {isReadOnly && (
                 <div
                     data-testid="admin-readonly-banner"
-                    className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-900 flex items-center justify-between gap-3"
+                    className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-900 flex flex-wrap items-center justify-between gap-3"
                 >
                     <div className="flex items-center gap-2">
                         <i className="bi bi-lock-fill text-amber-600 text-sm shrink-0" />
                         <span>
-                            <strong>Read-Only Subscription Mode:</strong> Administrative mutations are locked until your clinic subscription is renewed. Cryptographic data exports remain enabled.
+                            <strong>Read-Only Subscription Mode:</strong> Administrative mutations are locked until your clinic subscription is renewed. Authorized reports and cryptographic data exports remain accessible.
                         </span>
                     </div>
-                    {(adminPermissions?.can_export_data ?? false) && activeModule !== 'exports' && (
-                        <Link
-                            href="/app/admin/exports"
-                            className="shrink-0 rounded-lg bg-amber-900 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-amber-800 no-underline"
-                        >
-                            Open Data Exports
-                        </Link>
-                    )}
+                    {(adminPermissions?.can_export_data ?? false) &&
+                        activeModule !== 'exports' &&
+                        activeModule !== 'reports' && (
+                            <Link
+                                href="/app/admin/reports"
+                                className="shrink-0 rounded-lg bg-amber-900 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-amber-800 no-underline"
+                            >
+                                Open Reports &amp; Exports
+                            </Link>
+                        )}
                 </div>
             )}
 
@@ -105,22 +132,24 @@ export const AdminModuleNav: React.FC<AdminModuleNavProps> = ({
                             <span className="text-lg font-extrabold text-slate-900 font-mono">
                                 {seatGovernance.used_branches} / {seatGovernance.max_branches}
                             </span>
-                            <span className="text-[11px] text-slate-500">branches</span>
+                            <span className="text-[11px] text-slate-500">locations</span>
                         </div>
                     </div>
                     <div className="bg-white rounded-xl border border-slate-200 p-3.5 shadow-2xs">
                         <div className="text-[11px] font-bold uppercase text-slate-500">Plan Standing</div>
                         <div className="mt-1 flex items-center gap-2">
+                            <span className="text-sm font-extrabold uppercase tracking-wide text-slate-900 font-mono">
+                                {seatGovernance.plan_code.replace('dentra_', '').replace('clinic-', '')}
+                            </span>
                             <span
-                                className={`inline-flex px-2 py-0.5 rounded text-xs font-bold uppercase ${
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
                                     seatGovernance.subscription_state === 'active'
                                         ? 'bg-emerald-100 text-emerald-800'
                                         : 'bg-amber-100 text-amber-800'
                                 }`}
                             >
-                                {seatGovernance.subscription_state}
+                                {seatGovernance.subscription_state.replace('_', ' ')}
                             </span>
-                            <span className="text-xs font-mono text-slate-600">{seatGovernance.plan_code}</span>
                         </div>
                     </div>
                 </div>
@@ -128,48 +157,22 @@ export const AdminModuleNav: React.FC<AdminModuleNavProps> = ({
 
             {actionMessage && (
                 <div
-                    role="status"
-                    className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-900 flex items-center gap-2"
+                    data-testid="admin-action-success"
+                    className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800 flex items-center gap-2"
                 >
-                    <i className="bi bi-check-circle-fill text-emerald-600 text-sm" />
+                    <i className="bi bi-check-circle-fill text-emerald-600" />
                     <span>{actionMessage}</span>
                 </div>
             )}
-
             {actionError && (
                 <div
-                    role="alert"
-                    className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-900 flex items-center gap-2"
+                    data-testid="admin-action-error"
+                    className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-800 flex items-center gap-2"
                 >
-                    <i className="bi bi-exclamation-octagon-fill text-rose-600 text-sm" />
+                    <i className="bi bi-exclamation-triangle-fill text-rose-600" />
                     <span>{actionError}</span>
                 </div>
             )}
-
-            <nav aria-label="Clinic Administration Modules" className="border-b border-slate-200">
-                <div className="flex flex-wrap gap-1">
-                    {visibleModules.map((mod) => {
-                        const isActive = activeModule === mod.key;
-                        return (
-                            <Link
-                                key={mod.key}
-                                href={mod.href}
-                                data-testid={mod.testId}
-                                aria-current={isActive ? 'page' : undefined}
-                                className={`px-3.5 py-2.5 text-xs font-bold border-b-2 transition inline-flex items-center gap-1.5 no-underline ${
-                                    isActive
-                                        ? 'border-[#122a50] text-[#122a50] bg-white rounded-t-lg'
-                                        : 'border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-100/60 rounded-t-lg'
-                                }`}
-                            >
-                                <i className={`bi ${mod.icon}`} aria-hidden="true" />
-                                <span>{mod.label}</span>
-                            </Link>
-                        );
-                    })}
-                </div>
-            </nav>
         </div>
     );
 };
-

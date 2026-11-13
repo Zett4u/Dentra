@@ -56,9 +56,11 @@ class ClinicAdminWorkspaceService
     public function resolveContext(User $actor, int $tenantId, ?int $activeBranchId, Request $request): array
     {
         $membership = $actor->getActiveTenantMembership($tenantId);
+        $isPlatformOperator = (bool) ($actor->is_platform_operator ?? false)
+            || (string) ($actor->role ?? '') === 'system';
         $role = $membership?->role ?? ($actor->role ?? 'staff');
-        $isAdmin = $membership !== null && in_array($role, self::ADMIN_ROLES, true);
-        $isTenantWideAdmin = $membership !== null && in_array($role, self::TENANT_WIDE_ROLES, true);
+        $isAdmin = ! $isPlatformOperator && $membership !== null && in_array($role, self::ADMIN_ROLES, true);
+        $isTenantWideAdmin = ! $isPlatformOperator && $membership !== null && in_array($role, self::TENANT_WIDE_ROLES, true);
 
         $allTenantBranches = Branch::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
@@ -132,6 +134,7 @@ class ClinicAdminWorkspaceService
 
         return [
             'role' => $role,
+            'is_platform_operator' => $isPlatformOperator,
             'is_admin' => $isAdmin,
             'is_tenant_wide_admin' => $isTenantWideAdmin,
             'is_read_only' => $isReadOnly,
@@ -156,7 +159,10 @@ class ClinicAdminWorkspaceService
                 'can_create_branches' => $isTenantWideAdmin && ! $isReadOnly,
                 'can_edit_branches' => $isAdmin && ! $isReadOnly,
                 'can_toggle_branches' => $isTenantWideAdmin && ! $isReadOnly,
-                'can_manage_preferences' => $isAdmin && ! $isReadOnly,
+                'can_manage_preferences' => $isTenantWideAdmin && ! $isReadOnly,
+                'can_manage_roles' => $isTenantWideAdmin && ! $isReadOnly,
+                'can_manage_schedules' => $isAdmin && ! $isReadOnly,
+                'can_view_reports' => $isAdmin && $this->capabilityResolver->can($actor, 'reports.view', TenantContext::current(), BranchContext::current()),
                 'can_export_data' => $isTenantWideAdmin && $effectiveAccess->canExport(),
             ],
         ];
@@ -169,6 +175,10 @@ class ClinicAdminWorkspaceService
      */
     public function authorizeAdminModule(array $ctx, bool $requireTenantWide = false): void
     {
+        if ($ctx['is_platform_operator'] ?? false) {
+            abort(403, 'PLATFORM_OPERATOR_CLINICAL_ISOLATION: Platform operators cannot access tenant clinic administration modules.');
+        }
+
         if (! ($ctx['is_admin'] ?? false)) {
             abort(403, 'UNAUTHORIZED_ADMIN: Clinic Administrator or Branch Manager standing is required.');
         }
@@ -989,6 +999,151 @@ class ClinicAdminWorkspaceService
         return [
             'clinicSettings' => $clinicSettings,
             'procedureTemplates' => $procedureTemplates,
+        ];
+    }
+
+    /**
+     * Build workforce & doctor schedule readiness metrics for /app/admin/schedules.
+     *
+     * @param  array<string, mixed>  $ctx
+     * @return array<string, mixed>
+     */
+    public function getSchedulesSummary(int $tenantId, array $ctx): array
+    {
+        $tenant = Tenant::find($tenantId);
+        $timezone = $tenant?->timezone ?: 'Asia/Manila';
+        $today = CarbonImmutable::now($timezone)->toDateString();
+
+        $dentists = $this->getDentistsData($tenantId, $ctx);
+        $configuredSchedulesCount = 0;
+        $onLeaveTodayCount = 0;
+        $upcomingAppointmentsTotal = 0;
+
+        foreach ($dentists as $d) {
+            $configuredSchedulesCount += count($d['schedules'] ?? []);
+            if (in_array($today, $d['leave_dates'] ?? [], true)) {
+                $onLeaveTodayCount++;
+            }
+            $upcomingAppointmentsTotal += (int) ($d['upcoming_appointments_count'] ?? 0);
+        }
+
+        return [
+            'today' => $today,
+            'timezone' => $timezone,
+            'total_doctors' => count($dentists),
+            'configured_branch_schedules' => $configuredSchedulesCount,
+            'on_leave_today_count' => $onLeaveTodayCount,
+            'upcoming_appointments_total' => $upcomingAppointmentsTotal,
+        ];
+    }
+
+    /**
+     * Build authorized operational & financial management reports using canonical dashboard queries.
+     *
+     * @param  array<string, mixed>  $ctx
+     * @return array<string, mixed>
+     */
+    public function getReportsData(int $tenantId, array $ctx): array
+    {
+        $overview = $this->buildDashboardOverview($tenantId, $ctx);
+        $tenant = Tenant::find($tenantId);
+        $timezone = $tenant?->timezone ?: 'Asia/Manila';
+        $currency = strtoupper((string) ($tenant?->currency ?: 'PHP'));
+
+        $nowLocal = CarbonImmutable::now($timezone);
+        $today = $nowLocal->toDateString();
+        $todayEndUtc = $nowLocal->endOfDay()->utc();
+        $monthStartUtc = $nowLocal->startOfMonth()->utc();
+        $last30DaysUtc = $nowLocal->subDays(30)->startOfDay()->utc();
+
+        $scopeBranchIds = $ctx['scope']['branch_ids'] ?: [0];
+        $branches = $ctx['authorized_branches']
+            ->filter(fn (Branch $b) => in_array((int) $b->id, $scopeBranchIds, true))
+            ->values();
+
+        $branchBreakdown = $branches->map(function (Branch $branch) use (
+            $tenantId,
+            $today,
+            $todayEndUtc,
+            $monthStartUtc,
+            $ctx
+        ): array {
+            $bId = (int) $branch->id;
+            $todayAppts = Appointment::where('tenant_id', $tenantId)
+                ->where('branch_id', $bId)
+                ->whereDate('appointment_day', $today)
+                ->count();
+
+            $activeQueue = $ctx['has_queue']
+                ? QueueTicket::where('tenant_id', $tenantId)
+                    ->where('branch_id', $bId)
+                    ->whereDate('queue_date', $today)
+                    ->whereIn('status', ['waiting', 'serving', 'in_consultation'])
+                    ->count()
+                : null;
+
+            $monthCollected = $ctx['has_billing']
+                ? round((float) PaymentTransaction::where('tenant_id', $tenantId)
+                    ->where('branch_id', $bId)
+                    ->where('action', 'payment')
+                    ->whereBetween('recorded_at', [$monthStartUtc, $todayEndUtc])
+                    ->whereHas('invoice', fn ($q) => $q->where('invoice_status', '!=', 'void'))
+                    ->sum('amount'), 2)
+                : null;
+
+            $outstandingBalance = $ctx['has_billing']
+                ? round((float) Invoice::where('tenant_id', $tenantId)
+                    ->where('branch_id', $bId)
+                    ->where('invoice_status', 'finalized')
+                    ->where('balance_due', '>', 0)
+                    ->sum('balance_due'), 2)
+                : null;
+
+            $pendingFollowUps = ClinicalFollowUp::where('tenant_id', $tenantId)
+                ->where('branch_id', $bId)
+                ->whereIn('status', self::OPEN_FOLLOW_UP_STATUSES)
+                ->count();
+
+            $branchStaffCount = BranchMembership::where('tenant_id', $tenantId)
+                ->where('branch_id', $bId)
+                ->where('status', 'active')
+                ->count();
+
+            return [
+                'branch_id' => $bId,
+                'branch_name' => $branch->name,
+                'status' => $branch->status,
+                'today_appointments' => $todayAppts,
+                'active_queue' => $activeQueue,
+                'month_collected' => $monthCollected,
+                'outstanding_balance' => $outstandingBalance,
+                'pending_follow_ups' => $pendingFollowUps,
+                'active_workforce' => $branchStaffCount,
+            ];
+        })->values()->all();
+
+        $deliveryQuery = NotificationDelivery::where('tenant_id', $tenantId)
+            ->where(function ($q) use ($scopeBranchIds) {
+                $q->whereIn('branch_id', $scopeBranchIds)->orWhereNull('branch_id');
+            })
+            ->where('created_at', '>=', $last30DaysUtc);
+
+        $notificationHealth = [
+            'sent_30d' => (clone $deliveryQuery)->where('status', 'sent')->count(),
+            'failed_30d' => (clone $deliveryQuery)->where('status', 'failed')->count(),
+        ];
+
+        return [
+            'generated_at' => $nowLocal->toIso8601String(),
+            'currency' => $currency,
+            'overview' => $overview,
+            'branch_breakdown' => $branchBreakdown,
+            'notification_health' => $notificationHealth,
+            'entitlements' => [
+                'has_billing' => (bool) $ctx['has_billing'],
+                'has_queue' => (bool) $ctx['has_queue'],
+                'can_export_data' => (bool) ($ctx['permissions']['can_export_data'] ?? false),
+            ],
         ];
     }
 

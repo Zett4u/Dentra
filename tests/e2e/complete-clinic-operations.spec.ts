@@ -20,10 +20,11 @@ test.describe('WS1 DENTRA V2 Complete Clinic Operations & Legacy Parity E2E', ()
             });
         });
 
-        // 2. Verify Foundation -> Clinical Preferences & Fee Catalog tab
-        await page.goto(`${BASE_URL}/app/foundation`);
-        await expect(page.getByTestId('tab-preferences')).toBeVisible();
-        await page.getByTestId('tab-preferences').click();
+        // 2. Verify Canonical Clinic Settings (/app/admin/settings)
+        await page.goto(`${BASE_URL}/app/admin`);
+        await expect(page.locator('a[data-sidebar-id="admin-settings"]')).toBeVisible();
+        await page.locator('a[data-sidebar-id="admin-settings"]').click();
+        await page.waitForURL('**/app/admin/settings');
         await expect(page.getByTestId('clinical-preferences-panel')).toBeVisible();
         await expect(page.getByTestId('chart-pref-digital_index_card')).toBeVisible();
         await expect(page.getByTestId('chart-pref-odontogram')).toBeVisible();

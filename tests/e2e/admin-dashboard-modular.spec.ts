@@ -96,7 +96,7 @@ test.describe('Clinic Admin Dashboard & Modular UI Restructuring E2E', () => {
         expect(bodyText).not.toContain('Foundation POC');
         expect(bodyText).not.toContain('UI System');
 
-        // Verify 7 real operational summary cards + quota banner
+        // Verify 7 real operational summary cards + quota banner & clean Overview Dashboard
         await expect(page.getByTestId('seat-quota-banner')).toBeVisible();
         await expect(page.getByTestId('card-appointments-summary')).toBeVisible();
         await expect(page.getByTestId('card-queue-summary')).toBeVisible();
@@ -105,10 +105,15 @@ test.describe('Clinic Admin Dashboard & Modular UI Restructuring E2E', () => {
         await expect(page.getByTestId('card-doctors-summary')).toBeVisible();
         await expect(page.getByTestId('card-admin-alerts')).toBeVisible();
         await expect(page.getByTestId('card-recent-activity')).toBeVisible();
+        await expect(page.locator('a[data-sidebar-id="dashboard"]')).toHaveAttribute('aria-current', 'page');
 
-        // 2. Navigate to /app/admin/branches, create a branch, reload & verify persistence
-        await page.getByTestId('tab-branches').click();
+        const artifactDir = '/home/zendrick/.gemini/antigravity/brain/6c66bc7f-b20f-4f9d-b73c-9fab98a5ed88';
+        await page.screenshot({ path: `${artifactDir}/p0-admin-dashboard.png` });
+
+        // 2. Navigate via real Clinic Administration sidebar to /app/admin/branches, create a branch, reload & verify persistence
+        await page.locator('a[data-sidebar-id="admin-branches"]').click();
         await page.waitForURL('**/app/admin/branches');
+        await expect(page.locator('a[data-sidebar-id="admin-branches"]')).toHaveAttribute('aria-current', 'page');
         await expect(page.getByTestId('branches-table')).toBeVisible();
 
         await page.getByTestId('btn-add-branch').click();
@@ -121,60 +126,93 @@ test.describe('Clinic Admin Dashboard & Modular UI Restructuring E2E', () => {
         await page.reload();
         await expect(page.getByTestId('branches-table')).toContainText(createdBranchName);
 
-        // 3. Return to Admin Dashboard via tab-dashboard and verify branch vs clinic-wide scope switcher
-        await page.getByTestId('tab-dashboard').click();
-        await page.waitForURL('**/app/foundation');
+        // 3. Return to Admin Dashboard via sidebar and verify branch vs clinic-wide scope switcher
+        await page.locator('a[data-sidebar-id="dashboard"]').click();
+        await page.waitForURL('**/app/admin');
         await expect(page.getByTestId('scope-btn-tenant')).toBeVisible();
         await page.getByTestId('scope-btn-tenant').click();
-        await page.waitForURL('**/app/foundation?scope=tenant');
+        await page.waitForURL('**/app/admin?scope=tenant');
         await expect(page.getByTestId('dashboard-scope-branch-pill')).toContainText('All Clinic Branches');
 
         await page.getByTestId('scope-btn-branch').click();
         await expect(page.getByTestId('dashboard-scope-branch-pill')).not.toContainText('All Clinic Branches');
 
-        // 4. Verify modular routes & sidebar links load independently cleanly
+        // 4. Verify all modular Clinic Administration sidebar routes load independently with distinct active states
         const moduleSequence = [
-            { tab: 'tab-team', url: /\/app\/admin\/team/, testId: 'team-members-table' },
-            { tab: 'tab-invitations', url: /\/app\/admin\/invitations/, testId: 'invitations-table' },
-            { tab: 'tab-dentists', url: /\/app\/admin\/doctors/, testId: 'doctors-management-table' },
-            { tab: 'tab-staff', url: /\/app\/admin\/staff-matrix/, testId: 'staff-branch-matrix-table' },
-            { tab: 'tab-branches', url: /\/app\/admin\/branches/, testId: 'branches-table' },
-            { tab: 'tab-roles', url: /\/app\/admin\/roles/, testId: 'roles-permissions-matrix' },
-            { tab: 'tab-preferences', url: /\/app\/admin\/preferences/, testId: 'clinical-preferences-panel' },
-            { tab: 'tab-exports', url: /\/app\/admin\/exports/, testId: 'exports-table' },
+            { sidebarId: 'admin-team', url: /\/app\/admin\/staff/, testId: 'team-members-table', screenshot: `${artifactDir}/p0-admin-staff.png` },
+            { sidebarId: 'admin-doctors', url: /\/app\/admin\/doctors/, testId: 'doctors-management-table' },
+            { sidebarId: 'admin-schedules', url: /\/app\/admin\/schedules/, testId: 'workforce-schedules-table', screenshot: `${artifactDir}/p0-admin-schedules.png` },
+            { sidebarId: 'admin-branches', url: /\/app\/admin\/branches/, testId: 'branches-table' },
+            { sidebarId: 'admin-roles', url: /\/app\/admin\/roles/, testId: 'roles-permissions-matrix' },
+            { sidebarId: 'admin-reports', url: /\/app\/admin\/reports/, testId: 'reports-kpi-grid', screenshot: `${artifactDir}/p0-admin-reports.png` },
+            { sidebarId: 'admin-settings', url: /\/app\/admin\/settings/, testId: 'clinical-preferences-panel' },
+            { sidebarId: 'audit-logs', url: /\/app\/audit-logs/, testId: 'audit-logs-root' },
         ];
 
         for (const mod of moduleSequence) {
-            await page.getByTestId(mod.tab).click();
+            await page.locator(`a[data-sidebar-id="${mod.sidebarId}"]`).click();
             await expect(page).toHaveURL(mod.url);
             await expect(page.getByTestId(mod.testId)).toBeVisible();
+            if (mod.sidebarId === 'admin-team') {
+                await page.getByTestId('staff-view-invitations').click();
+                await expect(page.getByTestId('invitations-table')).toBeVisible();
+                await page.getByTestId('staff-view-matrix').click();
+                await expect(page.getByTestId('staff-branch-matrix-table')).toBeVisible();
+                await page.getByTestId('staff-view-directory').click();
+                await expect(page.getByTestId('team-members-table')).toBeVisible();
+            }
+            if (mod.screenshot) {
+                await page.screenshot({ path: mod.screenshot });
+            }
             const text = await page.locator('body').innerText();
             expect(text).not.toContain('UI System');
         }
 
-        // Verify browser Back & Forward navigation between dedicated routes
+        // Verify direct deep-link refresh & browser Back / Forward navigation between dedicated routes
+        await page.goto('/app/admin/schedules');
+        await page.reload();
+        await expect(page).toHaveURL(/\/app\/admin\/schedules/);
+        await expect(page.getByTestId('workforce-schedules-table')).toBeVisible();
+
+        await page.locator('a[data-sidebar-id="admin-reports"]').click();
+        await expect(page).toHaveURL(/\/app\/admin\/reports/);
         await page.goBack();
-        await expect(page).toHaveURL(/\/app\/admin\/preferences/);
+        await expect(page).toHaveURL(/\/app\/admin\/schedules/);
         await page.goForward();
-        await expect(page).toHaveURL(/\/app\/admin\/exports/);
+        await expect(page).toHaveURL(/\/app\/admin\/reports/);
 
         // 5. Verify mobile responsiveness at 390x844 with zero horizontal overflow
         await page.setViewportSize({ width: 390, height: 844 });
-        await page.goto('/app/foundation');
+        await page.goto('/app/admin');
         await expect(page.getByTestId('card-appointments-summary')).toBeVisible();
+        await page.screenshot({ path: `${artifactDir}/p0-admin-mobile.png` });
         const mobileOverflowDashboard = await page.evaluate(
             () => document.documentElement.scrollWidth > window.innerWidth + 2
         );
         expect(mobileOverflowDashboard).toBe(false);
 
-        await page.goto('/app/admin/team');
+        await page.goto('/app/admin/staff');
         await expect(page.getByTestId('team-members-table')).toBeVisible();
-        const mobileOverflowTeam = await page.evaluate(
+        const mobileOverflowStaff = await page.evaluate(
             () => document.documentElement.scrollWidth > window.innerWidth + 2
         );
-        expect(mobileOverflowTeam).toBe(false);
+        expect(mobileOverflowStaff).toBe(false);
 
-        // 6. Verify RBAC denies non-admin staff on /app/admin/* and renders safe overview on /app/foundation
+        await page.goto('/app/admin/schedules');
+        await expect(page.getByTestId('workforce-schedules-table')).toBeVisible();
+        const mobileOverflowSchedules = await page.evaluate(
+            () => document.documentElement.scrollWidth > window.innerWidth + 2
+        );
+        expect(mobileOverflowSchedules).toBe(false);
+
+        await page.goto('/app/admin/reports');
+        await expect(page.getByTestId('reports-kpi-grid')).toBeVisible();
+        const mobileOverflowReports = await page.evaluate(
+            () => document.documentElement.scrollWidth > window.innerWidth + 2
+        );
+        expect(mobileOverflowReports).toBe(false);
+
+        // 6. Verify RBAC denies non-admin staff & doctor on /app/admin/*
         await page.setViewportSize({ width: 1440, height: 900 });
         await page.getByTestId('user-menu-button').click();
         await page.getByTestId('menu-logout-button').click();
@@ -184,11 +222,24 @@ test.describe('Clinic Admin Dashboard & Modular UI Restructuring E2E', () => {
         await page.waitForURL('**/app/foundation');
         await expect(page.getByRole('heading', { name: 'Practice Workspace & Role Summary' }).first()).toBeVisible();
         await expect(page.getByTestId('card-collections-summary')).toHaveCount(0);
+        await expect(page.locator('a[data-sidebar-id="admin-team"]')).toHaveCount(0);
 
-        const staffTeamRes = await page.goto('/app/admin/team');
-        expect(staffTeamRes?.status()).toBe(403);
-        const staffExportsRes = await page.goto('/app/admin/exports');
-        expect(staffExportsRes?.status()).toBe(403);
+        for (const restrictedUri of ['/app/admin/staff', '/app/admin/schedules', '/app/admin/reports', '/app/admin/settings', '/app/admin/exports']) {
+            const res = await page.goto(restrictedUri);
+            expect(res?.status()).toBe(403);
+        }
+
+        // Verify doctor role cannot access admin modules either
+        await page.goto('/app/foundation');
+        await page.getByTestId('user-menu-button').click();
+        await page.getByTestId('menu-logout-button').click();
+        await page.waitForURL('**/login*');
+
+        await page.getByTestId('dev-login-doctor').click();
+        await page.waitForURL('**/app/dcc*');
+        await expect(page.locator('a[data-sidebar-id="admin-team"]')).toHaveCount(0);
+        expect((await page.goto('/app/admin/staff'))?.status()).toBe(403);
+        expect((await page.goto('/app/admin/reports'))?.status()).toBe(403);
 
         expect(serverErrors).toEqual([]);
         expect(pageErrors).toEqual([]);

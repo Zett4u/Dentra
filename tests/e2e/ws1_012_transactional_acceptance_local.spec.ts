@@ -510,8 +510,8 @@ echo json_encode(['status' => $inv->payment_status, 'paid' => (float) $inv->amou
         expect(billingDbCheck.txCount).toBe(2);
 
         // Clinic Administration: Verify Unverified Doctor -> Staff Permissions -> Audit Logs
-        await page.goto('/app/foundation');
-        await page.getByTestId('tab-dentists').click();
+        await page.goto('/app/admin');
+        await page.locator('a[data-sidebar-id="admin-doctors"]').click();
         await expect(page.locator('body')).not.toContainText('Dr. Dr.');
         const verifyBtn = page.getByTestId(`btn-verify-dentist-${fx.unverifiedDoctorId}`);
         await expect(verifyBtn).toBeVisible({ timeout: 10000 });
@@ -522,11 +522,10 @@ echo json_encode(['status' => $inv->payment_status, 'paid' => (float) $inv->amou
         ]);
         expect(verifyDocRes.status()).toBe(200);
         await page.reload();
-        await page.getByTestId('tab-dentists').click();
         await expect(page.getByTestId(`dentist-standing-${fx.unverifiedDoctorId}`)).toContainText(/verified/i);
 
         // Workforce Member Permission Drawer update
-        await page.getByTestId('tab-team').click();
+        await page.locator('a[data-sidebar-id="admin-team"]').click();
         await page.getByTestId(`btn-manage-member-${fx.staffId}`).click();
         await expect(page.getByTestId('member-detail-drawer')).toBeVisible();
         await page.getByTestId('select-member-staff-category').selectOption('administrative_staff');

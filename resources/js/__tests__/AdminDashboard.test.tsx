@@ -1,11 +1,15 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
+import AdminDashboard from '@/Pages/Admin/Dashboard';
+import AdminStaff from '@/Pages/Admin/Staff';
+import AdminSchedules from '@/Pages/Admin/Schedules';
+import AdminReports from '@/Pages/Admin/Reports';
 import FoundationIndex from '@/Pages/Foundation/Index';
 import AdminRoles from '@/Pages/Admin/Roles';
 import AdminBranches from '@/Pages/Admin/Branches';
 import AdminExports from '@/Pages/Admin/Exports';
-import type { DashboardOverviewData, SeatGovernanceProps } from '@/Components/Admin/types';
+import type { DashboardOverviewData, ReportsWorkspaceData, SeatGovernanceProps } from '@/Components/Admin/types';
 import type { EffectiveAccessProjection } from '@/types/inertia';
 
 const routerGetMock = vi.fn();
@@ -278,24 +282,46 @@ describe('Clinic Admin Dashboard & Modular Pages', () => {
         expect(screen.getByTestId('card-admin-alerts')).toHaveTextContent('1 Doctor(s) Awaiting PRC Verification');
         expect(screen.getByTestId('card-recent-activity')).toHaveTextContent('New operational branch provisioned');
 
-        // Modular Inertia route tabs
-        expect(screen.getByTestId('tab-team').getAttribute('href')).toBe('/app/admin/team');
-        expect(screen.getByTestId('tab-dentists').getAttribute('href')).toBe('/app/admin/doctors');
-        expect(screen.getByTestId('tab-branches').getAttribute('href')).toBe('/app/admin/branches');
-        expect(screen.getByTestId('tab-exports').getAttribute('href')).toBe('/app/admin/exports');
+        // Assert zero horizontal fake tab strip duplicating sidebar
+        expect(screen.queryByTestId('tab-team')).toBeNull();
+        expect(screen.queryByTestId('tab-dashboard')).toBeNull();
 
-        // Scope switcher delegates to backend route with scope=tenant
+        // Sidebar links point to real independent Admin routes
+        expect(document.querySelector('a[data-sidebar-id="dashboard"]')?.getAttribute('href')).toBe('/app/admin');
+        expect(document.querySelector('a[data-sidebar-id="admin-team"]')?.getAttribute('href')).toBe('/app/admin/staff');
+        expect(document.querySelector('a[data-sidebar-id="admin-doctors"]')?.getAttribute('href')).toBe('/app/admin/doctors');
+        expect(document.querySelector('a[data-sidebar-id="admin-schedules"]')?.getAttribute('href')).toBe('/app/admin/schedules');
+        expect(document.querySelector('a[data-sidebar-id="admin-branches"]')?.getAttribute('href')).toBe('/app/admin/branches');
+        expect(document.querySelector('a[data-sidebar-id="admin-roles"]')?.getAttribute('href')).toBe('/app/admin/roles');
+        expect(document.querySelector('a[data-sidebar-id="admin-reports"]')?.getAttribute('href')).toBe('/app/admin/reports');
+        expect(document.querySelector('a[data-sidebar-id="admin-settings"]')?.getAttribute('href')).toBe('/app/admin/settings');
+        expect(document.querySelector('a[data-sidebar-id="audit-logs"]')?.getAttribute('href')).toBe('/app/audit-logs');
+
+        // Scope switcher delegates to canonical /app/admin route with scope=tenant
         fireEvent.click(screen.getByTestId('scope-btn-tenant'));
         expect(routerGetMock).toHaveBeenCalledWith(
-            '/app/foundation',
+            '/app/admin',
             { scope: 'tenant' },
             expect.objectContaining({ preserveState: true, preserveScroll: true })
         );
     });
 
+    it('shows explicit error state instead of fake zeros when dashboard data fails to load', () => {
+        render(
+            <AdminDashboard
+                {...mockSharedPageProps}
+                dashboard={null}
+                branches={[]}
+                seatGovernance={sampleSeatGovernance}
+            />
+        );
+        expect(screen.getByTestId('dashboard-data-error')).toBeInTheDocument();
+        expect(screen.queryByTestId('card-collections-summary')).toBeNull();
+    });
+
     it('gates Starter plan queue/collections and hides write actions in expired read-only mode', () => {
         render(
-            <FoundationIndex
+            <AdminDashboard
                 {...mockSharedPageProps}
                 effectiveAccess={{
                     ...mockSharedPageProps.effectiveAccess,
@@ -307,7 +333,6 @@ describe('Clinic Admin Dashboard & Modular Pages', () => {
                     canCreate: false,
                     canUpdate: false,
                 }}
-                isAdmin={true}
                 adminPermissions={{
                     can_manage_team: false,
                     can_invite_staff: false,
@@ -334,7 +359,6 @@ describe('Clinic Admin Dashboard & Modular Pages', () => {
         expect(screen.queryByTestId('btn-add-branch')).toBeNull();
         expect(screen.queryByTestId('scope-btn-tenant')).toBeNull();
         expect(screen.getAllByText(/Pro Plan Feature/i)).toHaveLength(2);
-        expect(screen.getByTestId('tab-exports')).toBeInTheDocument();
     });
 
     it('renders safe capability overview without admin metrics for non-admin staff', () => {
@@ -353,7 +377,7 @@ describe('Clinic Admin Dashboard & Modular Pages', () => {
         expect(screen.queryByTestId('card-collections-summary')).toBeNull();
     });
 
-    it('renders dedicated modular Admin pages (Roles, Branches, Exports) cleanly', () => {
+    it('renders dedicated modular Admin pages (Staff, Schedules, Reports, Roles, Branches, Exports) cleanly', () => {
         const perms = {
             can_manage_team: true,
             can_invite_staff: true,
@@ -362,13 +386,97 @@ describe('Clinic Admin Dashboard & Modular Pages', () => {
             can_edit_branches: true,
             can_toggle_branches: true,
             can_manage_preferences: true,
+            can_manage_roles: true,
+            can_manage_schedules: true,
+            can_view_reports: true,
             can_export_data: true,
         };
+
+        const sampleBranches = [
+            { id: 20, name: 'Makati Flagship', slug: 'makati', status: 'active' as const, address: 'Makati', phone: '123', operating_hours: '9-6', memberships_count: 4 },
+        ];
+
+        const { unmount: unmountStaff } = render(
+            <AdminStaff
+                {...mockSharedPageProps}
+                adminPermissions={perms}
+                seatGovernance={sampleSeatGovernance}
+                branches={sampleBranches}
+                members={[{
+                    user_id: 3,
+                    name: 'Camille Reception',
+                    email: 'camille@clinic.ph',
+                    tenant_role: 'staff',
+                    staff_category: 'receptionist',
+                    status: 'active',
+                    assigned_branch_ids: [20],
+                }]}
+                invitations={[]}
+            />
+        );
+        expect(screen.getByTestId('team-members-table')).toHaveTextContent('Camille Reception');
+        fireEvent.click(screen.getByTestId('staff-view-matrix'));
+        expect(screen.getByTestId('staff-branch-matrix-table')).toBeInTheDocument();
+        unmountStaff();
+
+        const { unmount: unmountSchedules } = render(
+            <AdminSchedules
+                {...mockSharedPageProps}
+                adminPermissions={perms}
+                seatGovernance={sampleSeatGovernance}
+                branches={sampleBranches}
+                dentists={[]}
+                scheduleSummary={{
+                    today: '2026-11-12',
+                    timezone: 'Asia/Manila',
+                    total_doctors: 0,
+                    configured_branch_schedules: 0,
+                    on_leave_today_count: 0,
+                    upcoming_appointments_total: 0,
+                }}
+            />
+        );
+        expect(screen.getByTestId('workforce-schedules-table')).toBeInTheDocument();
+        unmountSchedules();
+
+        const sampleReports: ReportsWorkspaceData = {
+            generated_at: '2026-11-12T08:00:00+08:00',
+            currency: 'PHP',
+            overview: sampleDashboard,
+            branch_breakdown: [
+                {
+                    branch_id: 20,
+                    branch_name: 'Makati Flagship',
+                    status: 'active',
+                    today_appointments: 8,
+                    active_queue: 4,
+                    month_collected: 145000,
+                    outstanding_balance: 3200,
+                    pending_follow_ups: 6,
+                    active_workforce: 5,
+                },
+            ],
+            notification_health: { sent_30d: 18, failed_30d: 0 },
+            entitlements: { has_billing: true, has_queue: true, can_export_data: true },
+        };
+        const { unmount: unmountReports } = render(
+            <AdminReports
+                {...mockSharedPageProps}
+                adminPermissions={perms}
+                seatGovernance={sampleSeatGovernance}
+                branches={sampleBranches}
+                reports={sampleReports}
+                exports={[]}
+            />
+        );
+        expect(screen.getByTestId('reports-branch-table')).toHaveTextContent('Makati Flagship');
+        unmountReports();
 
         const { unmount: unmountRoles } = render(
             <AdminRoles {...mockSharedPageProps} adminPermissions={perms} seatGovernance={sampleSeatGovernance} />
         );
         expect(screen.getByTestId('roles-permissions-matrix')).toHaveTextContent('Patient Registration');
+        expect(screen.getByTestId('rbac-guardrails-banner')).toHaveTextContent('Clinical Chart Isolation');
         unmountRoles();
 
         const { unmount: unmountBranches } = render(
@@ -376,7 +484,7 @@ describe('Clinic Admin Dashboard & Modular Pages', () => {
                 {...mockSharedPageProps}
                 adminPermissions={perms}
                 seatGovernance={sampleSeatGovernance}
-                branches={[{ id: 20, name: 'Makati Flagship', slug: 'makati', status: 'active', address: 'Makati', phone: '123', operating_hours: '9-6', memberships_count: 4 }]}
+                branches={sampleBranches}
             />
         );
         expect(screen.getByTestId('branches-table')).toHaveTextContent('Makati Flagship');
