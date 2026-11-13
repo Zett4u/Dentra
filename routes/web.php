@@ -227,6 +227,7 @@ Route::middleware(['auth', 'platform.operator'])->prefix('app/platform')->name('
     Route::get('/integrations/xoftware', fn () => redirect()->route('app.platform.settings', ['tab' => 'connection']))->name('integrations.xoftware');
     Route::post('/integrations/xoftware/pairing-request', [PlatformConnectionController::class, 'generatePairingRequest'])->name('integrations.xoftware.pairing-request');
     Route::post('/integrations/xoftware/complete-pairing', [PlatformConnectionController::class, 'completePairing'])->name('integrations.xoftware.complete-pairing');
+    Route::post('/integrations/xoftware/cancel-staged-pairing', [PlatformConnectionController::class, 'cancelStagedPairing'])->name('integrations.xoftware.cancel-staged-pairing');
     Route::post('/integrations/xoftware/test-connection', [PlatformConnectionController::class, 'testConnection'])->name('integrations.xoftware.test-connection');
     Route::post('/integrations/xoftware/rotate-keys', [PlatformConnectionController::class, 'rotateKeys'])->name('integrations.xoftware.rotate-keys');
     Route::post('/integrations/xoftware/disconnect', [PlatformConnectionController::class, 'disconnect'])->name('integrations.xoftware.disconnect');

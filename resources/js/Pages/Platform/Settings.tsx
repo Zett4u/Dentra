@@ -103,6 +103,7 @@ export default function PlatformSettings({
     // Pairing inputs
     const [issuerUrl, setIssuerUrl] = useState(trust?.central_issuer || defaultIssuer);
     const [pairingToken, setPairingToken] = useState('');
+    const [hasStagedPairing, setHasStagedPairing] = useState(Boolean(trust?.has_staged_pairing));
 
     const copyToClipboard = (text: string, label: string) => {
         navigator.clipboard.writeText(text);
@@ -129,7 +130,14 @@ export default function PlatformSettings({
             const data = await resp.json();
             if (resp.ok && data.status === 'success') {
                 setPairingRequest(data.data);
-                setFeedback({ type: 'success', message: 'Fresh Libsodium Ed25519 pairing request generated. Private key encrypted at rest.' });
+                setHasStagedPairing(true);
+                setShowPairingBridge(true);
+                setFeedback({
+                    type: 'success',
+                    message: isPaired
+                        ? 'Candidate Ed25519 keypair staged safely. Active connection remains 100% operational.'
+                        : 'Fresh Libsodium Ed25519 pairing request generated. Private key encrypted at rest.',
+                });
             } else {
                 setFeedback({ type: 'error', message: data.message || 'Failed to generate pairing request.' });
             }
@@ -137,6 +145,30 @@ export default function PlatformSettings({
             setFeedback({ type: 'error', message: err.message || 'Network error occurred.' });
         } finally {
             setIsGenerating(false);
+        }
+    };
+
+    const handleCancelStagedPairing = async () => {
+        try {
+            const resp = await fetch('/app/platform/integrations/xoftware/cancel-staged-pairing', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement)?.content || '',
+                },
+            });
+            const data = await resp.json();
+            if (resp.ok) {
+                setPairingRequest(null);
+                setHasStagedPairing(false);
+                setFeedback({
+                    type: 'success',
+                    message: 'Staged pairing candidate discarded. Active pairing remains authoritative.',
+                });
+            }
+        } catch (err: any) {
+            setFeedback({ type: 'error', message: err.message || 'Failed to cancel staged pairing.' });
         }
     };
 
@@ -450,8 +482,19 @@ export default function PlatformSettings({
                         <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-2xs space-y-4">
                             <div className="flex items-center justify-between">
                                 <div>
-                                    <h3 className="text-sm font-bold text-slate-900">Pairing Handshake &amp; Bridge Setup</h3>
-                                    <p className="text-xs text-slate-500">Initiate Libsodium Ed25519 pairing with Central Xoftware X</p>
+                                    <div className="flex items-center gap-2">
+                                        <h3 className="text-sm font-bold text-slate-900">Pairing Handshake &amp; Bridge Setup</h3>
+                                        {isPaired && (
+                                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 uppercase">
+                                                Active Trust Bound
+                                            </span>
+                                        )}
+                                    </div>
+                                    <p className="text-xs text-slate-500">
+                                        {isPaired
+                                            ? 'Active Libsodium Ed25519 pairing is established. Staging a new request preserves live traffic.'
+                                            : 'Initiate Libsodium Ed25519 pairing with Central Xoftware X'}
+                                    </p>
                                 </div>
                                 <div className="flex items-center gap-2">
                                     <button
@@ -466,25 +509,50 @@ export default function PlatformSettings({
                                         onClick={handleGenerateRequest}
                                         disabled={isGenerating}
                                         className="px-3 py-1.5 rounded-xl bg-purple-900 text-white text-xs font-bold hover:bg-purple-950 disabled:opacity-50"
+                                        data-testid="btn-generate-pairing-request"
                                     >
-                                        {isGenerating ? 'Generating...' : 'Generate Pairing Request'}
+                                        {isGenerating
+                                            ? 'Generating...'
+                                            : isPaired
+                                            ? 'Stage New Keypair'
+                                            : 'Generate Pairing Request'}
                                     </button>
                                 </div>
                             </div>
 
                             {showPairingBridge && (
                                 <div className="space-y-4 pt-2 border-t border-slate-100">
+                                    {isPaired && (
+                                        <div className="p-3.5 rounded-xl bg-blue-50/70 border border-blue-200/70 text-xs text-blue-900 flex items-start gap-2">
+                                            <i className="bi bi-shield-check text-blue-700 text-sm mt-0.5" />
+                                            <div>
+                                                <span className="font-bold">Active Trust Safeguard Active:</span> The registered satellite identity continues signing live M2M requests uninterrupted. Generating a request only stages candidate keys until Central confirms enrollment.
+                                            </div>
+                                        </div>
+                                    )}
+
                                     {pairingRequest && (
                                         <div className="p-4 rounded-xl bg-slate-900 text-slate-100 font-mono text-xs space-y-2">
                                             <div className="flex items-center justify-between text-slate-400 text-[10px]">
-                                                <span>Single-Use Pairing Request Payload</span>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => copyToClipboard(JSON.stringify(pairingRequest), 'req_json')}
-                                                    className="text-teal-400 hover:underline"
-                                                >
-                                                    {copiedKey === 'req_json' ? 'Copied!' : 'Copy JSON'}
-                                                </button>
+                                                <span>Single-Use Candidate Pairing Payload ({pairingRequest.is_staged ? 'Staged' : 'Pending'})</span>
+                                                <div className="flex items-center gap-2">
+                                                    {pairingRequest.is_staged && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={handleCancelStagedPairing}
+                                                            className="text-amber-400 hover:underline"
+                                                        >
+                                                            Discard Staged Key
+                                                        </button>
+                                                    )}
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => copyToClipboard(JSON.stringify(pairingRequest), 'req_json')}
+                                                        className="text-teal-400 hover:underline"
+                                                    >
+                                                        {copiedKey === 'req_json' ? 'Copied!' : 'Copy JSON'}
+                                                    </button>
+                                                </div>
                                             </div>
                                             <pre className="overflow-x-auto text-[11px] max-h-36">
                                                 {JSON.stringify(pairingRequest, null, 2)}

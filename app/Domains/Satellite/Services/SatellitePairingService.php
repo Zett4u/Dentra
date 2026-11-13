@@ -9,7 +9,9 @@ use App\Models\SatellitePairingTrust;
 use App\Models\TenantSubscription;
 use DomainException;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use RuntimeException;
 use SodiumException;
@@ -164,25 +166,47 @@ class SatellitePairingService
             $trust->deployment_uuid = $depUuid;
         }
 
-        $trust->deployment_name = $name;
-        $trust->environment = $env;
-        $trust->satellite_public_key = $keys['public_key'];
-        $trust->setPrivateKey($keys['private_key']);
-        $trust->pairing_status = 'pending';
-        $trust->metadata = array_merge($trust->metadata ?? [], [
-            'request_generated_at' => now()->toIso8601String(),
-            'satellite_fingerprint' => $fingerprint,
-        ]);
-        $trust->save();
+        $isCurrentlyPaired = $trust->isPaired();
+
+        if ($isCurrentlyPaired) {
+            // SAFE STAGING INVARIANT: Never destroy or desynchronize an active paired keypair.
+            // Active satellite_public_key and private key remain authoritative for live M2M requests.
+            // Candidate keys are staged until completePairing() cryptographically confirms Central acceptance.
+            $metadata = $trust->metadata ?? [];
+            $metadata['staged_pairing'] = [
+                'public_key' => $keys['public_key'],
+                'private_key_ciphertext' => Crypt::encryptString($keys['private_key']),
+                'fingerprint' => $fingerprint,
+                'staged_at' => now()->toIso8601String(),
+                'deployment_name' => $name,
+                'environment' => $env,
+            ];
+            $trust->metadata = $metadata;
+            $trust->save();
+        } else {
+            // Initial enrollment or recovery from unpaired state
+            $trust->deployment_name = $name;
+            $trust->environment = $env;
+            $trust->satellite_public_key = $keys['public_key'];
+            $trust->setPrivateKey($keys['private_key']);
+            $trust->pairing_status = 'pending';
+            $trust->metadata = array_merge($trust->metadata ?? [], [
+                'request_generated_at' => now()->toIso8601String(),
+                'satellite_fingerprint' => $fingerprint,
+            ]);
+            $trust->save();
+        }
 
         SatelliteConnectionLog::record(
-            eventType: 'pairing_request_generated',
+            eventType: $isCurrentlyPaired ? 'pairing_request_staged' : 'pairing_request_generated',
             direction: 'internal',
             status: 'success',
             payloadSummary: [
                 'deployment_uuid' => $depUuid,
                 'satellite_fingerprint' => $fingerprint,
                 'environment' => $env,
+                'is_staged' => $isCurrentlyPaired,
+                'active_fingerprint' => $isCurrentlyPaired ? $this->computeFingerprint($trust->satellite_public_key) : null,
             ]
         );
 
@@ -194,6 +218,8 @@ class SatellitePairingService
             'satellite_fingerprint' => $fingerprint,
             'generated_at' => $timestamp,
             'hostname' => request()?->getHost() ?? gethostname(),
+            'is_staged' => $isCurrentlyPaired,
+            'active_fingerprint' => $isCurrentlyPaired ? $this->computeFingerprint($trust->satellite_public_key) : null,
             'pairing_code' => base64_encode(json_encode([
                 'deployment_uuid' => $depUuid,
                 'public_key' => $keys['public_key'],
@@ -217,12 +243,31 @@ class SatellitePairingService
         $startTime = microtime(true);
         $trust = SatellitePairingTrust::current();
 
-        if (! $trust || empty($trust->satellite_public_key)) {
+        if (! $trust || (empty($trust->satellite_public_key) && empty($trust->metadata['staged_pairing']))) {
             throw new DomainException('No pending pairing request found. Please generate a pairing request first.');
         }
 
-        $satellitePrivateKey = $trust->getPrivateKey();
-        if (empty($satellitePrivateKey)) {
+        // Resolve candidate keypair: prefer staged candidate if present
+        $metadata = $trust->metadata ?? [];
+        $staged = $metadata['staged_pairing'] ?? null;
+        $isPromotingStaged = false;
+
+        if ($staged && ! empty($staged['public_key']) && ! empty($staged['private_key_ciphertext'])) {
+            try {
+                $candidatePublicKey = (string) $staged['public_key'];
+                $candidatePrivateKey = Crypt::decryptString($staged['private_key_ciphertext']);
+                $isPromotingStaged = true;
+            } catch (\Throwable $e) {
+                Log::warning("Could not decrypt staged pairing private key: {$e->getMessage()}");
+                $candidatePublicKey = (string) $trust->satellite_public_key;
+                $candidatePrivateKey = $trust->getPrivateKey();
+            }
+        } else {
+            $candidatePublicKey = (string) $trust->satellite_public_key;
+            $candidatePrivateKey = $trust->getPrivateKey();
+        }
+
+        if (empty($candidatePublicKey) || empty($candidatePrivateKey)) {
             throw new DomainException('Local satellite private key is missing or cannot be decrypted.');
         }
 
@@ -235,7 +280,7 @@ class SatellitePairingService
             try {
                 $response = Http::timeout(10)->post($targetUrl, [
                     'token' => trim($pairingToken),
-                    'public_key' => $trust->satellite_public_key,
+                    'public_key' => $candidatePublicKey,
                     'deployment_uuid' => $trust->deployment_uuid,
                     'metadata' => [
                         'client_type' => 'DENTRA-V2-Satellite',
@@ -276,15 +321,30 @@ class SatellitePairingService
             throw new DomainException('Either a Central pairing token or a Central pairing response payload must be provided.');
         }
 
-        // Verify Central platform's handshake proof and identity
+        // Verify Central platform's handshake proof and identity against candidate key
         $centralTrust = $this->verifyCentralHandshakeProof(
             handshakeData: $handshakeData,
             expectedDeploymentUuid: $trust->deployment_uuid,
-            satellitePublicKey: $trust->satellite_public_key,
+            satellitePublicKey: $candidatePublicKey,
             trustedCentralFingerprint: $trustedCentralFingerprint,
             trustedCentralPublicKey: $trustedCentralPublicKey,
             centralIssuerUrl: $centralIssuerUrl
         );
+
+        // Rotation grace: retain previous active key if promoting staged key
+        if ($isPromotingStaged) {
+            if (! empty($trust->satellite_public_key) && $trust->satellite_public_key !== $candidatePublicKey) {
+                $previousKeys = $metadata['previous_keys'] ?? [];
+                $previousKeys[] = [
+                    'public_key' => $trust->satellite_public_key,
+                    'rotated_at' => now()->toIso8601String(),
+                ];
+                $metadata['previous_keys'] = array_slice($previousKeys, -5);
+            }
+            $trust->satellite_public_key = $candidatePublicKey;
+            $trust->setPrivateKey($candidatePrivateKey);
+            unset($metadata['staged_pairing']);
+        }
 
         // Atomically update local trust state
         $trust->central_issuer = $centralTrust['issuer'];
@@ -294,6 +354,7 @@ class SatellitePairingService
         $trust->pairing_status = 'paired';
         $trust->last_successful_sync_at = now();
         $trust->last_error_message = null;
+        $trust->metadata = $metadata;
         $trust->save();
 
         $latencyMs = (int) round((microtime(true) - $startTime) * 1000);
@@ -307,6 +368,7 @@ class SatellitePairingService
                 'central_kid' => $centralTrust['key_id'],
                 'central_fingerprint' => $centralTrust['public_key_fingerprint'],
                 'deployment_uuid' => $trust->deployment_uuid,
+                'satellite_fingerprint' => $this->computeFingerprint($candidatePublicKey),
             ]
         );
 
@@ -314,7 +376,43 @@ class SatellitePairingService
             'status' => 'paired',
             'deployment_uuid' => $trust->deployment_uuid,
             'central_trust' => $centralTrust,
+            'satellite_fingerprint' => $this->computeFingerprint($candidatePublicKey),
             'verified_at' => now()->toIso8601String(),
+        ];
+    }
+
+    /**
+     * Cancel a staged candidate pairing request without modifying the active paired trust.
+     */
+    public function cancelStagedPairing(): array
+    {
+        $trust = SatellitePairingTrust::current();
+        if (! $trust) {
+            throw new DomainException('No satellite trust record found.');
+        }
+
+        $metadata = $trust->metadata ?? [];
+        if (isset($metadata['staged_pairing'])) {
+            unset($metadata['staged_pairing']);
+            $trust->metadata = $metadata;
+            $trust->save();
+
+            SatelliteConnectionLog::record(
+                eventType: 'staged_pairing_cancelled',
+                direction: 'internal',
+                status: 'success',
+                payloadSummary: [
+                    'deployment_uuid' => $trust->deployment_uuid,
+                    'active_status' => $trust->pairing_status,
+                ]
+            );
+        }
+
+        return [
+            'status' => 'success',
+            'message' => 'Staged pairing request cancelled. Active pairing remains unchanged.',
+            'active_status' => $trust->pairing_status,
+            'active_fingerprint' => $trust->satellite_public_key ? $this->computeFingerprint($trust->satellite_public_key) : null,
         ];
     }
 

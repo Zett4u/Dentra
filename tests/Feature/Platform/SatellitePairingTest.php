@@ -272,4 +272,45 @@ class SatellitePairingTest extends TestCase
         // Verify zero leakage check passes
         $this->assertEquals('passed', $response->json('data.checks.audit_zero_leakage.status'));
     }
+
+    public function test_generating_pairing_request_when_already_paired_preserves_active_trust(): void
+    {
+        // 1. Establish active paired trust
+        $keys = $this->service->generateKeyPair();
+        $trust = SatellitePairingTrust::create([
+            'deployment_uuid' => 'ee4327ce-154a-41c9-a852-8b26356a782e',
+            'deployment_name' => 'Active Clinic',
+            'environment' => 'staging',
+            'satellite_public_key' => $keys['public_key'],
+            'satellite_private_key_ciphertext' => \Illuminate\Support\Facades\Crypt::encryptString($keys['private_key']),
+            'central_issuer' => 'https://staging.xoftwarex.com',
+            'central_public_key' => 'central-pk-123',
+            'central_signing_kid' => 'kid-1',
+            'pairing_status' => 'paired',
+        ]);
+
+        $activePublicKey = $trust->satellite_public_key;
+
+        // 2. Generate a new pairing request while paired
+        $data = $this->service->generatePairingRequest('Active Clinic', 'staging');
+
+        $trust->refresh();
+
+        // 3. MANDATORY INVARIANT: Active pairing MUST NOT be modified or desynchronized!
+        $this->assertTrue($data['is_staged']);
+        $this->assertEquals('paired', $trust->pairing_status);
+        $this->assertEquals($activePublicKey, $trust->satellite_public_key);
+        $this->assertNotEquals($data['satellite_public_key'], $trust->satellite_public_key);
+        $this->assertNotEmpty($trust->metadata['staged_pairing']);
+        $this->assertEquals($data['satellite_public_key'], $trust->metadata['staged_pairing']['public_key']);
+
+        // 4. Cancel staged pairing
+        $cancelResult = $this->service->cancelStagedPairing();
+        $this->assertEquals('success', $cancelResult['status']);
+
+        $trust->refresh();
+        $this->assertEquals('paired', $trust->pairing_status);
+        $this->assertEquals($activePublicKey, $trust->satellite_public_key);
+        $this->assertArrayNotHasKey('staged_pairing', $trust->metadata ?? []);
+    }
 }

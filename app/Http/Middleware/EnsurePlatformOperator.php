@@ -181,7 +181,10 @@ class EnsurePlatformOperator
             'message' => $message,
             'reasonCode' => $code,
             'isPlanUpgradeRequired' => false,
+            'isPlatformDenial' => true,
             'requestedPath' => $request->path(),
+            'correlationId' => 'diag_'.bin2hex(random_bytes(6)),
+            'centralIssuer' => config('services.xoftware_x.issuer', 'https://staging.xoftwarex.com'),
         ])->toResponse($request)->setStatusCode($status);
     }
 }

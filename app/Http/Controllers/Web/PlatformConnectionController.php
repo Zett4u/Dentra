@@ -146,6 +146,27 @@ class PlatformConnectionController extends Controller
     }
 
     /**
+     * Cancel staged candidate pairing request without touching active pairing.
+     */
+    public function cancelStagedPairing(Request $request): JsonResponse
+    {
+        try {
+            $result = $this->pairingService->cancelStagedPairing();
+
+            return response()->json([
+                'status' => 'success',
+                'message' => 'Staged pairing request cancelled. Active pairing remains unchanged.',
+                'data' => $result,
+            ]);
+        } catch (\Throwable $e) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Failed to cancel staged pairing: ' . $e->getMessage(),
+            ], 500);
+        }
+    }
+
+    /**
      * Run 9-point Mutual Connection Diagnostics.
      */
     public function testConnection(Request $request): JsonResponse

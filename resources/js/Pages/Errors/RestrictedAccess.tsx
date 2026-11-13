@@ -7,9 +7,12 @@ interface RestrictedAccessProps {
     message?: string;
     reasonCode?: string;
     isPlanUpgradeRequired?: boolean;
+    isPlatformDenial?: boolean;
     planCode?: string;
     subscriptionState?: string;
     requestedPath?: string;
+    correlationId?: string;
+    centralIssuer?: string;
 }
 
 export default function RestrictedAccess({
@@ -18,26 +21,43 @@ export default function RestrictedAccess({
     message,
     reasonCode = 'RESTRICTED_ACCESS',
     isPlanUpgradeRequired = false,
+    isPlatformDenial = false,
     planCode,
     requestedPath = '/app/foundation',
+    correlationId,
+    centralIssuer = 'https://staging.xoftwarex.com',
 }: RestrictedAccessProps) {
+    const isPlatformOp = isPlatformDenial ||
+        reasonCode.startsWith('PLATFORM_') ||
+        reasonCode.startsWith('ERR_CENTRAL') ||
+        reasonCode === 'ERR_MFA_REQUIRED' ||
+        requestedPath.startsWith('/app/platform');
+
     const resolvedTitle =
         title ||
-        (isPlanUpgradeRequired
-            ? 'Clinic Pro Plan Required'
-            : 'Restricted Module Access');
+        (isPlatformOp
+            ? (reasonCode.startsWith('ERR_CENTRAL')
+                ? 'Central Authority Connection Disrupted'
+                : 'Platform Operator Authorization Required')
+            : (isPlanUpgradeRequired
+                ? 'Clinic Pro Plan Required'
+                : 'Restricted Module Access'));
 
     const resolvedMessage =
         message ||
-        (isPlanUpgradeRequired
-            ? 'This clinical or financial module is not included in your current Starter plan. Upgrade to Clinic Pro to unlock Electronic Medical Records (EMR), Odontogram Charting, Live Queue Management, Clinic Packages, and POS Billing.'
-            : 'Your current clinic role, branch assignment, or subscription standing does not grant access to this destination.');
+        (isPlatformOp
+            ? (reasonCode.startsWith('ERR_CENTRAL')
+                ? 'DENTRA could not reach or verify operator status with Central Xoftware X control plane. Please check network connectivity or retry.'
+                : 'Access to satellite platform operations is strictly reserved for verified Central Xoftware X Platform Super Admins.')
+            : (isPlanUpgradeRequired
+                ? 'This clinical or financial module is not included in your current Starter plan. Upgrade to Clinic Pro to unlock Electronic Medical Records (EMR), Odontogram Charting, Live Queue Management, Clinic Packages, and POS Billing.'
+                : 'Your current clinic role, branch assignment, or subscription standing does not grant access to this destination.'));
 
     return (
         <AppShellLayout
-            activeSection="overview"
+            activeSection={isPlatformOp ? 'platform-overview' : 'overview'}
             title={resolvedTitle}
-            subtitle="Authoritative Access & Subscription Entitlement Gate"
+            subtitle={isPlatformOp ? 'Central Identity & Satellite Trust Gate' : 'Authoritative Access & Subscription Entitlement Gate'}
         >
             <Head title={resolvedTitle} />
 
@@ -47,19 +67,29 @@ export default function RestrictedAccess({
             >
                 <div
                     className={`px-6 py-5 border-b flex items-center gap-3.5 ${
-                        isPlanUpgradeRequired
-                            ? 'bg-amber-50/80 border-amber-200/80 text-amber-950'
-                            : 'bg-slate-50 border-slate-200 text-slate-900'
+                        isPlatformOp
+                            ? (reasonCode.startsWith('ERR_CENTRAL')
+                                ? 'bg-amber-50/80 border-amber-200/80 text-amber-950'
+                                : 'bg-purple-50/80 border-purple-200/80 text-purple-950')
+                            : (isPlanUpgradeRequired
+                                ? 'bg-amber-50/80 border-amber-200/80 text-amber-950'
+                                : 'bg-slate-50 border-slate-200 text-slate-900')
                     }`}
                 >
                     <div
                         className={`h-11 w-11 rounded-xl flex items-center justify-center shrink-0 ${
-                            isPlanUpgradeRequired
-                                ? 'bg-amber-100 text-amber-700 border border-amber-200'
-                                : 'bg-rose-100 text-rose-700 border border-rose-200'
+                            isPlatformOp
+                                ? (reasonCode.startsWith('ERR_CENTRAL')
+                                    ? 'bg-amber-100 text-amber-700 border border-amber-200'
+                                    : 'bg-purple-100 text-purple-700 border border-purple-200')
+                                : (isPlanUpgradeRequired
+                                    ? 'bg-amber-100 text-amber-700 border border-amber-200'
+                                    : 'bg-rose-100 text-rose-700 border border-rose-200')
                         }`}
                     >
-                        {isPlanUpgradeRequired ? (
+                        {isPlatformOp ? (
+                            <i className={`bi ${reasonCode.startsWith('ERR_CENTRAL') ? 'bi-cloud-slash' : 'bi-shield-lock-fill'} text-xl`} />
+                        ) : isPlanUpgradeRequired ? (
                             <i className="bi bi-stars text-xl" />
                         ) : (
                             <i className="bi bi-shield-lock-fill text-xl" />
@@ -85,7 +115,22 @@ export default function RestrictedAccess({
                         {resolvedMessage}
                     </p>
 
-                    {isPlanUpgradeRequired ? (
+                    {isPlatformOp ? (
+                        <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 text-xs text-slate-600 space-y-2">
+                            <div className="font-bold text-slate-800 flex items-center gap-1.5">
+                                <i className="bi bi-shield-check text-purple-700" />
+                                Central Platform Security Enforcement
+                            </div>
+                            <p>
+                                Satellite Platform Operations enforce Zero-PHI administrative isolation and real-time cryptographic authorization via Central Xoftware X. Clinical accounts (Doctor, Receptionist, Practice Staff, Clinic Owner) have zero platform operator privileges.
+                            </p>
+                            {correlationId && (
+                                <div className="mt-2 pt-2 border-t border-slate-200 font-mono text-[10px] text-slate-500">
+                                    Diagnostic Correlation ID: <span className="text-slate-800 font-bold">{correlationId}</span> • Authority: {centralIssuer}
+                                </div>
+                            )}
+                        </div>
+                    ) : isPlanUpgradeRequired ? (
                         <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-2">
                             <div className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
                                 <i className="bi bi-lock-fill text-amber-600" />
@@ -108,14 +153,44 @@ export default function RestrictedAccess({
                     )}
 
                     <div className="pt-2 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100">
-                        <Link
-                            href="/app/foundation"
-                            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#122a50] hover:bg-[#1b3b6f] text-white text-xs font-bold transition shadow-xs"
-                            data-testid="btn-return-dashboard"
-                        >
-                            <i className="bi bi-arrow-left" />
-                            Return to Clinic Dashboard
-                        </Link>
+                        {isPlatformOp ? (
+                            <>
+                                <div className="flex items-center gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => window.location.reload()}
+                                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-purple-900 hover:bg-purple-950 text-white text-xs font-bold transition shadow-xs"
+                                        data-testid="btn-retry-platform-auth"
+                                    >
+                                        <i className="bi bi-arrow-clockwise" />
+                                        Retry Verification
+                                    </button>
+                                    <a
+                                        href="/auth/xoftware-redirect"
+                                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition"
+                                        data-testid="btn-reauth-central"
+                                    >
+                                        <i className="bi bi-box-arrow-in-right" />
+                                        Sign in with Central Xoftware X
+                                    </a>
+                                </div>
+                                <Link
+                                    href="/app/foundation"
+                                    className="text-xs text-slate-500 hover:text-slate-800 font-semibold no-underline"
+                                >
+                                    Return to Clinic
+                                </Link>
+                            </>
+                        ) : (
+                            <Link
+                                href="/app/foundation"
+                                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#122a50] hover:bg-[#1b3b6f] text-white text-xs font-bold transition shadow-xs"
+                                data-testid="btn-return-dashboard"
+                            >
+                                <i className="bi bi-arrow-left" />
+                                Return to Clinic Dashboard
+                            </Link>
+                        )}
                     </div>
                 </div>
             </div>
