@@ -18,7 +18,7 @@ export default function RestrictedAccess({
     message,
     reasonCode = 'RESTRICTED_ACCESS',
     isPlanUpgradeRequired = false,
-    planCode = 'clinic-starter',
+    planCode,
     requestedPath = '/app/foundation',
 }: RestrictedAccessProps) {
     const resolvedTitle =
@@ -70,7 +70,7 @@ export default function RestrictedAccess({
                             <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-white border border-slate-200 text-slate-600">
                                 HTTP {status} • {reasonCode}
                             </span>
-                            {planCode && (
+                            {isPlanUpgradeRequired && planCode && (
                                 <span className="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-md bg-slate-900 text-white">
                                     Plan: {planCode}
                                 </span>

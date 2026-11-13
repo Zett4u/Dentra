@@ -397,6 +397,31 @@ class UnifiedSuperAdminSsoTest extends TestCase
         $this->assertFalse(session()->has('platform_operator_auth'));
     }
 
+    public function test_07b_central_linked_operator_without_session_state_recovers_via_backchannel(): void
+    {
+        $user = User::factory()->create(['role' => 'admin', 'is_platform_operator' => true]);
+        ExternalIdentity::create([
+            'user_id' => $user->id,
+            'issuer' => 'xoftware_x',
+            'subject' => 'usr_recover_1',
+            'linked_at' => now(),
+        ]);
+
+        Http::fake([
+            'https://staging.xoftwarex.com/api/v1/satellite/operator-status' => Http::response(['data' => [
+                'authorized' => true,
+                'status' => 'active',
+                'mfa_verified' => true,
+                'capability' => 'dentra.platform.manage',
+                'role' => 'platform_super_admin',
+            ]], 200),
+        ]);
+
+        $response = $this->actingAs($user)->getJson('/app/platform/integrations/xoftware');
+        $this->assertNotSame(403, $response->getStatusCode());
+        $this->assertTrue(session()->has('platform_operator_auth'));
+    }
+
     public function test_07_customer_organization_owner_receives_zero_platform_operator_privileges(): void
     {
         $tenant = Tenant::create([

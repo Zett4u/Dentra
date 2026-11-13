@@ -75,6 +75,44 @@ class EnsurePlatformOperator
             return $next($request);
         }
 
+        // 1b. Session recovery: a Central-linked user whose local session lacks operator state
+        // (e.g. signed in before pairing was repaired) is re-verified against Central's
+        // authoritative back-channel. Fails closed unless Central grants dentra.platform.manage.
+        if ($request->hasSession() && ! $request->isMethod('post') && (bool) ($user->is_platform_operator ?? false)) {
+            $identity = $user->externalIdentities()->where('issuer', 'xoftware_x')->first();
+            if ($identity && ! empty($identity->subject)) {
+                $recovered = $this->platformAuthService->verifyBackchannelStatus((string) $identity->subject);
+                if ($recovered->isAuthorized()) {
+                    $this->platformAuthService->establishOperatorSession($request, $user, $recovered, (string) $identity->subject);
+                    try {
+                        SecurityAuditEvent::create([
+                            'tenant_id' => 1,
+                            'actor_type' => 'user',
+                            'actor_id' => $user->id,
+                            'action' => 'platform_operator.session_recovered',
+                            'resource_type' => 'platform_operations',
+                            'resource_id' => (string) $user->id,
+                            'ip_address' => $request->ip(),
+                            'occurred_at' => now(),
+                            'context' => ['endpoint' => $request->path()],
+                        ]);
+                    } catch (\Throwable) {
+                    }
+
+                    return $next($request);
+                }
+
+                if (str_starts_with((string) $recovered->getDenialCode(), 'ERR_CENTRAL')) {
+                    return $this->denyAccess(
+                        $request,
+                        status: 403,
+                        code: $recovered->getDenialCode(),
+                        message: (string) $recovered->getDenialReason()
+                    );
+                }
+            }
+        }
+
         // 2. Bootstrap / unlinked break-glass fallback strictly for dedicated local `system` operators
         // before Central OIDC pairing is active. Clinical/practice roles, tenant-scoped accounts,
         // Central-linked identities, and any local flag after Central OIDC pairing must fail closed.

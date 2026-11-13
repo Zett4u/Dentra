@@ -796,13 +796,13 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                                     {/* Active Operational Capabilities Badges */}
                                     <div className="pt-2 border-t border-slate-100" data-testid="user-menu-capabilities">
                                         <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5 flex items-center justify-between">
-                                            <span>Operational Capabilities</span>
+                                            <span>{isPlatformOperator ? 'Platform Authority' : 'Operational Capabilities'}</span>
                                             <span className="text-[9px] font-semibold text-teal-700 bg-teal-50 px-1.5 py-0.5 rounded">
-                                                {isDoctor && !!userCaps['queue.manage'] ? 'All-in-One Doctor' : userRole}
+                                                {isPlatformOperator ? 'Platform Operations (Zero-PHI)' : (isDoctor && !!userCaps['queue.manage'] ? 'All-in-One Doctor' : userRole)}
                                             </span>
                                         </div>
                                         <div className="flex flex-wrap gap-1">
-                                            {canSeeReception && (
+                                            {!isPlatformOperator && canSeeReception && (
                                                 <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 text-[10px] font-medium">Reception &amp; Queue</span>
                                             )}
                                             {canSeeDcc && (
