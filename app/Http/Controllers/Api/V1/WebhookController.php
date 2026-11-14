@@ -64,6 +64,34 @@ class WebhookController extends Controller
             }
         }
 
+        // Automatic Idempotent Tenant Creation for new entitled organization subscriptions
+        if (! $tenantId && ! empty($orgUuid) && (str_starts_with($eventType, 'subscription.') || in_array($eventType, ['tenant.provisioned', 'clinic.provision'], true))) {
+            $orgName = (string) ($eventData['organization']['name'] ?? $eventData['organization_name'] ?? $payload['organization_name'] ?? 'Clinic ' . substr((string) $orgUuid, 0, 8));
+            $baseSlug = Str::slug($orgName);
+            if (empty($baseSlug)) {
+                $baseSlug = 'clinic-' . substr((string) $orgUuid, 0, 8);
+            }
+            $slug = $baseSlug;
+            $counter = 1;
+            while (Tenant::where('slug', $slug)->exists()) {
+                $slug = "{$baseSlug}-{$counter}";
+                $counter++;
+            }
+
+            $tenant = Tenant::create([
+                'name' => $orgName,
+                'slug' => $slug,
+                'status' => 'active',
+                'timezone' => 'Asia/Manila',
+                'currency' => 'PHP',
+                'default_clinical_chart' => 'split',
+                'operations_mode' => 'team_based',
+                'xoftware_org_id' => $orgUuid,
+            ]);
+            $tenantId = $tenant->id;
+            Log::info("WebhookController: Auto-provisioned DENTRA tenant #{$tenantId} for central org {$orgUuid}");
+        }
+
         // 1. Fast path: Redis replay optimization
         if (! $this->securityService->checkRedisReplayFilter($webhookId)) {
             return response()->json([
@@ -357,7 +385,7 @@ class WebhookController extends Controller
                 break;
 
             case $eventType === 'tenant.provisioned':
-                Log::info("Tenant provisioned webhook received for tenant_id: [{$tenantId}], slug: [".($eventData['slug'] ?? 'none').']. Automatic tenant creation via webhook is rejected by OD-ID-2.');
+                Log::info("Tenant provisioned webhook processed for tenant_id: [{$tenantId}], org_uuid: [{$orgUuid}].");
                 break;
 
             default:

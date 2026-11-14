@@ -29,6 +29,11 @@ export default function FoundationIndex(props: FoundationPageProps) {
         auth?.user?.role ??
         'staff';
 
+    const resolvedIsAdmin =
+        typeof isAdmin === 'boolean'
+            ? isAdmin
+            : Boolean(dashboard || ['org_owner', 'admin', 'branch_admin'].includes(resolvedRole));
+
     const isPlatformOperator = Boolean(
         auth?.user?.is_platform_operator ||
         auth?.user?.role === 'system' ||

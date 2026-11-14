@@ -66,6 +66,7 @@ export default function PlatformAccounts({ accounts, currentFilter: _currentFilt
 
     // Access Management Drawer state
     const [isAccessDrawerOpen, setIsAccessDrawerOpen] = useState(false);
+    const [drawerInitialTab, setDrawerInitialTab] = useState<'password' | 'status_sessions' | 'roles' | 'security'>('password');
     const [selectedUserId, setSelectedUserId] = useState<number | null>(null);
     const [selectedUserData, setSelectedUserData] = useState<any | null>(null);
     const [currentPage, setCurrentPage] = useState(1);
@@ -329,6 +330,22 @@ export default function PlatformAccounts({ accounts, currentFilter: _currentFilt
                                                     onClick={() => {
                                                         setSelectedUserId(u.id);
                                                         setSelectedUserData(u);
+                                                        setDrawerInitialTab('password');
+                                                        setIsAccessDrawerOpen(true);
+                                                    }}
+                                                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-[#122a50] text-xs font-bold shadow-2xs transition-colors cursor-pointer"
+                                                    data-testid={`btn-password-reset-${u.id}`}
+                                                >
+                                                    <i className="bi bi-key" />
+                                                    <span>Password / Reset</span>
+                                                </button>
+
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setSelectedUserId(u.id);
+                                                        setSelectedUserData(u);
+                                                        setDrawerInitialTab('status_sessions');
                                                         setIsAccessDrawerOpen(true);
                                                     }}
                                                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold shadow-2xs transition-colors cursor-pointer"
@@ -584,6 +601,7 @@ export default function PlatformAccounts({ accounts, currentFilter: _currentFilt
                     }}
                     userId={selectedUserId}
                     initialUser={selectedUserData}
+                    initialTab={drawerInitialTab}
                     allClinics={accounts.all_clinics}
                     allBranches={accounts.all_branches}
                     onUserUpdated={() => {

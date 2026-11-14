@@ -56,6 +56,27 @@ export default function LoginNotice({
         if (!error) return null;
 
         switch (error) {
+            case 'ERR_NO_CLINIC_ENTITLEMENT':
+                return {
+                    title: 'Clinic Subscription Required',
+                    description:
+                        errorDescription ||
+                        'Your Xoftware X organization does not hold an active Clinic X subscription or commercial contract. Please visit Xoftware X to subscribe.',
+                };
+            case 'ERR_SUBSCRIPTION_EXPIRED':
+                return {
+                    title: 'Subscription Expired',
+                    description:
+                        errorDescription ||
+                        'Your clinic subscription has expired. Please renew your subscription in Xoftware X to restore operational access.',
+                };
+            case 'ERR_TENANT_PROVISIONING_PENDING':
+                return {
+                    title: 'Clinic Provisioning in Progress',
+                    description:
+                        errorDescription ||
+                        'Your clinic environment is currently being initialized. Please refresh in a few moments.',
+                };
             case 'UNAUTHORIZED_TENANT':
                 return {
                     title: 'Clinic Access Denied',

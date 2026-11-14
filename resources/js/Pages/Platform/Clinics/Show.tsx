@@ -58,6 +58,7 @@ interface Props {
 export default function ClinicShow({ clinic }: Props) {
     const [activeTab, setActiveTab] = useState<'overview' | 'users' | 'branches' | 'operations' | 'audit_support'>('overview');
     const [isAccessDrawerOpen, setIsAccessDrawerOpen] = useState(false);
+    const [drawerInitialTab, setDrawerInitialTab] = useState<'password' | 'status_sessions' | 'roles' | 'security'>('password');
     const [selectedUserId, setSelectedUserId] = useState<number | null>(null);
     const [selectedUserData, setSelectedUserData] = useState<any | null>(null);
     const [userSearchQuery, setUserSearchQuery] = useState('');
@@ -288,33 +289,64 @@ export default function ClinicShow({ clinic }: Props) {
                                                 </span>
                                             </td>
                                             <td className="py-3 px-4 text-right">
-                                                <button
-                                                    type="button"
-                                                    onClick={() => {
-                                                        setSelectedUserId(m.user_id);
-                                                        setSelectedUserData({
-                                                            id: m.user_id,
-                                                            name: m.name,
-                                                            email: m.email,
-                                                            role: m.role,
-                                                            status: m.status,
-                                                            memberships: [{
-                                                                id: m.id,
-                                                                tenant_id: clinic.id,
-                                                                tenant_name: clinic.name,
+                                                <div className="inline-flex items-center justify-end gap-1.5">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            setSelectedUserId(m.user_id);
+                                                            setSelectedUserData({
+                                                                id: m.user_id,
+                                                                name: m.name,
+                                                                email: m.email,
                                                                 role: m.role,
-                                                                staff_category: m.staff_category || undefined,
                                                                 status: m.status,
-                                                            }],
-                                                        });
-                                                        setIsAccessDrawerOpen(true);
-                                                    }}
-                                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold shadow-2xs transition-colors cursor-pointer"
-                                                    data-testid={`btn-manage-access-${m.user_id}`}
-                                                >
-                                                    <i className="bi bi-shield-lock text-slate-500" />
-                                                    <span>Manage Access</span>
-                                                </button>
+                                                                memberships: [{
+                                                                    id: m.id,
+                                                                    tenant_id: clinic.id,
+                                                                    tenant_name: clinic.name,
+                                                                    role: m.role,
+                                                                    staff_category: m.staff_category || undefined,
+                                                                    status: m.status,
+                                                                }],
+                                                            });
+                                                            setDrawerInitialTab('password');
+                                                            setIsAccessDrawerOpen(true);
+                                                        }}
+                                                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-[#122a50] text-xs font-bold shadow-2xs transition-colors cursor-pointer"
+                                                        data-testid={`btn-password-reset-${m.user_id}`}
+                                                    >
+                                                        <i className="bi bi-key" />
+                                                        <span>Password / Reset</span>
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            setSelectedUserId(m.user_id);
+                                                            setSelectedUserData({
+                                                                id: m.user_id,
+                                                                name: m.name,
+                                                                email: m.email,
+                                                                role: m.role,
+                                                                status: m.status,
+                                                                memberships: [{
+                                                                    id: m.id,
+                                                                    tenant_id: clinic.id,
+                                                                    tenant_name: clinic.name,
+                                                                    role: m.role,
+                                                                    staff_category: m.staff_category || undefined,
+                                                                    status: m.status,
+                                                                }],
+                                                            });
+                                                            setDrawerInitialTab('status_sessions');
+                                                            setIsAccessDrawerOpen(true);
+                                                        }}
+                                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold shadow-2xs transition-colors cursor-pointer"
+                                                        data-testid={`btn-manage-access-${m.user_id}`}
+                                                    >
+                                                        <i className="bi bi-shield-lock text-slate-500" />
+                                                        <span>Manage Access</span>
+                                                    </button>
+                                                </div>
                                             </td>
                                         </tr>
                                     ))
@@ -498,6 +530,7 @@ export default function ClinicShow({ clinic }: Props) {
                     }}
                     userId={selectedUserId}
                     initialUser={selectedUserData}
+                    initialTab={drawerInitialTab}
                     allClinics={[{ id: clinic.id, name: clinic.name, slug: clinic.slug }]}
                     allBranches={clinic.branches.map((b) => ({ id: b.id, tenant_id: clinic.id, name: b.name }))}
                     onUserUpdated={() => {

@@ -305,6 +305,8 @@ class XoftwareOAuthController extends Controller
     public function resolveTenantAndRole(User $user, array $claims): array
     {
         $resolvedAuth = null;
+        $lastDenialCode = 'NO_AUTHORIZED_TENANT';
+        $lastDenialMessage = 'Your Xoftware X account does not hold an active membership in an authorized clinic organization. Please contact your clinic administrator.';
 
         // 1. Reconcile OIDC claims organizations projection (RFC 7636 / OIDC Core) across active and historical orgs
         $organizations = $claims['organizations'] ?? [];
@@ -337,6 +339,46 @@ class XoftwareOAuthController extends Controller
             }
 
             $tenant = Tenant::where('xoftware_org_id', $orgUuid)->where('status', '!=', 'closed')->first();
+
+            // P0 Automatic Clinic Onboarding & First Owner Bootstrap:
+            // If tenant does not exist in DENTRA, but the authenticated user is an authoritative Organization Owner in Central,
+            // verify Central commercial entitlement and automatically provision the initial clinic tenant and owner membership.
+            if (! $tenant && in_array($orgRole, ['owner', 'org_owner'], true)) {
+                try {
+                    $entitlementClient = app(\App\Domains\Subscription\Services\CentralEntitlementClient::class);
+                    $assertion = $entitlementClient->assertEntitlements($orgUuid);
+
+                    if ($assertion['authorized'] && in_array($assertion['commercial_status'], ['active', 'trial', 'past_due'], true)) {
+                        $provisioningService = app(\App\Domains\Tenant\Services\TenantProvisioningService::class);
+                        $orgName = (string) ($org['name'] ?? 'Clinic Organization');
+                        $provisionResult = $provisioningService->provisionFromCentralAssertion(
+                            organizationUuid: $orgUuid,
+                            organizationName: $orgName,
+                            ownerUser: $user,
+                            assertionData: $assertion
+                        );
+
+                        $tenant = $provisionResult['tenant'];
+                        $tenantRole = 'org_owner';
+
+                        if ($resolvedAuth === null) {
+                            $resolvedAuth = [
+                                'authorized' => true,
+                                'tenant' => $tenant,
+                                'branch' => null,
+                                'role' => $tenantRole,
+                                'is_new_owner' => $provisionResult['is_new'] ?? false,
+                            ];
+                        }
+                        break;
+                    } elseif (! $assertion['authorized']) {
+                        $lastDenialCode = 'ERR_NO_CLINIC_ENTITLEMENT';
+                        $lastDenialMessage = 'Your Xoftware X organization (' . ($org['name'] ?? 'Zen') . ') does not currently hold an active Clinic X subscription or commercial contract. Please activate your subscription on Xoftware X.';
+                    }
+                } catch (\Throwable $e) {
+                    Log::warning("JIT tenant bootstrap failed for org {$orgUuid}: {$e->getMessage()}");
+                }
+            }
 
             if ($tenant) {
                 // Respect local revocation or suspension: never silently re-activate a locally suspended/revoked membership via OIDC login
@@ -502,8 +544,8 @@ class XoftwareOAuthController extends Controller
             'tenant' => null,
             'branch' => null,
             'role' => null,
-            'reason' => 'NO_AUTHORIZED_TENANT',
-            'message' => 'Your Xoftware X account does not hold an active membership in an authorized clinic organization. Please contact your clinic administrator.',
+            'reason' => $lastDenialCode,
+            'message' => $lastDenialMessage,
         ];
     }
 

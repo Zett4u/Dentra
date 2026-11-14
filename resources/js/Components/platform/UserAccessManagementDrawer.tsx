@@ -38,6 +38,7 @@ interface Props {
     onClose: () => void;
     userId: number | null;
     initialUser?: Partial<UserAccessData> | null;
+    initialTab?: 'password' | 'status_sessions' | 'roles' | 'security';
     allClinics?: Array<{ id: number; name: string; slug: string }>;
     allBranches?: Array<{ id: number; tenant_id: number; name: string }>;
     onUserUpdated?: () => void;
@@ -48,11 +49,12 @@ export const UserAccessManagementDrawer: React.FC<Props> = ({
     onClose,
     userId,
     initialUser,
+    initialTab = 'password',
     allClinics = [],
     allBranches = [],
     onUserUpdated,
 }) => {
-    const [activeTab, setActiveTab] = useState<'password' | 'status_sessions' | 'roles' | 'security'>('password');
+    const [activeTab, setActiveTab] = useState<'password' | 'status_sessions' | 'roles' | 'security'>(initialTab);
     const [user, setUser] = useState<UserAccessData | null>(null);
     const [loading, setLoading] = useState(false);
     const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
@@ -96,6 +98,8 @@ export const UserAccessManagementDrawer: React.FC<Props> = ({
             return;
         }
 
+        setActiveTab(initialTab || 'password');
+
         // Initialize with available data
         if (initialUser) {
             setUser(initialUser as UserAccessData);
@@ -111,7 +115,7 @@ export const UserAccessManagementDrawer: React.FC<Props> = ({
         }
 
         fetchUserDetails(userId);
-    }, [isOpen, userId]);
+    }, [isOpen, userId, initialTab]);
 
     const fetchUserDetails = async (id: number) => {
         setLoading(true);
