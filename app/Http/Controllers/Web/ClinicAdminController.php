@@ -40,6 +40,10 @@ class ClinicAdminController extends Controller
      */
     public function dashboard(Request $request): Response|RedirectResponse
     {
+        if ($request->user()?->is_platform_operator || (string) ($request->user()?->role ?? '') === 'system') {
+            return redirect()->route('platform.index');
+        }
+
         $requestedTab = strtolower(trim((string) $request->query('tab', '')));
         if ($requestedTab !== '' && isset(self::LEGACY_TAB_REDIRECTS[$requestedTab])) {
             return redirect()->route(self::LEGACY_TAB_REDIRECTS[$requestedTab]);

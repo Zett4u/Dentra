@@ -251,3 +251,4 @@ class PlatformAccessManagementTest extends TestCase
         $this->assertFalse(Password::broker()->tokenExists($user, $token));
     }
 }
+

@@ -29,16 +29,25 @@ export default function FoundationIndex(props: FoundationPageProps) {
         auth?.user?.role ??
         'staff';
 
-    const resolvedIsAdmin =
-        typeof isAdmin === 'boolean'
-            ? isAdmin
-            : Boolean(dashboard || ['org_owner', 'admin', 'branch_admin'].includes(resolvedRole));
+    const isPlatformOperator = Boolean(
+        auth?.user?.is_platform_operator ||
+        auth?.user?.role === 'system' ||
+        resolvedRole === 'super_admin'
+    );
 
     useEffect(() => {
+        if (typeof window !== 'undefined' && isPlatformOperator) {
+            router.visit('/app/platform', { replace: true });
+            return;
+        }
         if (typeof window !== 'undefined' && resolvedIsAdmin && window.location.hash === '#team-section') {
             router.visit('/app/admin/staff', { replace: true });
         }
-    }, [resolvedIsAdmin]);
+    }, [resolvedIsAdmin, isPlatformOperator]);
+
+    if (isPlatformOperator) {
+        return null;
+    }
 
     if (resolvedIsAdmin) {
         return <AdminDashboard {...props} />;
@@ -48,6 +57,18 @@ export default function FoundationIndex(props: FoundationPageProps) {
     const permittedCapabilityList = Object.entries(capabilities ?? {})
         .filter(([, allowed]) => Boolean(allowed))
         .map(([cap]) => cap);
+
+    const resolveItemHref = (route: string) => {
+        const routeMap: Record<string, string> = {
+            'dashboard': '/app/admin',
+            'patients.index': '/app/patients',
+            'appointments.index': '/app/calendar',
+            'billing.invoices.index': '/app/billing',
+            'reports.index': '/app/admin/reports',
+            'exports.index': '/app/admin/exports',
+        };
+        return routeMap[route] ?? (route.startsWith('/') ? route : `/app/${route}`);
+    };
 
     return (
         <AppShellLayout
@@ -107,7 +128,7 @@ export default function FoundationIndex(props: FoundationPageProps) {
                         {navItems.map((item) => (
                             <Link
                                 key={item.id}
-                                href={item.route}
+                                href={resolveItemHref(item.route)}
                                 className="flex items-center gap-3 p-3.5 rounded-xl border border-slate-200 hover:border-[#122a50] hover:bg-slate-50 transition no-underline"
                             >
                                 <i className={`bi ${item.icon} text-lg text-[#122a50]`} aria-hidden="true" />

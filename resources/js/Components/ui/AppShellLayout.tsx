@@ -822,15 +822,27 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                                 </div>
 
                                 <div className="p-2 space-y-1">
-                                    <Link
-                                        href="/app/foundation"
-                                        data-testid="menu-clinic-admin-link"
-                                        onClick={() => setUserMenuOpen(false)}
-                                        className="w-full flex items-center gap-2 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-lg transition-colors no-underline"
-                                    >
-                                        <i className="bi bi-gear text-sm text-slate-500" />
-                                        <span>Clinic Administration &amp; Team</span>
-                                    </Link>
+                                    {isPlatformOperator ? (
+                                        <Link
+                                            href="/app/platform"
+                                            data-testid="menu-platform-control-link"
+                                            onClick={() => setUserMenuOpen(false)}
+                                            className="w-full flex items-center gap-2 px-3 py-2 text-xs font-bold text-purple-800 hover:bg-purple-50 rounded-lg transition-colors no-underline"
+                                        >
+                                            <i className="bi bi-shield-lock text-sm text-purple-600" />
+                                            <span>Platform Control Center</span>
+                                        </Link>
+                                    ) : (
+                                        <Link
+                                            href="/app/foundation"
+                                            data-testid="menu-clinic-admin-link"
+                                            onClick={() => setUserMenuOpen(false)}
+                                            className="w-full flex items-center gap-2 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-lg transition-colors no-underline"
+                                        >
+                                            <i className="bi bi-gear text-sm text-slate-500" />
+                                            <span>Clinic Administration &amp; Team</span>
+                                        </Link>
+                                    )}
 
                                     <button
                                         type="button"
