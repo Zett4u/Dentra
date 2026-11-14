@@ -6,11 +6,13 @@ namespace Tests\Feature\Platform;
 
 use App\Models\Branch;
 use App\Models\ExternalIdentity;
+use App\Models\SatellitePairingTrust;
 use App\Models\SecurityAuditEvent;
 use App\Models\Tenant;
 use App\Models\TenantMembership;
 use App\Models\User;
-use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Password;
@@ -19,21 +21,115 @@ use Tests\TestCase;
 
 class PlatformAccessManagementTest extends TestCase
 {
-    private function createPlatformOperator(): User
+    use DatabaseTransactions;
+
+    private string $deploymentUuid;
+
+    protected function setUp(): void
     {
-        return User::factory()->create([
-            'is_platform_operator' => true,
-            'role' => 'admin',
+        parent::setUp();
+
+        $this->deploymentUuid = 'dep_test_pam_'.uniqid();
+
+        $keypair = sodium_crypto_sign_keypair();
+        $satSecretKey = sodium_crypto_sign_secretkey($keypair);
+        $satPublicKey = sodium_crypto_sign_publickey($keypair);
+
+        SatellitePairingTrust::create([
+            'deployment_uuid' => $this->deploymentUuid,
+            'deployment_name' => 'Test PAM Deployment',
+            'pairing_status' => 'paired',
+            'environment' => 'staging',
+            'central_issuer' => 'https://identity.xoftware.app',
+            'central_signing_kid' => 'kid:test-pam-1',
+            'satellite_public_key' => base64_encode($satPublicKey),
+            'satellite_private_key_ciphertext' => Crypt::encryptString(base64_encode($satSecretKey)),
+            'paired_at' => now(),
+        ]);
+
+        Http::fake([
+            '*/api/v1/satellite/operator-status*' => Http::response([
+                'data' => [
+                    'authorized' => true,
+                    'status' => 'active',
+                    'mfa_verified' => true,
+                    'capability' => 'dentra.platform.manage',
+                    'role' => 'platform_super_admin',
+                    'deployment_uuid' => $this->deploymentUuid,
+                    'environment' => 'testing',
+                    'permission_version' => 1,
+                ],
+            ], 200),
+        ]);
+    }
+
+    private function operatorSession(): array
+    {
+        return [
+            'platform_operator_auth' => [
+                'sub' => 'usr_superadmin_sub',
+                'capability' => 'dentra.platform.manage',
+                'role' => 'platform_super_admin',
+                'deployment_uuid' => $this->deploymentUuid,
+                'environment' => 'staging',
+                'mfa_verified' => true,
+                'verified_at' => now()->timestamp,
+            ],
+        ];
+    }
+
+    private function createTenant(): Tenant
+    {
+        return Tenant::create([
+            'name' => 'Smile Center ' . uniqid(),
+            'slug' => 'smile-' . uniqid(),
             'status' => 'active',
         ]);
     }
 
+    private function createBranch(Tenant $tenant): Branch
+    {
+        return Branch::create([
+            'tenant_id' => $tenant->id,
+            'name' => 'Main Branch ' . uniqid(),
+            'slug' => 'branch-' . uniqid(),
+            'status' => 'active',
+        ]);
+    }
+
+    private function createPlatformOperator(): User
+    {
+        $op = User::create([
+            'first_name' => 'Platform',
+            'last_name' => 'Operator',
+            'email' => 'operator.'.uniqid().'@xoftware.internal',
+            'password' => bcrypt('password123'),
+            'role' => 'system',
+            'status' => 'active',
+            'is_platform_operator' => true,
+        ]);
+
+        ExternalIdentity::create([
+            'user_id' => $op->id,
+            'issuer' => 'xoftware_x',
+            'subject' => 'usr_superadmin_sub',
+            'status' => 'active',
+            'linked_at' => now(),
+        ]);
+
+        return $op;
+    }
+
     private function createStandardUser(Tenant $tenant, string $role = 'doctor'): User
     {
-        $user = User::factory()->create([
-            'is_platform_operator' => false,
+        $user = User::create([
+            'first_name' => 'Standard',
+            'last_name' => 'User',
+            'email' => 'user.'.uniqid().'@clinic.test',
+            'password' => bcrypt('password123'),
             'role' => $role,
             'status' => 'active',
+            'is_platform_operator' => false,
         ]);
 
         TenantMembership::create([
@@ -50,16 +146,13 @@ class PlatformAccessManagementTest extends TestCase
     public function test_platform_operator_can_directly_reset_user_password(): void
     {
         $operator = $this->createPlatformOperator();
-        $tenant = Tenant::factory()->create();
+        $tenant = $this->createTenant();
         $targetUser = $this->createStandardUser($tenant, 'doctor');
 
         $oldPasswordHash = $targetUser->password;
 
         $response = $this->actingAs($operator)
-            ->withSession([
-                'dentra_operator_active' => true,
-                'dentra_operator_user_id' => $operator->id,
-            ])
+            ->withSession($this->operatorSession())
             ->postJson("/app/platform/accounts/{$targetUser->id}/reset-password", [
                 'password' => 'NewSecurePassword123!',
                 'require_password_change' => true,
@@ -84,14 +177,11 @@ class PlatformAccessManagementTest extends TestCase
     public function test_password_must_be_at_least_8_characters(): void
     {
         $operator = $this->createPlatformOperator();
-        $tenant = Tenant::factory()->create();
+        $tenant = $this->createTenant();
         $targetUser = $this->createStandardUser($tenant);
 
         $response = $this->actingAs($operator)
-            ->withSession([
-                'dentra_operator_active' => true,
-                'dentra_operator_user_id' => $operator->id,
-            ])
+            ->withSession($this->operatorSession())
             ->postJson("/app/platform/accounts/{$targetUser->id}/reset-password", [
                 'password' => 'short',
             ]);
@@ -102,31 +192,25 @@ class PlatformAccessManagementTest extends TestCase
     public function test_platform_operator_can_send_and_force_resend_password_reset_email(): void
     {
         $operator = $this->createPlatformOperator();
-        $tenant = Tenant::factory()->create();
+        $tenant = $this->createTenant();
         $targetUser = $this->createStandardUser($tenant);
 
         // Standard send (for legacy local-auth user without Central identity)
         $response = $this->actingAs($operator)
-            ->withSession([
-                'dentra_operator_active' => true,
-                'dentra_operator_user_id' => $operator->id,
-            ])
+            ->withSession($this->operatorSession())
             ->postJson("/app/platform/accounts/{$targetUser->id}/send-reset-link", [
                 'force' => false,
             ]);
 
         $response->assertOk()
             ->assertJsonPath('success', true)
-            ->assertJsonPath('authority', 'local_legacy')
+            ->assertJsonPath('identity_authority', 'local_legacy')
             ->assertJsonMissing(['token', 'reset_url'])
-            ->assertJsonStructure(['success', 'authority', 'email', 'expires_in_minutes', 'message']);
+            ->assertJsonStructure(['success', 'identity_authority', 'email', 'expires_in_minutes', 'message']);
 
         // Force resend creates fresh token internally without leaking raw token or URL
         $response2 = $this->actingAs($operator)
-            ->withSession([
-                'dentra_operator_active' => true,
-                'dentra_operator_user_id' => $operator->id,
-            ])
+            ->withSession($this->operatorSession())
             ->postJson("/app/platform/accounts/{$targetUser->id}/send-reset-link", [
                 'force' => true,
             ]);
@@ -139,7 +223,7 @@ class PlatformAccessManagementTest extends TestCase
     public function test_central_authenticated_user_enforces_xoftware_x_identity_authority_boundary(): void
     {
         $operator = $this->createPlatformOperator();
-        $tenant = Tenant::factory()->create();
+        $tenant = $this->createTenant();
         $centralUser = $this->createStandardUser($tenant, 'admin');
 
         ExternalIdentity::create([
@@ -147,16 +231,14 @@ class PlatformAccessManagementTest extends TestCase
             'issuer' => 'xoftware_x',
             'subject' => 'usr_' . Str::uuid()->toString(),
             'email_at_link' => $centralUser->email,
+            'linked_at' => now(),
         ]);
 
         $oldPasswordHash = $centralUser->password;
 
         // 1. Direct local password override MUST be rejected fail-closed
         $overrideResponse = $this->actingAs($operator)
-            ->withSession([
-                'dentra_operator_active' => true,
-                'dentra_operator_user_id' => $operator->id,
-            ])
+            ->withSession($this->operatorSession())
             ->postJson("/app/platform/accounts/{$centralUser->id}/reset-password", [
                 'password' => 'AttemptedLocalOverride123!',
                 'require_password_change' => true,
@@ -171,10 +253,7 @@ class PlatformAccessManagementTest extends TestCase
 
         // 2. Force resend MUST be rejected because Central M2M endpoint is unavailable
         $forceResponse = $this->actingAs($operator)
-            ->withSession([
-                'dentra_operator_active' => true,
-                'dentra_operator_user_id' => $operator->id,
-            ])
+            ->withSession($this->operatorSession())
             ->postJson("/app/platform/accounts/{$centralUser->id}/send-reset-link", [
                 'force' => true,
             ]);
@@ -184,29 +263,35 @@ class PlatformAccessManagementTest extends TestCase
 
         // 3. Standard recovery delegates to Central /api/v1/auth/forgot-password without exposing tokens
         Http::fake([
+            '*/api/v1/satellite/operator-status*' => Http::response([
+                'data' => [
+                    'authorized' => true,
+                    'status' => 'active',
+                    'mfa_verified' => true,
+                    'capability' => 'dentra.platform.manage',
+                    'role' => 'platform_super_admin',
+                    'deployment_uuid' => $this->deploymentUuid,
+                    'environment' => 'testing',
+                    'permission_version' => 1,
+                ],
+            ], 200),
             '*/api/v1/auth/forgot-password' => Http::response(['message' => 'Reset link dispatched'], 200),
         ]);
 
         $recoveryResponse = $this->actingAs($operator)
-            ->withSession([
-                'dentra_operator_active' => true,
-                'dentra_operator_user_id' => $operator->id,
-            ])
+            ->withSession($this->operatorSession())
             ->postJson("/app/platform/accounts/{$centralUser->id}/send-reset-link", [
                 'force' => false,
             ]);
 
         $recoveryResponse->assertOk()
             ->assertJsonPath('success', true)
-            ->assertJsonPath('authority', 'xoftware_x')
+            ->assertJsonPath('identity_authority', 'xoftware_x')
             ->assertJsonMissing(['token', 'reset_url']);
 
         // 4. Local MFA reset MUST be rejected for Central identities
         $mfaResponse = $this->actingAs($operator)
-            ->withSession([
-                'dentra_operator_active' => true,
-                'dentra_operator_user_id' => $operator->id,
-            ])
+            ->withSession($this->operatorSession())
             ->postJson("/app/platform/accounts/{$centralUser->id}/reset-mfa");
 
         $mfaResponse->assertStatus(422)
@@ -216,16 +301,13 @@ class PlatformAccessManagementTest extends TestCase
     public function test_platform_operator_can_revoke_user_sessions(): void
     {
         $operator = $this->createPlatformOperator();
-        $tenant = Tenant::factory()->create();
+        $tenant = $this->createTenant();
         $targetUser = $this->createStandardUser($tenant);
 
         $oldRememberToken = $targetUser->remember_token;
 
         $response = $this->actingAs($operator)
-            ->withSession([
-                'dentra_operator_active' => true,
-                'dentra_operator_user_id' => $operator->id,
-            ])
+            ->withSession($this->operatorSession())
             ->postJson("/app/platform/accounts/{$targetUser->id}/revoke-sessions");
 
         $response->assertOk()
@@ -245,15 +327,12 @@ class PlatformAccessManagementTest extends TestCase
     public function test_platform_operator_can_update_workforce_role_and_primary_branch(): void
     {
         $operator = $this->createPlatformOperator();
-        $tenant = Tenant::factory()->create();
-        $branch = Branch::factory()->create(['tenant_id' => $tenant->id]);
+        $tenant = $this->createTenant();
+        $branch = $this->createBranch($tenant);
         $targetUser = $this->createStandardUser($tenant, 'staff');
 
         $response = $this->actingAs($operator)
-            ->withSession([
-                'dentra_operator_active' => true,
-                'dentra_operator_user_id' => $operator->id,
-            ])
+            ->withSession($this->operatorSession())
             ->patchJson("/app/platform/accounts/{$targetUser->id}/role", [
                 'tenant_id' => $tenant->id,
                 'role' => 'admin',
@@ -274,14 +353,11 @@ class PlatformAccessManagementTest extends TestCase
     public function test_platform_operator_can_retrieve_user_access_details(): void
     {
         $operator = $this->createPlatformOperator();
-        $tenant = Tenant::factory()->create();
+        $tenant = $this->createTenant();
         $targetUser = $this->createStandardUser($tenant);
 
         $response = $this->actingAs($operator)
-            ->withSession([
-                'dentra_operator_active' => true,
-                'dentra_operator_user_id' => $operator->id,
-            ])
+            ->withSession($this->operatorSession())
             ->getJson("/app/platform/accounts/{$targetUser->id}/details");
 
         $response->assertOk()
@@ -292,7 +368,7 @@ class PlatformAccessManagementTest extends TestCase
 
     public function test_non_platform_user_is_denied(): void
     {
-        $tenant = Tenant::factory()->create();
+        $tenant = $this->createTenant();
         $nonOperator = $this->createStandardUser($tenant, 'admin');
         $targetUser = $this->createStandardUser($tenant, 'doctor');
 
@@ -306,7 +382,7 @@ class PlatformAccessManagementTest extends TestCase
 
     public function test_user_can_reset_password_with_valid_token(): void
     {
-        $tenant = Tenant::factory()->create();
+        $tenant = $this->createTenant();
         $user = $this->createStandardUser($tenant);
 
         $token = Password::broker()->createToken($user);

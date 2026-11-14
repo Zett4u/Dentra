@@ -158,9 +158,15 @@ class PlatformAccountsController extends Controller
 
             return redirect()->back()->with('success', $result['message']);
         } catch (Exception $e) {
+            $code = null;
+            if (preg_match('/^([A-Z0-9_]+):/', $e->getMessage(), $matches)) {
+                $code = $matches[1];
+            }
+
             if ($request->wantsJson()) {
                 return response()->json([
                     'success' => false,
+                    'code' => $code,
                     'error' => $e->getMessage(),
                 ], 422);
             }
@@ -185,9 +191,15 @@ class PlatformAccountsController extends Controller
 
             return redirect()->back()->with('success', $result['message']);
         } catch (Exception $e) {
+            $code = null;
+            if (preg_match('/^([A-Z0-9_]+):/', $e->getMessage(), $matches)) {
+                $code = $matches[1];
+            }
+
             if ($request->wantsJson()) {
                 return response()->json([
                     'success' => false,
+                    'code' => $code,
                     'error' => $e->getMessage(),
                 ], 422);
             }
@@ -210,9 +222,15 @@ class PlatformAccountsController extends Controller
 
             return redirect()->back()->with('success', $result['message']);
         } catch (Exception $e) {
+            $code = null;
+            if (preg_match('/^([A-Z0-9_]+):/', $e->getMessage(), $matches)) {
+                $code = $matches[1];
+            }
+
             if ($request->wantsJson()) {
                 return response()->json([
                     'success' => false,
+                    'code' => $code,
                     'error' => $e->getMessage(),
                 ], 422);
             }
@@ -242,9 +260,15 @@ class PlatformAccountsController extends Controller
 
             return redirect()->back()->with('success', $result['message']);
         } catch (Exception $e) {
+            $code = null;
+            if (preg_match('/^([A-Z0-9_]+):/', $e->getMessage(), $matches)) {
+                $code = $matches[1];
+            }
+
             if ($request->wantsJson()) {
                 return response()->json([
                     'success' => false,
+                    'code' => $code,
                     'error' => $e->getMessage(),
                 ], 422);
             }
@@ -267,9 +291,15 @@ class PlatformAccountsController extends Controller
 
             return redirect()->back()->with('success', $result['message']);
         } catch (Exception $e) {
+            $code = null;
+            if (preg_match('/^([A-Z0-9_]+):/', $e->getMessage(), $matches)) {
+                $code = $matches[1];
+            }
+
             if ($request->wantsJson()) {
                 return response()->json([
                     'success' => false,
+                    'code' => $code,
                     'error' => $e->getMessage(),
                 ], 422);
             }

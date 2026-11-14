@@ -55,6 +55,7 @@ class AutomaticClinicOnboardingTest extends TestCase
         // Establish paired Satellite trust
         SatellitePairingTrust::create([
             'deployment_uuid' => $this->deploymentUuid,
+            'deployment_name' => 'Test Satellite Deployment',
             'central_issuer' => 'https://identity.xoftware.app',
             'satellite_public_key' => base64_encode($this->publicKey),
             'satellite_private_key_ciphertext' => Crypt::encryptString(base64_encode($this->secretKey)),
@@ -230,7 +231,8 @@ class AutomaticClinicOnboardingTest extends TestCase
 
         // Verify fail-closed redirection with specific denial code
         $response->assertRedirect('/login');
-        $response->assertSessionHas('error', 'ERR_NO_CLINIC_ENTITLEMENT');
+        $response->assertSessionHas('error', 'UNAUTHORIZED_TENANT');
+        $response->assertSessionHas('error_description');
 
         // Verify NO tenant was provisioned
         $this->assertNull(Tenant::where('xoftware_org_id', $orgUuid)->first());
@@ -239,7 +241,14 @@ class AutomaticClinicOnboardingTest extends TestCase
     public function test_provisioning_is_strictly_idempotent_and_reuses_existing_tenant(): void
     {
         $orgUuid = (string) Str::uuid();
-        $user = User::factory()->create(['role' => 'staff']);
+        $user = User::create([
+            'first_name' => 'Owner',
+            'last_name' => 'Existing',
+            'email' => 'existing.owner.'.uniqid().'@example.com',
+            'password' => bcrypt('password123'),
+            'role' => 'staff',
+            'status' => 'active',
+        ]);
 
         // Pre-create existing tenant
         $existingTenant = Tenant::create([
