@@ -66,6 +66,11 @@ class TenantMembership extends Model
         return $this->belongsTo(Tenant::class);
     }
 
+    public function primaryBranch(): BelongsTo
+    {
+        return $this->belongsTo(Branch::class, 'primary_branch_id');
+    }
+
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
