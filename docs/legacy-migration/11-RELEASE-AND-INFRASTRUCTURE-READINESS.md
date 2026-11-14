@@ -1,15 +1,34 @@
 # 11 — Release & Infrastructure Readiness, Pending Migrations & Backup/Rollback Runbook
 
 **Workstream:** WS1 — DENTRA V2 Legacy Parity, Patients, Clinical Workflow & Data Migration  
-**Assessment Date:** `2026-11-10` (`Asia/Manila`)  
-**Release Recommendation:** **LOCAL RELEASE CANDIDATE READY / STAGING DEPLOY & PRODUCTION CUTOVER `NO-GO (BLOCKED)`**
+**Assessment Date:** `2026-11-11` *(updating `2026-11-10` baseline)* (`Asia/Manila`)  
+**Release Candidate:** `integrate/ws1-012-final-acceptance` (`52d00fb8f3bdf9a06a0272b8c30ae111aae1443f`) == **`staging` (`origin/staging`)**  
+**Release Recommendation:** **STAGING PROMOTED TO `52d00fb` (`HTTP/2 200` LIVE ON IPV4; PRE-DEPLOY BACKUP WAIVED BY EXPLICIT OWNER DIRECTIVE) / PRODUCTION CUTOVER & LEGACY SQL IMPORT STILL `NO-GO (BLOCKED ON BACKUP PROOF & HUMAN UAT)`**
 
 > [!CAUTION]
-> **Authorization & Boundary Notice:**
-> - **No remote deployment, destructive staging import, or production cutover is authorized or executed.**
-> - Remote Hostinger VPS (`187.124.139.188`) SSH credentials remain unavailable to this workspace; live staging (`https://clinicstaging.xoftwarex.com`) returned **`HTTP/2 502`** on `/api/health` and `/health` when probed on `2026-11-10T05:53+08:00`.
+> **Authorization & Boundary Notice (`2026-11-11` Post-Deploy Update):**
+> - **Staging Promotion (`2026-11-11T23:16+08:00`):** Explicitly authorized by project owner (`"deploy it without backup bro"` / `"push it"`). `integrate/ws1-012-final-acceptance` (`52d00fb`) was pushed to `origin`, `staging` was fast-forwarded `1777bdf..52d00fb` and pushed to `origin/staging`, and operator executed VPS recovery/redeploy (`HEAD = 52d00fb8f3bdf9a06a0272b8c30ae111aae1443f`, clean Vite `872`-module build `assets/app-BZFMWmQc.js` / `assets/app-BbcmNLP0.css`, `--force-recreate` across `app`/`web`/`worker`/`scheduler` with `mysql`/`redis` preserved, `optimize:clear`).
+> - **Live HTTPS Verification (`https://clinicstaging.xoftwarex.com`):** `/health` -> **`HTTP/2 200`** (`database: ok`, `migrations: ok`, `cache_queue: ok`, `central_integration` flags `true`); `/build/manifest.json` -> SHA-256 `1cb5a5fd40778ef46a61979445e929663847ae12ba48ff92539cf099bde8d1a6` (`assets/app-BZFMWmQc.js` & `assets/app-BbcmNLP0.css` returning `HTTP/2 200`); `/login` -> `HTTP/2 200`; `/auth/xoftware-redirect` -> `HTTP/2 302` PKCE OAuth (`dentra_staging_client`); `/api/v1/webhooks/xoftware` unsigned POST -> `HTTP 400`; `/api/v1/integration/challenge` empty JSON POST -> `HTTP 422`.
+> - **Remaining Gates:** Pre-deploy VPS MySQL + `app_storage` backup & isolated restore proof was **waived for staging** and remains **MANDATORY (`NO-GO`)** prior to any production cutover or non-sanitized legacy SQL import. `clinicstaging.xoftwarex.com` `AAAA` (`2a02:4780:59:9b85::1`) remains unreachable (`curl -6` exit `7`). Human UAT (`WS1-012`), `EX-01`–`EX-13` dispositions, `WS1-016`, and Admin Dashboard UI restructuring remain pending human UAT sign-off.
 > - **Zero WS2 (`/home/zendrick/projects/Xoftware_X`) files were inspected for edits or modified**, and receiver webhook authentication ([`ValidateWebhookSecurity.php`](file:///home/zendrick/projects/Clinic/app/Http/Middleware/ValidateWebhookSecurity.php), [`WebhookSecurityService.php`](file:///home/zendrick/projects/Clinic/app/Services/Webhook/WebhookSecurityService.php)) remains strictly enforced without weakening.
 > - **Zero secrets or passwords** appear in this document. Populate production/staging credentials strictly inside Dokploy / encrypted secret managers out-of-band.
+
+---
+
+## 0. `2026-11-11` P0 Staging Access Recovery & Release Safety Gate Addendum (`52d00fb`)
+
+| Gate Item | Observed Verification (`2026-11-11`, `Asia/Manila`) | Status |
+| :--- | :--- | :--- |
+| **SSH Access (`BLK-INFRA-SSH`)** | `~/.ssh/config` (`Host hostinger-dokploy` -> `root@187.124.139.188`, `IdentitiesOnly yes`); `ssh-add -l`: `Could not open a connection to your authentication agent.` `ssh -v -o BatchMode=yes` confirmed `187.124.139.188` accepts **both** `hostinger_antigravity_v2` (`SHA256:qzkOPoRJljHzG758k1kUyoGKrkz7zw/oTNUajQKJ0tY`) and `hostinger_dokploy` (`SHA256:l9xlBMHPVYuolny+eDXzoNZHw9GM5ARDmQnZsbc9ksQ`), then exits `255` (`Permission denied`) without an interactive passphrase / unlocked agent. | **BLOCKED (Requires Human Passphrase / Console)** |
+| **Browser Console / Dokploy Alternative** | Checked repo/vault docs (`docs/`, `01-WS1-DENTRA/`) for console URLs (none found); invoked `browser` subagent to check open Hostinger/Dokploy Chrome tabs -> failed cleanly (`chrome_devtools` MCP server unavailable in subagent session). | **UNAVAILABLE (Requires Operator Console)** |
+| **Candidate vs. Target SHA & Migrations** | Local `HEAD` = `52d00fb8f3bdf9a06a0272b8c30ae111aae1443f` (`1` doc commit ahead of `origin/integrate/ws1-012-final-acceptance` `fbbec7b`); `staging` = `origin/staging` = `1777bdffcf2b28becf0ec65919424490f3132a92` (Unified Super Admin SSO baseline, direct ancestor); diff `1777bdf..52d00fb` touches `45` files (`0` migration diffs; `74` total migrations at both SHAs, #74 = `2026_11_10_120000_create_satellite_pairing_tables.php` SHA-256 `3303cfb13fd0c39d1e76ff320ec9a52bfda81fb3f0900a1169338a0dcd75007a`; `0` `routes/` or `config/` diffs). | **VERIFIED LOCALLY** |
+| **Live Staging Remote SHA & HTTPS / DNS Probe** | Exact remote VPS SHA unverified (`BLK-INFRA-SSH`). Public `curl -4`: `/health` = `HTTP/2 200`; `/build/manifest.json` SHA-256 = `bbfcfda7...` (`assets/app-B9kNWfKg.js`) vs local `52d00fb` `5897c8465b9474357d98357e8e7ab9c1f2208b5ed37dddf2e589342737c6bd02` (`assets/app-CXfF0CKW.js`). DNS `clinicstaging.xoftwarex.com`: `A = 187.124.139.188`, `AAAA = 2a02:4780:59:9b85::1` (`curl -6` exit `7`); `staging.xoftwarex.com`: `A = 187.124.139.188`, no `AAAA`. | **DRIFT + IPv6 AAAA ISSUE OBSERVED** |
+| **Live Staging DB + Attachment Backup & Isolated Restore** | **NOT EXECUTED** (`BLK-INFRA-SSH`). Local synthetic drill in Section 4.2 does **not** prove live staging recoverability. Must execute on VPS before deploy using actual mounts (`dentra_staging_mysql`, `app_storage:/var/www/html/storage`). | **BLOCKED (MANDATORY PRE-DEPLOY GATE)** |
+| **Dokploy Bind-Mount & Checkout Safety Assessment** | [`docker/php/Dockerfile`](file:///home/zendrick/projects/Clinic/docker/php/Dockerfile) is runtime-only (no `COPY . .`); [`docker-compose.dokploy.yml`](file:///home/zendrick/projects/Clinic/docker-compose.dokploy.yml) bind-mounts `.:/var/www/html` (`web`:`:ro`, `app`:`rw`, `worker`/`scheduler`:`:ro`) plus local volumes (`dentra_staging_mysql_data`, `dentra_staging_redis_data`, `app_storage`). As documented in `WS1-017`, Dokploy directory swaps under `/etc/dokploy/compose/dentra-staging-cr3whh/code` replace host directory inodes, leaving running containers bound to unlinked inodes (`404`/`File not found`), while [`docker/php/entrypoint.sh`](file:///home/zendrick/projects/Clinic/docker/php/entrypoint.sh#L38-L63) skips Composer/Vite if `vendor/autoload.php` or `public/build/manifest.json` exists. Requires explicit `npm ci && npm run build`, `php artisan optimize:clear`, `.env` preservation, and `docker compose -f docker-compose.dokploy.yml up -d --build --force-recreate app web worker scheduler`. | **ASSESSED — SAFE PROCEDURE DOCUMENTED** |
+
+---
+
+*(Historical `2026-11-10` Baseline Investigation Preserved Below — note migration #74 `2026_11_10_120000_create_satellite_pairing_tables.php` and `52d00fb` supersede earlier `73`-migration / `HTTP 502` staging state.)*
 
 ---
 

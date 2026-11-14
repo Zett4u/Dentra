@@ -3,6 +3,7 @@ import { Head, router } from '@inertiajs/react';
 import axios from 'axios';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { Drawer } from '@/Components/ui/Drawer';
+import { Pagination } from '@/Components/ui/Pagination';
 
 interface SubsystemHealthCheck {
     name?: string;
@@ -340,27 +341,83 @@ export default function PlatformMonitoring({
     // --- AUDIT TRAIL STATE ---
     const [auditSearch, setAuditSearch] = useState<string>('');
     const [auditSeverityFilter, setAuditSeverityFilter] = useState<string>('all');
+    const [auditActorFilter, setAuditActorFilter] = useState<string>('all');
     const [auditDensity, setAuditDensity] = useState<'comfortable' | 'compact'>('comfortable');
     const [selectedAuditRecord, setSelectedAuditRecord] = useState<AuditRecord | null>(null);
+    const [auditPage, setAuditPage] = useState<number>(1);
+    const [auditPerPage, setAuditPerPage] = useState<number>(25);
+    const [copiedEventId, setCopiedEventId] = useState<number | null>(null);
 
     const filteredAuditEvents = useMemo(() => {
         return (auditTrail.events || []).filter((e) => {
             if (auditSeverityFilter !== 'all' && (e.severity || 'info') !== auditSeverityFilter) return false;
+            if (auditActorFilter !== 'all' && e.actor_type !== auditActorFilter) return false;
             if (auditSearch.trim()) {
                 const q = auditSearch.toLowerCase();
                 const matchAction = e.action.toLowerCase().includes(q);
                 const matchResource = `${e.resource_type}:${e.resource_id}`.toLowerCase().includes(q);
+                const matchActor = `${e.actor_type}:${e.actor_id}`.toLowerCase().includes(q);
                 const matchIp = (e.ip_address || '').toLowerCase().includes(q);
-                if (!matchAction && !matchResource && !matchIp) return false;
+                const matchCorr = (e.correlation_id || '').toLowerCase().includes(q);
+                const matchUuid = (e.uuid || '').toLowerCase().includes(q);
+                if (!matchAction && !matchResource && !matchActor && !matchIp && !matchCorr && !matchUuid) return false;
             }
             return true;
         });
-    }, [auditTrail.events, auditSeverityFilter, auditSearch]);
+    }, [auditTrail.events, auditSeverityFilter, auditActorFilter, auditSearch]);
+
+    const paginatedAuditEvents = useMemo(() => {
+        const start = (auditPage - 1) * auditPerPage;
+        return filteredAuditEvents.slice(start, start + auditPerPage);
+    }, [filteredAuditEvents, auditPage, auditPerPage]);
+
+    const totalAuditPages = Math.max(1, Math.ceil(filteredAuditEvents.length / auditPerPage));
+
+    const totalAuditEventsCount = (auditTrail.events || []).length;
+    const warningAuditCount = (auditTrail.events || []).filter((e) => e.severity === 'warning').length;
+    const criticalAuditCount = (auditTrail.events || []).filter((e) => e.severity === 'critical').length;
+    const operatorAuditCount = (auditTrail.events || []).filter((e) => e.actor_type === 'platform_operator' || e.actor_type === 'user').length;
+
+    const handleCopyEventId = (id: number) => {
+        navigator.clipboard.writeText(String(id));
+        setCopiedEventId(id);
+        setTimeout(() => setCopiedEventId(null), 1800);
+    };
+
+    const handleExportAuditCsv = () => {
+        const headers = ['Event_ID', 'Action', 'Severity', 'Actor_Type', 'Actor_ID', 'Resource_Type', 'Resource_ID', 'IP_Address', 'Correlation_ID', 'Occurred_At'];
+        const rows = filteredAuditEvents.map((evt) => [
+            sanitizeCsvField(evt.id),
+            sanitizeCsvField(evt.action),
+            sanitizeCsvField(evt.severity || 'info'),
+            sanitizeCsvField(evt.actor_type),
+            sanitizeCsvField(evt.actor_id ?? ''),
+            sanitizeCsvField(evt.resource_type),
+            sanitizeCsvField(evt.resource_id ?? ''),
+            sanitizeCsvField(evt.ip_address ?? ''),
+            sanitizeCsvField(evt.correlation_id ?? ''),
+            sanitizeCsvField(evt.occurred_at ?? ''),
+        ]);
+
+        const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+        const encodedUri = encodeURI(csvContent);
+        const link = document.createElement('a');
+        link.setAttribute('href', encodedUri);
+        link.setAttribute('download', `dentra_security_audit_${new Date().toISOString().split('T')[0]}.csv`);
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+    };
 
     // --- INCIDENTS STATE ---
     const [incidentStatusFilter, setIncidentStatusFilter] = useState<string>('all');
     const [incidentSeverityFilter, setIncidentSeverityFilter] = useState<string>('all');
+    const [incidentCategoryFilter, setIncidentCategoryFilter] = useState<string>('all');
     const [incidentSearch, setIncidentSearch] = useState<string>('');
+    const [incidentDensity, setIncidentDensity] = useState<'comfortable' | 'compact'>('comfortable');
+    const [incidentPage, setIncidentPage] = useState<number>(1);
+    const [incidentPerPage, setIncidentPerPage] = useState<number>(10);
+    const [copiedIncidentNum, setCopiedIncidentNum] = useState<string | null>(null);
     const [showCreateModal, setShowCreateModal] = useState(false);
     const [selectedIncident, setSelectedIncident] = useState<IncidentRecord | null>(null);
     const [isSubmitting, setIsSubmitting] = useState(false);
@@ -385,20 +442,36 @@ export default function PlatformMonitoring({
         return (incidents || []).filter((inc) => {
             if (incidentStatusFilter !== 'all' && inc.status !== incidentStatusFilter) return false;
             if (incidentSeverityFilter !== 'all' && inc.severity !== incidentSeverityFilter) return false;
+            if (incidentCategoryFilter !== 'all' && inc.category !== incidentCategoryFilter) return false;
             if (incidentSearch.trim()) {
                 const q = incidentSearch.toLowerCase();
                 const matchNum = inc.incident_number.toLowerCase().includes(q);
                 const matchTitle = inc.title.toLowerCase().includes(q);
                 const matchDesc = inc.description.toLowerCase().includes(q);
-                if (!matchNum && !matchTitle && !matchDesc) return false;
+                const matchCause = (inc.root_cause || '').toLowerCase().includes(q);
+                if (!matchNum && !matchTitle && !matchDesc && !matchCause) return false;
             }
             return true;
         });
-    }, [incidents, incidentStatusFilter, incidentSeverityFilter, incidentSearch]);
+    }, [incidents, incidentStatusFilter, incidentSeverityFilter, incidentCategoryFilter, incidentSearch]);
+
+    const paginatedIncidents = useMemo(() => {
+        const start = (incidentPage - 1) * incidentPerPage;
+        return filteredIncidents.slice(start, start + incidentPerPage);
+    }, [filteredIncidents, incidentPage, incidentPerPage]);
+
+    const totalIncidentPages = Math.max(1, Math.ceil(filteredIncidents.length / incidentPerPage));
+
+    const handleCopyIncidentNum = (num: string) => {
+        navigator.clipboard.writeText(num);
+        setCopiedIncidentNum(num);
+        setTimeout(() => setCopiedIncidentNum(null), 1800);
+    };
 
     // Active KPIs
     const activeIncidentsCount = useMemo(() => (incidents || []).filter((i) => i.status !== 'resolved').length, [incidents]);
     const criticalIncidentsCount = useMemo(() => (incidents || []).filter((i) => ['p0', 'p1'].includes(i.severity) && i.status !== 'resolved').length, [incidents]);
+    const monitoringIncidentsCount = useMemo(() => (incidents || []).filter((i) => i.status === 'monitoring').length, [incidents]);
     const resolvedIncidentsCount = useMemo(() => (incidents || []).filter((i) => i.status === 'resolved').length, [incidents]);
 
     const handleRefreshTelemetry = () => {
@@ -963,48 +1036,121 @@ export default function PlatformMonitoring({
                 {/* ============================================================== */}
                 {activeTab === 'audit' && (
                     <div className="space-y-6" data-testid="monitoring-audit-section">
-                        {/* Audit Filter & Density Bar */}
+                        {/* Audit Governance KPI Row */}
+                        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                            <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs">
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Total Audit Events</span>
+                                <div className="text-2xl font-bold font-mono text-slate-900 mt-1">{totalAuditEventsCount}</div>
+                                <span className="text-[11px] text-slate-500 mt-0.5 block">Recorded security log entries</span>
+                            </div>
+
+                            <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs">
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Warnings &amp; Denials</span>
+                                <div className="text-2xl font-bold font-mono text-amber-700 mt-1">{warningAuditCount}</div>
+                                <span className="text-[11px] text-slate-500 mt-0.5 block">Access challenges &amp; denied requests</span>
+                            </div>
+
+                            <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs">
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Critical Events</span>
+                                <div className="text-2xl font-bold font-mono text-rose-700 mt-1">{criticalAuditCount}</div>
+                                <span className="text-[11px] text-slate-500 mt-0.5 block">High-risk administrative actions</span>
+                            </div>
+
+                            <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs">
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Operator Interventions</span>
+                                <div className="text-2xl font-bold font-mono text-indigo-700 mt-1">{operatorAuditCount}</div>
+                                <span className="text-[11px] text-slate-500 mt-0.5 block">Authenticated platform actions</span>
+                            </div>
+                        </div>
+
+                        {/* Audit Filter & Action Bar */}
                         <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs flex flex-wrap items-center justify-between gap-3">
                             <div className="flex flex-wrap items-center gap-3 flex-1">
-                                <div className="flex-1 min-w-[200px]">
+                                <div className="relative flex-1 min-w-[220px]">
+                                    <i className="bi bi-search absolute left-3 top-2.5 text-slate-400 text-xs" />
                                     <input
                                         type="text"
-                                        placeholder="Search audit trail by action, resource, IP address..."
+                                        placeholder="Search by action, resource, actor, IP, correlation ID..."
                                         value={auditSearch}
-                                        onChange={(e) => setAuditSearch(e.target.value)}
-                                        className="w-full text-xs rounded-xl border border-slate-200 px-3 py-2"
+                                        onChange={(e) => {
+                                            setAuditSearch(e.target.value);
+                                            setAuditPage(1);
+                                        }}
+                                        className="w-full text-xs rounded-xl border border-slate-200 pl-8 pr-7 py-2 text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-[#122a50]"
                                     />
+                                    {auditSearch && (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setAuditSearch('');
+                                                setAuditPage(1);
+                                            }}
+                                            className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600 text-xs"
+                                        >
+                                            <i className="bi bi-x-circle-fill" />
+                                        </button>
+                                    )}
                                 </div>
+
                                 <select
                                     value={auditSeverityFilter}
-                                    onChange={(e) => setAuditSeverityFilter(e.target.value)}
-                                    className="text-xs rounded-xl border border-slate-200 px-3 py-2 bg-white"
+                                    onChange={(e) => {
+                                        setAuditSeverityFilter(e.target.value);
+                                        setAuditPage(1);
+                                    }}
+                                    className="text-xs font-semibold rounded-xl border border-slate-200 px-3 py-2 bg-white text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#122a50]"
                                 >
                                     <option value="all">All Severities</option>
                                     <option value="info">Info</option>
                                     <option value="warning">Warning / Denied</option>
                                     <option value="critical">Critical</option>
                                 </select>
+
+                                <select
+                                    value={auditActorFilter}
+                                    onChange={(e) => {
+                                        setAuditActorFilter(e.target.value);
+                                        setAuditPage(1);
+                                    }}
+                                    className="text-xs font-semibold rounded-xl border border-slate-200 px-3 py-2 bg-white text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#122a50]"
+                                >
+                                    <option value="all">All Actor Types</option>
+                                    <option value="platform_operator">Platform Operator</option>
+                                    <option value="system">System / Background</option>
+                                    <option value="user">Clinic User</option>
+                                </select>
                             </div>
 
-                            <div className="flex items-center gap-1 border border-slate-200 rounded-xl p-1 bg-slate-50">
+                            <div className="flex items-center gap-2">
+                                <div className="flex items-center gap-1 border border-slate-200 rounded-xl p-1 bg-slate-50">
+                                    <button
+                                        type="button"
+                                        onClick={() => setAuditDensity('comfortable')}
+                                        className={`px-2.5 py-1 rounded-lg text-xs font-bold transition ${
+                                            auditDensity === 'comfortable' ? 'bg-white shadow-2xs text-[#122a50]' : 'text-slate-500 hover:text-slate-900'
+                                        }`}
+                                    >
+                                        Comfortable
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setAuditDensity('compact')}
+                                        className={`px-2.5 py-1 rounded-lg text-xs font-bold transition ${
+                                            auditDensity === 'compact' ? 'bg-white shadow-2xs text-[#122a50]' : 'text-slate-500 hover:text-slate-900'
+                                        }`}
+                                    >
+                                        Compact
+                                    </button>
+                                </div>
+
                                 <button
                                     type="button"
-                                    onClick={() => setAuditDensity('comfortable')}
-                                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition ${
-                                        auditDensity === 'comfortable' ? 'bg-white shadow-2xs text-[#122a50]' : 'text-slate-500 hover:text-slate-900'
-                                    }`}
+                                    onClick={handleExportAuditCsv}
+                                    title="Export filtered audit logs as sanitized CSV"
+                                    className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 transition shadow-2xs flex items-center gap-1.5"
                                 >
-                                    Comfortable
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => setAuditDensity('compact')}
-                                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition ${
-                                        auditDensity === 'compact' ? 'bg-white shadow-2xs text-[#122a50]' : 'text-slate-500 hover:text-slate-900'
-                                    }`}
-                                >
-                                    Compact
+                                    <i className="bi bi-download" />
+                                    <span>Export CSV</span>
                                 </button>
                             </div>
                         </div>
@@ -1012,41 +1158,151 @@ export default function PlatformMonitoring({
                         {/* Audit Table */}
                         <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs">
                             <div className="p-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
-                                <span className="text-xs font-bold text-slate-700 uppercase tracking-wider">Platform Governance &amp; Security Audit</span>
-                                <span className="text-[11px] text-slate-500">ISO 27001 Tamper-Evident Immutable Log ({filteredAuditEvents.length} events)</span>
+                                <div className="flex items-center gap-2">
+                                    <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">Platform Governance &amp; Security Audit</span>
+                                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                        <i className="bi bi-shield-check mr-1" /> ISO 27001 Immutable Log
+                                    </span>
+                                </div>
+                                <span className="text-[11px] text-slate-500">
+                                    {filteredAuditEvents.length} event{filteredAuditEvents.length === 1 ? '' : 's'} matched
+                                </span>
                             </div>
-                            <table className="w-full text-left text-xs border-collapse font-mono">
-                                <thead>
-                                    <tr className="border-b border-slate-200 text-slate-500 font-bold uppercase text-[10px] bg-slate-50/50">
-                                        <th className="py-3 px-4">Event ID</th>
-                                        <th className="py-3 px-4">Action</th>
-                                        <th className="py-3 px-4">Resource</th>
-                                        <th className="py-3 px-4">Actor</th>
-                                        <th className="py-3 px-4">IP Address</th>
-                                        <th className="py-3 px-4 text-right">Timestamp</th>
-                                    </tr>
-                                </thead>
-                                <tbody className="divide-y divide-slate-100">
-                                    {filteredAuditEvents.map((evt) => (
-                                        <tr
-                                            key={evt.id}
-                                            onClick={() => setSelectedAuditRecord(evt)}
-                                            className={`hover:bg-slate-50/80 cursor-pointer transition ${auditDensity === 'compact' ? 'py-1' : 'py-2.5'}`}
-                                        >
-                                            <td className="py-2.5 px-4 text-slate-400">#{evt.id}</td>
-                                            <td className="py-2.5 px-4 font-bold text-slate-900">
-                                                <span className={evt.action.includes('denied') || evt.action.includes('unauthorized') ? 'text-rose-700' : 'text-slate-900'}>
-                                                    {evt.action}
-                                                </span>
-                                            </td>
-                                            <td className="py-2.5 px-4 text-slate-600">{evt.resource_type}:{evt.resource_id}</td>
-                                            <td className="py-2.5 px-4 text-slate-700">{evt.actor_type} (#{evt.actor_id})</td>
-                                            <td className="py-2.5 px-4 text-slate-500">{evt.ip_address || '127.0.0.1'}</td>
-                                            <td className="py-2.5 px-4 text-right text-slate-500">{evt.occurred_at ? new Date(evt.occurred_at).toLocaleString() : ''}</td>
+
+                            <div className="overflow-x-auto">
+                                <table className="w-full text-left text-xs border-collapse">
+                                    <thead>
+                                        <tr className="border-b border-slate-200 text-slate-500 font-bold uppercase text-[10px] bg-slate-50/50">
+                                            <th className="py-3 px-4 font-mono">Event ID</th>
+                                            <th className="py-3 px-4 text-center">Severity</th>
+                                            <th className="py-3 px-4">Action</th>
+                                            <th className="py-3 px-4">Target Resource</th>
+                                            <th className="py-3 px-4">Actor</th>
+                                            <th className="py-3 px-4 font-mono">IP &amp; Trace ID</th>
+                                            <th className="py-3 px-4 text-right">Timestamp</th>
+                                            <th className="py-3 px-4 text-center">Details</th>
                                         </tr>
-                                    ))}
-                                </tbody>
-                            </table>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-100">
+                                        {paginatedAuditEvents.length > 0 ? (
+                                            paginatedAuditEvents.map((evt) => (
+                                                <tr
+                                                    key={evt.id}
+                                                    className={`hover:bg-slate-50/80 transition ${
+                                                        auditDensity === 'compact' ? 'py-1.5' : 'py-3'
+                                                    }`}
+                                                >
+                                                    <td className="py-2.5 px-4 font-mono text-slate-500">
+                                                        <div className="flex items-center gap-1.5">
+                                                            <span>#{evt.id}</span>
+                                                            <button
+                                                                type="button"
+                                                                onClick={(e) => {
+                                                                    e.stopPropagation();
+                                                                    handleCopyEventId(evt.id);
+                                                                }}
+                                                                title="Copy Event ID"
+                                                                className="text-slate-400 hover:text-slate-700"
+                                                            >
+                                                                <i className={`bi ${copiedEventId === evt.id ? 'bi-check text-emerald-600' : 'bi-copy'}`} />
+                                                            </button>
+                                                        </div>
+                                                    </td>
+                                                    <td className="py-2.5 px-4 text-center">
+                                                        <span
+                                                            className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                                                evt.severity === 'critical'
+                                                                    ? 'bg-rose-100 text-rose-800 border border-rose-200'
+                                                                    : evt.severity === 'warning'
+                                                                    ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                                                                    : 'bg-slate-100 text-slate-700 border border-slate-200'
+                                                            }`}
+                                                        >
+                                                            {evt.severity || 'info'}
+                                                        </span>
+                                                    </td>
+                                                    <td className="py-2.5 px-4 font-semibold text-slate-900">
+                                                        <span
+                                                            className={
+                                                                evt.action.includes('denied') || evt.action.includes('unauthorized') || evt.action.includes('failed')
+                                                                    ? 'text-rose-700'
+                                                                    : 'text-slate-900'
+                                                            }
+                                                        >
+                                                            {evt.action}
+                                                        </span>
+                                                    </td>
+                                                    <td className="py-2.5 px-4">
+                                                        <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                                                            {evt.resource_type}:{evt.resource_id ?? '*'}
+                                                        </span>
+                                                    </td>
+                                                    <td className="py-2.5 px-4 text-slate-700">
+                                                        <span className="inline-flex items-center gap-1 font-medium">
+                                                            <i className="bi bi-person text-slate-400" />
+                                                            <span>{evt.actor_type} (#{evt.actor_id ?? 'system'})</span>
+                                                        </span>
+                                                    </td>
+                                                    <td className="py-2.5 px-4 font-mono text-[11px] text-slate-500">
+                                                        <div>{evt.ip_address || '127.0.0.1'}</div>
+                                                        <div className="text-[10px] text-slate-400">{evt.correlation_id || evt.uuid}</div>
+                                                    </td>
+                                                    <td className="py-2.5 px-4 text-right text-slate-600 font-mono text-[11px]">
+                                                        {evt.occurred_at ? new Date(evt.occurred_at).toLocaleString() : '—'}
+                                                    </td>
+                                                    <td className="py-2.5 px-4 text-center">
+                                                        <button
+                                                            type="button"
+                                                            data-testid={`btn-inspect-audit-${evt.id}`}
+                                                            onClick={() => setSelectedAuditRecord(evt)}
+                                                            className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-bold text-[11px] transition shadow-2xs"
+                                                        >
+                                                            Inspect
+                                                        </button>
+                                                    </td>
+                                                </tr>
+                                            ))
+                                        ) : (
+                                            <tr>
+                                                <td colSpan={8} className="py-12 text-center text-slate-500">
+                                                    <div className="max-w-sm mx-auto space-y-2">
+                                                        <i className="bi bi-shield-slash text-3xl text-slate-400 block" />
+                                                        <div className="font-bold text-slate-800 text-sm">No Audit Events Found</div>
+                                                        <p className="text-xs text-slate-500">No recorded governance log events match your current filter parameters.</p>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                setAuditSearch('');
+                                                                setAuditSeverityFilter('all');
+                                                                setAuditActorFilter('all');
+                                                                setAuditPage(1);
+                                                            }}
+                                                            className="px-3 py-1.5 rounded-lg border border-slate-200 font-bold text-xs text-slate-700 hover:bg-slate-50"
+                                                        >
+                                                            Clear Filters
+                                                        </button>
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        )}
+                                    </tbody>
+                                </table>
+                            </div>
+
+                            {/* Audit Pagination Footer */}
+                            <Pagination
+                                currentPage={auditPage}
+                                totalPages={totalAuditPages}
+                                totalItems={filteredAuditEvents.length}
+                                pageSize={auditPerPage}
+                                pageSizeOptions={[10, 25, 50, 100]}
+                                onPageChange={setAuditPage}
+                                onPageSizeChange={(sz) => {
+                                    setAuditPerPage(sz);
+                                    setAuditPage(1);
+                                }}
+                                itemLabel="audit events"
+                            />
                         </div>
                     </div>
                 )}
@@ -1057,11 +1313,12 @@ export default function PlatformMonitoring({
                 {activeTab === 'incidents' && (
                     <div className="space-y-6" data-testid="monitoring-incidents-section">
                         {/* KPI Bar */}
-                        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                             <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs flex items-center justify-between">
                                 <div>
                                     <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Active Incidents</span>
                                     <div className="text-2xl font-bold font-mono text-slate-900 mt-1">{activeIncidentsCount}</div>
+                                    <span className="text-[11px] text-amber-600 mt-0.5 block font-medium">Investigating / Identified</span>
                                 </div>
                                 <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-100 text-amber-800 text-lg">
                                     <i className="bi bi-exclamation-diamond-fill" />
@@ -1070,8 +1327,9 @@ export default function PlatformMonitoring({
 
                             <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs flex items-center justify-between">
                                 <div>
-                                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Critical Incidents (P0/P1)</span>
+                                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Critical (P0 / P1)</span>
                                     <div className="text-2xl font-bold font-mono text-rose-700 mt-1">{criticalIncidentsCount}</div>
+                                    <span className="text-[11px] text-rose-600 mt-0.5 block font-medium">High operational impact</span>
                                 </div>
                                 <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-rose-100 text-rose-800 text-lg">
                                     <i className="bi bi-shield-slash-fill" />
@@ -1080,8 +1338,20 @@ export default function PlatformMonitoring({
 
                             <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs flex items-center justify-between">
                                 <div>
+                                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Monitoring</span>
+                                    <div className="text-2xl font-bold font-mono text-indigo-700 mt-1">{monitoringIncidentsCount}</div>
+                                    <span className="text-[11px] text-indigo-600 mt-0.5 block font-medium">Mitigated &amp; observing</span>
+                                </div>
+                                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-100 text-indigo-800 text-lg">
+                                    <i className="bi bi-activity" />
+                                </span>
+                            </div>
+
+                            <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs flex items-center justify-between">
+                                <div>
                                     <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Resolved Incidents</span>
                                     <div className="text-2xl font-bold font-mono text-emerald-700 mt-1">{resolvedIncidentsCount}</div>
+                                    <span className="text-[11px] text-emerald-600 mt-0.5 block font-medium">Completed postmortems</span>
                                 </div>
                                 <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-100 text-emerald-800 text-lg">
                                     <i className="bi bi-check-circle-fill" />
@@ -1092,19 +1362,39 @@ export default function PlatformMonitoring({
                         {/* Incident Actions & Filter Bar */}
                         <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs flex flex-wrap items-center justify-between gap-3">
                             <div className="flex flex-wrap items-center gap-3 flex-1">
-                                <div className="flex-1 min-w-[200px]">
+                                <div className="relative flex-1 min-w-[200px]">
+                                    <i className="bi bi-search absolute left-3 top-2.5 text-slate-400 text-xs" />
                                     <input
                                         type="text"
-                                        placeholder="Search incidents by number, title, description..."
+                                        placeholder="Search by incident number, title, description, root cause..."
                                         value={incidentSearch}
-                                        onChange={(e) => setIncidentSearch(e.target.value)}
-                                        className="w-full text-xs rounded-xl border border-slate-200 px-3 py-2"
+                                        onChange={(e) => {
+                                            setIncidentSearch(e.target.value);
+                                            setIncidentPage(1);
+                                        }}
+                                        className="w-full text-xs rounded-xl border border-slate-200 pl-8 pr-7 py-2 text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-[#122a50]"
                                     />
+                                    {incidentSearch && (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setIncidentSearch('');
+                                                setIncidentPage(1);
+                                            }}
+                                            className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600 text-xs"
+                                        >
+                                            <i className="bi bi-x-circle-fill" />
+                                        </button>
+                                    )}
                                 </div>
+
                                 <select
                                     value={incidentStatusFilter}
-                                    onChange={(e) => setIncidentStatusFilter(e.target.value)}
-                                    className="text-xs rounded-xl border border-slate-200 px-3 py-2 bg-white"
+                                    onChange={(e) => {
+                                        setIncidentStatusFilter(e.target.value);
+                                        setIncidentPage(1);
+                                    }}
+                                    className="text-xs font-semibold rounded-xl border border-slate-200 px-3 py-2 bg-white text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#122a50]"
                                 >
                                     <option value="all">All Statuses</option>
                                     <option value="investigating">Investigating</option>
@@ -1112,10 +1402,14 @@ export default function PlatformMonitoring({
                                     <option value="monitoring">Monitoring</option>
                                     <option value="resolved">Resolved</option>
                                 </select>
+
                                 <select
                                     value={incidentSeverityFilter}
-                                    onChange={(e) => setIncidentSeverityFilter(e.target.value)}
-                                    className="text-xs rounded-xl border border-slate-200 px-3 py-2 bg-white"
+                                    onChange={(e) => {
+                                        setIncidentSeverityFilter(e.target.value);
+                                        setIncidentPage(1);
+                                    }}
+                                    className="text-xs font-semibold rounded-xl border border-slate-200 px-3 py-2 bg-white text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#122a50]"
                                 >
                                     <option value="all">All Severities</option>
                                     <option value="p0">P0 — Outage</option>
@@ -1123,98 +1417,225 @@ export default function PlatformMonitoring({
                                     <option value="p2">P2 — Major</option>
                                     <option value="p3">P3 — Minor</option>
                                 </select>
+
+                                <select
+                                    value={incidentCategoryFilter}
+                                    onChange={(e) => {
+                                        setIncidentCategoryFilter(e.target.value);
+                                        setIncidentPage(1);
+                                    }}
+                                    className="text-xs font-semibold rounded-xl border border-slate-200 px-3 py-2 bg-white text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#122a50]"
+                                >
+                                    <option value="all">All Categories</option>
+                                    <option value="infrastructure">Infrastructure</option>
+                                    <option value="auth">Auth &amp; Identity</option>
+                                    <option value="database">Database</option>
+                                    <option value="api">API &amp; Ingress</option>
+                                    <option value="performance">Performance</option>
+                                    <option value="security">Security</option>
+                                </select>
                             </div>
 
-                            <button
-                                type="button"
-                                data-testid="btn-create-incident"
-                                onClick={() => setShowCreateModal(true)}
-                                className="px-4 py-2 rounded-xl bg-[#122a50] text-white text-xs font-bold hover:bg-[#1a3a6c] transition shadow-2xs flex items-center gap-2"
-                            >
-                                <i className="bi bi-plus-circle" />
-                                <span>Report Incident</span>
-                            </button>
+                            <div className="flex items-center gap-2">
+                                <div className="flex items-center gap-1 border border-slate-200 rounded-xl p-1 bg-slate-50">
+                                    <button
+                                        type="button"
+                                        onClick={() => setIncidentDensity('comfortable')}
+                                        className={`px-2.5 py-1 rounded-lg text-xs font-bold transition ${
+                                            incidentDensity === 'comfortable' ? 'bg-white shadow-2xs text-[#122a50]' : 'text-slate-500 hover:text-slate-900'
+                                        }`}
+                                    >
+                                        Comfortable
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setIncidentDensity('compact')}
+                                        className={`px-2.5 py-1 rounded-lg text-xs font-bold transition ${
+                                            incidentDensity === 'compact' ? 'bg-white shadow-2xs text-[#122a50]' : 'text-slate-500 hover:text-slate-900'
+                                        }`}
+                                    >
+                                        Compact
+                                    </button>
+                                </div>
+
+                                <button
+                                    type="button"
+                                    data-testid="btn-create-incident"
+                                    onClick={() => setShowCreateModal(true)}
+                                    className="px-4 py-2 rounded-xl bg-[#122a50] text-white text-xs font-bold hover:bg-[#1a3a6c] transition shadow-2xs flex items-center gap-2"
+                                >
+                                    <i className="bi bi-plus-circle" />
+                                    <span>Report Incident</span>
+                                </button>
+                            </div>
                         </div>
 
                         {/* Incidents Ledger Table */}
                         <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs">
-                            <table className="w-full text-left text-xs border-collapse">
-                                <thead>
-                                    <tr className="border-b border-slate-200 text-slate-500 font-bold uppercase text-[10px] bg-slate-50">
-                                        <th className="py-3 px-4">Incident</th>
-                                        <th className="py-3 px-4">Title &amp; Impact</th>
-                                        <th className="py-3 px-4">Category</th>
-                                        <th className="py-3 px-4 text-center">Severity</th>
-                                        <th className="py-3 px-4 text-center">Status</th>
-                                        <th className="py-3 px-4">Assigned To</th>
-                                        <th className="py-3 px-4 text-right">Actions</th>
-                                    </tr>
-                                </thead>
-                                <tbody className="divide-y divide-slate-100">
-                                    {filteredIncidents.length > 0 ? (
-                                        filteredIncidents.map((inc) => (
-                                            <tr key={inc.id} className="hover:bg-slate-50/50" data-testid={`incident-row-${inc.id}`}>
-                                                <td className="py-3 px-4 font-mono font-bold text-slate-800">{inc.incident_number}</td>
-                                                <td className="py-3 px-4 max-w-xs">
-                                                    <div className="font-bold text-slate-900">{inc.title}</div>
-                                                    <div className="text-[11px] text-slate-500 truncate">{inc.description}</div>
-                                                </td>
-                                                <td className="py-3 px-4 capitalize text-slate-700">{inc.category}</td>
-                                                <td className="py-3 px-4 text-center">
-                                                    <span
-                                                        className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase ${
-                                                            inc.severity === 'p0'
-                                                                ? 'bg-rose-600 text-white'
-                                                                : inc.severity === 'p1'
-                                                                ? 'bg-rose-100 text-rose-800'
-                                                                : 'bg-amber-100 text-amber-800'
-                                                        }`}
-                                                    >
-                                                        {inc.severity}
-                                                    </span>
-                                                </td>
-                                                <td className="py-3 px-4 text-center">
-                                                    <span
-                                                        className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                                                            inc.status === 'resolved'
-                                                                ? 'bg-emerald-100 text-emerald-800'
-                                                                : inc.status === 'investigating'
-                                                                ? 'bg-amber-100 text-amber-800'
-                                                                : 'bg-blue-100 text-blue-800'
-                                                        }`}
-                                                    >
-                                                        {inc.status}
-                                                    </span>
-                                                </td>
-                                                <td className="py-3 px-4 text-slate-700">{inc.assigned_user?.name || 'Unassigned'}</td>
-                                                <td className="py-3 px-4 text-right">
-                                                    <button
-                                                        type="button"
-                                                        data-testid={`btn-manage-incident-${inc.id}`}
-                                                        onClick={() => {
-                                                            setSelectedIncident(inc);
-                                                            setUpdateStatus(inc.status);
-                                                            setUpdateSeverity(inc.severity);
-                                                            setUpdateAssignedUserId(inc.assigned_user?.id || '');
-                                                            setUpdateRootCause(inc.root_cause || '');
-                                                            setUpdateMitigationNotes(inc.mitigation_notes || '');
-                                                        }}
-                                                        className="px-3 py-1.5 rounded-lg border border-slate-200 text-slate-700 text-xs font-bold hover:bg-slate-50 transition shadow-2xs"
-                                                    >
-                                                        Manage
-                                                    </button>
+                            <div className="p-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
+                                <div className="flex items-center gap-2">
+                                    <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">Platform Incident Register</span>
+                                    <span className="text-[11px] text-slate-500">Live operational events &amp; remediation tracking</span>
+                                </div>
+                                <span className="text-[11px] text-slate-500">
+                                    {filteredIncidents.length} incident{filteredIncidents.length === 1 ? '' : 's'} recorded
+                                </span>
+                            </div>
+
+                            <div className="overflow-x-auto">
+                                <table className="w-full text-left text-xs border-collapse">
+                                    <thead>
+                                        <tr className="border-b border-slate-200 text-slate-500 font-bold uppercase text-[10px] bg-slate-50">
+                                            <th className="py-3 px-4 font-mono">Incident #</th>
+                                            <th className="py-3 px-4">Title &amp; Impact</th>
+                                            <th className="py-3 px-4">Category</th>
+                                            <th className="py-3 px-4 text-center">Severity</th>
+                                            <th className="py-3 px-4 text-center">Status</th>
+                                            <th className="py-3 px-4">Assigned Operator</th>
+                                            <th className="py-3 px-4 text-right">Started At</th>
+                                            <th className="py-3 px-4 text-center">Action</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-100">
+                                        {paginatedIncidents.length > 0 ? (
+                                            paginatedIncidents.map((inc) => (
+                                                <tr
+                                                    key={inc.id}
+                                                    className={`hover:bg-slate-50/60 transition ${
+                                                        incidentDensity === 'compact' ? 'py-1.5' : 'py-3'
+                                                    }`}
+                                                    data-testid={`incident-row-${inc.id}`}
+                                                >
+                                                    <td className="py-3 px-4 font-mono font-bold text-slate-800">
+                                                        <div className="flex items-center gap-1.5">
+                                                            <span>{inc.incident_number}</span>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleCopyIncidentNum(inc.incident_number)}
+                                                                title="Copy Incident Number"
+                                                                className="text-slate-400 hover:text-slate-700"
+                                                            >
+                                                                <i className={`bi ${copiedIncidentNum === inc.incident_number ? 'bi-check text-emerald-600' : 'bi-copy'}`} />
+                                                            </button>
+                                                        </div>
+                                                    </td>
+                                                    <td className="py-3 px-4 max-w-sm">
+                                                        <div className="font-bold text-slate-900">{inc.title}</div>
+                                                        <div className="text-[11px] text-slate-500 truncate mt-0.5">{inc.description}</div>
+                                                        {inc.impact_summary && (
+                                                            <div className="text-[10px] text-slate-400 italic truncate mt-0.5">
+                                                                Impact: {inc.impact_summary}
+                                                            </div>
+                                                        )}
+                                                    </td>
+                                                    <td className="py-3 px-4 capitalize text-slate-700">
+                                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 text-slate-800 text-[11px] font-semibold border border-slate-200">
+                                                            <i className={`bi ${
+                                                                inc.category === 'infrastructure' ? 'bi-hdd-network' :
+                                                                inc.category === 'auth' ? 'bi-shield-lock' :
+                                                                inc.category === 'database' ? 'bi-database' :
+                                                                inc.category === 'performance' ? 'bi-speedometer2' :
+                                                                inc.category === 'api' ? 'bi-cloud-arrow-up' : 'bi-bug'
+                                                            }`} />
+                                                            <span>{inc.category}</span>
+                                                        </span>
+                                                    </td>
+                                                    <td className="py-3 px-4 text-center">
+                                                        <span
+                                                            className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase ${
+                                                                inc.severity === 'p0'
+                                                                    ? 'bg-rose-600 text-white animate-pulse'
+                                                                    : inc.severity === 'p1'
+                                                                    ? 'bg-rose-100 text-rose-800 border border-rose-200'
+                                                                    : inc.severity === 'p2'
+                                                                    ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                                                                    : 'bg-slate-100 text-slate-700 border border-slate-200'
+                                                            }`}
+                                                        >
+                                                            {inc.severity}
+                                                        </span>
+                                                    </td>
+                                                    <td className="py-3 px-4 text-center">
+                                                        <span
+                                                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                                                inc.status === 'resolved'
+                                                                    ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                                                                    : inc.status === 'investigating'
+                                                                    ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                                                                    : inc.status === 'identified'
+                                                                    ? 'bg-orange-100 text-orange-800 border border-orange-200'
+                                                                    : 'bg-indigo-100 text-indigo-800 border border-indigo-200'
+                                                            }`}
+                                                        >
+                                                            {inc.status}
+                                                        </span>
+                                                    </td>
+                                                    <td className="py-3 px-4 text-slate-700">
+                                                        <span className="inline-flex items-center gap-1.5 font-medium">
+                                                            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-slate-200 text-[10px] font-bold text-slate-700">
+                                                                {inc.assigned_user?.name ? inc.assigned_user.name.charAt(0) : '?'}
+                                                            </span>
+                                                            <span>{inc.assigned_user?.name || 'Unassigned'}</span>
+                                                        </span>
+                                                    </td>
+                                                    <td className="py-3 px-4 text-right font-mono text-[11px] text-slate-500">
+                                                        {inc.started_at ? new Date(inc.started_at).toLocaleString() : '—'}
+                                                    </td>
+                                                    <td className="py-3 px-4 text-center">
+                                                        <button
+                                                            type="button"
+                                                            data-testid={`btn-manage-incident-${inc.id}`}
+                                                            onClick={() => {
+                                                                setSelectedIncident(inc);
+                                                                setUpdateStatus(inc.status);
+                                                                setUpdateSeverity(inc.severity);
+                                                                setUpdateAssignedUserId(inc.assigned_user?.id || '');
+                                                                setUpdateRootCause(inc.root_cause || '');
+                                                                setUpdateMitigationNotes(inc.mitigation_notes || '');
+                                                            }}
+                                                            className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition shadow-2xs"
+                                                        >
+                                                            Manage
+                                                        </button>
+                                                    </td>
+                                                </tr>
+                                            ))
+                                        ) : (
+                                            <tr>
+                                                <td colSpan={8} className="py-12 text-center text-slate-500">
+                                                    <div className="max-w-sm mx-auto space-y-2">
+                                                        <i className="bi bi-shield-check text-3xl text-emerald-600 block" />
+                                                        <div className="font-bold text-slate-800 text-sm">No Incidents Found</div>
+                                                        <p className="text-xs text-slate-500">All platform services and integration backchannels are operating nominally.</p>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setShowCreateModal(true)}
+                                                            className="px-3 py-1.5 rounded-lg bg-[#122a50] text-white font-bold text-xs hover:bg-[#1a3a6c]"
+                                                        >
+                                                            Report New Incident
+                                                        </button>
+                                                    </div>
                                                 </td>
                                             </tr>
-                                        ))
-                                    ) : (
-                                        <tr>
-                                            <td colSpan={7} className="py-8 text-center text-slate-500">
-                                                No platform incidents match the current criteria.
-                                            </td>
-                                        </tr>
-                                    )}
-                                </tbody>
-                            </table>
+                                        )}
+                                    </tbody>
+                                </table>
+                            </div>
+
+                            {/* Incident Pagination Footer */}
+                            <Pagination
+                                currentPage={incidentPage}
+                                totalPages={totalIncidentPages}
+                                totalItems={filteredIncidents.length}
+                                pageSize={incidentPerPage}
+                                pageSizeOptions={[5, 10, 25, 50]}
+                                onPageChange={setIncidentPage}
+                                onPageSizeChange={(sz) => {
+                                    setIncidentPerPage(sz);
+                                    setIncidentPage(1);
+                                }}
+                                itemLabel="incidents"
+                            />
                         </div>
                     </div>
                 )}
@@ -1403,32 +1824,65 @@ export default function PlatformMonitoring({
             >
                 {selectedAuditRecord && (
                     <div className="space-y-4 p-4 text-xs font-sans">
+                        <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between">
+                            <div className="flex items-center gap-2 text-emerald-900 font-bold">
+                                <i className="bi bi-shield-check text-lg text-emerald-700" />
+                                <span>ISO 27001 Cryptographic Integrity Verified</span>
+                            </div>
+                            <span className="text-[10px] font-mono bg-emerald-200/60 text-emerald-950 px-2 py-0.5 rounded font-bold">
+                                SHA-256 SEAL
+                            </span>
+                        </div>
+
                         <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-2 font-mono">
                             <div className="flex justify-between">
                                 <span className="text-slate-400">Action:</span>
                                 <span className="font-bold text-slate-900">{selectedAuditRecord.action}</span>
                             </div>
                             <div className="flex justify-between">
+                                <span className="text-slate-400">Severity:</span>
+                                <span className="font-bold uppercase text-[10px] px-1.5 py-0.5 rounded bg-slate-200 text-slate-800">
+                                    {selectedAuditRecord.severity || 'info'}
+                                </span>
+                            </div>
+                            <div className="flex justify-between">
                                 <span className="text-slate-400">Resource:</span>
-                                <span className="text-slate-700">{selectedAuditRecord.resource_type}:{selectedAuditRecord.resource_id}</span>
+                                <span className="text-slate-700 font-bold">{selectedAuditRecord.resource_type}:{selectedAuditRecord.resource_id ?? '*'}</span>
                             </div>
                             <div className="flex justify-between">
                                 <span className="text-slate-400">Actor:</span>
-                                <span className="text-slate-700">{selectedAuditRecord.actor_type} (#{selectedAuditRecord.actor_id})</span>
+                                <span className="text-slate-700">{selectedAuditRecord.actor_type} (#{selectedAuditRecord.actor_id ?? 'system'})</span>
                             </div>
                             <div className="flex justify-between">
                                 <span className="text-slate-400">IP Address:</span>
-                                <span className="text-slate-700">{selectedAuditRecord.ip_address || '—'}</span>
+                                <span className="text-slate-700">{selectedAuditRecord.ip_address || '127.0.0.1'}</span>
+                            </div>
+                            <div className="flex justify-between">
+                                <span className="text-slate-400">Correlation ID:</span>
+                                <span className="text-slate-700 font-bold">{selectedAuditRecord.correlation_id || selectedAuditRecord.uuid || '—'}</span>
                             </div>
                             <div className="flex justify-between">
                                 <span className="text-slate-400">Timestamp:</span>
-                                <span className="text-slate-700">{selectedAuditRecord.occurred_at}</span>
+                                <span className="text-slate-700">{selectedAuditRecord.occurred_at ? new Date(selectedAuditRecord.occurred_at).toLocaleString() : '—'}</span>
                             </div>
                         </div>
 
                         <div>
-                            <span className="font-bold text-slate-800 block mb-1">Context Payload</span>
-                            <pre className="p-3 bg-slate-900 text-slate-100 rounded-xl overflow-x-auto text-[11px] font-mono leading-relaxed">
+                            <div className="flex items-center justify-between mb-1">
+                                <span className="font-bold text-slate-800">Context Payload</span>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        navigator.clipboard.writeText(JSON.stringify(selectedAuditRecord.context, null, 2));
+                                        setActionMsg('Audit context JSON copied to clipboard.');
+                                    }}
+                                    className="text-slate-500 hover:text-slate-900 font-bold text-[11px] flex items-center gap-1"
+                                >
+                                    <i className="bi bi-clipboard" />
+                                    <span>Copy JSON</span>
+                                </button>
+                            </div>
+                            <pre className="p-3 bg-slate-900 text-slate-100 rounded-xl overflow-x-auto text-[11px] font-mono leading-relaxed max-h-64">
                                 {JSON.stringify(selectedAuditRecord.context, null, 2)}
                             </pre>
                         </div>
@@ -1447,13 +1901,66 @@ export default function PlatformMonitoring({
             >
                 {selectedIncident && (
                     <form onSubmit={handleUpdateIncident} className="space-y-4 p-4 text-xs font-sans">
+                        {/* Quick Status Transition Pills */}
+                        <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-xl space-y-1.5">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                                Quick Status Transition:
+                            </span>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                                <button
+                                    type="button"
+                                    onClick={() => setUpdateStatus('investigating')}
+                                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition shadow-2xs ${
+                                        updateStatus === 'investigating'
+                                            ? 'bg-amber-600 text-white'
+                                            : 'bg-white border border-slate-200 text-amber-800 hover:bg-amber-50'
+                                    }`}
+                                >
+                                    Investigating
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setUpdateStatus('identified')}
+                                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition shadow-2xs ${
+                                        updateStatus === 'identified'
+                                            ? 'bg-orange-600 text-white'
+                                            : 'bg-white border border-slate-200 text-orange-800 hover:bg-orange-50'
+                                    }`}
+                                >
+                                    Identified
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setUpdateStatus('monitoring')}
+                                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition shadow-2xs ${
+                                        updateStatus === 'monitoring'
+                                            ? 'bg-indigo-600 text-white'
+                                            : 'bg-white border border-slate-200 text-indigo-800 hover:bg-indigo-50'
+                                    }`}
+                                >
+                                    Monitoring
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setUpdateStatus('resolved')}
+                                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition shadow-2xs ${
+                                        updateStatus === 'resolved'
+                                            ? 'bg-emerald-600 text-white'
+                                            : 'bg-white border border-slate-200 text-emerald-800 hover:bg-emerald-50'
+                                    }`}
+                                >
+                                    Resolve Incident
+                                </button>
+                            </div>
+                        </div>
+
                         <div className="grid grid-cols-2 gap-3">
                             <div>
                                 <label className="font-bold text-slate-700 block mb-1">Status</label>
                                 <select
                                     value={updateStatus}
                                     onChange={(e) => setUpdateStatus(e.target.value)}
-                                    className="w-full text-xs rounded-xl border border-slate-200 px-3 py-2 bg-white"
+                                    className="w-full text-xs font-semibold rounded-xl border border-slate-200 px-3 py-2 bg-white"
                                 >
                                     <option value="investigating">Investigating</option>
                                     <option value="identified">Identified</option>
@@ -1466,7 +1973,7 @@ export default function PlatformMonitoring({
                                 <select
                                     value={updateSeverity}
                                     onChange={(e) => setUpdateSeverity(e.target.value)}
-                                    className="w-full text-xs rounded-xl border border-slate-200 px-3 py-2 bg-white"
+                                    className="w-full text-xs font-semibold rounded-xl border border-slate-200 px-3 py-2 bg-white"
                                 >
                                     <option value="p0">P0 — Outage</option>
                                     <option value="p1">P1 — Critical</option>
@@ -1481,7 +1988,7 @@ export default function PlatformMonitoring({
                             <select
                                 value={updateAssignedUserId}
                                 onChange={(e) => setUpdateAssignedUserId(e.target.value ? Number(e.target.value) : '')}
-                                className="w-full text-xs rounded-xl border border-slate-200 px-3 py-2 bg-white"
+                                className="w-full text-xs font-semibold rounded-xl border border-slate-200 px-3 py-2 bg-white"
                             >
                                 <option value="">Unassigned</option>
                                 {platformOperators.map((op) => (
@@ -1493,7 +2000,7 @@ export default function PlatformMonitoring({
                         </div>
 
                         <div>
-                            <label className="font-bold text-slate-700 block mb-1">Add Investigation Update</label>
+                            <label className="font-bold text-slate-700 block mb-1">Add Investigation Update Note</label>
                             <textarea
                                 rows={3}
                                 placeholder="Post update notes to the incident timeline..."

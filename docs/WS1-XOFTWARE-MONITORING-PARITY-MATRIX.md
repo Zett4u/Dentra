@@ -74,3 +74,4 @@
 | **Reporting Modal** | "+ Report Incident" modal with title, category, severity, description, impact, assignee | "+ Report Incident" modal with full form validation, category, severity, assignee, description, and impact summary | **Matched** |
 | **Incident Lifecycle Drawer** | Slide-in drawer with status transition, operator assignment, update notes, root cause, mitigation, and timeline | Slide-in `Drawer` with status transition, severity, operator assignment, investigation notes, root cause analysis, mitigation actions, and chronological timeline | **Matched** |
 | **Backend Persistence** | Real database persistence and audit logging | Stored in `platform_incidents`, `platform_incident_updates`, and logged to `security_audit_events` | **Matched** |
+
