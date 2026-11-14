@@ -40,6 +40,10 @@ class TenantProvisioningService
             throw new RuntimeException('ORGANIZATION_UUID_REQUIRED');
         }
 
+        if (empty($assertionData['authorized'])) {
+            throw new RuntimeException('UNAUTHORIZED_COMMERCIAL_ENTITLEMENT: Central assertion indicates organization is not authorized for clinic provisioning.');
+        }
+
         return DB::transaction(function () use ($organizationUuid, $organizationName, $ownerUser, $assertionData): array {
             $isNew = false;
             $tenant = Tenant::where('xoftware_org_id', $organizationUuid)->first();
