@@ -170,6 +170,12 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
     const showBanner = banner !== null && banner.type !== 'info' && banner.type !== 'notice';
 
     const brandName = resolvedTenant?.name ?? 'Dominguez Dental Aesthetics';
+    const brandInitials = React.useMemo(() => {
+        if (!brandName) return 'DDA';
+        const words = brandName.trim().split(/\s+/);
+        if (words.length === 1) return words[0].slice(0, 3).toUpperCase();
+        return words.map((w) => w[0]).slice(0, 3).join('').toUpperCase();
+    }, [brandName]);
     const userName = resolvedUser?.name ?? 'Signed-in user';
     const shortName = userName.split(/\s+/)[0] || userName;
     const effectiveRole =
@@ -531,18 +537,52 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                 >
                     {/* Brand panel */}
                     <div className={['flex h-16 shrink-0 items-center border-b border-[#cbd5e1] bg-[#f1f5f9] gap-2', labelsVisible ? 'px-3' : 'lg:justify-center lg:px-0 px-3'].join(' ')}>
-                        {labelsVisible && (
+                        {labelsVisible ? (
                             <Link
                                 href={isPlatformOperator ? '/app/platform' : (isAdmin ? '/app/admin' : '/app/foundation')}
                                 className="flex min-w-0 flex-1 items-center gap-2 no-underline"
                                 aria-label={isPlatformOperator ? 'DENTRA Platform Control Center' : `${brandName} home`}
                             >
-                                <span className={`flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-lg ${isPlatformOperator ? 'bg-purple-950 text-purple-300' : 'bg-[#122a50] text-[#c5a059]'} text-xs font-bold`}>
-                                    {isPlatformOperator ? 'XOP' : 'DDA'}
-                                </span>
+                                {isPlatformOperator ? (
+                                    <span className="flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-lg bg-purple-950 text-purple-300 text-xs font-bold">
+                                        XOP
+                                    </span>
+                                ) : resolvedTenant?.logo_url ? (
+                                    <img
+                                        src={resolvedTenant.logo_url}
+                                        alt={brandName}
+                                        className="h-8.5 w-8.5 shrink-0 rounded-lg object-contain bg-white border border-slate-200 p-0.5 shadow-2xs"
+                                    />
+                                ) : (
+                                    <span className="flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-lg bg-[#122a50] text-[#c5a059] text-xs font-bold">
+                                        {brandInitials}
+                                    </span>
+                                )}
                                 <span className="block truncate text-[0.8125rem] font-bold leading-tight text-slate-900">
                                     {isPlatformOperator ? 'Platform Control' : brandName}
                                 </span>
+                            </Link>
+                        ) : (
+                            <Link
+                                href={isPlatformOperator ? '/app/platform' : (isAdmin ? '/app/admin' : '/app/foundation')}
+                                className="flex shrink-0 items-center justify-center no-underline"
+                                aria-label={isPlatformOperator ? 'DENTRA Platform Control Center' : `${brandName} home`}
+                            >
+                                {isPlatformOperator ? (
+                                    <span className="flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-lg bg-purple-950 text-purple-300 text-xs font-bold">
+                                        XOP
+                                    </span>
+                                ) : resolvedTenant?.logo_url ? (
+                                    <img
+                                        src={resolvedTenant.logo_url}
+                                        alt={brandName}
+                                        className="h-8.5 w-8.5 shrink-0 rounded-lg object-contain bg-white border border-slate-200 p-0.5 shadow-2xs"
+                                    />
+                                ) : (
+                                    <span className="flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-lg bg-[#122a50] text-[#c5a059] text-xs font-bold">
+                                        {brandInitials}
+                                    </span>
+                                )}
                             </Link>
                         )}
                         <button

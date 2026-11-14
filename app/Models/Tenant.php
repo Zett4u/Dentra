@@ -99,4 +99,17 @@ class Tenant extends Model
     {
         return $this->status === 'closed';
     }
+
+    /**
+     * Resolve uploaded clinic branding logo URL from clinical preferences.
+     */
+    public function getLogoUrlAttribute(): ?string
+    {
+        $prefs = $this->clinical_preferences;
+        if (is_array($prefs) && ! empty($prefs['logo_url'])) {
+            return (string) $prefs['logo_url'];
+        }
+
+        return null;
+    }
 }

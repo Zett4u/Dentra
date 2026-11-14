@@ -19,6 +19,7 @@ export type AdminModuleKey =
 interface AdminModuleNavProps {
     activeModule: AdminModuleKey;
     seatGovernance?: SeatGovernanceProps | null;
+    showSeatGovernance?: boolean;
     adminPermissions?: AdminPermissions;
     actionMessage?: string | null;
     actionError?: string | null;
@@ -43,6 +44,7 @@ const MODULE_LABELS: Record<AdminModuleKey, string> = {
 export const AdminModuleNav: React.FC<AdminModuleNavProps> = ({
     activeModule,
     seatGovernance,
+    showSeatGovernance = false,
     adminPermissions,
     actionMessage,
     actionError,
@@ -70,13 +72,22 @@ export const AdminModuleNav: React.FC<AdminModuleNavProps> = ({
                         <i className="bi bi-chevron-right text-[10px] text-slate-400" aria-hidden="true" />
                         <span className="font-bold text-slate-900">{currentLabel}</span>
                     </div>
-                    <Link
-                        href="/app/admin"
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 no-underline"
-                    >
-                        <i className="bi bi-arrow-left" aria-hidden="true" />
-                        <span>Back to Overview</span>
-                    </Link>
+                    <div className="flex items-center gap-2">
+                        {seatGovernance && !showSeatGovernance && (
+                            <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-600 font-mono">
+                                <span>Plan: {seatGovernance.plan_code.replace('dentra_', '').replace('clinic-', '').toUpperCase()}</span>
+                                <span>•</span>
+                                <span>Seats: {seatGovernance.reserved_seats}/{seatGovernance.max_users}</span>
+                            </span>
+                        )}
+                        <Link
+                            href="/app/admin"
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 no-underline"
+                        >
+                            <i className="bi bi-arrow-left" aria-hidden="true" />
+                            <span>Back to Overview</span>
+                        </Link>
+                    </div>
                 </nav>
             )}
 
@@ -104,7 +115,7 @@ export const AdminModuleNav: React.FC<AdminModuleNavProps> = ({
                 </div>
             )}
 
-            {seatGovernance && (
+            {seatGovernance && showSeatGovernance && (
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-3" data-testid="seat-quota-banner">
                     <div className="bg-white rounded-xl border border-slate-200 p-3.5 shadow-2xs">
                         <div className="text-[11px] font-bold uppercase text-slate-500">Workforce Seats</div>

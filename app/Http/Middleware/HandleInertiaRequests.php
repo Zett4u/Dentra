@@ -86,6 +86,8 @@ class HandleInertiaRequests extends Middleware
                         ->all()
                     : [];
 
+                $tenantModel = $tenantContext->getTenant() ?? \App\Models\Tenant::find($tenantContext->getTenantId());
+
                 return [
                     'id' => $tenantContext->getTenantId(),
                     'slug' => $tenantContext->getTenantSlug(),
@@ -94,6 +96,7 @@ class HandleInertiaRequests extends Middleware
                     'role' => $tenantContext->getRole(),
                     'timezone' => $tenantContext->getTimezone(),
                     'currency' => $tenantContext->getCurrency(),
+                    'logo_url' => $tenantModel?->logo_url,
                     'available_tenants' => $availableTenants,
                 ];
             },

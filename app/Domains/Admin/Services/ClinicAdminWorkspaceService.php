@@ -626,6 +626,7 @@ class ClinicAdminWorkspaceService
             'follow_ups' => $followUpsSummary,
             'alerts' => $alerts,
             'recent_activity' => $recentActivity,
+            'onboarding' => $this->getOnboardingProgress($tenantId),
         ];
     }
 
@@ -647,12 +648,46 @@ class ClinicAdminWorkspaceService
             ->groupBy('branch_id')
             ->pluck('total', 'branch_id');
 
-        return $branches->map(function (Branch $b) use ($memberCounts): array {
-            $rawHours = $b->getRawOriginal('operating_hours');
-            $hoursDisplay = is_array($b->operating_hours)
-                ? implode(', ', array_map('strval', $b->operating_hours))
-                : (is_string($rawHours) && trim($rawHours) !== '' ? $rawHours : 'Mon–Sat • 9:00 AM – 6:00 PM');
+        $doctorCounts = BranchMembership::where('tenant_id', $tenantId)
+            ->whereIn('branch_id', $branchIds ?: [0])
+            ->where('status', 'active')
+            ->where('role', 'doctor')
+            ->selectRaw('branch_id, COUNT(*) as total')
+            ->groupBy('branch_id')
+            ->pluck('total', 'branch_id');
 
+        $staffCounts = BranchMembership::where('tenant_id', $tenantId)
+            ->whereIn('branch_id', $branchIds ?: [0])
+            ->where('status', 'active')
+            ->whereIn('role', ['staff', 'branch_admin'])
+            ->selectRaw('branch_id, COUNT(*) as total')
+            ->groupBy('branch_id')
+            ->pluck('total', 'branch_id');
+
+        $today = CarbonImmutable::now($ctx['timezone'] ?? 'Asia/Manila')->toDateString();
+
+        $todayApptsCounts = Appointment::where('tenant_id', $tenantId)
+            ->whereIn('branch_id', $branchIds ?: [0])
+            ->whereDate('appointment_day', $today)
+            ->selectRaw('branch_id, COUNT(*) as total')
+            ->groupBy('branch_id')
+            ->pluck('total', 'branch_id');
+
+        $activeQueueCounts = QueueTicket::where('tenant_id', $tenantId)
+            ->whereIn('branch_id', $branchIds ?: [0])
+            ->whereDate('queue_date', $today)
+            ->whereIn('status', ['waiting', 'current', 'pending'])
+            ->selectRaw('branch_id, COUNT(*) as total')
+            ->groupBy('branch_id')
+            ->pluck('total', 'branch_id');
+
+        return $branches->map(function (Branch $b) use (
+            $memberCounts,
+            $doctorCounts,
+            $staffCounts,
+            $todayApptsCounts,
+            $activeQueueCounts
+        ): array {
             return [
                 'id' => (int) $b->id,
                 'name' => $b->name,
@@ -661,9 +696,14 @@ class ClinicAdminWorkspaceService
                 'address' => $b->address,
                 'phone' => $b->phone,
                 'reply_to_email' => $b->reply_to_email,
-                'operating_hours' => $hoursDisplay,
+                'operating_hours' => $b->getOperatingHoursSummary(),
+                'structured_hours' => $b->getStructuredOperatingHours(),
                 'operations_mode' => $b->operations_mode ?? 'inherited',
                 'memberships_count' => (int) ($memberCounts[$b->id] ?? 0),
+                'doctors_count' => (int) ($doctorCounts[$b->id] ?? 0),
+                'staff_count' => (int) ($staffCounts[$b->id] ?? 0),
+                'today_appointments_count' => (int) ($todayApptsCounts[$b->id] ?? 0),
+                'queue_count' => (int) ($activeQueueCounts[$b->id] ?? 0),
             ];
         })->values()->all();
     }
@@ -907,6 +947,39 @@ class ClinicAdminWorkspaceService
                 'leave_dates' => is_array($profile?->leave_dates) ? $profile->leave_dates : [],
                 'schedules' => $schedules,
                 'upcoming_appointments_count' => (int) ($upcomingCounts[$u->id] ?? 0),
+            ];
+        }
+
+        // Include pending doctor onboarding invitations so owners see doctors in onboarding pipeline
+        $pendingDoctorInvites = WorkforceInvitation::where('tenant_id', $tenantId)
+            ->where('role', 'doctor')
+            ->where('status', 'pending')
+            ->get();
+
+        foreach ($pendingDoctorInvites as $inv) {
+            $dentists[] = [
+                'id' => (int) -$inv->id,
+                'user_id' => (int) -$inv->id,
+                'name' => "Dr. {$inv->first_name} {$inv->last_name}",
+                'email' => $inv->email,
+                'license_number' => (string) ($inv->license_number ?? ''),
+                'specialization' => (string) ($inv->specialization ?? 'General Dentistry'),
+                'primary_branch_id' => $inv->primary_branch_id ? (int) $inv->primary_branch_id : null,
+                'chair_assignment' => null,
+                'verification_status' => 'invited',
+                'is_verified' => false,
+                'verified_at' => null,
+                'verified_by_name' => null,
+                'can_prescribe' => false,
+                'can_supervise' => false,
+                'can_collect_payments' => false,
+                'queue_status' => 'pending_invitation',
+                'expires_at' => null,
+                'leave_dates' => [],
+                'schedules' => [],
+                'upcoming_appointments_count' => 0,
+                'is_pending_invitation' => true,
+                'invitation_id' => (int) $inv->id,
             ];
         }
 
@@ -1201,5 +1274,131 @@ class ClinicAdminWorkspaceService
         $resource = $resourceType ? str_replace('_', ' ', $resourceType) : 'record';
 
         return ucfirst($clean)." ({$resource})";
+    }
+
+    /**
+     * Compute real, persisted clinic setup & onboarding progress.
+     *
+     * @return array{
+     *     is_complete: bool,
+     *     completed_count: int,
+     *     total_steps: int,
+     *     completion_percent: int,
+     *     steps: array<int, array{
+     *         id: string,
+     *         title: string,
+     *         description: string,
+     *         is_completed: bool,
+     *         cta_label: string,
+     *         cta_href: string
+     *     }>
+     * }
+     */
+    public function getOnboardingProgress(int $tenantId): array
+    {
+        $tenant = Tenant::find($tenantId);
+        $branches = Branch::withoutGlobalScopes()->where('tenant_id', $tenantId)->get();
+        $activeBranches = $branches->where('status', 'active');
+
+        // Step 1: Clinic Profile
+        $hasProfile = $tenant && ! empty($tenant->name) && (! empty($tenant->reply_to_email) || ! empty($tenant->timezone));
+
+        // Step 2: Clinic Branding
+        $hasBranding = $tenant && ! empty($tenant->logo_url);
+
+        // Step 3: Branches & Operating Hours
+        $hasBranchesAndHours = $activeBranches->isNotEmpty() && $activeBranches->contains(function (Branch $b) {
+            $hours = $b->operating_hours;
+            return is_array($hours) || (is_string($hours) && trim($hours) !== '');
+        });
+
+        // Step 4: Invite Team Members
+        $workforceCount = TenantMembership::where('tenant_id', $tenantId)->count();
+        $invitationCount = WorkforceInvitation::where('tenant_id', $tenantId)->count();
+        $hasTeamMembers = ($workforceCount > 1) || ($invitationCount > 0);
+
+        // Step 5: Verify Doctors
+        $verifiedDoctorCount = DentistProfile::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('verification_status', 'verified')
+            ->count();
+        $hasVerifiedDoctors = $verifiedDoctorCount >= 1;
+
+        // Step 6: Configure Schedules
+        $schedulesCount = DentistSchedule::withoutGlobalScopes()->where('tenant_id', $tenantId)->count();
+        $hasSchedules = $schedulesCount >= 1;
+
+        // Step 7: Review Clinic Readiness
+        $isReady = $hasProfile && $hasBranding && $hasBranchesAndHours && $hasTeamMembers && $hasVerifiedDoctors && $hasSchedules;
+
+        $steps = [
+            [
+                'id' => 'profile',
+                'title' => 'Clinic Profile',
+                'description' => 'Configure clinic legal name, timezone, contact email, and defaults.',
+                'is_completed' => (bool) $hasProfile,
+                'cta_label' => 'Configure Profile',
+                'cta_href' => '/app/admin/preferences',
+            ],
+            [
+                'id' => 'branding',
+                'title' => 'Clinic Branding',
+                'description' => 'Upload practice logo to display on clinic headers, queues, and receipts.',
+                'is_completed' => (bool) $hasBranding,
+                'cta_label' => 'Upload Logo',
+                'cta_href' => '/app/admin/preferences',
+            ],
+            [
+                'id' => 'branches_hours',
+                'title' => 'Branches & Operating Hours',
+                'description' => 'Set up practice locations and structured 7-day operating hours.',
+                'is_completed' => (bool) $hasBranchesAndHours,
+                'cta_label' => 'Manage Branches',
+                'cta_href' => '/app/admin/branches',
+            ],
+            [
+                'id' => 'team',
+                'title' => 'Invite Team Members',
+                'description' => 'Invite clinic administrators, doctors, and receptionists.',
+                'is_completed' => (bool) $hasTeamMembers,
+                'cta_label' => 'Invite Team',
+                'cta_href' => '/app/admin/staff',
+            ],
+            [
+                'id' => 'verify_doctors',
+                'title' => 'Verify Doctors',
+                'description' => 'Verify PRC license numbers and clinical credentials for your doctors.',
+                'is_completed' => (bool) $hasVerifiedDoctors,
+                'cta_label' => 'Verify Doctors',
+                'cta_href' => '/app/admin/doctors',
+            ],
+            [
+                'id' => 'schedules',
+                'title' => 'Configure Schedules',
+                'description' => 'Define weekly shift times, chair assignments, and appointment slot durations.',
+                'is_completed' => (bool) $hasSchedules,
+                'cta_label' => 'Set Schedules',
+                'cta_href' => '/app/admin/schedules',
+            ],
+            [
+                'id' => 'readiness',
+                'title' => 'Review Clinic Readiness',
+                'description' => 'Verify that appointments, reception, queue, and billing are operational.',
+                'is_completed' => (bool) $isReady,
+                'cta_label' => 'Open Reception',
+                'cta_href' => '/app/reception',
+            ],
+        ];
+
+        $completedCount = count(array_filter($steps, fn ($s) => $s['is_completed']));
+        $totalSteps = count($steps);
+
+        return [
+            'is_complete' => $completedCount === $totalSteps,
+            'completed_count' => $completedCount,
+            'total_steps' => $totalSteps,
+            'completion_percent' => (int) round(($completedCount / $totalSteps) * 100),
+            'steps' => $steps,
+        ];
     }
 }

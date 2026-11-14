@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
-import type { FoundationBranch } from './types';
+import { StructuredHoursEditor, DEFAULT_OPERATING_HOURS } from './StructuredHoursEditor';
+import type { FoundationBranch, StructuredOperatingHours } from './types';
 
 interface BranchFormModalProps {
     isOpen: boolean;
@@ -22,7 +23,7 @@ export const BranchFormModal: React.FC<BranchFormModalProps> = ({
     const [branchAddress, setBranchAddress] = useState('');
     const [branchPhone, setBranchPhone] = useState('');
     const [branchReplyToEmail, setBranchReplyToEmail] = useState('');
-    const [branchOperatingHours, setBranchOperatingHours] = useState('Mon–Sat • 9:00 AM – 6:00 PM');
+    const [structuredHours, setStructuredHours] = useState<StructuredOperatingHours>(DEFAULT_OPERATING_HOURS);
     const [isSubmitting, setIsSubmitting] = useState(false);
 
     useEffect(() => {
@@ -33,14 +34,14 @@ export const BranchFormModal: React.FC<BranchFormModalProps> = ({
             setBranchAddress(editingBranch.address ?? '');
             setBranchPhone(editingBranch.phone ?? '');
             setBranchReplyToEmail(editingBranch.reply_to_email ?? '');
-            setBranchOperatingHours(editingBranch.operating_hours ?? 'Mon–Sat • 9:00 AM – 6:00 PM');
+            setStructuredHours(editingBranch.structured_hours ?? DEFAULT_OPERATING_HOURS);
         } else {
             setBranchName('');
             setBranchSlug('');
             setBranchAddress('');
             setBranchPhone('');
             setBranchReplyToEmail('');
-            setBranchOperatingHours('Mon–Sat • 9:00 AM – 6:00 PM');
+            setStructuredHours(DEFAULT_OPERATING_HOURS);
         }
     }, [isOpen, editingBranch]);
 
@@ -56,7 +57,7 @@ export const BranchFormModal: React.FC<BranchFormModalProps> = ({
                     address: branchAddress || null,
                     phone: branchPhone || null,
                     reply_to_email: branchReplyToEmail ? branchReplyToEmail.trim() : null,
-                    operating_hours: branchOperatingHours || null,
+                    operating_hours: structuredHours,
                 });
                 if (res.data?.success) {
                     onSuccess(res.data.message || 'Branch updated.');
@@ -69,7 +70,7 @@ export const BranchFormModal: React.FC<BranchFormModalProps> = ({
                     address: branchAddress || undefined,
                     phone: branchPhone || undefined,
                     reply_to_email: branchReplyToEmail ? branchReplyToEmail.trim() : undefined,
-                    operating_hours: branchOperatingHours || undefined,
+                    operating_hours: structuredHours,
                 });
                 if (res.data?.success) {
                     onSuccess(res.data.message || 'Branch created successfully.');
@@ -92,7 +93,7 @@ export const BranchFormModal: React.FC<BranchFormModalProps> = ({
             aria-modal="true"
             aria-labelledby="branch-modal-title"
         >
-            <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto">
+            <div className="bg-white rounded-2xl max-w-xl w-full p-6 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto">
                 <div className="flex items-center justify-between pb-3 border-b border-slate-100">
                     <h3 id="branch-modal-title" className="text-base font-bold text-slate-900">
                         {editingBranch ? `Edit Branch · ${editingBranch.name}` : 'Add Operational Branch'}
@@ -174,16 +175,10 @@ export const BranchFormModal: React.FC<BranchFormModalProps> = ({
                     </div>
 
                     <div>
-                        <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
-                            Operating Hours
-                        </label>
-                        <input
-                            type="text"
-                            data-testid="input-branch-hours"
-                            value={branchOperatingHours}
-                            onChange={(e) => setBranchOperatingHours(e.target.value)}
-                            placeholder="Mon–Sat • 9:00 AM – 6:00 PM"
-                            className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs"
+                        <StructuredHoursEditor
+                            value={structuredHours}
+                            onChange={setStructuredHours}
+                            disabled={isSubmitting}
                         />
                     </div>
 

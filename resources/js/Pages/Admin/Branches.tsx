@@ -100,11 +100,11 @@ export default function AdminBranches({
                         <table className="w-full text-left text-xs border-collapse" data-testid="branches-table">
                             <thead>
                                 <tr className="bg-slate-50 text-slate-600 font-bold uppercase tracking-wider border-b border-slate-200 text-[11px]">
-                                    <th className="py-3 px-4">Branch Name</th>
-                                    <th className="py-3 px-4">Slug</th>
-                                    <th className="py-3 px-4">Address &amp; Phone</th>
+                                    <th className="py-3 px-4">Branch Location</th>
+                                    <th className="py-3 px-4">Address &amp; Contact</th>
                                     <th className="py-3 px-4">Operating Hours</th>
-                                    <th className="py-3 px-4 text-center">Personnel</th>
+                                    <th className="py-3 px-4 text-center">Workforce</th>
+                                    <th className="py-3 px-4 text-center">Today's Activity</th>
                                     <th className="py-3 px-4 text-center">Status</th>
                                     <th className="py-3 px-4 text-right">Actions</th>
                                 </tr>
@@ -118,35 +118,60 @@ export default function AdminBranches({
                                     </tr>
                                 ) : (
                                     branches.map((b) => (
-                                        <tr key={b.id} className="hover:bg-slate-50/50">
-                                            <td className="py-3.5 px-4 font-bold text-slate-900 flex items-center gap-2">
-                                                <i className="bi bi-building text-slate-400" />
-                                                <span>{b.name}</span>
+                                        <tr key={b.id} className="hover:bg-slate-50/50" data-testid={`branch-row-${b.id}`}>
+                                            <td className="py-3.5 px-4 align-top">
+                                                <div className="font-bold text-slate-900 flex items-center gap-2">
+                                                    <i className="bi bi-building text-slate-400" />
+                                                    <span>{b.name}</span>
+                                                </div>
+                                                <div className="text-[11px] font-mono text-slate-500 mt-0.5">
+                                                    slug: {b.slug}
+                                                </div>
                                             </td>
-                                            <td className="py-3.5 px-4 font-mono text-slate-600">{b.slug}</td>
-                                            <td className="py-3.5 px-4 text-slate-600">
+                                            <td className="py-3.5 px-4 text-slate-600 align-top">
                                                 <div>{b.address || '—'}</div>
-                                                <div className="text-[11px] font-mono text-slate-400">{b.phone || ''}</div>
+                                                {b.phone && <div className="text-[11px] font-mono text-slate-500">{b.phone}</div>}
+                                                {b.reply_to_email && (
+                                                    <div className="text-[10px] text-slate-400 font-mono">
+                                                        {b.reply_to_email}
+                                                    </div>
+                                                )}
                                             </td>
-                                            <td className="py-3.5 px-4 text-slate-600">
-                                                {b.operating_hours || 'Mon–Sat • 9:00 AM – 6:00 PM'}
+                                            <td className="py-3.5 px-4 text-slate-700 align-top">
+                                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 font-medium text-xs text-slate-800">
+                                                    <i className="bi bi-clock text-[11px] text-slate-500" />
+                                                    <span>{b.operating_hours || 'Mon–Sat • 9:00 AM – 6:00 PM'}</span>
+                                                </span>
                                             </td>
-                                            <td className="py-3.5 px-4 text-center font-mono font-semibold text-slate-700">
-                                                {b.memberships_count}
+                                            <td className="py-3.5 px-4 text-center align-top font-mono text-[11px] text-slate-700">
+                                                <div className="font-bold text-slate-900">
+                                                    {b.memberships_count} total
+                                                </div>
+                                                <div className="text-[10px] text-slate-500">
+                                                    {b.doctors_count ?? 0} docs • {b.staff_count ?? 0} staff
+                                                </div>
                                             </td>
-                                            <td className="py-3.5 px-4 text-center">
+                                            <td className="py-3.5 px-4 text-center align-top font-mono text-[11px]">
+                                                <div className="font-semibold text-slate-900">
+                                                    {b.today_appointments_count ?? 0} appts
+                                                </div>
+                                                <div className="text-[10px] text-slate-500">
+                                                    {b.queue_count ?? 0} in queue
+                                                </div>
+                                            </td>
+                                            <td className="py-3.5 px-4 text-center align-top">
                                                 <span
                                                     className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold uppercase ${
                                                         b.status === 'active'
-                                                            ? 'bg-emerald-100 text-emerald-800'
+                                                            ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
                                                             : 'bg-slate-200 text-slate-600'
                                                     }`}
                                                 >
                                                     {b.status}
                                                 </span>
                                             </td>
-                                            <td className="py-3.5 px-4 text-right">
-                                                <div className="flex items-center justify-end gap-1.5">
+                                            <td className="py-3.5 px-4 text-right align-top">
+                                                <div className="flex items-center justify-end gap-1.5 flex-wrap">
                                                     {canEditBranches && (
                                                         <button
                                                             type="button"
@@ -155,17 +180,31 @@ export default function AdminBranches({
                                                                 setEditingBranch(b);
                                                                 setShowAddModal(false);
                                                             }}
-                                                            className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs"
+                                                            className="px-2.5 py-1 rounded-lg bg-[#122a50] hover:bg-slate-800 text-white font-bold text-xs shadow-2xs transition"
                                                         >
-                                                            Edit
+                                                            Edit &amp; Hours
                                                         </button>
                                                     )}
                                                     {canToggleBranches && (
                                                         <button
                                                             type="button"
                                                             data-testid={`btn-toggle-branch-${b.id}`}
-                                                            onClick={() => handleToggleBranchStatus(b)}
-                                                            className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs"
+                                                            onClick={() => {
+                                                                if (
+                                                                    b.status === 'active' &&
+                                                                    !window.confirm(
+                                                                        `Are you sure you want to deactivate '${b.name}'? Branches with active appointments or patients in queue cannot be deactivated.`
+                                                                    )
+                                                                ) {
+                                                                    return;
+                                                                }
+                                                                handleToggleBranchStatus(b);
+                                                            }}
+                                                            className={`px-2.5 py-1 rounded-lg font-semibold text-xs transition ${
+                                                                b.status === 'active'
+                                                                    ? 'bg-slate-100 hover:bg-rose-50 hover:text-rose-700 text-slate-600 border border-slate-200'
+                                                                    : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200'
+                                                            }`}
                                                         >
                                                             {b.status === 'active' ? 'Deactivate' : 'Activate'}
                                                         </button>

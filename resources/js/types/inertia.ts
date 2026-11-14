@@ -16,6 +16,7 @@ export interface TenantSharedContext {
     role: string;
     timezone: string;
     currency: string;
+    logo_url?: string | null;
     available_tenants?: Array<{ id: number; name: string; slug: string; role: string }>;
 }
 

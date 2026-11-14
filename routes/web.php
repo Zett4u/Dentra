@@ -107,10 +107,12 @@ Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.acce
     Route::post('/foundation/members/{userId}/revoke', [FrontendFoundationController::class, 'revokeMember'])->name('app.foundation.members.revoke');
     Route::post('/foundation/clinical-preferences', [FrontendFoundationController::class, 'updateClinicalPreferences'])->name('app.foundation.clinical-preferences');
     Route::post('/foundation/preferences', [FrontendFoundationController::class, 'updateClinicalPreferences'])->name('app.foundation.preferences');
+    Route::post('/foundation/clinic-branding', [FrontendFoundationController::class, 'storeClinicBranding'])->name('app.foundation.clinic-branding');
     Route::post('/foundation/procedure-templates', [FrontendFoundationController::class, 'storeProcedureTemplate'])->name('app.foundation.procedure-templates.store');
     Route::post('/foundation/dentists/{userId}/credentials', [FrontendFoundationController::class, 'updateDentistCredentials'])->name('app.foundation.dentists.credentials');
     Route::post('/foundation/dentists/{userId}/schedule', [FrontendFoundationController::class, 'updateDentistSchedule'])->name('app.foundation.dentists.schedule');
     Route::post('/foundation/dentists/{userId}/verify', [FrontendFoundationController::class, 'verifyDentist'])->name('app.foundation.dentists.verify');
+    Route::post('/foundation/dentists/{userId}/reject', [FrontendFoundationController::class, 'rejectDentistCredentials'])->name('app.foundation.dentists.reject');
     Route::post('/foundation/dentists/{userId}/revoke', [FrontendFoundationController::class, 'revokeDentist'])->name('app.foundation.dentists.revoke');
     Route::post('/foundation/staff/assign-branch', [FrontendFoundationController::class, 'assignStaffBranch'])->name('app.foundation.staff.assign-branch');
     Route::post('/foundation/exports', [FrontendFoundationController::class, 'requestExport'])->name('app.foundation.exports.request');

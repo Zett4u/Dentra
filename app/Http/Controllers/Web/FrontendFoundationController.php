@@ -37,6 +37,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -729,6 +730,73 @@ class FrontendFoundationController extends Controller
     }
 
     /**
+     * Upload and activate clinic branding logo image.
+     */
+    public function storeClinicBranding(Request $request): JsonResponse|RedirectResponse
+    {
+        $tenantId = (int) TenantContext::current()->getTenantId();
+        $actor = $request->user();
+
+        $membership = $actor?->getActiveTenantMembership($tenantId);
+        if (! $membership || ! in_array($membership->role, ['org_owner', 'admin'], true)) {
+            abort(403, 'UNAUTHORIZED_ADMIN: Clinic Administrator standing required to upload clinic branding.');
+        }
+
+        $request->validate([
+            'logo' => 'required|file|image|mimes:jpeg,png,jpg,webp,svg|max:2048',
+        ]);
+
+        $file = $request->file('logo');
+        if (! $file || ! $file->isValid()) {
+            abort(422, 'INVALID_IMAGE: Uploaded branding file is corrupt or invalid.');
+        }
+
+        $ext = $file->getClientOriginalExtension() ?: 'png';
+        $filename = 'logo_' . time() . '_' . Str::random(8) . '.' . $ext;
+        $dir = "tenant_branding/{$tenantId}";
+        $path = $file->storeAs($dir, $filename, 'public');
+
+        $tenant = Tenant::findOrFail($tenantId);
+        $prefs = $tenant->clinical_preferences ?? [];
+
+        // Delete old logo file if exists
+        if (! empty($prefs['logo_path']) && Storage::disk('public')->exists($prefs['logo_path'])) {
+            Storage::disk('public')->delete($prefs['logo_path']);
+        }
+
+        $publicUrl = Storage::disk('public')->url($path);
+        $prefs['logo_url'] = $publicUrl;
+        $prefs['logo_path'] = $path;
+        $tenant->update(['clinical_preferences' => $prefs]);
+
+        $this->capabilityResolver->invalidateTenant($tenantId);
+        $this->capabilityResolver->clearCache();
+
+        app(SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'user',
+            actorId: (int) $actor->id,
+            action: 'clinic.branding.updated',
+            tenantId: $tenantId,
+            resourceType: 'tenant',
+            resourceId: (int) $tenant->id,
+            context: [
+                'logo_url' => $publicUrl,
+                'file_name' => $filename,
+            ]
+        );
+
+        if ($request->wantsJson()) {
+            return response()->json([
+                'success' => true,
+                'logo_url' => $publicUrl,
+                'message' => 'Clinic branding logo uploaded and activated successfully.',
+            ]);
+        }
+
+        return redirect()->back()->with('success', 'Clinic branding logo uploaded and activated successfully.');
+    }
+
+    /**
      * Add or update a service/procedure catalog template for the clinic.
      */
     public function storeProcedureTemplate(Request $request): JsonResponse|RedirectResponse
@@ -816,7 +884,7 @@ class FrontendFoundationController extends Controller
             'address' => 'nullable|string|max:500',
             'phone' => 'nullable|string|max:50',
             'reply_to_email' => 'nullable|email|max:150',
-            'operating_hours' => 'nullable|string|max:255',
+            'operating_hours' => 'nullable',
             'operations_mode' => 'nullable|string|in:inherited,solo_practice,team_based,custom',
         ]);
 
@@ -833,7 +901,7 @@ class FrontendFoundationController extends Controller
             'address' => $validated['address'] ?? null,
             'phone' => $validated['phone'] ?? null,
             'reply_to_email' => ! empty($validated['reply_to_email']) ? trim($validated['reply_to_email']) : null,
-            'operating_hours' => $validated['operating_hours'] ?? 'Mon–Sat • 9:00 AM – 6:00 PM',
+            'operating_hours' => $validated['operating_hours'] ?? Branch::getDefaultOperatingHours(),
             'operations_mode' => $validated['operations_mode'] ?? 'inherited',
         ]);
 
@@ -895,10 +963,15 @@ class FrontendFoundationController extends Controller
             'address' => 'nullable|string|max:500',
             'phone' => 'nullable|string|max:50',
             'reply_to_email' => 'nullable|email|max:150',
-            'operating_hours' => 'nullable|string|max:255',
+            'operating_hours' => 'nullable',
             'operations_mode' => 'nullable|string|in:inherited,solo_practice,team_based,custom',
             'status' => 'nullable|string|in:active,inactive',
+            'is_active' => 'nullable|boolean',
         ]);
+
+        if (array_key_exists('is_active', $validated) && ! isset($validated['status'])) {
+            $validated['status'] = $validated['is_active'] ? 'active' : 'inactive';
+        }
 
         if (isset($validated['status']) && $validated['status'] !== $branch->status) {
             if (! in_array($membership->role, ['org_owner', 'admin'], true)) {
@@ -907,7 +980,47 @@ class FrontendFoundationController extends Controller
             if ($validated['status'] === 'active') {
                 $quotas = $this->resolveTenantQuotas($tenantId);
                 if ($quotas['used_branches'] >= $quotas['max_branches']) {
-                    abort(422, "BRANCH_QUOTA_EXCEEDED: Your plan allows up to {$quotas['max_branches']} active branch(es).");
+                    throw ValidationException::withMessages([
+                        'branch' => "BRANCH_QUOTA_EXCEEDED: Your plan allows up to {$quotas['max_branches']} active branch(es).",
+                    ]);
+                }
+            } elseif ($validated['status'] === 'inactive') {
+                // Safety Guard 1: Minimum 1 active branch per clinic
+                $remainingActive = Branch::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('status', 'active')
+                    ->where('id', '!=', $branch->id)
+                    ->count();
+                if ($remainingActive === 0) {
+                    throw ValidationException::withMessages([
+                        'branch' => 'UNSAFE_BRANCH_DEACTIVATION: Cannot deactivate the clinic\'s only active branch. At least one operational location is required.',
+                    ]);
+                }
+
+                // Safety Guard 2: Active or upcoming appointments
+                $activeApptsCount = Appointment::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('branch_id', $branch->id)
+                    ->whereDate('appointment_day', '>=', now()->toDateString())
+                    ->whereIn('status', ['pending_confirmation', 'confirmed', 'checked_in', 'seated'])
+                    ->count();
+                if ($activeApptsCount > 0) {
+                    throw ValidationException::withMessages([
+                        'branch' => "UNSAFE_BRANCH_DEACTIVATION: Cannot deactivate branch '{$branch->name}'. There are {$activeApptsCount} active or upcoming appointment(s) scheduled. Reschedule or cancel them first.",
+                    ]);
+                }
+
+                // Safety Guard 3: Active queue tickets today
+                $activeQueueCount = QueueTicket::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('branch_id', $branch->id)
+                    ->whereDate('queue_date', now()->toDateString())
+                    ->whereIn('status', ['waiting', 'current', 'pending'])
+                    ->count();
+                if ($activeQueueCount > 0) {
+                    throw ValidationException::withMessages([
+                        'branch' => "UNSAFE_BRANCH_DEACTIVATION: Cannot deactivate branch '{$branch->name}' while there are active patients in the live queue today.",
+                    ]);
                 }
             }
         }
@@ -1801,8 +1914,19 @@ class FrontendFoundationController extends Controller
             ->where('user_id', $userId)
             ->firstOrFail();
 
-        if ($targetMembership->role === 'org_owner' && $actorMembership->role !== 'org_owner') {
-            abort(403, 'OWNER_PROTECTION: An Administrator cannot revoke a Clinic Owner membership.');
+        if ($targetMembership->role === 'org_owner') {
+            if ($actorMembership->role !== 'org_owner') {
+                abort(403, 'OWNER_PROTECTION: An Administrator cannot revoke a Clinic Owner membership.');
+            }
+
+            $remainingOwners = TenantMembership::where('tenant_id', $tenantId)
+                ->where('role', 'org_owner')
+                ->where('status', 'active')
+                ->where('id', '!=', $targetMembership->id)
+                ->count();
+            if ($remainingOwners === 0) {
+                abort(422, 'CANNOT_REMOVE_LAST_OWNER: Cannot remove the last active Clinic Owner.');
+            }
         }
 
         $targetMembership->update([
@@ -2177,6 +2301,55 @@ class FrontendFoundationController extends Controller
         }
 
         return redirect()->back()->with('success', "Doctor {$targetUser->name} credentials verified.");
+    }
+
+    /**
+     * Reject doctor PRC credentials with documented reason and audit trail.
+     */
+    public function rejectDentistCredentials(Request $request, int $userId): JsonResponse|RedirectResponse
+    {
+        $tenantId = (int) TenantContext::current()->getTenantId();
+        $actor = $request->user();
+
+        $membership = $actor?->getActiveTenantMembership($tenantId);
+        if (! $membership || ! in_array($membership->role, ['org_owner', 'admin'], true)) {
+            abort(403, 'UNAUTHORIZED_CREDENTIALER: Clinic Administrator standing required to review credentials.');
+        }
+
+        $validated = $request->validate([
+            'reason' => 'required|string|min:5|max:500',
+        ]);
+
+        $targetUser = User::findOrFail($userId);
+        $profile = DentistProfile::where('tenant_id', $tenantId)->where('user_id', $targetUser->id)->firstOrFail();
+
+        $profile->reject($actor, $validated['reason']);
+
+        $this->capabilityResolver->invalidateUser((int) $targetUser->id);
+
+        app(SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'user',
+            actorId: (int) $actor->id,
+            action: 'dentist_credentials.rejected',
+            tenantId: $tenantId,
+            resourceType: 'dentist_profile',
+            resourceId: (int) $profile->id,
+            context: [
+                'target_user_id' => (int) $targetUser->id,
+                'reason' => $validated['reason'],
+                'reviewer_id' => (int) $actor->id,
+            ]
+        );
+
+        if ($request->wantsJson()) {
+            return response()->json([
+                'success' => true,
+                'message' => "Doctor credentials for '{$targetUser->name}' marked rejected.",
+                'profile' => $profile->fresh(),
+            ]);
+        }
+
+        return redirect()->back()->with('success', "Doctor credentials for '{$targetUser->name}' marked rejected.");
     }
 
     /**

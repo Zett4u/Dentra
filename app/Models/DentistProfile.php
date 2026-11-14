@@ -232,6 +232,29 @@ class DentistProfile extends Model
         ])->save();
     }
 
+    public function reject(User $actor, string $reason): void
+    {
+        if ((int) $actor->id === (int) $this->user_id || $actor->role === 'system' || $actor->status !== 'active') {
+            throw new DomainException('UNAUTHORIZED_CREDENTIALER');
+        }
+
+        $membership = $actor->getActiveTenantMembership((int) $this->tenant_id);
+        if ($membership === null || ! in_array($membership->role, ['org_owner', 'admin'], true)) {
+            throw new DomainException('UNAUTHORIZED_CREDENTIALER');
+        }
+
+        $this->isAuthorizedDomainMutation = true;
+
+        $this->forceFill([
+            'verification_status' => 'rejected',
+            'can_prescribe' => false,
+            'can_supervise' => false,
+            'revoked_at' => now(),
+            'revoked_by_user_id' => $actor->id,
+            'status' => 'inactive',
+        ])->save();
+    }
+
     public function resetVerification(?User $actor = null): void
     {
         $this->isAuthorizedDomainMutation = true;

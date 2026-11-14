@@ -35,12 +35,49 @@ export default function AdminPreferences({
     );
     const [clinicReplyToEmail, setClinicReplyToEmail] = useState(clinicSettings?.reply_to_email ?? '');
     const [clinicDisplayName] = useState(clinicSettings?.name ?? tenant?.name ?? '');
+    const [selectedLogoFile, setSelectedLogoFile] = useState<File | null>(null);
+    const [logoPreviewUrl, setLogoPreviewUrl] = useState<string | null>(null);
+    const [isUploadingLogo, setIsUploadingLogo] = useState(false);
     const [tplKeyword, setTplKeyword] = useState('');
     const [tplFinding, setTplFinding] = useState('');
     const [tplFee, setTplFee] = useState('');
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [actionMessage, setActionMessage] = useState<string | null>(null);
     const [actionError, setActionError] = useState<string | null>(null);
+
+    const handleLogoFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        if (file) {
+            setSelectedLogoFile(file);
+            setLogoPreviewUrl(URL.createObjectURL(file));
+        }
+    };
+
+    const handleUploadLogo = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!selectedLogoFile || isReadOnly) return;
+        setIsUploadingLogo(true);
+        setActionMessage(null);
+        setActionError(null);
+        try {
+            const formData = new FormData();
+            formData.append('logo', selectedLogoFile);
+            const res = await axios.post('/app/foundation/clinic-branding', formData, {
+                headers: { 'Content-Type': 'multipart/form-data' },
+            });
+            if (res.data?.success) {
+                setActionMessage(res.data.message || 'Clinic branding logo uploaded and activated successfully.');
+                setSelectedLogoFile(null);
+                setLogoPreviewUrl(null);
+                router.reload();
+            }
+        } catch (err: unknown) {
+            const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+            setActionError(msg || 'Failed to upload clinic branding logo.');
+        } finally {
+            setIsUploadingLogo(false);
+        }
+    };
 
     const handleSaveClinicalPreferences = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -124,6 +161,103 @@ export default function AdminPreferences({
                 />
 
                 <div className="space-y-6" data-testid="clinical-preferences-panel">
+                    {/* Clinic Branding & Identity Card */}
+                    <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-2xs space-y-4" data-testid="clinic-branding-card">
+                        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                            <div>
+                                <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
+                                    <i className="bi bi-image text-indigo-600" />
+                                    <span>Clinic Branding &amp; Visual Identity</span>
+                                </h3>
+                                <p className="text-[11px] text-slate-500 mt-0.5">
+                                    Upload official clinic logo used across patient printouts, prescription headers, invoices, and application navigation.
+                                </p>
+                            </div>
+                            {tenant?.logo_url && (
+                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-bold">
+                                    <i className="bi bi-check-circle-fill text-xs" />
+                                    <span>Branding Active</span>
+                                </span>
+                            )}
+                        </div>
+
+                        <form onSubmit={handleUploadLogo} className="flex flex-col sm:flex-row items-start sm:items-center gap-6 pt-2">
+                            <div className="flex-shrink-0">
+                                {logoPreviewUrl ? (
+                                    <div className="relative group">
+                                        <img
+                                            src={logoPreviewUrl}
+                                            alt="Preview"
+                                            className="h-20 w-20 rounded-2xl object-contain bg-slate-50 border-2 border-indigo-500 p-1 shadow-xs"
+                                        />
+                                        <span className="absolute -top-2 -right-2 px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[9px] font-bold">
+                                            Preview
+                                        </span>
+                                    </div>
+                                ) : tenant?.logo_url ? (
+                                    <img
+                                        src={tenant.logo_url}
+                                        alt={tenant.name || 'Clinic Logo'}
+                                        className="h-20 w-20 rounded-2xl object-contain bg-slate-50 border border-slate-200 p-1 shadow-2xs"
+                                    />
+                                ) : (
+                                    <div className="h-20 w-20 rounded-2xl bg-slate-100 border-2 border-dashed border-slate-300 flex flex-col items-center justify-center text-slate-400">
+                                        <i className="bi bi-building text-2xl" />
+                                        <span className="text-[9px] font-semibold mt-1">No Logo</span>
+                                    </div>
+                                )}
+                            </div>
+
+                            <div className="flex-1 space-y-3">
+                                <div>
+                                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                                        Select Image File (PNG, JPG, SVG, WebP · Max 2MB)
+                                    </label>
+                                    <input
+                                        type="file"
+                                        accept="image/png,image/jpeg,image/svg+xml,image/webp"
+                                        onChange={handleLogoFileChange}
+                                        disabled={isReadOnly || isUploadingLogo}
+                                        className="block w-full text-xs text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-slate-100 file:text-slate-700 hover:file:bg-slate-200 cursor-pointer disabled:opacity-50"
+                                        data-testid="clinic-logo-input"
+                                    />
+                                </div>
+                                <div className="flex items-center gap-3">
+                                    <button
+                                        type="submit"
+                                        disabled={!selectedLogoFile || isReadOnly || isUploadingLogo}
+                                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#122a50] hover:bg-[#1a3a6c] text-white text-xs font-bold shadow-2xs disabled:opacity-50 transition-colors cursor-pointer"
+                                        data-testid="btn-upload-logo"
+                                    >
+                                        {isUploadingLogo ? (
+                                            <>
+                                                <i className="bi bi-arrow-repeat animate-spin" />
+                                                <span>Uploading...</span>
+                                            </>
+                                        ) : (
+                                            <>
+                                                <i className="bi bi-cloud-arrow-up" />
+                                                <span>Upload Branding Logo</span>
+                                            </>
+                                        )}
+                                    </button>
+                                    {selectedLogoFile && (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setSelectedLogoFile(null);
+                                                setLogoPreviewUrl(null);
+                                            }}
+                                            className="px-3 py-2 rounded-xl text-xs font-bold text-slate-600 hover:text-slate-800 hover:bg-slate-100 transition-colors"
+                                        >
+                                            Cancel
+                                        </button>
+                                    )}
+                                </div>
+                            </div>
+                        </form>
+                    </div>
+
                     <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-2xs space-y-4">
                         <form onSubmit={handleSaveClinicalPreferences} className="space-y-6">
                             <div className="space-y-3" data-testid="operations-mode-card">

@@ -9,8 +9,48 @@ export interface FoundationBranch {
     phone: string | null;
     reply_to_email?: string | null;
     operating_hours: string | null;
+    structured_hours?: StructuredOperatingHours | null;
     operations_mode?: string | null;
     memberships_count: number;
+    doctors_count?: number;
+    staff_count?: number;
+    today_appointments_count?: number;
+    queue_count?: number;
+}
+
+export interface StructuredDayHours {
+    open: boolean;
+    start: string;
+    end: string;
+    break_start?: string | null;
+    break_end?: string | null;
+}
+
+export interface StructuredOperatingHours {
+    mon: StructuredDayHours;
+    tue: StructuredDayHours;
+    wed: StructuredDayHours;
+    thu: StructuredDayHours;
+    fri: StructuredDayHours;
+    sat: StructuredDayHours;
+    sun: StructuredDayHours;
+}
+
+export interface OnboardingStep {
+    id: string;
+    title: string;
+    description: string;
+    is_completed: boolean;
+    cta_label: string;
+    cta_href: string;
+}
+
+export interface OnboardingProgressData {
+    is_complete: boolean;
+    completed_count: number;
+    total_steps: number;
+    completion_percent: number;
+    steps: OnboardingStep[];
 }
 
 export interface DentistBranchSchedule {
@@ -318,6 +358,7 @@ export interface DashboardOverviewData {
     };
     alerts: DashboardAlertItem[];
     recent_activity: DashboardActivityItem[];
+    onboarding?: OnboardingProgressData | null;
 }
 
 export interface AdminBaseProps extends SharedInertiaProps {

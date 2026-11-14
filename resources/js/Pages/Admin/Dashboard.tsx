@@ -3,6 +3,7 @@ import { Head, Link, router } from '@inertiajs/react';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { PageHeader } from '@/Components/ui/PageHeader';
 import { AdminModuleNav } from '@/Components/Admin/AdminModuleNav';
+import { ClinicOnboardingWizard } from '@/Components/Admin/ClinicOnboardingWizard';
 import {
     formatMoney,
     type AdminBaseProps,
@@ -199,9 +200,75 @@ export default function AdminDashboard({
                 <AdminModuleNav
                     activeModule="dashboard"
                     seatGovernance={seatGovernance}
+                    showSeatGovernance={false}
                     adminPermissions={adminPermissions}
                     isReadOnly={isReadOnly}
                 />
+
+                {dashboard?.onboarding && !dashboard.onboarding.is_complete && (
+                    <ClinicOnboardingWizard
+                        onboarding={dashboard.onboarding}
+                        clinicName={tenant?.name || 'Practice'}
+                    />
+                )}
+
+                {/* Enterprise Quick Actions Bar */}
+                <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-3 flex items-center gap-2">
+                        <i className="bi bi-lightning-charge-fill text-amber-500" />
+                        <span>Clinic Administration &amp; Operational Controls</span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+                        <Link
+                            href="/app/admin/staff"
+                            data-testid="quick-action-invite-team"
+                            className="p-3 rounded-xl border border-slate-200 hover:border-slate-300 hover:bg-slate-50 transition text-center no-underline flex flex-col items-center gap-1.5"
+                        >
+                            <i className="bi bi-person-plus text-indigo-600 text-lg" />
+                            <span className="text-xs font-bold text-slate-800">Invite Member</span>
+                        </Link>
+                        <Link
+                            href="/app/admin/doctors"
+                            data-testid="quick-action-verify-doctors"
+                            className="p-3 rounded-xl border border-slate-200 hover:border-slate-300 hover:bg-slate-50 transition text-center no-underline flex flex-col items-center gap-1.5"
+                        >
+                            <i className="bi bi-patch-check text-emerald-600 text-lg" />
+                            <span className="text-xs font-bold text-slate-800">Verify Doctors</span>
+                        </Link>
+                        <Link
+                            href="/app/admin/branches"
+                            data-testid="quick-action-manage-branches"
+                            className="p-3 rounded-xl border border-slate-200 hover:border-slate-300 hover:bg-slate-50 transition text-center no-underline flex flex-col items-center gap-1.5"
+                        >
+                            <i className="bi bi-building text-slate-700 text-lg" />
+                            <span className="text-xs font-bold text-slate-800">Manage Branches</span>
+                        </Link>
+                        <Link
+                            href="/app/admin/schedules"
+                            data-testid="quick-action-configure-schedules"
+                            className="p-3 rounded-xl border border-slate-200 hover:border-slate-300 hover:bg-slate-50 transition text-center no-underline flex flex-col items-center gap-1.5"
+                        >
+                            <i className="bi bi-calendar-week text-blue-600 text-lg" />
+                            <span className="text-xs font-bold text-slate-800">Schedules</span>
+                        </Link>
+                        <Link
+                            href="/app/reception"
+                            data-testid="quick-action-open-reception"
+                            className="p-3 rounded-xl border border-slate-200 hover:border-slate-300 hover:bg-slate-50 transition text-center no-underline flex flex-col items-center gap-1.5"
+                        >
+                            <i className="bi bi-people text-purple-600 text-lg" />
+                            <span className="text-xs font-bold text-slate-800">Live Reception</span>
+                        </Link>
+                        <Link
+                            href="/app/billing"
+                            data-testid="quick-action-open-billing"
+                            className="p-3 rounded-xl border border-slate-200 hover:border-slate-300 hover:bg-slate-50 transition text-center no-underline flex flex-col items-center gap-1.5"
+                        >
+                            <i className="bi bi-cash-stack text-teal-600 text-lg" />
+                            <span className="text-xs font-bold text-slate-800">Billing &amp; POS</span>
+                        </Link>
+                    </div>
+                </div>
 
                 {!dashboard ? (
                     <div
