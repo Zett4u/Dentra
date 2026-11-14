@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Domains\Platform\Services;
 
+use App\Mail\ClinicTransactionalMail;
 use App\Models\Branch;
 use App\Models\DentistProfile;
 use App\Models\SatellitePairingTrust;
@@ -13,6 +14,11 @@ use App\Models\TenantMembership;
 use App\Models\User;
 use App\Models\WorkforceInvitation;
 use App\Services\Crypto\CryptoService;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Password;
+use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Str;
 use RuntimeException;
 
@@ -272,5 +278,325 @@ class PlatformAccountManagementService
             'delegation_note' => 'Central Identity Authority contract registered. Credential provisioning, password creation, and MFA enrollment are strictly governed on Xoftware X.',
             'invited_at' => now()->toIso8601String(),
         ];
+    }
+
+    /**
+     * Direct Super Admin password override for any user account.
+     */
+    public function directResetPassword(int $userId, string $newPassword, bool $requirePasswordChange, bool $revokeSessions, User $actor): array
+    {
+        $targetUser = User::withoutGlobalScopes()->findOrFail($userId);
+
+        if (strlen($newPassword) < 8) {
+            throw new RuntimeException('Password must be at least 8 characters long.');
+        }
+
+        $targetUser->password = Hash::make($newPassword);
+        $targetUser->remember_token = Str::random(60);
+        $targetUser->save();
+
+        $revokedCount = 0;
+        if ($revokeSessions) {
+            $revokedCount = $this->revokeUserSessionsInternal($targetUser);
+        }
+
+        SecurityAuditEvent::create([
+            'tenant_id' => $targetUser->tenantMemberships()->first()?->tenant_id ?? 1,
+            'actor_type' => 'platform_operator',
+            'actor_id' => $actor->id,
+            'action' => 'platform.account.password_override',
+            'resource_type' => 'user',
+            'resource_id' => (string) $targetUser->id,
+            'context' => [
+                'target_email' => $targetUser->email,
+                'revoke_sessions' => $revokeSessions,
+                'require_password_change' => $requirePasswordChange,
+                'revoked_sessions_count' => $revokedCount,
+            ],
+            'occurred_at' => now(),
+        ]);
+
+        return [
+            'success' => true,
+            'message' => "Password successfully updated for {$targetUser->name} ({$targetUser->email}).",
+            'user_id' => $targetUser->id,
+            'revoked_sessions_count' => $revokedCount,
+        ];
+    }
+
+    /**
+     * Send or force resend password reset email with actionable direct URL returned.
+     */
+    public function sendPasswordResetEmail(int $userId, bool $force, User $actor): array
+    {
+        $targetUser = User::withoutGlobalScopes()->findOrFail($userId);
+
+        // If force, delete existing token first
+        if ($force) {
+            Password::broker()->deleteToken($targetUser);
+        }
+
+        // Generate fresh password reset token
+        $token = Password::broker()->createToken($targetUser);
+        $resetUrl = url('/reset-password/'.$token.'?email='.urlencode($targetUser->email));
+
+        $emailSent = false;
+        $deliveryMessage = '';
+
+        try {
+            $clinicName = 'DENTRA Central Platform';
+            $membership = $targetUser->tenantMemberships()->with('tenant')->first();
+            if ($membership && $membership->tenant) {
+                $clinicName = $membership->tenant->name;
+            }
+
+            Mail::to($targetUser->email)->send(new ClinicTransactionalMail(
+                clinicName: $clinicName,
+                branchName: 'Account Security',
+                emailSubject: 'Password Reset Request — DENTRA',
+                heading: 'Reset Your DENTRA Password',
+                patientFirstName: $targetUser->first_name ?: 'User',
+                introMessage: 'A password reset was requested for your DENTRA account by a platform administrator. Click the link below to establish a new password. This link is valid for 60 minutes.',
+                details: [
+                    'Account Email' => $targetUser->email,
+                    'Requested By' => 'Platform Operator (Super Admin)',
+                    'Expires In' => '60 Minutes',
+                ],
+                actionLabel: 'Reset Password Now',
+                actionUrl: $resetUrl,
+                footerNote: 'If you did not request this password reset, please contact platform security immediately.'
+            ));
+            $emailSent = true;
+            $deliveryMessage = "Reset email dispatched to {$targetUser->email}.";
+        } catch (\Throwable $e) {
+            Log::warning('Password reset email dispatch failed: '.$e->getMessage());
+            $deliveryMessage = "Reset token generated. (Email delivery skipped/deferred: {$e->getMessage()})";
+        }
+
+        SecurityAuditEvent::create([
+            'tenant_id' => $targetUser->tenantMemberships()->first()?->tenant_id ?? 1,
+            'actor_type' => 'platform_operator',
+            'actor_id' => $actor->id,
+            'action' => 'platform.account.password_reset_dispatched',
+            'resource_type' => 'user',
+            'resource_id' => (string) $targetUser->id,
+            'context' => [
+                'target_email' => $targetUser->email,
+                'force' => $force,
+                'email_sent' => $emailSent,
+                'delivery_note' => $deliveryMessage,
+            ],
+            'occurred_at' => now(),
+        ]);
+
+        return [
+            'success' => true,
+            'token' => $token,
+            'reset_url' => $resetUrl,
+            'email' => $targetUser->email,
+            'expires_in_minutes' => 60,
+            'email_sent' => $emailSent,
+            'message' => $deliveryMessage,
+        ];
+    }
+
+    /**
+     * Revoke all active sessions and API tokens for a user.
+     */
+    public function revokeUserSessions(int $userId, User $actor): array
+    {
+        $targetUser = User::withoutGlobalScopes()->findOrFail($userId);
+        $revokedCount = $this->revokeUserSessionsInternal($targetUser);
+
+        SecurityAuditEvent::create([
+            'tenant_id' => $targetUser->tenantMemberships()->first()?->tenant_id ?? 1,
+            'actor_type' => 'platform_operator',
+            'actor_id' => $actor->id,
+            'action' => 'platform.account.sessions_revoked',
+            'resource_type' => 'user',
+            'resource_id' => (string) $targetUser->id,
+            'context' => [
+                'target_email' => $targetUser->email,
+                'sessions_purged' => $revokedCount,
+            ],
+            'occurred_at' => now(),
+        ]);
+
+        return [
+            'success' => true,
+            'message' => "Revoked {$revokedCount} active session(s) and API tokens for {$targetUser->name}.",
+            'sessions_purged' => $revokedCount,
+        ];
+    }
+
+    /**
+     * Update workforce clinic role, staff category, and primary branch.
+     */
+    public function updateWorkforceRole(int $userId, array $data, User $actor): array
+    {
+        $targetUser = User::withoutGlobalScopes()->findOrFail($userId);
+        $tenantId = (int) ($data['tenant_id'] ?? 0);
+        $role = (string) ($data['role'] ?? '');
+        $staffCategory = $data['staff_category'] ?? null;
+        $primaryBranchId = isset($data['primary_branch_id']) ? (int) $data['primary_branch_id'] : null;
+
+        $membershipQuery = TenantMembership::where('user_id', $targetUser->id);
+        if ($tenantId > 0) {
+            $membershipQuery->where('tenant_id', $tenantId);
+        }
+        $membership = $membershipQuery->first();
+
+        if ($membership) {
+            if ($role) {
+                $membership->role = $role;
+            }
+            if ($staffCategory) {
+                $membership->staff_category = $staffCategory;
+            }
+            if ($primaryBranchId !== null) {
+                $membership->primary_branch_id = $primaryBranchId > 0 ? $primaryBranchId : null;
+            }
+            $membership->save();
+        }
+
+        // Also update primary user role if valid
+        if ($role && in_array($role, ['admin', 'doctor', 'staff', 'patient'], true)) {
+            $targetUser->role = $role;
+            $targetUser->save();
+        }
+
+        SecurityAuditEvent::create([
+            'tenant_id' => $tenantId ?: 1,
+            'actor_type' => 'platform_operator',
+            'actor_id' => $actor->id,
+            'action' => 'platform.account.role_updated',
+            'resource_type' => 'user',
+            'resource_id' => (string) $targetUser->id,
+            'context' => [
+                'target_email' => $targetUser->email,
+                'new_role' => $role,
+                'staff_category' => $staffCategory,
+                'primary_branch_id' => $primaryBranchId,
+            ],
+            'occurred_at' => now(),
+        ]);
+
+        return [
+            'success' => true,
+            'message' => "Permissions and role updated for {$targetUser->name}.",
+        ];
+    }
+
+    /**
+     * Reset 2FA / MFA enrollment requirement for a user.
+     */
+    public function resetUserMfa(int $userId, User $actor): array
+    {
+        $targetUser = User::withoutGlobalScopes()->findOrFail($userId);
+
+        foreach ($targetUser->externalIdentities as $identity) {
+            $claims = $identity->claims ?? [];
+            $claims['mfa_verified'] = false;
+            $claims['mfa_reset_at'] = now()->toIso8601String();
+            $claims['mfa_reset_by'] = $actor->id;
+            $identity->update(['claims' => $claims]);
+        }
+
+        SecurityAuditEvent::create([
+            'tenant_id' => $targetUser->tenantMemberships()->first()?->tenant_id ?? 1,
+            'actor_type' => 'platform_operator',
+            'actor_id' => $actor->id,
+            'action' => 'platform.account.mfa_reset',
+            'resource_type' => 'user',
+            'resource_id' => (string) $targetUser->id,
+            'context' => [
+                'target_email' => $targetUser->email,
+            ],
+            'occurred_at' => now(),
+        ]);
+
+        return [
+            'success' => true,
+            'message' => "Two-factor authentication requirement reset for {$targetUser->name}.",
+        ];
+    }
+
+    /**
+     * Get detailed access profile and audit history for a single user.
+     */
+    public function getUserAccessDetails(int $userId): array
+    {
+        $user = User::withoutGlobalScopes()
+            ->with(['tenantMemberships.tenant', 'tenantMemberships.primaryBranch', 'externalIdentities'])
+            ->findOrFail($userId);
+
+        $audits = SecurityAuditEvent::where(function ($q) use ($user) {
+            $q->where('resource_type', 'user')->where('resource_id', (string) $user->id)
+                ->orWhere(fn ($sub) => $sub->where('actor_type', 'user')->where('actor_id', $user->id));
+        })
+            ->latest('occurred_at')
+            ->limit(10)
+            ->get()
+            ->map(fn ($e) => [
+                'id' => $e->id,
+                'action' => $e->action,
+                'actor_type' => $e->actor_type,
+                'occurred_at' => $e->occurred_at?->toIso8601String(),
+                'context' => $e->context,
+            ]);
+
+        return [
+            'id' => $user->id,
+            'name' => $user->name,
+            'first_name' => $user->first_name,
+            'last_name' => $user->last_name,
+            'email' => $user->email,
+            'phone' => $user->phone,
+            'role' => $user->role,
+            'status' => $user->status,
+            'is_platform_operator' => (bool) ($user->is_platform_operator ?? false) || $user->role === 'system',
+            'mfa_enabled' => (bool) ($user->externalIdentities->first()?->claims['mfa_verified'] ?? false),
+            'created_at' => $user->created_at?->toIso8601String(),
+            'memberships' => $user->tenantMemberships->map(fn ($m) => [
+                'id' => $m->id,
+                'tenant_id' => $m->tenant_id,
+                'tenant_name' => $m->tenant?->name ?? "Clinic #{$m->tenant_id}",
+                'role' => $m->role,
+                'staff_category' => $m->staff_category,
+                'status' => $m->status,
+                'primary_branch_id' => $m->primary_branch_id,
+                'primary_branch_name' => $m->primaryBranch?->name ?? 'All Branches',
+            ]),
+            'recent_audits' => $audits,
+        ];
+    }
+
+    /**
+     * Internal helper to revoke user sessions and tokens.
+     */
+    private function revokeUserSessionsInternal(User $user): int
+    {
+        $user->remember_token = Str::random(60);
+        $user->save();
+        $user->tokens()->delete();
+
+        $revokedCount = 0;
+        try {
+            $redis = Redis::connection();
+            $keys = $redis->keys('*dentra-v2-staging-cache-*');
+            $needle = '";i:'.$user->id.';';
+            foreach ($keys as $fullKey) {
+                $key = str_replace(config('database.redis.options.prefix', ''), '', $fullKey);
+                $val = $redis->get($key);
+                if ($val && (str_contains($val, $needle) || str_contains($val, '"dentra_operator_user_id";i:'.$user->id))) {
+                    $redis->del($key);
+                    $revokedCount++;
+                }
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Session cache scan failed: '.$e->getMessage());
+        }
+
+        return $revokedCount;
     }
 }

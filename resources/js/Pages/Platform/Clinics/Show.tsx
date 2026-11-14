@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { Head, Link } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
+import { UserAccessManagementDrawer } from '@/Components/platform/UserAccessManagementDrawer';
 
 interface ClinicDetail {
     id: number;
@@ -56,9 +57,23 @@ interface Props {
 
 export default function ClinicShow({ clinic }: Props) {
     const [activeTab, setActiveTab] = useState<'overview' | 'users' | 'branches' | 'operations' | 'audit_support'>('overview');
+    const [isAccessDrawerOpen, setIsAccessDrawerOpen] = useState(false);
+    const [selectedUserId, setSelectedUserId] = useState<number | null>(null);
+    const [selectedUserData, setSelectedUserData] = useState<any | null>(null);
+    const [userSearchQuery, setUserSearchQuery] = useState('');
+    const [userRoleFilter, setUserRoleFilter] = useState('all');
 
     const totalPatients = clinic.branches.reduce((acc, b) => acc + (b.patient_count || 0), 0);
     const totalStaff = clinic.workforce.length;
+
+    const filteredWorkforce = clinic.workforce.filter((m) => {
+        if (userRoleFilter !== 'all' && m.role !== userRoleFilter) return false;
+        if (userSearchQuery.trim()) {
+            const q = userSearchQuery.toLowerCase();
+            return (m.name?.toLowerCase().includes(q) || m.email?.toLowerCase().includes(q));
+        }
+        return true;
+    });
 
     return (
         <AppShellLayout
@@ -202,13 +217,41 @@ export default function ClinicShow({ clinic }: Props) {
 
                 {/* Tab 2: Users & Access */}
                 {activeTab === 'users' && (
-                    <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs" data-testid="clinic-tab-users">
-                        <div className="p-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
-                            <span className="text-xs font-bold text-slate-700 uppercase tracking-wider">
-                                Clinic Workforce Directory ({clinic.workforce.length})
-                            </span>
-                            <span className="text-[11px] text-slate-500">Cross-branch authorizations</span>
+                    <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs space-y-0" data-testid="clinic-tab-users">
+                        <div className="p-4 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
+                            <div>
+                                <span className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+                                    Clinic Workforce Directory ({clinic.workforce.length})
+                                </span>
+                                <p className="text-[11px] text-slate-500">Cross-branch authorizations &amp; complete access governance</p>
+                            </div>
+
+                            {/* Search & Filter Bar */}
+                            <div className="flex items-center gap-2">
+                                <div className="relative">
+                                    <i className="bi bi-search absolute left-2.5 top-2 text-slate-400 text-xs" />
+                                    <input
+                                        type="text"
+                                        placeholder="Search workforce by name or email..."
+                                        value={userSearchQuery}
+                                        onChange={(e) => setUserSearchQuery(e.target.value)}
+                                        className="text-xs rounded-xl border border-slate-200 pl-7 pr-3 py-1.5 text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-[#122a50]"
+                                    />
+                                </div>
+
+                                <select
+                                    value={userRoleFilter}
+                                    onChange={(e) => setUserRoleFilter(e.target.value)}
+                                    className="text-xs font-semibold rounded-xl border border-slate-200 px-2.5 py-1.5 bg-white text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#122a50]"
+                                >
+                                    <option value="all">All Roles</option>
+                                    <option value="admin">Admins</option>
+                                    <option value="doctor">Doctors</option>
+                                    <option value="staff">Staff / Receptionists</option>
+                                </select>
+                            </div>
                         </div>
+
                         <table className="w-full text-left text-xs border-collapse">
                             <thead>
                                 <tr className="border-b border-slate-200 text-slate-500 font-bold uppercase text-[10px] bg-slate-50">
@@ -216,29 +259,72 @@ export default function ClinicShow({ clinic }: Props) {
                                     <th className="py-3 px-4">Email</th>
                                     <th className="py-3 px-4">Clinic Role</th>
                                     <th className="py-3 px-4 text-center">Status</th>
+                                    <th className="py-3 px-4 text-right">Access Controls</th>
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-100">
-                                {clinic.workforce.map((m) => (
-                                    <tr key={m.id} className="hover:bg-slate-50/50">
-                                        <td className="py-3 px-4 font-bold text-slate-900">{m.name}</td>
-                                        <td className="py-3 px-4 font-mono text-slate-600">{m.email}</td>
-                                        <td className="py-3 px-4 capitalize font-semibold text-slate-700">
-                                            {m.role.replace('_', ' ')}
-                                        </td>
-                                        <td className="py-3 px-4 text-center">
-                                            <span
-                                                className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                                                    m.status === 'active'
-                                                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                                        : 'bg-rose-50 text-rose-700 border border-rose-200'
-                                                }`}
-                                            >
-                                                {m.status}
-                                            </span>
+                                {filteredWorkforce.length > 0 ? (
+                                    filteredWorkforce.map((m) => (
+                                        <tr key={m.id} className="hover:bg-slate-50/50">
+                                            <td className="py-3 px-4 font-bold text-slate-900">{m.name}</td>
+                                            <td className="py-3 px-4 font-mono text-slate-600">{m.email}</td>
+                                            <td className="py-3 px-4 capitalize font-semibold text-slate-700">
+                                                {m.role.replace('_', ' ')}
+                                                {m.staff_category && (
+                                                    <span className="block text-[10px] font-normal text-slate-500 capitalize">
+                                                        {m.staff_category.replace('_', ' ')}
+                                                    </span>
+                                                )}
+                                            </td>
+                                            <td className="py-3 px-4 text-center">
+                                                <span
+                                                    className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                                        m.status === 'active'
+                                                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                                            : 'bg-rose-50 text-rose-700 border border-rose-200'
+                                                    }`}
+                                                >
+                                                    {m.status}
+                                                </span>
+                                            </td>
+                                            <td className="py-3 px-4 text-right">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setSelectedUserId(m.user_id);
+                                                        setSelectedUserData({
+                                                            id: m.user_id,
+                                                            name: m.name,
+                                                            email: m.email,
+                                                            role: m.role,
+                                                            status: m.status,
+                                                            memberships: [{
+                                                                id: m.id,
+                                                                tenant_id: clinic.id,
+                                                                tenant_name: clinic.name,
+                                                                role: m.role,
+                                                                staff_category: m.staff_category || undefined,
+                                                                status: m.status,
+                                                            }],
+                                                        });
+                                                        setIsAccessDrawerOpen(true);
+                                                    }}
+                                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold shadow-2xs transition-colors cursor-pointer"
+                                                    data-testid={`btn-manage-access-${m.user_id}`}
+                                                >
+                                                    <i className="bi bi-shield-lock text-slate-500" />
+                                                    <span>Manage Access</span>
+                                                </button>
+                                            </td>
+                                        </tr>
+                                    ))
+                                ) : (
+                                    <tr>
+                                        <td colSpan={5} className="py-8 text-center text-slate-400">
+                                            Zero workforce members found matching filter.
                                         </td>
                                     </tr>
-                                ))}
+                                )}
                             </tbody>
                         </table>
                     </div>
@@ -401,6 +487,23 @@ export default function ClinicShow({ clinic }: Props) {
                         </table>
                     </div>
                 )}
+
+                {/* User Access Management Drawer */}
+                <UserAccessManagementDrawer
+                    isOpen={isAccessDrawerOpen}
+                    onClose={() => {
+                        setIsAccessDrawerOpen(false);
+                        setSelectedUserId(null);
+                        setSelectedUserData(null);
+                    }}
+                    userId={selectedUserId}
+                    initialUser={selectedUserData}
+                    allClinics={[{ id: clinic.id, name: clinic.name, slug: clinic.slug }]}
+                    allBranches={clinic.branches.map((b) => ({ id: b.id, tenant_id: clinic.id, name: b.name }))}
+                    onUserUpdated={() => {
+                        router.reload({ only: ['clinic'] });
+                    }}
+                />
             </div>
         </AppShellLayout>
     );

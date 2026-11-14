@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\V1\HealthCheckController;
+use App\Http\Controllers\Auth\PasswordResetController;
 use App\Http\Controllers\Auth\XoftwareOAuthController;
 use App\Http\Controllers\Web\AppointmentCalendarController;
 use App\Http\Controllers\Web\AppointmentLifecycleController;
@@ -51,6 +52,10 @@ Route::match(['get', 'post'], '/logout', [XoftwareOAuthController::class, 'logou
 // Public Authentication Gateway (Inertia v2)
 Route::get('/login', [FrontendFoundationController::class, 'loginNotice'])->name('login');
 Route::post('/login', [XoftwareOAuthController::class, 'directLogin'])->name('login.post');
+
+// Public Password Reset Loop
+Route::get('/reset-password/{token}', [PasswordResetController::class, 'showResetForm'])->name('password.reset');
+Route::post('/reset-password', [PasswordResetController::class, 'resetPassword'])->middleware('throttle:10,1')->name('password.update');
 
 // S1-07.4 Public Patient Appointment Confirmation Loop
 Route::get('/confirm-appointment', [PatientAppointmentConfirmationController::class, 'show'])->name('web.appointment.confirm.view');
@@ -239,9 +244,15 @@ Route::middleware(['auth', 'platform.operator'])->prefix('app/platform')->name('
     Route::post('/incidents', [PlatformMonitoringController::class, 'storeIncident'])->name('incidents.store');
     Route::patch('/incidents/{incident}', [PlatformMonitoringController::class, 'updateIncident'])->name('incidents.update');
 
-    // Account Management
+    // Account Management & Complete Workforce Access Control
     Route::get('/accounts', [PlatformAccountsController::class, 'index'])->name('accounts');
+    Route::get('/accounts/{user}/details', [PlatformAccountsController::class, 'getUserDetails'])->name('accounts.details');
     Route::patch('/accounts/{user}/status', [PlatformAccountsController::class, 'updateStatus'])->name('accounts.status');
+    Route::post('/accounts/{user}/reset-password', [PlatformAccountsController::class, 'resetPasswordDirect'])->name('accounts.reset-password');
+    Route::post('/accounts/{user}/send-reset-link', [PlatformAccountsController::class, 'sendResetLink'])->name('accounts.send-reset-link');
+    Route::post('/accounts/{user}/revoke-sessions', [PlatformAccountsController::class, 'revokeSessions'])->name('accounts.revoke-sessions');
+    Route::post('/accounts/{user}/reset-mfa', [PlatformAccountsController::class, 'resetMfa'])->name('accounts.reset-mfa');
+    Route::patch('/accounts/{user}/role', [PlatformAccountsController::class, 'updateRole'])->name('accounts.role');
     Route::post('/accounts/invite', [PlatformAccountsController::class, 'invite'])->name('accounts.invite');
     Route::post('/accounts/super-admin/invite', [PlatformAccountsController::class, 'inviteSuperAdmin'])->name('accounts.super-admin.invite');
 

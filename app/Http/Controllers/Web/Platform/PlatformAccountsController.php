@@ -131,4 +131,170 @@ class PlatformAccountsController extends Controller
             return redirect()->back()->withErrors(['email' => $e->getMessage()]);
         }
     }
+
+    /**
+     * Direct Super Admin override of user password.
+     */
+    public function resetPasswordDirect(Request $request, int $userId): JsonResponse|RedirectResponse
+    {
+        $validated = $request->validate([
+            'password' => 'required|string|min:8',
+            'require_password_change' => 'nullable|boolean',
+            'revoke_sessions' => 'nullable|boolean',
+        ]);
+
+        try {
+            $result = $this->accountService->directResetPassword(
+                $userId,
+                $validated['password'],
+                (bool) ($validated['require_password_change'] ?? false),
+                (bool) ($validated['revoke_sessions'] ?? true),
+                $request->user()
+            );
+
+            if ($request->wantsJson()) {
+                return response()->json($result);
+            }
+
+            return redirect()->back()->with('success', $result['message']);
+        } catch (Exception $e) {
+            if ($request->wantsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'error' => $e->getMessage(),
+                ], 422);
+            }
+
+            return redirect()->back()->withErrors(['password' => $e->getMessage()]);
+        }
+    }
+
+    /**
+     * Send or force resend password reset email to user.
+     */
+    public function sendResetLink(Request $request, int $userId): JsonResponse|RedirectResponse
+    {
+        $force = (bool) $request->input('force', false);
+
+        try {
+            $result = $this->accountService->sendPasswordResetEmail($userId, $force, $request->user());
+
+            if ($request->wantsJson()) {
+                return response()->json($result);
+            }
+
+            return redirect()->back()->with('success', $result['message']);
+        } catch (Exception $e) {
+            if ($request->wantsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'error' => $e->getMessage(),
+                ], 422);
+            }
+
+            return redirect()->back()->withErrors(['reset_email' => $e->getMessage()]);
+        }
+    }
+
+    /**
+     * Terminate all active sessions and API tokens for a user.
+     */
+    public function revokeSessions(Request $request, int $userId): JsonResponse|RedirectResponse
+    {
+        try {
+            $result = $this->accountService->revokeUserSessions($userId, $request->user());
+
+            if ($request->wantsJson()) {
+                return response()->json($result);
+            }
+
+            return redirect()->back()->with('success', $result['message']);
+        } catch (Exception $e) {
+            if ($request->wantsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'error' => $e->getMessage(),
+                ], 422);
+            }
+
+            return redirect()->back()->withErrors(['sessions' => $e->getMessage()]);
+        }
+    }
+
+    /**
+     * Update user workforce role and permissions.
+     */
+    public function updateRole(Request $request, int $userId): JsonResponse|RedirectResponse
+    {
+        $validated = $request->validate([
+            'tenant_id' => 'nullable|integer',
+            'role' => 'required|string|in:admin,branch_admin,doctor,staff,patient',
+            'staff_category' => 'nullable|string',
+            'primary_branch_id' => 'nullable|integer',
+        ]);
+
+        try {
+            $result = $this->accountService->updateWorkforceRole($userId, $validated, $request->user());
+
+            if ($request->wantsJson()) {
+                return response()->json($result);
+            }
+
+            return redirect()->back()->with('success', $result['message']);
+        } catch (Exception $e) {
+            if ($request->wantsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'error' => $e->getMessage(),
+                ], 422);
+            }
+
+            return redirect()->back()->withErrors(['role' => $e->getMessage()]);
+        }
+    }
+
+    /**
+     * Reset 2FA / MFA enrollment requirements for a user.
+     */
+    public function resetMfa(Request $request, int $userId): JsonResponse|RedirectResponse
+    {
+        try {
+            $result = $this->accountService->resetUserMfa($userId, $request->user());
+
+            if ($request->wantsJson()) {
+                return response()->json($result);
+            }
+
+            return redirect()->back()->with('success', $result['message']);
+        } catch (Exception $e) {
+            if ($request->wantsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'error' => $e->getMessage(),
+                ], 422);
+            }
+
+            return redirect()->back()->withErrors(['mfa' => $e->getMessage()]);
+        }
+    }
+
+    /**
+     * Get detailed access profile and audit history for a user.
+     */
+    public function getUserDetails(int $userId): JsonResponse
+    {
+        try {
+            $details = $this->accountService->getUserAccessDetails($userId);
+
+            return response()->json([
+                'success' => true,
+                'user' => $details,
+            ]);
+        } catch (Exception $e) {
+            return response()->json([
+                'success' => false,
+                'error' => $e->getMessage(),
+            ], 404);
+        }
+    }
 }

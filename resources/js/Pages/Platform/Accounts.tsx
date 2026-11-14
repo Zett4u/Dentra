@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { Head, router } from '@inertiajs/react';
 import axios from 'axios';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
+import { UserAccessManagementDrawer } from '@/Components/platform/UserAccessManagementDrawer';
+import { Pagination } from '@/Components/ui/Pagination';
 
 interface AccountUser {
     id: number;
@@ -61,6 +63,13 @@ export default function PlatformAccounts({ accounts, currentFilter: _currentFilt
     const [showSuperAdminModal, setShowSuperAdminModal] = useState(false);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [actionMsg, setActionMsg] = useState<string | null>(null);
+
+    // Access Management Drawer state
+    const [isAccessDrawerOpen, setIsAccessDrawerOpen] = useState(false);
+    const [selectedUserId, setSelectedUserId] = useState<number | null>(null);
+    const [selectedUserData, setSelectedUserData] = useState<any | null>(null);
+    const [currentPage, setCurrentPage] = useState(1);
+    const [perPage, setPerPage] = useState(25);
 
     // Workforce Invite form state
     const [inviteTenantId, setInviteTenantId] = useState<number | ''>(accounts.all_clinics[0]?.id || '');
@@ -142,6 +151,8 @@ export default function PlatformAccounts({ accounts, currentFilter: _currentFilt
     };
 
     const currentList: AccountUser[] = accounts[selectedTab] || [];
+    const totalPages = Math.ceil(currentList.length / perPage) || 1;
+    const paginatedList = currentList.slice((currentPage - 1) * perPage, currentPage * perPage);
 
     return (
         <AppShellLayout
@@ -218,7 +229,10 @@ export default function PlatformAccounts({ accounts, currentFilter: _currentFilt
                             key={tab.id}
                             type="button"
                             data-testid={`tab-role-${tab.id}`}
-                            onClick={() => setSelectedTab(tab.id as any)}
+                            onClick={() => {
+                                setSelectedTab(tab.id as any);
+                                setCurrentPage(1);
+                            }}
                             className={`p-3.5 rounded-2xl border text-left transition ${
                                 selectedTab === tab.id
                                     ? 'bg-[#122a50] text-white border-[#122a50] shadow-sm'
@@ -248,8 +262,8 @@ export default function PlatformAccounts({ accounts, currentFilter: _currentFilt
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
-                            {currentList.length > 0 ? (
-                                currentList.map((u) => (
+                            {paginatedList.length > 0 ? (
+                                paginatedList.map((u) => (
                                     <tr key={u.id} className="hover:bg-slate-50/50" data-testid={`account-row-${u.id}`}>
                                         <td className="py-3 px-4">
                                             <div className="font-bold text-slate-900">{u.name}</div>
@@ -309,18 +323,34 @@ export default function PlatformAccounts({ accounts, currentFilter: _currentFilt
                                             </span>
                                         </td>
                                         <td className="py-3 px-4 text-right">
-                                            <button
-                                                type="button"
-                                                onClick={() => handleStatusToggle(u.id, u.status)}
-                                                className={`px-2.5 py-1 rounded text-xs font-bold transition ${
-                                                    u.status === 'active'
-                                                        ? 'bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200'
-                                                        : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200'
-                                                }`}
-                                                data-testid={`btn-toggle-status-${u.id}`}
-                                            >
-                                                {u.status === 'active' ? 'Suspend' : 'Activate'}
-                                            </button>
+                                            <div className="flex items-center justify-end gap-2">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setSelectedUserId(u.id);
+                                                        setSelectedUserData(u);
+                                                        setIsAccessDrawerOpen(true);
+                                                    }}
+                                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold shadow-2xs transition-colors cursor-pointer"
+                                                    data-testid={`btn-manage-access-${u.id}`}
+                                                >
+                                                    <i className="bi bi-shield-lock text-slate-500" />
+                                                    <span>Manage Access</span>
+                                                </button>
+
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleStatusToggle(u.id, u.status)}
+                                                    className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                                                        u.status === 'active'
+                                                            ? 'bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200'
+                                                            : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200'
+                                                    }`}
+                                                    data-testid={`btn-toggle-status-${u.id}`}
+                                                >
+                                                    {u.status === 'active' ? 'Suspend' : 'Activate'}
+                                                </button>
+                                            </div>
                                         </td>
                                     </tr>
                                 ))
@@ -333,6 +363,21 @@ export default function PlatformAccounts({ accounts, currentFilter: _currentFilt
                             )}
                         </tbody>
                     </table>
+
+                    {/* Pagination */}
+                    <Pagination
+                        currentPage={currentPage}
+                        totalPages={totalPages}
+                        totalItems={currentList.length}
+                        pageSize={perPage}
+                        pageSizeOptions={[10, 25, 50, 100]}
+                        onPageChange={setCurrentPage}
+                        onPageSizeChange={(sz) => {
+                            setPerPage(sz);
+                            setCurrentPage(1);
+                        }}
+                        itemLabel="accounts"
+                    />
                 </div>
 
                 {/* Super Admin Invitation Modal */}
@@ -528,6 +573,23 @@ export default function PlatformAccounts({ accounts, currentFilter: _currentFilt
                         </div>
                     </div>
                 )}
+
+                {/* User Access Management Drawer */}
+                <UserAccessManagementDrawer
+                    isOpen={isAccessDrawerOpen}
+                    onClose={() => {
+                        setIsAccessDrawerOpen(false);
+                        setSelectedUserId(null);
+                        setSelectedUserData(null);
+                    }}
+                    userId={selectedUserId}
+                    initialUser={selectedUserData}
+                    allClinics={accounts.all_clinics}
+                    allBranches={accounts.all_branches}
+                    onUserUpdated={() => {
+                        router.reload({ only: ['accounts'] });
+                    }}
+                />
             </div>
         </AppShellLayout>
     );
