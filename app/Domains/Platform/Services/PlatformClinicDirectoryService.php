@@ -82,7 +82,7 @@ class PlatformClinicDirectoryService
         $sub = TenantSubscription::where('tenant_id', $tenant->id)->latest('id')->first();
 
         $memberships = TenantMembership::where('tenant_id', $tenant->id)
-            ->with(['user:id,first_name,last_name,email_ciphertext,status'])
+            ->with(['user:id,first_name,last_name,email_ciphertext,status,role,is_platform_operator', 'user.externalIdentities'])
             ->get();
 
         $branchRows = $branches->map(function (Branch $b) use ($tenant) {
@@ -133,16 +133,25 @@ class PlatformClinicDirectoryService
                 'entitlements' => $sub?->entitlements ?? [],
             ],
             'branches' => $branchRows,
-            'workforce' => $memberships->map(fn ($m) => [
-                'id' => $m->id,
-                'user_id' => $m->user_id,
-                'name' => $m->user?->name,
-                'email' => $m->user?->email,
-                'role' => $m->role,
-                'staff_category' => $m->staff_category,
-                'status' => $m->status,
-                'joined_at' => $m->joined_at?->toIso8601String(),
-            ]),
+            'workforce' => $memberships->map(function ($m) {
+                $centralIdentity = $m->user?->externalIdentities?->firstWhere('issuer', 'xoftware_x');
+                $isSuper = (bool) ($m->user?->is_platform_operator ?? false) || $m->user?->role === 'system';
+                $isCentral = $centralIdentity !== null || $isSuper;
+
+                return [
+                    'id' => $m->id,
+                    'user_id' => $m->user_id,
+                    'name' => $m->user?->name,
+                    'email' => $m->user?->email,
+                    'role' => $m->role,
+                    'staff_category' => $m->staff_category,
+                    'status' => $m->status,
+                    'is_central_identity' => $isCentral,
+                    'central_subject' => $centralIdentity?->subject,
+                    'identity_authority' => $isCentral ? 'xoftware_x' : 'local_legacy',
+                    'joined_at' => $m->joined_at?->toIso8601String(),
+                ];
+            }),
             'support_tickets' => $tickets,
             'created_at' => $tenant->created_at?->toIso8601String(),
         ];

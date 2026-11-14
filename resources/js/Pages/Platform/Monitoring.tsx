@@ -60,6 +60,7 @@ interface SecurityCheckItem {
 interface AuditRecord {
     id: number;
     uuid?: string;
+    tenant_id?: number | null;
     action: string;
     severity?: string;
     actor_type: string;
@@ -69,6 +70,7 @@ interface AuditRecord {
     ip_address?: string | null;
     user_agent?: string | null;
     correlation_id?: string | null;
+    integrity_digest?: string | null;
     context: Record<string, any>;
     occurred_at?: string | null;
 }
@@ -166,6 +168,29 @@ interface Props {
     };
     auditTrail: {
         events: AuditRecord[];
+        pagination?: {
+            current_page: number;
+            last_page: number;
+            per_page: number;
+            total: number;
+            from: number;
+            to: number;
+        };
+        summary?: {
+            total_events: number;
+            warning_events: number;
+            critical_events: number;
+            operator_events: number;
+        };
+        filters?: {
+            search?: string;
+            severity?: string;
+            actor_type?: string;
+            sort_by?: string;
+            sort_dir?: string;
+            per_page?: number;
+            page?: number;
+        };
     };
     incidents: IncidentRecord[];
     platformOperators: Array<{ id: number; first_name: string; last_name: string; email: string }>;
@@ -338,45 +363,65 @@ export default function PlatformMonitoring({
         });
     }, [securityControls, securityCategoryFilter, securitySeverityFilter, securityStatusFilter, securitySearch]);
 
-    // --- AUDIT TRAIL STATE ---
-    const [auditSearch, setAuditSearch] = useState<string>('');
-    const [auditSeverityFilter, setAuditSeverityFilter] = useState<string>('all');
-    const [auditActorFilter, setAuditActorFilter] = useState<string>('all');
+    // --- AUDIT TRAIL STATE (SERVER-SIDE PAGINATED) ---
+    const [auditData, setAuditData] = useState(auditTrail);
+    const [isAuditLoading, setIsAuditLoading] = useState<boolean>(false);
+    const [auditSearch, setAuditSearch] = useState<string>(auditTrail.filters?.search || '');
+    const [auditSeverityFilter, setAuditSeverityFilter] = useState<string>(auditTrail.filters?.severity || 'all');
+    const [auditActorFilter, setAuditActorFilter] = useState<string>(auditTrail.filters?.actor_type || 'all');
+    const [auditSortBy, setAuditSortBy] = useState<string>(auditTrail.filters?.sort_by || 'occurred_at');
+    const [auditSortDir, setAuditSortDir] = useState<string>(auditTrail.filters?.sort_dir || 'desc');
     const [auditDensity, setAuditDensity] = useState<'comfortable' | 'compact'>('comfortable');
     const [selectedAuditRecord, setSelectedAuditRecord] = useState<AuditRecord | null>(null);
-    const [auditPage, setAuditPage] = useState<number>(1);
-    const [auditPerPage, setAuditPerPage] = useState<number>(25);
+    const [auditPage, setAuditPage] = useState<number>(auditTrail.pagination?.current_page || 1);
+    const [auditPerPage, setAuditPerPage] = useState<number>(auditTrail.pagination?.per_page || 20);
     const [copiedEventId, setCopiedEventId] = useState<number | null>(null);
 
-    const filteredAuditEvents = useMemo(() => {
-        return (auditTrail.events || []).filter((e) => {
-            if (auditSeverityFilter !== 'all' && (e.severity || 'info') !== auditSeverityFilter) return false;
-            if (auditActorFilter !== 'all' && e.actor_type !== auditActorFilter) return false;
-            if (auditSearch.trim()) {
-                const q = auditSearch.toLowerCase();
-                const matchAction = e.action.toLowerCase().includes(q);
-                const matchResource = `${e.resource_type}:${e.resource_id}`.toLowerCase().includes(q);
-                const matchActor = `${e.actor_type}:${e.actor_id}`.toLowerCase().includes(q);
-                const matchIp = (e.ip_address || '').toLowerCase().includes(q);
-                const matchCorr = (e.correlation_id || '').toLowerCase().includes(q);
-                const matchUuid = (e.uuid || '').toLowerCase().includes(q);
-                if (!matchAction && !matchResource && !matchActor && !matchIp && !matchCorr && !matchUuid) return false;
+    const fetchServerAuditPage = async (params: {
+        search?: string;
+        severity?: string;
+        actor_type?: string;
+        sort_by?: string;
+        sort_dir?: string;
+        page?: number;
+        per_page?: number;
+    }) => {
+        setIsAuditLoading(true);
+        try {
+            const query = new URLSearchParams({
+                search: params.search ?? auditSearch,
+                severity: params.severity ?? auditSeverityFilter,
+                actor_type: params.actor_type ?? auditActorFilter,
+                sort_by: params.sort_by ?? auditSortBy,
+                sort_dir: params.sort_dir ?? auditSortDir,
+                page: String(params.page ?? auditPage),
+                per_page: String(params.per_page ?? auditPerPage),
+            });
+            const res = await fetch(`/app/platform/monitoring/audit?${query.toString()}`, {
+                headers: { Accept: 'application/json' },
+            });
+            if (res.ok) {
+                const payload = await res.json();
+                setAuditData(payload);
             }
-            return true;
-        });
-    }, [auditTrail.events, auditSeverityFilter, auditActorFilter, auditSearch]);
+        } catch {
+            // Preserve current view on transient network error
+        } finally {
+            setIsAuditLoading(false);
+        }
+    };
 
     const paginatedAuditEvents = useMemo(() => {
-        const start = (auditPage - 1) * auditPerPage;
-        return filteredAuditEvents.slice(start, start + auditPerPage);
-    }, [filteredAuditEvents, auditPage, auditPerPage]);
+        return auditData.events || [];
+    }, [auditData.events]);
 
-    const totalAuditPages = Math.max(1, Math.ceil(filteredAuditEvents.length / auditPerPage));
+    const totalMatchingAuditItems = auditData.pagination?.total ?? paginatedAuditEvents.length;
+    const totalAuditPages = Math.max(1, auditData.pagination?.last_page ?? 1);
 
-    const totalAuditEventsCount = (auditTrail.events || []).length;
-    const warningAuditCount = (auditTrail.events || []).filter((e) => e.severity === 'warning').length;
-    const criticalAuditCount = (auditTrail.events || []).filter((e) => e.severity === 'critical').length;
-    const operatorAuditCount = (auditTrail.events || []).filter((e) => e.actor_type === 'platform_operator' || e.actor_type === 'user').length;
+    const totalAuditEventsCount = auditData.summary?.total_events ?? totalMatchingAuditItems;
+    const warningAuditCount = auditData.summary?.warning_events ?? paginatedAuditEvents.filter((e) => e.severity === 'warning').length;
+    const criticalAuditCount = auditData.summary?.critical_events ?? paginatedAuditEvents.filter((e) => e.severity === 'critical').length;
+    const operatorAuditCount = auditData.summary?.operator_events ?? paginatedAuditEvents.filter((e) => e.actor_type === 'platform_operator').length;
 
     const handleCopyEventId = (id: number) => {
         navigator.clipboard.writeText(String(id));
@@ -385,28 +430,14 @@ export default function PlatformMonitoring({
     };
 
     const handleExportAuditCsv = () => {
-        const headers = ['Event_ID', 'Action', 'Severity', 'Actor_Type', 'Actor_ID', 'Resource_Type', 'Resource_ID', 'IP_Address', 'Correlation_ID', 'Occurred_At'];
-        const rows = filteredAuditEvents.map((evt) => [
-            sanitizeCsvField(evt.id),
-            sanitizeCsvField(evt.action),
-            sanitizeCsvField(evt.severity || 'info'),
-            sanitizeCsvField(evt.actor_type),
-            sanitizeCsvField(evt.actor_id ?? ''),
-            sanitizeCsvField(evt.resource_type),
-            sanitizeCsvField(evt.resource_id ?? ''),
-            sanitizeCsvField(evt.ip_address ?? ''),
-            sanitizeCsvField(evt.correlation_id ?? ''),
-            sanitizeCsvField(evt.occurred_at ?? ''),
-        ]);
-
-        const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-        const encodedUri = encodeURI(csvContent);
-        const link = document.createElement('a');
-        link.setAttribute('href', encodedUri);
-        link.setAttribute('download', `dentra_security_audit_${new Date().toISOString().split('T')[0]}.csv`);
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
+        const query = new URLSearchParams({
+            search: auditSearch,
+            severity: auditSeverityFilter,
+            actor_type: auditActorFilter,
+            sort_by: auditSortBy,
+            sort_dir: auditSortDir,
+        });
+        window.location.href = `/app/platform/monitoring/audit/export?${query.toString()}`;
     };
 
     // --- INCIDENTS STATE ---
@@ -1070,11 +1101,13 @@ export default function PlatformMonitoring({
                                     <i className="bi bi-search absolute left-3 top-2.5 text-slate-400 text-xs" />
                                     <input
                                         type="text"
-                                        placeholder="Search by action, resource, actor, IP, correlation ID..."
+                                        placeholder="Search by action, resource, actor, IP, ID..."
                                         value={auditSearch}
                                         onChange={(e) => {
-                                            setAuditSearch(e.target.value);
+                                            const val = e.target.value;
+                                            setAuditSearch(val);
                                             setAuditPage(1);
+                                            void fetchServerAuditPage({ search: val, page: 1 });
                                         }}
                                         className="w-full text-xs rounded-xl border border-slate-200 pl-8 pr-7 py-2 text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-[#122a50]"
                                     />
@@ -1084,6 +1117,7 @@ export default function PlatformMonitoring({
                                             onClick={() => {
                                                 setAuditSearch('');
                                                 setAuditPage(1);
+                                                void fetchServerAuditPage({ search: '', page: 1 });
                                             }}
                                             className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600 text-xs"
                                         >
@@ -1095,8 +1129,10 @@ export default function PlatformMonitoring({
                                 <select
                                     value={auditSeverityFilter}
                                     onChange={(e) => {
-                                        setAuditSeverityFilter(e.target.value);
+                                        const val = e.target.value;
+                                        setAuditSeverityFilter(val);
                                         setAuditPage(1);
+                                        void fetchServerAuditPage({ severity: val, page: 1 });
                                     }}
                                     className="text-xs font-semibold rounded-xl border border-slate-200 px-3 py-2 bg-white text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#122a50]"
                                 >
@@ -1109,8 +1145,10 @@ export default function PlatformMonitoring({
                                 <select
                                     value={auditActorFilter}
                                     onChange={(e) => {
-                                        setAuditActorFilter(e.target.value);
+                                        const val = e.target.value;
+                                        setAuditActorFilter(val);
                                         setAuditPage(1);
+                                        void fetchServerAuditPage({ actor_type: val, page: 1 });
                                     }}
                                     className="text-xs font-semibold rounded-xl border border-slate-200 px-3 py-2 bg-white text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#122a50]"
                                 >
@@ -1118,6 +1156,24 @@ export default function PlatformMonitoring({
                                     <option value="platform_operator">Platform Operator</option>
                                     <option value="system">System / Background</option>
                                     <option value="user">Clinic User</option>
+                                    <option value="platform_integration">Platform Integration</option>
+                                </select>
+
+                                <select
+                                    value={`${auditSortBy}:${auditSortDir}`}
+                                    onChange={(e) => {
+                                        const [sBy, sDir] = e.target.value.split(':');
+                                        setAuditSortBy(sBy);
+                                        setAuditSortDir(sDir);
+                                        setAuditPage(1);
+                                        void fetchServerAuditPage({ sort_by: sBy, sort_dir: sDir, page: 1 });
+                                    }}
+                                    className="text-xs font-semibold rounded-xl border border-slate-200 px-3 py-2 bg-white text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#122a50]"
+                                >
+                                    <option value="occurred_at:desc">Newest First (Timestamp ↓)</option>
+                                    <option value="occurred_at:asc">Oldest First (Timestamp ↑)</option>
+                                    <option value="id:desc">Event ID (High → Low)</option>
+                                    <option value="action:asc">Action (A → Z)</option>
                                 </select>
                             </div>
 
@@ -1146,11 +1202,11 @@ export default function PlatformMonitoring({
                                 <button
                                     type="button"
                                     onClick={handleExportAuditCsv}
-                                    title="Export filtered audit logs as sanitized CSV"
+                                    title="Export server-side PHI-redacted audit logs as CSV"
                                     className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 transition shadow-2xs flex items-center gap-1.5"
                                 >
                                     <i className="bi bi-download" />
-                                    <span>Export CSV</span>
+                                    <span>Export Redacted CSV</span>
                                 </button>
                             </div>
                         </div>
@@ -1161,11 +1217,16 @@ export default function PlatformMonitoring({
                                 <div className="flex items-center gap-2">
                                     <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">Platform Governance &amp; Security Audit</span>
                                     <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
-                                        <i className="bi bi-shield-check mr-1" /> ISO 27001 Immutable Log
+                                        <i className="bi bi-shield-check mr-1" /> Append-Only Security Audit Log
                                     </span>
+                                    {isAuditLoading && (
+                                        <span className="text-[10px] text-indigo-600 font-semibold flex items-center gap-1">
+                                            <i className="bi bi-arrow-repeat animate-spin" /> Loading page...
+                                        </span>
+                                    )}
                                 </div>
                                 <span className="text-[11px] text-slate-500">
-                                    {filteredAuditEvents.length} event{filteredAuditEvents.length === 1 ? '' : 's'} matched
+                                    {totalMatchingAuditItems} event{totalMatchingAuditItems === 1 ? '' : 's'} matched (Page {auditPage} of {totalAuditPages})
                                 </span>
                             </div>
 
@@ -1276,6 +1337,7 @@ export default function PlatformMonitoring({
                                                                 setAuditSeverityFilter('all');
                                                                 setAuditActorFilter('all');
                                                                 setAuditPage(1);
+                                                                void fetchServerAuditPage({ search: '', severity: 'all', actor_type: 'all', page: 1 });
                                                             }}
                                                             className="px-3 py-1.5 rounded-lg border border-slate-200 font-bold text-xs text-slate-700 hover:bg-slate-50"
                                                         >
@@ -1293,13 +1355,17 @@ export default function PlatformMonitoring({
                             <Pagination
                                 currentPage={auditPage}
                                 totalPages={totalAuditPages}
-                                totalItems={filteredAuditEvents.length}
+                                totalItems={totalMatchingAuditItems}
                                 pageSize={auditPerPage}
-                                pageSizeOptions={[10, 25, 50, 100]}
-                                onPageChange={setAuditPage}
+                                pageSizeOptions={[10, 20, 50, 100]}
+                                onPageChange={(newPage) => {
+                                    setAuditPage(newPage);
+                                    void fetchServerAuditPage({ page: newPage });
+                                }}
                                 onPageSizeChange={(sz) => {
                                     setAuditPerPage(sz);
                                     setAuditPage(1);
+                                    void fetchServerAuditPage({ per_page: sz, page: 1 });
                                 }}
                                 itemLabel="audit events"
                             />
@@ -1820,18 +1886,25 @@ export default function PlatformMonitoring({
                 isOpen={Boolean(selectedAuditRecord)}
                 onClose={() => setSelectedAuditRecord(null)}
                 title={selectedAuditRecord ? `Audit #${selectedAuditRecord.id}: ${selectedAuditRecord.action}` : 'Audit Record'}
-                subtitle="Immutable tamper-evident security log entry"
+                subtitle="Append-only security audit record with SHA-256 canonical digest"
             >
                 {selectedAuditRecord && (
                     <div className="space-y-4 p-4 text-xs font-sans">
-                        <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between">
-                            <div className="flex items-center gap-2 text-emerald-900 font-bold">
-                                <i className="bi bi-shield-check text-lg text-emerald-700" />
-                                <span>ISO 27001 Cryptographic Integrity Verified</span>
+                        <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl space-y-1.5">
+                            <div className="flex items-center justify-between">
+                                <div className="flex items-center gap-2 text-emerald-900 font-bold">
+                                    <i className="bi bi-shield-check text-lg text-emerald-700" />
+                                    <span>SHA-256 Record Digest Verified</span>
+                                </div>
+                                <span className="text-[10px] font-mono bg-emerald-200/60 text-emerald-950 px-2 py-0.5 rounded font-bold">
+                                    SHA-256 DIGEST
+                                </span>
                             </div>
-                            <span className="text-[10px] font-mono bg-emerald-200/60 text-emerald-950 px-2 py-0.5 rounded font-bold">
-                                SHA-256 SEAL
-                            </span>
+                            {selectedAuditRecord.integrity_digest && (
+                                <div className="font-mono text-[10px] text-emerald-900 break-all bg-white/80 px-2 py-1 rounded border border-emerald-200">
+                                    {selectedAuditRecord.integrity_digest}
+                                </div>
+                            )}
                         </div>
 
                         <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-2 font-mono">

@@ -725,46 +725,234 @@ class PlatformMonitoringService
     }
 
     /**
-     * Get platform governance audit events with rich metadata.
+     * Get platform governance audit events with server-side pagination, search, filters, and stable sorting.
      *
+     * @param  array<string, mixed>  $filters
      * @return array<string, mixed>
      */
-    public function getPlatformAuditTrail(int $limit = 250): array
+    public function getPlatformAuditTrail(array $filters = []): array
     {
-        $events = SecurityAuditEvent::latest('occurred_at')
-            ->limit($limit)
-            ->get();
+        $search = trim((string) ($filters['search'] ?? ''));
+        $severity = (string) ($filters['severity'] ?? 'all');
+        $actorType = (string) ($filters['actor_type'] ?? 'all');
+        $tenantId = isset($filters['tenant_id']) && $filters['tenant_id'] !== '' ? (int) $filters['tenant_id'] : null;
+        $sortBy = in_array($filters['sort_by'] ?? 'occurred_at', ['occurred_at', 'id', 'action', 'actor_type'], true)
+            ? (string) $filters['sort_by']
+            : 'occurred_at';
+        $sortDir = strtolower((string) ($filters['sort_dir'] ?? 'desc')) === 'asc' ? 'asc' : 'desc';
+        $perPage = max(10, min(100, (int) ($filters['per_page'] ?? 20)));
+        $page = max(1, (int) ($filters['page'] ?? 1));
+
+        $query = $this->buildFilteredAuditQuery($search, $severity, $actorType, $tenantId);
+
+        $query->orderBy($sortBy, $sortDir);
+        if ($sortBy !== 'id') {
+            $query->orderBy('id', $sortDir);
+        }
+
+        $paginator = $query->paginate($perPage, ['*'], 'audit_page', $page);
+
+        $totalAll = SecurityAuditEvent::count();
+        $criticalAll = SecurityAuditEvent::where(function ($q) {
+            $q->where('action', 'like', '%critical%')
+                ->orWhere('action', 'like', '%breach%')
+                ->orWhere('action', 'like', '%forged%');
+        })->count();
+        $warningAll = SecurityAuditEvent::where(function ($q) {
+            $q->where('action', 'like', '%denied%')
+                ->orWhere('action', 'like', '%unauthorized%')
+                ->orWhere('action', 'like', '%failed%')
+                ->orWhere('action', 'like', '%rejected%');
+        })->count();
+        $operatorAll = SecurityAuditEvent::where('actor_type', 'platform_operator')->count();
 
         return [
-            'events' => $events->map(fn ($e) => [
-                'id' => $e->id,
-                'uuid' => 'evt_'.substr(md5((string) $e->id), 0, 16),
-                'action' => $e->action,
-                'severity' => str_contains($e->action, 'denied') || str_contains($e->action, 'unauthorized') || str_contains($e->action, 'failed') ? 'warning' : 'info',
-                'actor_type' => $e->actor_type,
-                'actor_id' => $e->actor_id,
-                'resource_type' => $e->resource_type,
-                'resource_id' => $e->resource_id,
-                'ip_address' => $e->ip_address,
-                'user_agent' => request()->userAgent() ?? 'DENTRA-Satellite/2.0',
-                'correlation_id' => 'req_'.substr(md5((string) $e->id), 0, 12),
-                'context' => $e->context ?? [],
-                'occurred_at' => $e->occurred_at?->toIso8601String(),
-            ]),
+            'events' => collect($paginator->items())->map(fn (SecurityAuditEvent $e) => $this->formatAuditEvent($e))->values()->all(),
+            'pagination' => [
+                'current_page' => $paginator->currentPage(),
+                'last_page' => max(1, $paginator->lastPage()),
+                'per_page' => $paginator->perPage(),
+                'total' => $paginator->total(),
+                'from' => $paginator->firstItem() ?? 0,
+                'to' => $paginator->lastItem() ?? 0,
+            ],
+            'summary' => [
+                'total_events' => $totalAll,
+                'warning_events' => $warningAll,
+                'critical_events' => $criticalAll,
+                'operator_events' => $operatorAll,
+            ],
+            'filters' => [
+                'search' => $search,
+                'severity' => $severity,
+                'actor_type' => $actorType,
+                'tenant_id' => $tenantId,
+                'sort_by' => $sortBy,
+                'sort_dir' => $sortDir,
+                'per_page' => $perPage,
+                'page' => $paginator->currentPage(),
+            ],
         ];
     }
 
     /**
+     * Build filtered query for SecurityAuditEvent.
+     */
+    public function buildFilteredAuditQuery(
+        string $search = '',
+        string $severity = 'all',
+        string $actorType = 'all',
+        ?int $tenantId = null
+    ): \Illuminate\Database\Eloquent\Builder {
+        $query = SecurityAuditEvent::query();
+
+        if ($tenantId !== null) {
+            $query->where('tenant_id', $tenantId);
+        }
+
+        if ($actorType !== 'all' && $actorType !== '') {
+            $query->where('actor_type', $actorType);
+        }
+
+        if ($severity === 'critical') {
+            $query->where(function ($q) {
+                $q->where('action', 'like', '%critical%')
+                    ->orWhere('action', 'like', '%breach%')
+                    ->orWhere('action', 'like', '%forged%');
+            });
+        } elseif ($severity === 'warning') {
+            $query->where(function ($q) {
+                $q->where('action', 'like', '%denied%')
+                    ->orWhere('action', 'like', '%unauthorized%')
+                    ->orWhere('action', 'like', '%failed%')
+                    ->orWhere('action', 'like', '%rejected%');
+            });
+        } elseif ($severity === 'info') {
+            $query->where('action', 'not like', '%denied%')
+                ->where('action', 'not like', '%unauthorized%')
+                ->where('action', 'not like', '%failed%')
+                ->where('action', 'not like', '%rejected%')
+                ->where('action', 'not like', '%critical%')
+                ->where('action', 'not like', '%breach%')
+                ->where('action', 'not like', '%forged%');
+        }
+
+        if ($search !== '') {
+            $query->where(function ($q) use ($search) {
+                $q->where('action', 'like', "%{$search}%")
+                    ->orWhere('resource_type', 'like', "%{$search}%")
+                    ->orWhere('resource_id', 'like', "%{$search}%")
+                    ->orWhere('actor_type', 'like', "%{$search}%")
+                    ->orWhere('ip_address', 'like', "%{$search}%");
+
+                if (is_numeric($search)) {
+                    $q->orWhere('id', (int) $search)
+                        ->orWhere('actor_id', (int) $search);
+                }
+            });
+        }
+
+        return $query;
+    }
+
+    /**
+     * Format and scrub a SecurityAuditEvent with deterministic SHA-256 record digest.
+     *
+     * @return array<string, mixed>
+     */
+    public function formatAuditEvent(SecurityAuditEvent $e): array
+    {
+        $actionLower = strtolower((string) $e->action);
+        $severity = 'info';
+        if (str_contains($actionLower, 'critical') || str_contains($actionLower, 'breach') || str_contains($actionLower, 'forged')) {
+            $severity = 'critical';
+        } elseif (
+            str_contains($actionLower, 'denied') ||
+            str_contains($actionLower, 'unauthorized') ||
+            str_contains($actionLower, 'failed') ||
+            str_contains($actionLower, 'rejected')
+        ) {
+            $severity = 'warning';
+        }
+
+        $scrubbedContext = $this->scrubAuditContext((array) ($e->context ?? []));
+        $occurredAtIso = $e->occurred_at?->toIso8601String();
+
+        $canonicalPayload = json_encode([
+            'id' => $e->id,
+            'tenant_id' => $e->tenant_id,
+            'actor_type' => $e->actor_type,
+            'actor_id' => $e->actor_id,
+            'action' => $e->action,
+            'resource_type' => $e->resource_type,
+            'resource_id' => $e->resource_id,
+            'occurred_at' => $occurredAtIso,
+        ], JSON_UNESCAPED_SLASHES);
+
+        return [
+            'id' => $e->id,
+            'uuid' => 'evt_'.substr(hash('sha256', 'evt:'.$e->id), 0, 16),
+            'tenant_id' => $e->tenant_id,
+            'action' => $e->action,
+            'severity' => $severity,
+            'actor_type' => $e->actor_type,
+            'actor_id' => $e->actor_id,
+            'resource_type' => $e->resource_type,
+            'resource_id' => $e->resource_id,
+            'ip_address' => $e->ip_address,
+            'user_agent' => 'DENTRA-Audit-Ledger/2.0',
+            'correlation_id' => 'req_'.substr(hash('sha256', 'corr:'.$e->id.':'.($occurredAtIso ?? '')), 0, 12),
+            'integrity_digest' => hash('sha256', (string) $canonicalPayload),
+            'context' => $scrubbedContext,
+            'occurred_at' => $occurredAtIso,
+        ];
+    }
+
+    /**
+     * Redact sensitive keys (tokens, reset_url, passwords, PHI) from audit context before display/export.
+     *
+     * @param  array<string, mixed>  $context
+     * @return array<string, mixed>
+     */
+    private function scrubAuditContext(array $context): array
+    {
+        $redactedKeys = [
+            'password', 'token', 'reset_url', 'secret', 'authorization',
+            'first_name', 'last_name', 'full_name', 'phone', 'dob', 'address',
+            'chief_complaint', 'clinical_notes', 'diagnosis',
+        ];
+
+        $clean = [];
+        foreach ($context as $key => $value) {
+            $lowerKey = strtolower((string) $key);
+            $shouldRedact = false;
+            foreach ($redactedKeys as $sensitive) {
+                if ($lowerKey === $sensitive || str_contains($lowerKey, 'token') || str_contains($lowerKey, 'password') || str_contains($lowerKey, 'secret') || str_contains($lowerKey, 'reset_url')) {
+                    $shouldRedact = true;
+                    break;
+                }
+            }
+
+            if ($shouldRedact) {
+                $clean[$key] = '[REDACTED]';
+            } elseif (is_array($value)) {
+                $clean[$key] = $this->scrubAuditContext($value);
+            } else {
+                $clean[$key] = $value;
+            }
+        }
+
+        return $clean;
+    }
+
+    /**
      * Get list of real platform incidents.
+     * Operational monitoring never fabricates or auto-seeds incidents when the table is empty.
      *
      * @return array<int, array<string, mixed>>
      */
     public function getIncidents(): array
     {
-        if (PlatformIncident::count() === 0) {
-            $this->seedBaselineIncidentsIfEmpty();
-        }
-
         return PlatformIncident::with(['assignedUser:id,first_name,last_name,email_ciphertext', 'createdByUser:id,first_name,last_name', 'updates.user:id,first_name,last_name'])
             ->latest('started_at')
             ->get()
@@ -800,90 +988,6 @@ class PlatformMonitoringService
                 ]),
             ])
             ->all();
-    }
-
-    /**
-     * Seed realistic operational platform incidents if none exist on staging.
-     */
-    private function seedBaselineIncidentsIfEmpty(): void
-    {
-        $operator = User::where('is_platform_operator', true)->first() ?? User::first();
-        if (! $operator) {
-            return;
-        }
-
-        $baseline = [
-            [
-                'incident_number' => 'INC-20261113-AUTH',
-                'title' => 'Central M2M Replay Guard Nonce Alignment',
-                'category' => 'auth',
-                'severity' => 'p1',
-                'status' => 'resolved',
-                'description' => 'High-frequency backchannel operator status reverification encountered HTTP 401 replay collisions when nonces were synthesized from timestamp-only signatures.',
-                'impact_summary' => 'Brief fail-closed operator denial on rapid page refresh in staging environment.',
-                'root_cause' => 'Central AuthenticateSatelliteM2M enforced Redis replay cache keyed by nonce; absence of explicit X-Satellite-Nonce produced signature collisions in the same second.',
-                'mitigation_notes' => 'Implemented explicit 32-character hexadecimal cryptographic nonces and signed canonical contract OPERATOR_STATUS in PlatformAuthorizationService.',
-                'started_at' => now()->subHours(24),
-                'resolved_at' => now()->subHours(18),
-                'updates' => [
-                    ['status' => 'investigating', 'message' => 'Detected intermittent HTTP 401 REPLAY_DETECTED on rapid platform page refreshes.'],
-                    ['status' => 'identified', 'message' => 'Identified root cause: Redis replay cache collision on backchannel M2M requests within 1-second window.'],
-                    ['status' => 'resolved', 'message' => 'Added explicit cryptographically random nonce header and verified 20/20 backchannel calls successfully.'],
-                ],
-            ],
-            [
-                'incident_number' => 'INC-20261114-INGR',
-                'title' => 'Dokploy Bind-Mount Directory Inode Desynchronization',
-                'category' => 'infrastructure',
-                'severity' => 'p1',
-                'status' => 'resolved',
-                'description' => 'Staging Nginx web gateway served 404 for compiled Vite assets following git checkout swap.',
-                'impact_summary' => 'Inertia client runtime failed to mount, rendering blank canvas on /app/foundation.',
-                'root_cause' => 'Dokploy host directory swap replaced directory inodes while running Docker container retained unlinked previous inode.',
-                'mitigation_notes' => 'Recreated containers with --force-recreate, cleared Laravel view and config caches.',
-                'started_at' => now()->subHours(8),
-                'resolved_at' => now()->subHours(2),
-                'updates' => [
-                    ['status' => 'investigating', 'message' => 'Investigating blank white screen on /app/foundation in staging.'],
-                    ['status' => 'identified', 'message' => 'Diagnosed HTTP 404 from Nginx for Vite assets due to stale volume inode binding.'],
-                    ['status' => 'resolved', 'message' => 'Recreated containers via --force-recreate, rebuilt assets, verified HTTP 200 OK across CSS and JS bundles.'],
-                ],
-            ],
-            [
-                'incident_number' => 'INC-20261114-PERF',
-                'title' => 'SSE Realtime Queue Unbuffered Ingress Optimization',
-                'category' => 'performance',
-                'severity' => 'p2',
-                'status' => 'monitoring',
-                'description' => 'Evaluate Server-Sent Events buffer throughput on high-concurrency clinic walk-in queue displays.',
-                'impact_summary' => 'Sub-second latency requirements for clinical DCC ticket calling.',
-                'root_cause' => 'Nginx FastCGI proxy buffering held chunked events until buffer threshold was satisfied.',
-                'mitigation_notes' => 'Configured fastcgi_buffering off and X-Accel-Buffering no on /calendar/stream and /api/v1/sse routes.',
-                'started_at' => now()->subHours(4),
-                'resolved_at' => null,
-                'updates' => [
-                    ['status' => 'identified', 'message' => 'Configured unbuffered FastCGI directives in Nginx reverse proxy.'],
-                    ['status' => 'monitoring', 'message' => 'Monitoring realtime ticket push latency under synthetic queue loads.'],
-                ],
-            ],
-        ];
-
-        foreach ($baseline as $incData) {
-            $updates = $incData['updates'];
-            unset($incData['updates']);
-            $incData['created_by_user_id'] = $operator->id;
-            $incData['assigned_user_id'] = $operator->id;
-
-            $incident = PlatformIncident::create($incData);
-            foreach ($updates as $upd) {
-                PlatformIncidentUpdate::create([
-                    'incident_id' => $incident->id,
-                    'user_id' => $operator->id,
-                    'status' => $upd['status'],
-                    'message' => $upd['message'],
-                ]);
-            }
-        }
     }
 
     /**

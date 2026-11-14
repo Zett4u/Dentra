@@ -197,8 +197,13 @@ class TenantProvisioningService
      *     message: string
      * }
      */
-    public function reconcileOrganization(string $organizationUuid, bool $dryRun = false): array
-    {
+    public function reconcileOrganization(
+        string $organizationUuid,
+        bool $dryRun = false,
+        ?string $ownerSub = null,
+        ?string $ownerEmail = null,
+        ?string $orgNameOverride = null
+    ): array {
         $assertion = $this->entitlementClient->assertEntitlements($organizationUuid, bypassCache: true);
 
         if (! $assertion['authorized']) {
@@ -231,6 +236,23 @@ class TenantProvisioningService
             }
         }
 
+        // If explicit Central subject or email provided via CLI reconciliation, resolve by immutable sub first
+        if (! $ownerUser && $ownerSub) {
+            $ext = DB::table('external_identities')
+                ->where('issuer', 'xoftware_x')
+                ->where('subject', $ownerSub)
+                ->first();
+            if ($ext) {
+                $ownerUser = User::withoutGlobalScopes()->find($ext->user_id);
+            }
+        }
+
+        if (! $ownerUser && $ownerEmail) {
+            $ownerUser = User::withoutGlobalScopes()
+                ->where('email_blind_index', User::generateEmailBlindIndex($ownerEmail))
+                ->first();
+        }
+
         // If not found from membership, query Central for the organization owner
         if (! $ownerUser) {
             $ownerUser = $this->resolveOwnerUserForOrganization($organizationUuid);
@@ -250,7 +272,7 @@ class TenantProvisioningService
             ];
         }
 
-        $orgName = $existingTenant?->name ?? 'Clinic ' . substr($organizationUuid, 0, 8);
+        $orgName = $orgNameOverride ?: ($existingTenant?->name ?? 'Clinic ' . substr($organizationUuid, 0, 8));
 
         if ($dryRun) {
             return [

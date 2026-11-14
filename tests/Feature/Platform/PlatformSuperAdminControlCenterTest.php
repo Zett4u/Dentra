@@ -486,4 +486,88 @@ class PlatformSuperAdminControlCenterTest extends TestCase
             $this->assertNotSame(0, $evt['status'], "Event status must never evaluate to numeric 0: {$evt['endpoint']}");
         }
     }
+
+    public function test_14_monitoring_never_fabricates_incidents_when_incident_table_is_empty(): void
+    {
+        \App\Models\PlatformIncidentUpdate::query()->delete();
+        \App\Models\PlatformIncident::query()->delete();
+
+        $this->assertSame(0, \App\Models\PlatformIncident::count());
+
+        $service = app(PlatformMonitoringService::class);
+        $incidents = $service->getIncidents();
+
+        $this->assertSame([], $incidents);
+        $this->assertSame(0, \App\Models\PlatformIncident::count());
+    }
+
+    public function test_15_server_side_audit_pagination_and_redacted_export_scale_beyond_250_rows(): void
+    {
+        \App\Models\SecurityAuditEvent::query()->delete();
+
+        $now = now();
+        $rows = [];
+        for ($i = 1; $i <= 265; $i++) {
+            $rows[] = [
+                'tenant_id' => $this->tenant->id,
+                'actor_type' => $i % 5 === 0 ? 'platform_operator' : 'system',
+                'actor_id' => $this->platformOperator->id,
+                'action' => $i % 10 === 0 ? 'platform.access.denied_probe' : "platform.test.event_{$i}",
+                'resource_type' => 'audit_probe',
+                'resource_id' => (string) $i,
+                'ip_address' => '127.0.0.1',
+                'context' => json_encode([
+                    'seq' => $i,
+                    'reset_url' => 'https://secret.example/reset?token=SHOULD_BE_REDACTED',
+                    'first_name' => 'SecretPatientName',
+                ]),
+                'occurred_at' => $now->copy()->subMinutes(265 - $i),
+            ];
+        }
+        \App\Models\SecurityAuditEvent::insert($rows);
+
+        // Page 1 (per_page = 100)
+        $page1Res = $this->actingAs($this->platformOperator)
+            ->withSession($this->operatorSession())
+            ->getJson('/app/platform/monitoring/audit?page=1&per_page=100&sort_by=id&sort_dir=asc');
+
+        $page1Res->assertOk()
+            ->assertJsonPath('pagination.total', 265)
+            ->assertJsonPath('pagination.current_page', 1)
+            ->assertJsonPath('pagination.last_page', 3)
+            ->assertJsonCount(100, 'events');
+
+        // Page 3 (items 201..265 -> 65 items, proving no 250-row cutoff!)
+        $page3Res = $this->actingAs($this->platformOperator)
+            ->withSession($this->operatorSession())
+            ->getJson('/app/platform/monitoring/audit?page=3&per_page=100&sort_by=id&sort_dir=asc');
+
+        $page3Res->assertOk()
+            ->assertJsonPath('pagination.current_page', 3)
+            ->assertJsonCount(65, 'events');
+
+        $firstEventOnPage3 = $page3Res->json('events.0');
+        $this->assertNotEmpty($firstEventOnPage3['integrity_digest']);
+        $this->assertSame('[REDACTED]', $firstEventOnPage3['context']['reset_url']);
+        $this->assertSame('[REDACTED]', $firstEventOnPage3['context']['first_name']);
+
+        // Filter by warning severity
+        $warningRes = $this->actingAs($this->platformOperator)
+            ->withSession($this->operatorSession())
+            ->getJson('/app/platform/monitoring/audit?severity=warning&per_page=50');
+
+        $warningRes->assertOk()
+            ->assertJsonPath('pagination.total', 26);
+
+        // Redacted CSV export
+        $csvRes = $this->actingAs($this->platformOperator)
+            ->withSession($this->operatorSession())
+            ->get('/app/platform/monitoring/audit/export?severity=warning');
+
+        $csvRes->assertOk();
+        $csvContent = $csvRes->streamedContent();
+        $this->assertStringContainsString('integrity_digest', $csvContent);
+        $this->assertStringNotContainsString('SHOULD_BE_REDACTED', $csvContent);
+        $this->assertStringNotContainsString('SecretPatientName', $csvContent);
+    }
 }

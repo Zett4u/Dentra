@@ -12,6 +12,9 @@ export interface UserAccessData {
     role: string;
     status: string;
     is_platform_operator?: boolean;
+    is_central_identity?: boolean;
+    central_subject?: string | null;
+    identity_authority?: string;
     mfa_enabled?: boolean;
     created_at?: string;
     memberships?: Array<{
@@ -65,9 +68,7 @@ export const UserAccessManagementDrawer: React.FC<Props> = ({
     const [requirePasswordChange, setRequirePasswordChange] = useState(true);
     const [revokeOnPasswordReset, setRevokeOnPasswordReset] = useState(true);
     const [isSavingPassword, setIsSavingPassword] = useState(false);
-    const [generatedResetUrl, setGeneratedResetUrl] = useState<string | null>(null);
     const [isSendingResetEmail, setIsSendingResetEmail] = useState(false);
-    const [copiedResetUrl, setCopiedResetUrl] = useState(false);
     const [copiedNewPassword, setCopiedNewPassword] = useState(false);
 
     // Status State
@@ -93,7 +94,6 @@ export const UserAccessManagementDrawer: React.FC<Props> = ({
         if (!isOpen || !userId) {
             setUser(null);
             setFeedback(null);
-            setGeneratedResetUrl(null);
             setNewPassword('');
             return;
         }
@@ -198,7 +198,7 @@ export const UserAccessManagementDrawer: React.FC<Props> = ({
         }
     };
 
-    // Action 2: Send / Force Resend Password Reset Email
+    // Action 2: Send Password Recovery Email (Zero raw tokens or usable reset URLs exposed)
     const handleSendResetEmail = async (force: boolean = false) => {
         if (!userId) return;
 
@@ -208,10 +208,9 @@ export const UserAccessManagementDrawer: React.FC<Props> = ({
         try {
             const resp = await axios.post(`/app/platform/accounts/${userId}/send-reset-link`, { force });
             if (resp.data.success) {
-                setGeneratedResetUrl(resp.data.reset_url);
                 setFeedback({
                     type: 'success',
-                    message: resp.data.message || 'Password reset link generated and dispatched.',
+                    message: resp.data.message || 'Password recovery email dispatched.',
                 });
                 fetchUserDetails(userId);
                 if (onUserUpdated) onUserUpdated();
@@ -222,15 +221,6 @@ export const UserAccessManagementDrawer: React.FC<Props> = ({
         } finally {
             setIsSendingResetEmail(false);
         }
-    };
-
-    // Action 3: Copy Generated Reset URL
-    const copyResetUrl = () => {
-        if (!generatedResetUrl) return;
-        navigator.clipboard.writeText(generatedResetUrl).then(() => {
-            setCopiedResetUrl(true);
-            setTimeout(() => setCopiedResetUrl(false), 2500);
-        });
     };
 
     // Action 4: Save Account Status
@@ -459,166 +449,193 @@ export const UserAccessManagementDrawer: React.FC<Props> = ({
                 </div>
 
                 {/* TAB 1: CREDENTIALS & PASSWORD */}
-                {activeTab === 'password' && (
-                    <div className="space-y-6">
-                        {/* Section A: Direct Password Override */}
-                        <div className="p-5 rounded-2xl border border-slate-200 bg-white space-y-4 shadow-2xs">
-                            <div className="flex items-center justify-between">
-                                <div>
-                                    <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-                                        Super Admin Password Override
-                                    </h4>
-                                    <p className="text-[11px] text-slate-500">
-                                        Directly assign a new secure password for this user without email dependency
-                                    </p>
-                                </div>
-                                <button
-                                    type="button"
-                                    onClick={generateStrongPassword}
-                                    className="px-2.5 py-1.5 rounded-xl border border-slate-200 text-[11px] font-bold text-[#122a50] bg-slate-50 hover:bg-slate-100 flex items-center gap-1 cursor-pointer"
-                                >
-                                    <i className="bi bi-magic" />
-                                    <span>Generate Strong Password</span>
-                                </button>
-                            </div>
-
-                            <form onSubmit={handleDirectPasswordReset} className="space-y-3">
-                                <div>
-                                    <div className="relative">
-                                        <input
-                                            type={showPassword ? 'text' : 'password'}
-                                            value={newPassword}
-                                            onChange={(e) => setNewPassword(e.target.value)}
-                                            placeholder="Enter new password (minimum 8 characters)..."
-                                            className="w-full text-xs rounded-xl border border-slate-200 pl-3 pr-20 py-2.5 text-slate-900 focus:outline-none focus:ring-1 focus:ring-[#122a50]"
-                                        />
-                                        <div className="absolute right-2.5 top-2 flex items-center gap-1.5 text-slate-400">
-                                            {copiedNewPassword && (
-                                                <span className="text-[10px] text-emerald-600 font-bold bg-emerald-50 px-1.5 py-0.5 rounded">
-                                                    Copied!
-                                                </span>
-                                            )}
-                                            <button
-                                                type="button"
-                                                onClick={() => setShowPassword(!showPassword)}
-                                                className="hover:text-slate-600 text-xs"
-                                                title="Toggle Visibility"
-                                            >
-                                                <i className={`bi ${showPassword ? 'bi-eye-slash' : 'bi-eye'}`} />
-                                            </button>
-                                        </div>
+                {activeTab === 'password' && (() => {
+                    const isCentralIdentity = Boolean(user?.is_central_identity ?? true);
+                    return (
+                        <div className="space-y-6">
+                            {/* Authority Boundary Notice */}
+                            <div className={`p-4 rounded-2xl border ${
+                                isCentralIdentity
+                                    ? 'bg-indigo-50/70 border-indigo-200 text-indigo-950'
+                                    : 'bg-amber-50/70 border-amber-200 text-amber-950'
+                            } space-y-1.5`}>
+                                <div className="flex items-center justify-between gap-2">
+                                    <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider">
+                                        <i className={`bi ${isCentralIdentity ? 'bi-shield-lock-fill text-indigo-700' : 'bi-person-badge text-amber-700'}`} />
+                                        <span>
+                                            {isCentralIdentity
+                                                ? 'Central Xoftware X Identity Authority'
+                                                : 'Legacy Local Authentication Exception'}
+                                        </span>
                                     </div>
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-white/80 border border-current/20">
+                                        {isCentralIdentity ? (user?.central_subject || 'xoftware_x_oidc') : 'local_legacy'}
+                                    </span>
                                 </div>
-
-                                <div className="space-y-2 pt-1 text-xs text-slate-700">
-                                    <label className="flex items-center gap-2 cursor-pointer">
-                                        <input
-                                            type="checkbox"
-                                            checked={requirePasswordChange}
-                                            onChange={(e) => setRequirePasswordChange(e.target.checked)}
-                                            className="rounded text-[#122a50] focus:ring-[#122a50]"
-                                        />
-                                        <span>Require user to change password on next sign-in</span>
-                                    </label>
-
-                                    <label className="flex items-center gap-2 cursor-pointer">
-                                        <input
-                                            type="checkbox"
-                                            checked={revokeOnPasswordReset}
-                                            onChange={(e) => setRevokeOnPasswordReset(e.target.checked)}
-                                            className="rounded text-[#122a50] focus:ring-[#122a50]"
-                                        />
-                                        <span>Revoke all active sessions upon password reset (Recommended)</span>
-                                    </label>
-                                </div>
-
-                                <div className="pt-2">
-                                    <button
-                                        type="submit"
-                                        disabled={!newPassword || newPassword.length < 8 || isSavingPassword}
-                                        className="px-4 py-2 rounded-xl bg-[#122a50] text-white text-xs font-bold hover:bg-[#1b3d73] transition-colors disabled:opacity-50 cursor-pointer flex items-center gap-2"
-                                    >
-                                        {isSavingPassword ? (
-                                            <>
-                                                <i className="bi bi-arrow-repeat animate-spin" />
-                                                <span>Setting Password...</span>
-                                            </>
-                                        ) : (
-                                            <>
-                                                <i className="bi bi-check2-shield" />
-                                                <span>Apply New Password</span>
-                                            </>
-                                        )}
-                                    </button>
-                                </div>
-                            </form>
-                        </div>
-
-                        {/* Section B: Send / Force Resend Password Reset Email */}
-                        <div className="p-5 rounded-2xl border border-slate-200 bg-white space-y-4 shadow-2xs">
-                            <div>
-                                <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-                                    Password Reset Email &amp; Actionable Link
-                                </h4>
-                                <p className="text-[11px] text-slate-500">
-                                    Dispatches a secure reset link to the user&apos;s email address and provides an immediate copyable link for operator telephone support.
+                                <p className="text-[11px] leading-relaxed opacity-90">
+                                    {isCentralIdentity
+                                        ? 'Xoftware X owns Central user passwords, MFA enrollment, and identity recovery. Direct DENTRA password hash overrides and raw recovery links are disabled to preserve SSO authority.'
+                                        : 'This account has no linked Central OIDC subject and uses legacy local authentication. Reset tokens are dispatched solely via email and are never displayed in the browser or audit logs.'}
                                 </p>
                             </div>
 
-                            <div className="flex flex-wrap items-center gap-2.5">
-                                <button
-                                    type="button"
-                                    onClick={() => handleSendResetEmail(false)}
-                                    disabled={isSendingResetEmail}
-                                    className="px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 transition-colors disabled:opacity-50 cursor-pointer flex items-center gap-2"
-                                >
-                                    {isSendingResetEmail ? (
-                                        <i className="bi bi-arrow-repeat animate-spin" />
-                                    ) : (
-                                        <i className="bi bi-envelope-paper" />
-                                    )}
-                                    <span>Send Reset Email</span>
-                                </button>
+                            {/* Section A: Direct Password Override */}
+                            <div className={`p-5 rounded-2xl border border-slate-200 bg-white space-y-4 shadow-2xs ${isCentralIdentity ? 'opacity-65' : ''}`}>
+                                <div className="flex items-center justify-between">
+                                    <div>
+                                        <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+                                            Super Admin Password Override
+                                        </h4>
+                                        <p className="text-[11px] text-slate-500">
+                                            {isCentralIdentity
+                                                ? 'Disabled for Central SSO identities — credentials must be changed in Xoftware X Central.'
+                                                : 'Directly assign a new secure password for this legacy local-auth user.'}
+                                        </p>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={generateStrongPassword}
+                                        disabled={isCentralIdentity}
+                                        className="px-2.5 py-1.5 rounded-xl border border-slate-200 text-[11px] font-bold text-[#122a50] bg-slate-50 hover:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1 cursor-pointer"
+                                    >
+                                        <i className="bi bi-magic" />
+                                        <span>Generate Strong Password</span>
+                                    </button>
+                                </div>
 
-                                <button
-                                    type="button"
-                                    onClick={() => handleSendResetEmail(true)}
-                                    disabled={isSendingResetEmail}
-                                    className="px-3.5 py-2 rounded-xl border border-slate-300 text-slate-700 bg-white text-xs font-bold hover:bg-slate-50 transition-colors disabled:opacity-50 cursor-pointer flex items-center gap-2"
-                                >
-                                    <i className="bi bi-arrow-clockwise" />
-                                    <span>Force Resend Fresh Link</span>
-                                </button>
-                            </div>
+                                <form onSubmit={handleDirectPasswordReset} className="space-y-3">
+                                    <div>
+                                        <div className="relative">
+                                            <input
+                                                type={showPassword ? 'text' : 'password'}
+                                                value={newPassword}
+                                                onChange={(e) => setNewPassword(e.target.value)}
+                                                disabled={isCentralIdentity}
+                                                placeholder={
+                                                    isCentralIdentity
+                                                        ? 'Managed by Xoftware X Central Identity Provider'
+                                                        : 'Enter new password (minimum 8 characters)...'
+                                                }
+                                                className="w-full text-xs rounded-xl border border-slate-200 pl-3 pr-20 py-2.5 text-slate-900 focus:outline-none focus:ring-1 focus:ring-[#122a50] disabled:bg-slate-100 disabled:text-slate-500"
+                                            />
+                                            <div className="absolute right-2.5 top-2 flex items-center gap-1.5 text-slate-400">
+                                                {copiedNewPassword && (
+                                                    <span className="text-[10px] text-emerald-600 font-bold bg-emerald-50 px-1.5 py-0.5 rounded">
+                                                        Copied!
+                                                    </span>
+                                                )}
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setShowPassword(!showPassword)}
+                                                    disabled={isCentralIdentity}
+                                                    className="hover:text-slate-600 text-xs disabled:opacity-40"
+                                                    title="Toggle Visibility"
+                                                >
+                                                    <i className={`bi ${showPassword ? 'bi-eye-slash' : 'bi-eye'}`} />
+                                                </button>
+                                            </div>
+                                        </div>
+                                    </div>
 
-                            {/* Display Generated URL */}
-                            {generatedResetUrl && (
-                                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2 mt-3">
-                                    <div className="flex items-center justify-between">
-                                        <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
-                                            Generated Reset URL (Valid for 60 Minutes)
-                                        </span>
+                                    <div className="space-y-2 pt-1 text-xs text-slate-700">
+                                        <label className="flex items-center gap-2 cursor-pointer">
+                                            <input
+                                                type="checkbox"
+                                                checked={requirePasswordChange}
+                                                disabled={isCentralIdentity}
+                                                onChange={(e) => setRequirePasswordChange(e.target.checked)}
+                                                className="rounded text-[#122a50] focus:ring-[#122a50]"
+                                            />
+                                            <span>Require user to change password on next sign-in</span>
+                                        </label>
+
+                                        <label className="flex items-center gap-2 cursor-pointer">
+                                            <input
+                                                type="checkbox"
+                                                checked={revokeOnPasswordReset}
+                                                disabled={isCentralIdentity}
+                                                onChange={(e) => setRevokeOnPasswordReset(e.target.checked)}
+                                                className="rounded text-[#122a50] focus:ring-[#122a50]"
+                                            />
+                                            <span>Revoke all active sessions upon password reset (Recommended)</span>
+                                        </label>
+                                    </div>
+
+                                    <div className="pt-2">
                                         <button
-                                            type="button"
-                                            onClick={copyResetUrl}
-                                            className="text-xs font-bold text-[#122a50] hover:text-[#1b3d73] inline-flex items-center gap-1 cursor-pointer"
+                                            type="submit"
+                                            disabled={isCentralIdentity || !newPassword || newPassword.length < 8 || isSavingPassword}
+                                            className="px-4 py-2 rounded-xl bg-[#122a50] text-white text-xs font-bold hover:bg-[#1b3d73] transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer flex items-center gap-2"
                                         >
-                                            <i className={`bi ${copiedResetUrl ? 'bi-check-lg text-emerald-600' : 'bi-clipboard'}`} />
-                                            <span>{copiedResetUrl ? 'Copied to Clipboard!' : 'Copy Direct Link'}</span>
+                                            {isSavingPassword ? (
+                                                <>
+                                                    <i className="bi bi-arrow-repeat animate-spin" />
+                                                    <span>Setting Password...</span>
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <i className="bi bi-check2-shield" />
+                                                    <span>
+                                                        {isCentralIdentity ? 'Direct Override Disabled (Central SSO)' : 'Apply New Password'}
+                                                    </span>
+                                                </>
+                                            )}
                                         </button>
                                     </div>
-                                    <div className="p-2.5 rounded-lg bg-white border border-slate-200 font-mono text-[11px] text-slate-700 break-all select-all">
-                                        {generatedResetUrl}
-                                    </div>
-                                    <p className="text-[10px] text-slate-500">
-                                        <i className="bi bi-info-circle mr-1" />
-                                        You can share this direct link with the user if their email provider is delayed or experiencing greylisting.
+                                </form>
+                            </div>
+
+                            {/* Section B: Send / Force Resend Password Reset Email */}
+                            <div className="p-5 rounded-2xl border border-slate-200 bg-white space-y-4 shadow-2xs">
+                                <div>
+                                    <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+                                        Identity Recovery Email Dispatch
+                                    </h4>
+                                    <p className="text-[11px] text-slate-500">
+                                        {isCentralIdentity
+                                            ? 'Requests Central Xoftware X (/api/v1/auth/forgot-password) to send an identity recovery email directly to the user. Reset tokens are never exposed to DENTRA.'
+                                            : 'Dispatches a password reset email to this legacy local-auth user. Raw tokens and reset URLs are never rendered in the admin UI or audit logs.'}
                                     </p>
                                 </div>
-                            )}
+
+                                <div className="flex flex-wrap items-center gap-2.5">
+                                    <button
+                                        type="button"
+                                        onClick={() => handleSendResetEmail(false)}
+                                        disabled={isSendingResetEmail}
+                                        className="px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 transition-colors disabled:opacity-50 cursor-pointer flex items-center gap-2"
+                                    >
+                                        {isSendingResetEmail ? (
+                                            <i className="bi bi-arrow-repeat animate-spin" />
+                                        ) : (
+                                            <i className="bi bi-envelope-paper" />
+                                        )}
+                                        <span>
+                                            {isCentralIdentity ? 'Request Central Recovery Email' : 'Send Reset Email'}
+                                        </span>
+                                    </button>
+
+                                    <button
+                                        type="button"
+                                        onClick={() => handleSendResetEmail(true)}
+                                        disabled={isSendingResetEmail || isCentralIdentity}
+                                        title={
+                                            isCentralIdentity
+                                                ? 'Disabled: Central M2M force-resend endpoint pending WS2 integration (CR-WS2-CENTRAL-IDENTITY-RECOVERY)'
+                                                : 'Invalidate previous local token and send a fresh reset email'
+                                        }
+                                        className="px-3.5 py-2 rounded-xl border border-slate-300 text-slate-700 bg-white text-xs font-bold hover:bg-slate-50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer flex items-center gap-2"
+                                    >
+                                        <i className="bi bi-arrow-clockwise" />
+                                        <span>
+                                            {isCentralIdentity ? 'Force Resend (Requires Central M2M API)' : 'Force Resend Fresh Email'}
+                                        </span>
+                                    </button>
+                                </div>
+                            </div>
                         </div>
-                    </div>
-                )}
+                    );
+                })()}
 
                 {/* TAB 2: STATUS & SESSIONS */}
                 {activeTab === 'status_sessions' && (
@@ -839,63 +856,72 @@ export const UserAccessManagementDrawer: React.FC<Props> = ({
                 )}
 
                 {/* TAB 4: AUDIT & MFA */}
-                {activeTab === 'security' && (
-                    <div className="space-y-6">
-                        {/* MFA Control */}
-                        <div className="p-4 rounded-2xl border border-slate-200 bg-white space-y-3 shadow-2xs">
-                            <div className="flex items-center justify-between">
-                                <div>
-                                    <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-                                        Two-Factor Authentication (MFA)
-                                    </h4>
-                                    <p className="text-[11px] text-slate-500">
-                                        Current status: {user?.mfa_enabled ? 'Enrolled & Verified' : 'Standard Authentication'}
-                                    </p>
+                {activeTab === 'security' && (() => {
+                    const isCentralIdentity = Boolean(user?.is_central_identity ?? true);
+                    return (
+                        <div className="space-y-6">
+                            {/* MFA Control */}
+                            <div className="p-4 rounded-2xl border border-slate-200 bg-white space-y-3 shadow-2xs">
+                                <div className="flex items-center justify-between gap-3">
+                                    <div>
+                                        <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+                                            Two-Factor Authentication (MFA)
+                                        </h4>
+                                        <p className="text-[11px] text-slate-500">
+                                            Current status: {user?.mfa_enabled ? 'Enrolled & Verified' : 'Standard Authentication'}
+                                            {isCentralIdentity ? ' (Governed by Xoftware X Central)' : ' (Local Legacy Scope)'}
+                                        </p>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={handleResetMfa}
+                                        disabled={isResettingMfa || isCentralIdentity}
+                                        title={
+                                            isCentralIdentity
+                                                ? 'Disabled: MFA factors for Central SSO identities are governed by Xoftware X (CR-WS2-CENTRAL-MFA-RESET)'
+                                                : 'Clear local MFA enrollment cache'
+                                        }
+                                        className="px-3 py-1.5 rounded-xl border border-slate-300 text-slate-700 bg-slate-50 text-[11px] font-bold hover:bg-slate-100 transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer flex items-center gap-1.5"
+                                    >
+                                        {isResettingMfa ? (
+                                            <i className="bi bi-arrow-repeat animate-spin" />
+                                        ) : (
+                                            <i className="bi bi-shield-x" />
+                                        )}
+                                        <span>{isCentralIdentity ? 'MFA Governed by Central' : 'Reset Local MFA'}</span>
+                                    </button>
                                 </div>
-                                <button
-                                    type="button"
-                                    onClick={handleResetMfa}
-                                    disabled={isResettingMfa}
-                                    className="px-3 py-1.5 rounded-xl border border-slate-300 text-slate-700 bg-slate-50 text-[11px] font-bold hover:bg-slate-100 transition-colors disabled:opacity-50 cursor-pointer flex items-center gap-1.5"
-                                >
-                                    {isResettingMfa ? (
-                                        <i className="bi bi-arrow-repeat animate-spin" />
-                                    ) : (
-                                        <i className="bi bi-shield-x" />
-                                    )}
-                                    <span>Reset MFA Requirement</span>
-                                </button>
+                            </div>
+
+                            {/* Recent User Audits */}
+                            <div className="space-y-2">
+                                <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+                                    Recent Security Events for User
+                                </h4>
+                                {user?.recent_audits && user.recent_audits.length > 0 ? (
+                                    <div className="space-y-2">
+                                        {user.recent_audits.map((a) => (
+                                            <div
+                                                key={a.id}
+                                                className="p-3 rounded-xl bg-slate-50 border border-slate-100 text-xs flex items-center justify-between gap-3"
+                                            >
+                                                <div className="flex items-center gap-2">
+                                                    <i className="bi bi-journal-text text-slate-400" />
+                                                    <span className="font-mono text-slate-900 font-semibold">{a.action}</span>
+                                                </div>
+                                                <span className="text-[11px] text-slate-500 font-mono">
+                                                    {new Date(a.occurred_at).toLocaleString()}
+                                                </span>
+                                            </div>
+                                        ))}
+                                    </div>
+                                ) : (
+                                    <p className="text-xs text-slate-400 italic">No recent audit log entries found.</p>
+                                )}
                             </div>
                         </div>
-
-                        {/* Recent User Audits */}
-                        <div className="space-y-2">
-                            <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-                                Recent Security Events for User
-                            </h4>
-                            {user?.recent_audits && user.recent_audits.length > 0 ? (
-                                <div className="space-y-2">
-                                    {user.recent_audits.map((a) => (
-                                        <div
-                                            key={a.id}
-                                            className="p-3 rounded-xl bg-slate-50 border border-slate-100 text-xs flex items-center justify-between gap-3"
-                                        >
-                                            <div className="flex items-center gap-2">
-                                                <i className="bi bi-journal-text text-slate-400" />
-                                                <span className="font-mono text-slate-900 font-semibold">{a.action}</span>
-                                            </div>
-                                            <span className="text-[11px] text-slate-500 font-mono">
-                                                {new Date(a.occurred_at).toLocaleString()}
-                                            </span>
-                                        </div>
-                                    ))}
-                                </div>
-                            ) : (
-                                <p className="text-xs text-slate-400 italic">No recent audit log entries found.</p>
-                            )}
-                        </div>
-                    </div>
-                )}
+                    );
+                })()}
             </div>
         </Drawer>
     );

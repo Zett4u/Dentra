@@ -7,12 +7,14 @@ namespace App\Http\Controllers\Web\Platform;
 use App\Domains\Platform\Services\PlatformMonitoringService;
 use App\Http\Controllers\Controller;
 use App\Models\PlatformIncident;
+use App\Models\SecurityAuditEvent;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class PlatformMonitoringController extends Controller
 {
@@ -27,10 +29,21 @@ class PlatformMonitoringController extends Controller
     {
         $tab = $request->query('tab', 'health');
 
+        $auditFilters = [
+            'search' => $request->query('audit_search', ''),
+            'severity' => $request->query('audit_severity', 'all'),
+            'actor_type' => $request->query('audit_actor', 'all'),
+            'tenant_id' => $request->query('audit_tenant_id'),
+            'sort_by' => $request->query('audit_sort_by', 'occurred_at'),
+            'sort_dir' => $request->query('audit_sort_dir', 'desc'),
+            'page' => $request->query('audit_page', 1),
+            'per_page' => $request->query('audit_per_page', 20),
+        ];
+
         $health = $this->monitoringService->getSubsystemHealth();
         $httpTelemetry = $this->monitoringService->getHttpTelemetry();
         $securityChecks = $this->monitoringService->getSecurityChecks();
-        $auditTrail = $this->monitoringService->getPlatformAuditTrail();
+        $auditTrail = $this->monitoringService->getPlatformAuditTrail($auditFilters);
         $incidents = $this->monitoringService->getIncidents();
 
         $operators = User::where(function ($q) {
@@ -46,6 +59,95 @@ class PlatformMonitoringController extends Controller
             'incidents' => $incidents,
             'platformOperators' => $operators,
             'appEnvironment' => config('app.env', 'staging'),
+        ]);
+    }
+
+    /**
+     * Return server-paginated platform audit trail JSON.
+     */
+    public function auditTrail(Request $request): JsonResponse
+    {
+        $auditFilters = [
+            'search' => $request->query('search', $request->query('audit_search', '')),
+            'severity' => $request->query('severity', $request->query('audit_severity', 'all')),
+            'actor_type' => $request->query('actor_type', $request->query('audit_actor', 'all')),
+            'tenant_id' => $request->query('tenant_id', $request->query('audit_tenant_id')),
+            'sort_by' => $request->query('sort_by', $request->query('audit_sort_by', 'occurred_at')),
+            'sort_dir' => $request->query('sort_dir', $request->query('audit_sort_dir', 'desc')),
+            'page' => $request->query('page', $request->query('audit_page', 1)),
+            'per_page' => $request->query('per_page', $request->query('audit_per_page', 20)),
+        ];
+
+        return response()->json($this->monitoringService->getPlatformAuditTrail($auditFilters));
+    }
+
+    /**
+     * Stream a server-side PHI/token-redacted CSV export of matching platform audit records.
+     */
+    public function exportAuditCsv(Request $request): StreamedResponse
+    {
+        $search = (string) $request->query('search', '');
+        $severity = (string) $request->query('severity', 'all');
+        $actorType = (string) $request->query('actor_type', 'all');
+        $tenantId = $request->filled('tenant_id') ? (int) $request->query('tenant_id') : null;
+        $sortBy = in_array($request->query('sort_by', 'occurred_at'), ['occurred_at', 'id', 'action', 'actor_type'], true)
+            ? (string) $request->query('sort_by', 'occurred_at')
+            : 'occurred_at';
+        $sortDir = strtolower((string) $request->query('sort_dir', 'desc')) === 'asc' ? 'asc' : 'desc';
+
+        $query = $this->monitoringService->buildFilteredAuditQuery($search, $severity, $actorType, $tenantId)
+            ->orderBy($sortBy, $sortDir);
+        if ($sortBy !== 'id') {
+            $query->orderBy('id', $sortDir);
+        }
+
+        $filename = 'dentra-audit-trail-redacted-'.now()->format('Ymd-His').'.csv';
+
+        return response()->streamDownload(function () use ($query) {
+            $out = fopen('php://output', 'w');
+            if ($out === false) {
+                return;
+            }
+
+            fputcsv($out, [
+                'id',
+                'uuid',
+                'action',
+                'severity',
+                'actor_type',
+                'actor_id',
+                'tenant_id',
+                'resource_type',
+                'resource_id',
+                'ip_address',
+                'integrity_digest',
+                'occurred_at',
+                'redacted_context_json',
+            ]);
+
+            foreach ($query->cursor() as $event) {
+                /** @var SecurityAuditEvent $event */
+                $formatted = $this->monitoringService->formatAuditEvent($event);
+                fputcsv($out, [
+                    $formatted['id'],
+                    $formatted['uuid'],
+                    $formatted['action'],
+                    $formatted['severity'],
+                    $formatted['actor_type'],
+                    $formatted['actor_id'],
+                    $formatted['tenant_id'],
+                    $formatted['resource_type'],
+                    $formatted['resource_id'],
+                    $formatted['ip_address'],
+                    $formatted['integrity_digest'],
+                    $formatted['occurred_at'],
+                    json_encode($formatted['context'], JSON_UNESCAPED_SLASHES),
+                ]);
+            }
+
+            fclose($out);
+        }, $filename, [
+            'Content-Type' => 'text/csv; charset=UTF-8',
         ]);
     }
 

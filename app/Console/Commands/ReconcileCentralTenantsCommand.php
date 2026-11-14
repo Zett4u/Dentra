@@ -15,6 +15,9 @@ class ReconcileCentralTenantsCommand extends Command
 {
     protected $signature = 'tenants:reconcile-central
                             {--org-uuid= : Specific Central organization UUID to reconcile}
+                            {--owner-sub= : Optional Central OIDC subject of the organization owner}
+                            {--owner-email= : Optional email of the organization owner}
+                            {--org-name= : Optional organization display name when bootstrapping}
                             {--dry-run : Review intended changes without modifying database}';
 
     protected $description = 'Safely reconcile Central subscriber organizations and legacy contracts with DENTRA clinic tenants';
@@ -65,7 +68,13 @@ class ReconcileCentralTenantsCommand extends Command
             $this->line("------------------------------------------------------------------");
             $this->line("Inspecting Central Org UUID: [{$orgUuid}]");
 
-            $result = $provisioningService->reconcileOrganization($orgUuid, $dryRun);
+            $result = $provisioningService->reconcileOrganization(
+                organizationUuid: $orgUuid,
+                dryRun: $dryRun,
+                ownerSub: $this->option('owner-sub') ? (string) $this->option('owner-sub') : null,
+                ownerEmail: $this->option('owner-email') ? (string) $this->option('owner-email') : null,
+                orgNameOverride: $this->option('org-name') ? (string) $this->option('org-name') : null,
+            );
 
             if ($result['status'] === 'reconciled' || $result['status'] === 'dry_run_ready') {
                 $successCount++;

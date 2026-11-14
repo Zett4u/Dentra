@@ -14,7 +14,9 @@ use App\Models\TenantMembership;
 use App\Models\User;
 use App\Models\WorkforceInvitation;
 use App\Services\Crypto\CryptoService;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Password;
@@ -57,6 +59,8 @@ class PlatformAccountManagementService
         foreach ($allUsers as $u) {
             $isSuper = (bool) ($u->is_platform_operator ?? false) || $u->role === 'system';
             $memberships = $u->tenantMemberships;
+            $centralIdentity = $u->externalIdentities->firstWhere('issuer', 'xoftware_x');
+            $isCentralIdentity = $centralIdentity !== null || $isSuper;
 
             $userData = [
                 'id' => $u->id,
@@ -67,7 +71,10 @@ class PlatformAccountManagementService
                 'status' => $u->status,
                 'role' => $u->role,
                 'is_platform_operator' => $isSuper,
-                'mfa_enabled' => (bool) ($u->externalIdentities->first()?->claims['mfa_verified'] ?? false),
+                'is_central_identity' => $isCentralIdentity,
+                'central_subject' => $centralIdentity?->subject,
+                'identity_authority' => $isCentralIdentity ? 'xoftware_x' : 'local_legacy',
+                'mfa_enabled' => (bool) ($centralIdentity?->claims['mfa_verified'] ?? $isSuper),
                 'created_at' => $u->created_at?->toIso8601String(),
                 'tenants' => $memberships->map(fn ($m) => [
                     'tenant_id' => $m->tenant_id,
@@ -281,11 +288,42 @@ class PlatformAccountManagementService
     }
 
     /**
-     * Direct Super Admin password override for any user account.
+     * Determine whether a user identity is anchored in Central Xoftware X Identity Authority.
+     */
+    public function isCentralIdentity(User $user): bool
+    {
+        if ((bool) ($user->is_platform_operator ?? false) || $user->role === 'system') {
+            return true;
+        }
+
+        return $user->externalIdentities()->where('issuer', 'xoftware_x')->exists();
+    }
+
+    /**
+     * Direct Super Admin password override for legacy local-auth accounts only.
+     * Central-authenticated identities are strictly governed by Xoftware X and cannot be overridden locally.
      */
     public function directResetPassword(int $userId, string $newPassword, bool $requirePasswordChange, bool $revokeSessions, User $actor): array
     {
-        $targetUser = User::withoutGlobalScopes()->findOrFail($userId);
+        $targetUser = User::withoutGlobalScopes()->with('externalIdentities')->findOrFail($userId);
+
+        if ($this->isCentralIdentity($targetUser)) {
+            SecurityAuditEvent::create([
+                'tenant_id' => $targetUser->tenantMemberships()->first()?->tenant_id ?? 1,
+                'actor_type' => 'platform_operator',
+                'actor_id' => $actor->id,
+                'action' => 'platform.account.password_override_denied_central_boundary',
+                'resource_type' => 'user',
+                'resource_id' => (string) $targetUser->id,
+                'context' => [
+                    'target_email' => $targetUser->email,
+                    'reason' => 'CENTRAL_IDENTITY_GOVERNED',
+                ],
+                'occurred_at' => now(),
+            ]);
+
+            throw new RuntimeException('CENTRAL_IDENTITY_GOVERNED: Direct password overrides are prohibited for Central Xoftware X identities. Credential lifecycle is strictly governed by Xoftware X Central Identity Authority.');
+        }
 
         if (strlen($newPassword) < 8) {
             throw new RuntimeException('Password must be at least 8 characters long.');
@@ -309,6 +347,7 @@ class PlatformAccountManagementService
             'resource_id' => (string) $targetUser->id,
             'context' => [
                 'target_email' => $targetUser->email,
+                'identity_authority' => 'local_legacy',
                 'revoke_sessions' => $revokeSessions,
                 'require_password_change' => $requirePasswordChange,
                 'revoked_sessions_count' => $revokedCount,
@@ -318,6 +357,7 @@ class PlatformAccountManagementService
 
         return [
             'success' => true,
+            'identity_authority' => 'local_legacy',
             'message' => "Password successfully updated for {$targetUser->name} ({$targetUser->email}).",
             'user_id' => $targetUser->id,
             'revoked_sessions_count' => $revokedCount,
@@ -325,18 +365,87 @@ class PlatformAccountManagementService
     }
 
     /**
-     * Send or force resend password reset email with actionable direct URL returned.
+     * Initiate password recovery email without exposing raw tokens or usable reset URLs.
+     * Central-authenticated identities delegate to Xoftware X; force-resend override requires a WS2 M2M contract.
      */
     public function sendPasswordResetEmail(int $userId, bool $force, User $actor): array
     {
-        $targetUser = User::withoutGlobalScopes()->findOrFail($userId);
+        $targetUser = User::withoutGlobalScopes()->with('externalIdentities')->findOrFail($userId);
 
-        // If force, delete existing token first
+        if ($this->isCentralIdentity($targetUser)) {
+            if ($force) {
+                SecurityAuditEvent::create([
+                    'tenant_id' => $targetUser->tenantMemberships()->first()?->tenant_id ?? 1,
+                    'actor_type' => 'platform_operator',
+                    'actor_id' => $actor->id,
+                    'action' => 'platform.account.password_reset_force_denied_central_boundary',
+                    'resource_type' => 'user',
+                    'resource_id' => (string) $targetUser->id,
+                    'context' => [
+                        'target_email' => $targetUser->email,
+                        'reason' => 'CENTRAL_API_UNAVAILABLE',
+                        'ws2_requirement' => 'CR-WS2-CENTRAL-IDENTITY-RECOVERY',
+                    ],
+                    'occurred_at' => now(),
+                ]);
+
+                throw new RuntimeException('CENTRAL_API_UNAVAILABLE: Force-resend password recovery override for Central Xoftware X identities requires an authorized WS2 Central Identity M2M contract (CR-WS2-CENTRAL-IDENTITY-RECOVERY).');
+            }
+
+            $trust = SatellitePairingTrust::current();
+            $centralIssuer = rtrim((string) ($trust?->central_issuer ?: config('services.xoftware_x.identity_url', 'https://staging.xoftwarex.com')), '/');
+
+            $emailSent = false;
+            $deliveryMessage = '';
+            try {
+                $resp = Http::timeout(10)
+                    ->acceptJson()
+                    ->post("{$centralIssuer}/api/v1/auth/forgot-password", [
+                        'email' => $targetUser->email,
+                    ]);
+
+                if ($resp->successful()) {
+                    $emailSent = true;
+                    $deliveryMessage = "Central Xoftware X password recovery request initiated for {$targetUser->email}.";
+                } else {
+                    throw new RuntimeException('Central recovery endpoint returned HTTP '.$resp->status());
+                }
+            } catch (\Throwable $e) {
+                Log::warning('Central password recovery delegation failed: '.$e->getMessage());
+                throw new RuntimeException('CENTRAL_RECOVERY_FAILED: Could not initiate Central password recovery on Xoftware X: '.$e->getMessage());
+            }
+
+            SecurityAuditEvent::create([
+                'tenant_id' => $targetUser->tenantMemberships()->first()?->tenant_id ?? 1,
+                'actor_type' => 'platform_operator',
+                'actor_id' => $actor->id,
+                'action' => 'platform.account.central_password_recovery_initiated',
+                'resource_type' => 'user',
+                'resource_id' => (string) $targetUser->id,
+                'context' => [
+                    'target_email' => $targetUser->email,
+                    'identity_authority' => 'xoftware_x',
+                    'central_issuer' => $centralIssuer,
+                    'email_sent' => $emailSent,
+                ],
+                'occurred_at' => now(),
+            ]);
+
+            return [
+                'success' => true,
+                'identity_authority' => 'xoftware_x',
+                'email' => $targetUser->email,
+                'expires_in_minutes' => 60,
+                'email_sent' => $emailSent,
+                'message' => $deliveryMessage,
+            ];
+        }
+
+        // Legacy local-only account exception: never expose raw token or usable reset URL in HTTP response or audit logs
         if ($force) {
             Password::broker()->deleteToken($targetUser);
         }
 
-        // Generate fresh password reset token
         $token = Password::broker()->createToken($targetUser);
         $resetUrl = url('/reset-password/'.$token.'?email='.urlencode($targetUser->email));
 
@@ -370,7 +479,7 @@ class PlatformAccountManagementService
             $deliveryMessage = "Reset email dispatched to {$targetUser->email}.";
         } catch (\Throwable $e) {
             Log::warning('Password reset email dispatch failed: '.$e->getMessage());
-            $deliveryMessage = "Reset token generated. (Email delivery skipped/deferred: {$e->getMessage()})";
+            $deliveryMessage = "Password reset initiated for {$targetUser->email} (email delivery deferred).";
         }
 
         SecurityAuditEvent::create([
@@ -382,6 +491,7 @@ class PlatformAccountManagementService
             'resource_id' => (string) $targetUser->id,
             'context' => [
                 'target_email' => $targetUser->email,
+                'identity_authority' => 'local_legacy',
                 'force' => $force,
                 'email_sent' => $emailSent,
                 'delivery_note' => $deliveryMessage,
@@ -391,8 +501,7 @@ class PlatformAccountManagementService
 
         return [
             'success' => true,
-            'token' => $token,
-            'reset_url' => $resetUrl,
+            'identity_authority' => 'local_legacy',
             'email' => $targetUser->email,
             'expires_in_minutes' => 60,
             'email_sent' => $emailSent,
@@ -424,7 +533,7 @@ class PlatformAccountManagementService
 
         return [
             'success' => true,
-            'message' => "Revoked {$revokedCount} active session(s) and API tokens for {$targetUser->name}.",
+            'message' => "Revoked {$revokedCount} active DENTRA session(s) and API tokens for {$targetUser->name}.",
             'sessions_purged' => $revokedCount,
         ];
     }
@@ -489,17 +598,29 @@ class PlatformAccountManagementService
 
     /**
      * Reset 2FA / MFA enrollment requirement for a user.
+     * Central-authenticated identities have MFA governed exclusively by Xoftware X.
      */
     public function resetUserMfa(int $userId, User $actor): array
     {
-        $targetUser = User::withoutGlobalScopes()->findOrFail($userId);
+        $targetUser = User::withoutGlobalScopes()->with('externalIdentities')->findOrFail($userId);
 
-        foreach ($targetUser->externalIdentities as $identity) {
-            $claims = $identity->claims ?? [];
-            $claims['mfa_verified'] = false;
-            $claims['mfa_reset_at'] = now()->toIso8601String();
-            $claims['mfa_reset_by'] = $actor->id;
-            $identity->update(['claims' => $claims]);
+        if ($this->isCentralIdentity($targetUser)) {
+            SecurityAuditEvent::create([
+                'tenant_id' => $targetUser->tenantMemberships()->first()?->tenant_id ?? 1,
+                'actor_type' => 'platform_operator',
+                'actor_id' => $actor->id,
+                'action' => 'platform.account.mfa_reset_denied_central_boundary',
+                'resource_type' => 'user',
+                'resource_id' => (string) $targetUser->id,
+                'context' => [
+                    'target_email' => $targetUser->email,
+                    'reason' => 'CENTRAL_MFA_GOVERNED',
+                    'ws2_requirement' => 'CR-WS2-CENTRAL-MFA-RESET',
+                ],
+                'occurred_at' => now(),
+            ]);
+
+            throw new RuntimeException('CENTRAL_MFA_GOVERNED: Multi-factor authentication enrollment and recovery are strictly governed by Xoftware X Central Identity Authority (WS2 integration requirement CR-WS2-CENTRAL-MFA-RESET).');
         }
 
         SecurityAuditEvent::create([
@@ -511,12 +632,14 @@ class PlatformAccountManagementService
             'resource_id' => (string) $targetUser->id,
             'context' => [
                 'target_email' => $targetUser->email,
+                'identity_authority' => 'local_legacy',
             ],
             'occurred_at' => now(),
         ]);
 
         return [
             'success' => true,
+            'identity_authority' => 'local_legacy',
             'message' => "Two-factor authentication requirement reset for {$targetUser->name}.",
         ];
     }
@@ -529,6 +652,10 @@ class PlatformAccountManagementService
         $user = User::withoutGlobalScopes()
             ->with(['tenantMemberships.tenant', 'tenantMemberships.primaryBranch', 'externalIdentities'])
             ->findOrFail($userId);
+
+        $centralIdentity = $user->externalIdentities->firstWhere('issuer', 'xoftware_x');
+        $isSuper = (bool) ($user->is_platform_operator ?? false) || $user->role === 'system';
+        $isCentralIdentity = $centralIdentity !== null || $isSuper;
 
         $audits = SecurityAuditEvent::where(function ($q) use ($user) {
             $q->where('resource_type', 'user')->where('resource_id', (string) $user->id)
@@ -554,8 +681,11 @@ class PlatformAccountManagementService
             'phone' => $user->phone,
             'role' => $user->role,
             'status' => $user->status,
-            'is_platform_operator' => (bool) ($user->is_platform_operator ?? false) || $user->role === 'system',
-            'mfa_enabled' => (bool) ($user->externalIdentities->first()?->claims['mfa_verified'] ?? false),
+            'is_platform_operator' => $isSuper,
+            'is_central_identity' => $isCentralIdentity,
+            'central_subject' => $centralIdentity?->subject,
+            'identity_authority' => $isCentralIdentity ? 'xoftware_x' : 'local_legacy',
+            'mfa_enabled' => (bool) ($centralIdentity?->claims['mfa_verified'] ?? $isSuper),
             'created_at' => $user->created_at?->toIso8601String(),
             'memberships' => $user->tenantMemberships->map(fn ($m) => [
                 'id' => $m->id,
@@ -579,6 +709,7 @@ class PlatformAccountManagementService
         $user->remember_token = Str::random(60);
         $user->save();
         $user->tokens()->delete();
+        Cache::forget("platform_operator_auth:{$user->id}");
 
         $revokedCount = 0;
         try {

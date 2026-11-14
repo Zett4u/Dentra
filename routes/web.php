@@ -241,6 +241,8 @@ Route::middleware(['auth', 'platform.operator'])->prefix('app/platform')->name('
     // Monitoring (Consolidated health, HTTP telemetry, security, audit, incidents)
     Route::get('/monitoring', [PlatformMonitoringController::class, 'index'])->name('monitoring');
     Route::get('/monitoring/telemetry', [PlatformMonitoringController::class, 'telemetry'])->name('monitoring.telemetry');
+    Route::get('/monitoring/audit', [PlatformMonitoringController::class, 'auditTrail'])->name('monitoring.audit');
+    Route::get('/monitoring/audit/export', [PlatformMonitoringController::class, 'exportAuditCsv'])->name('monitoring.audit.export');
     Route::post('/incidents', [PlatformMonitoringController::class, 'storeIncident'])->name('incidents.store');
     Route::patch('/incidents/{incident}', [PlatformMonitoringController::class, 'updateIncident'])->name('incidents.update');
 

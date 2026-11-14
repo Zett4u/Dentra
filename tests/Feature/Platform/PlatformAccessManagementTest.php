@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace Tests\Feature\Platform;
 
 use App\Models\Branch;
+use App\Models\ExternalIdentity;
 use App\Models\SecurityAuditEvent;
 use App\Models\Tenant;
 use App\Models\TenantMembership;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -103,7 +105,7 @@ class PlatformAccessManagementTest extends TestCase
         $tenant = Tenant::factory()->create();
         $targetUser = $this->createStandardUser($tenant);
 
-        // Standard send
+        // Standard send (for legacy local-auth user without Central identity)
         $response = $this->actingAs($operator)
             ->withSession([
                 'dentra_operator_active' => true,
@@ -115,12 +117,11 @@ class PlatformAccessManagementTest extends TestCase
 
         $response->assertOk()
             ->assertJsonPath('success', true)
-            ->assertJsonStructure(['success', 'token', 'reset_url', 'email', 'expires_in_minutes']);
+            ->assertJsonPath('authority', 'local_legacy')
+            ->assertJsonMissing(['token', 'reset_url'])
+            ->assertJsonStructure(['success', 'authority', 'email', 'expires_in_minutes', 'message']);
 
-        $token1 = $response->json('token');
-        $this->assertNotEmpty($token1);
-
-        // Force resend creates fresh token
+        // Force resend creates fresh token internally without leaking raw token or URL
         $response2 = $this->actingAs($operator)
             ->withSession([
                 'dentra_operator_active' => true,
@@ -131,10 +132,85 @@ class PlatformAccessManagementTest extends TestCase
             ]);
 
         $response2->assertOk()
-            ->assertJsonPath('success', true);
+            ->assertJsonPath('success', true)
+            ->assertJsonMissing(['token', 'reset_url']);
+    }
 
-        $token2 = $response2->json('token');
-        $this->assertNotEmpty($token2);
+    public function test_central_authenticated_user_enforces_xoftware_x_identity_authority_boundary(): void
+    {
+        $operator = $this->createPlatformOperator();
+        $tenant = Tenant::factory()->create();
+        $centralUser = $this->createStandardUser($tenant, 'admin');
+
+        ExternalIdentity::create([
+            'user_id' => $centralUser->id,
+            'issuer' => 'xoftware_x',
+            'subject' => 'usr_' . Str::uuid()->toString(),
+            'email_at_link' => $centralUser->email,
+        ]);
+
+        $oldPasswordHash = $centralUser->password;
+
+        // 1. Direct local password override MUST be rejected fail-closed
+        $overrideResponse = $this->actingAs($operator)
+            ->withSession([
+                'dentra_operator_active' => true,
+                'dentra_operator_user_id' => $operator->id,
+            ])
+            ->postJson("/app/platform/accounts/{$centralUser->id}/reset-password", [
+                'password' => 'AttemptedLocalOverride123!',
+                'require_password_change' => true,
+                'revoke_sessions' => true,
+            ]);
+
+        $overrideResponse->assertStatus(422)
+            ->assertJsonPath('code', 'CENTRAL_IDENTITY_GOVERNED');
+
+        $centralUser->refresh();
+        $this->assertSame($oldPasswordHash, $centralUser->password);
+
+        // 2. Force resend MUST be rejected because Central M2M endpoint is unavailable
+        $forceResponse = $this->actingAs($operator)
+            ->withSession([
+                'dentra_operator_active' => true,
+                'dentra_operator_user_id' => $operator->id,
+            ])
+            ->postJson("/app/platform/accounts/{$centralUser->id}/send-reset-link", [
+                'force' => true,
+            ]);
+
+        $forceResponse->assertStatus(422)
+            ->assertJsonPath('code', 'CENTRAL_API_UNAVAILABLE');
+
+        // 3. Standard recovery delegates to Central /api/v1/auth/forgot-password without exposing tokens
+        Http::fake([
+            '*/api/v1/auth/forgot-password' => Http::response(['message' => 'Reset link dispatched'], 200),
+        ]);
+
+        $recoveryResponse = $this->actingAs($operator)
+            ->withSession([
+                'dentra_operator_active' => true,
+                'dentra_operator_user_id' => $operator->id,
+            ])
+            ->postJson("/app/platform/accounts/{$centralUser->id}/send-reset-link", [
+                'force' => false,
+            ]);
+
+        $recoveryResponse->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('authority', 'xoftware_x')
+            ->assertJsonMissing(['token', 'reset_url']);
+
+        // 4. Local MFA reset MUST be rejected for Central identities
+        $mfaResponse = $this->actingAs($operator)
+            ->withSession([
+                'dentra_operator_active' => true,
+                'dentra_operator_user_id' => $operator->id,
+            ])
+            ->postJson("/app/platform/accounts/{$centralUser->id}/reset-mfa");
+
+        $mfaResponse->assertStatus(422)
+            ->assertJsonPath('code', 'CENTRAL_MFA_GOVERNED');
     }
 
     public function test_platform_operator_can_revoke_user_sessions(): void

@@ -67,3 +67,4 @@
    - If an authenticated user carries `role = owner` (or `org_owner`) for an organization in their verified OIDC `organizations` claim, and no local `Tenant` exists yet (or the owner's `TenantMembership` is not yet linked), `XoftwareOAuthController::resolveTenantAndRole()` invokes `CentralEntitlementClient::assertEntitlements($orgUuid)` and `TenantProvisioningService::provisionFromCentralAssertion()` inside a database transaction.
 3. **CLI Reconciliation (`php artisan tenants:reconcile-central`):**
    - Supports on-demand or scheduled reconciliation by querying Central's entitlement assertion endpoint and provisioning/updating the local tenant, subscription, and owner membership.
+
