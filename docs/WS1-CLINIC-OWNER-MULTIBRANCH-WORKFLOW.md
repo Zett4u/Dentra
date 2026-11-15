@@ -1,7 +1,7 @@
 # WS1 — Clinic Owner Multi-Branch Operational Workflow & Lifecycle Guide
 
 **Workstream:** WS1 — DENTRA V2  
-**Target Architecture:** Multi-Branch Practice Management with Central Enterprise Pairing  
+**Target Architecture:** Multi-Branch Practice Management with Central Enterprise Pairing (`https://clinicstaging.xoftwarex.com`)  
 **Audience:** Clinic Owners, Practice Managers, Clinical Directors  
 
 ---
@@ -9,71 +9,61 @@
 ## 1. Authentication & Tenant Resolution
 
 1. **Central Single Sign-On:**
-   - The Clinic Owner logs in at `https://staging.xoftwarex.com` using authorized credentials (e.g., `zendrick03gango@gmail.com`).
-   - The owner launches **Clinic X / DENTRA**.
-   - DENTRA's OIDC handler verifies the Central subject token, matches or bootstraps the tenant and user record, and establishes an authenticated session with role `org_owner`.
+   - The Clinic Owner authenticates through Xoftware X Central SSO (with TOTP 2FA when enabled).
+   - Entering **DENTRA V2** resolves the verified Central subject token, matches or provisions the tenant and membership record without duplication, and establishes an active session with `org_owner` role (`staff_category: clinic_owner`).
 2. **Context Resolution:**
-   - DENTRA automatically sets the active `tenant_id` and initial `current_branch_id` (e.g., Branch `#7: Dominguez`).
-   - The owner is redirected to `/app/admin`.
+   - DENTRA resolves the active `tenant_id` and `current_branch_id` from authorized branch memberships.
+   - Switching branches via the top branch selector (`POST /app/context/branch`) updates active branch scope across dashboard metrics, schedules, reception queue, and calendar views without leaking records from unauthorized clinics.
+   - The owner lands on `/app/admin`.
 
 ---
 
 ## 2. Onboarding Wizard Execution
 
-Upon entering `/app/admin`, the owner is presented with the **Clinic Setup & Onboarding Wizard**:
-1. **Step 1: Clinic Profile & Regional Config:**
-   - Navigates to `/app/admin/settings`.
-   - Practice name, currency (PHP), and timezone (`Asia/Manila`) are confirmed.
-2. **Step 2: Branding & Visual Identity:**
-   - In Settings, the owner uploads the clinic's official PNG/JPG/SVG logo.
-   - The logo is stored in secure public disk storage (`tenant_branding/{tenantId}/`).
-   - The branding logo instantly appears across application headers and the left sidebar.
-3. **Step 3: Branch Network & Operating Hours:**
-   - Navigates to `/app/admin/branches`.
-   - The owner reviews existing branches and configures standard weekly operating hours using the 7-day schedule editor.
-   - Presets (e.g., *Mon–Sat 9AM–6PM*) or customized daily hours with lunch breaks (e.g., 12PM–1PM) are saved.
-4. **Step 4: Staff & Receptionist Onboarding:**
-   - Navigates to `/app/admin/staff`.
-   - The owner clicks **"Invite Team Member"**, specifies email, first name, last name, and role (`staff` / `receptionist`), and sends the invitation.
-5. **Step 5: Doctor Verification:**
-   - Navigates to `/app/admin/doctors`.
-   - The owner reviews registered practitioners, inspects PRC licenses and specializations, and verifies credentials (or rejects with a documented reason).
-6. **Step 6: Workforce Schedules:**
-   - Navigates to `/app/admin/schedules`.
-   - The owner configures doctor shift rotations, assigning weekly consultation slots per branch.
+Upon entering `/app/admin`, the owner sees the **Welcome to DENTRA — Set Up Your Clinic** onboarding wizard separating administrative configuration status from clinical readiness:
+1. **Step 1: Clinic Profile & Regional Config (`/app/admin/preferences`):**
+   - Practice display name, currency (e.g., `PHP`), timezone (e.g., `Asia/Manila`), clinic operations mode (`solo`, `team`, `hybrid`), default chart view, and transactional reply-to mailbox are configured and saved (`200 OK`).
+2. **Step 2: Branding & Visual Identity (`/app/admin/preferences`):**
+   - The owner selects a **PNG, JPG, or WebP** logo (max 2MB; `SVG` disallowed for XSS safety).
+   - Client-side preview renders via CSP-compliant `FileReader.readAsDataURL` (`data:image/...`).
+   - Upload persists to public disk storage (`tenant_branding/{tenantId}/`), updates `AppShellLayout` header/sidebar branding, and supports one-click logo removal (`DELETE /app/foundation/clinic-branding`).
+3. **Step 3: Branch Network & Operating Hours (`/app/admin/branches`):**
+   - The owner edits branch details and configures structured 7-day schedules (`StructuredHoursEditor`), lunch break intervals, and one-click weekday/weekend presets.
+4. **Step 4: Staff & Receptionist Onboarding (`/app/admin/staff`):**
+   - Displays paginated directory (`Showing X to Y of Z members`, configurable rows per page), search/role/status/branch filters, pending invitations tab, and cross-branch allocation matrix.
+   - **"Invite Team Member"** opens `InviteTeamModal` to invite `admin`, `doctor`, or `staff` (e.g., `receptionist`), with resend/revoke controls (`POST /app/foundation/invitations`, `POST /app/foundation/invitations/{id}/revoke`).
+5. **Step 5: Doctor Verification (`/app/admin/doctors`):**
+   - Displays registered practitioners and pending doctor invites (`Invited` standing).
+   - Owners/admins can inspect PRC license numbers, verify credentials, revoke standing, or formally reject credentials (`POST /app/foundation/dentists/{userId}/reject`) with a mandatory audit reason (`min:5`).
+6. **Step 6: Workforce Schedules (`/app/admin/schedules`):**
+   - Owners configure per-doctor, per-branch working days (Mon–Sun checkboxes), shift hours, lunch breaks (`12:00–13:00`), slot duration (e.g., `60` minutes), buffer minutes, daily capacity, and planned leave dates (`YYYY-MM-DD`).
 7. **Step 7: Operational Readiness Review:**
-   - The dashboard updates all metrics, displays 100% onboarding completion, and enables live reception, calendar appointments, and clinical charting.
+   - Once verified doctors have active branch schedules, front-desk reception (`/app/reception`) and calendar slot availability (`/app/calendar/slots`) immediately reflect live hours, lunch exclusions, off-duty days, and leave dates.
 
 ---
 
 ## 3. Multi-Branch Operations
 
 ### 3.1 Branch Creation & Operating Hours
-- To expand the practice, the owner clicks **"Add Practice Location"** at `/app/admin/branches`.
-- The modal prompts for Branch Name, Address, Contact Phone, and Structured Operating Hours.
-- The 7-day editor enables per-day toggles, opening times, closing times, and mandatory meal breaks.
-- Stored hours are validated and converted into normalized arrays.
+- Clicking **"Add Operational Branch"** on `/app/admin/branches` opens `BranchFormModal` for Branch Name, Address, Phone, Reply-To Email, Operations Mode, and 7-day `StructuredHoursEditor`.
+- Normalized daily arrays (`is_open`, `open_time`, `close_time`, `break_start`, `break_end`) are persisted and summarized via `Branch::getOperatingHoursSummary()`.
 
-### 3.2 Cross-Branch Staff Allocation
-- Staff members can be assigned to multiple branches simultaneously.
-- In `/app/admin/staff`, the owner uses the Branch Assignment Matrix to toggle employee access across practice locations.
-- Branch-isolated queries ensure staff only view patient records and appointments for their assigned locations.
+### 3.2 Cross-Branch Staff Allocation & Active Branch Switching
+- In `/app/admin/staff` (**Branch Matrix** tab), owners toggle per-member access across clinic branches.
+- Switching between active branches updates reception, schedules, and calendar scope while keeping non-authorized branch data isolated.
 
 ### 3.3 Deactivation Safety Guardrails
-- If a branch is scheduled for temporary closure or renovation, the owner can set `is_active: false`.
-- **System Guardrails:**
-  - *Active Appointments Check:* Rejects deactivation if upcoming appointments are booked for that location.
-  - *Active Queue Check:* Rejects deactivation if patients are currently waiting or being attended in the clinic queue.
-  - *Minimum Active Branch Requirement:* Rejects deactivation if it is the clinic's only remaining active branch.
+- Clicking **Deactivate** (`PATCH /app/foundation/branches/{id}` with `status: 'inactive'`) enforces three guardrails in `FrontendFoundationController::updateBranch()`:
+  - *Minimum Active Branch Guard:* Returns `422` (`UNSAFE_BRANCH_DEACTIVATION`) when attempting to deactivate the clinic's sole active branch.
+  - *Active Appointments Guard:* Returns `422` if upcoming appointments (`pending_confirmation`, `confirmed`, `checked_in`, `seated`) exist on that branch.
+  - *Active Queue Guard:* Returns `422` if active `QueueTicket` entries (`waiting`, `current`, `pending`) exist today on that branch.
+  - When a secondary branch has no upcoming appointments or live queue tickets, deactivation succeeds cleanly (`200 OK`, `status = 'inactive'`).
 
 ---
 
-## 4. Workforce Oversight & Credential Governance
+## 4. Subscription State & Workforce Governance
 
-1. **Role Governance:**
-   - Clinic Owners can promote staff, change roles, or suspend accounts.
-   - **Protection Rule:** The system strictly prevents revoking or suspending the last active `org_owner`.
-2. **Clinical Credential Governance:**
-   - Only verified doctors can be scheduled for patient encounters.
-   - Pending doctor invitations are tracked alongside verified practitioners.
-   - In the event of credential discrepancies (e.g., expired PRC license), the owner submits a formal rejection reason, updating the status to `rejected` and logging an immutable security audit event.
+1. **Last-Owner Protection:** The system blocks revoking or suspending the sole active `org_owner` (`test_sole_clinic_owner_cannot_be_suspended_by_self_or_admin`, `test_last_active_owner_cannot_be_revoked`).
+2. **Real-Time Central Suspension & Resume:**
+   - Central Xoftware X remains the sole subscription authority; subscription suspension propagates to DENTRA staging within ~1–2 seconds, immediately showing `Read-Only Subscription Mode` (`admin-readonly-banner`), hiding write actions (e.g., **Invite Team Member**), and blocking mutating requests with HTTP `403 SUBSCRIPTION_EXPIRED_READ_ONLY` while preserving reports/exports (`can_export: true`).
+   - Central resumption restores `active` status and full write access without re-login.
