@@ -941,7 +941,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                         className={
                             activeSection === 'calendar'
                                 ? 'flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden p-0'
-                                : 'flex-1 p-4 sm:p-6 lg:p-8'
+                                : 'flex-1 min-w-0 overflow-x-hidden p-4 sm:p-6 lg:p-8'
                         }
                     >
                         {children}

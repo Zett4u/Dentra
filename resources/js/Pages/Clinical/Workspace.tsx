@@ -291,7 +291,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
         <AppShellLayout activeSection="dcc">
             <Head title={`Clinical Workspace - ${patient.name}`} />
 
-            <div className="min-h-screen bg-slate-50 flex flex-col">
+            <div className="min-h-screen bg-slate-50 flex flex-col min-w-0 overflow-x-hidden">
                 {/* 1. Master Workspace Patient Header */}
                 <WorkspaceHeader
                     patient={patientState}
@@ -447,7 +447,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                 </div>
 
                 {/* 3. Main Body */}
-                <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 w-full flex-1">
+                <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 w-full flex-1 min-w-0">
                     {/* TAB 1: Clinical Workspace */}
                     {activeTab === 'clinical' && (
                         <div className="space-y-6">
@@ -553,7 +553,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                     <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
                                         Clinical View:
                                     </span>
-                                    <div className="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200" role="group" aria-label="Clinical view mode">
+                                    <div className="inline-flex flex-wrap rounded-xl bg-slate-100 p-1 border border-slate-200" role="group" aria-label="Clinical view mode">
                                         <button
                                             type="button"
                                             data-testid="view-mode-split"

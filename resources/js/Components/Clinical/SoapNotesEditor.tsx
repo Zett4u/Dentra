@@ -195,7 +195,7 @@ export const SoapNotesEditor: React.FC<SoapNotesEditorProps> = ({
                             <span>
                                 Finalized & Locked
                                 {signedByName ? ` · ${signedByName}` : ''}
-                                {signedByLicense ? ` (PRC ${signedByLicense})` : ''}
+                                {signedByLicense ? ` (${/^PRC/i.test(signedByLicense) ? signedByLicense : `PRC ${signedByLicense}`})` : ''}
                             </span>
                         </div>
                     ) : (

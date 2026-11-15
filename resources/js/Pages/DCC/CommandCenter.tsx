@@ -693,7 +693,7 @@ export default function DoctorCommandCenter({
                             </div>
                             <p className="text-xs text-slate-500 mt-0.5">
                                 {doctor.specialization}
-                                {doctor.license_number ? ` · PRC ${doctor.license_number}` : ''}
+                                {doctor.license_number ? ` · ${/^PRC/i.test(doctor.license_number) ? doctor.license_number : `PRC ${doctor.license_number}`}` : ''}
                             </p>
                         </div>
                     </div>
