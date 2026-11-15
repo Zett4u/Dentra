@@ -52,7 +52,13 @@ export default function AdminPreferences({
         const file = e.target.files?.[0];
         if (file) {
             setSelectedLogoFile(file);
-            setLogoPreviewUrl(URL.createObjectURL(file));
+            const reader = new FileReader();
+            reader.onload = () => {
+                if (typeof reader.result === 'string') {
+                    setLogoPreviewUrl(reader.result);
+                }
+            };
+            reader.readAsDataURL(file);
         }
     };
 

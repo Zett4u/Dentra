@@ -22,6 +22,7 @@ use App\Models\DentistSchedule;
 use App\Models\Patient;
 use App\Models\PatientBranchAssignment;
 use App\Models\ProcedureTemplate;
+use App\Models\QueueTicket;
 use App\Models\SatellitePairingTrust;
 use App\Models\SecurityAuditEvent;
 use App\Models\Tenant;

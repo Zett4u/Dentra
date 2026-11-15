@@ -260,6 +260,36 @@ class ClinicOnboardingAndBrandingTest extends TestCase
         $this->assertEquals('active', $branch->fresh()->status);
     }
 
+    public function test_branch_deactivation_succeeds_for_empty_secondary_branch(): void
+    {
+        $fixture = $this->createClinicFixture();
+        $tenant = $fixture['tenant'];
+        $branch = $fixture['branch'];
+        $owner = $fixture['owner'];
+
+        $branch2 = Branch::create([
+            'tenant_id' => $tenant->id,
+            'name' => 'Secondary Empty Branch',
+            'slug' => 'secondary-empty-branch-'.uniqid(),
+            'status' => 'active',
+            'is_active' => true,
+        ]);
+
+        $response = $this->actingAs($owner)
+            ->withSession([
+                'tenant_id' => $tenant->id,
+                'current_branch_id' => $branch->id,
+            ])
+            ->patchJson("/app/foundation/branches/{$branch2->id}", [
+                'name' => $branch2->name,
+                'status' => 'inactive',
+            ]);
+
+        $response->assertOk();
+        $response->assertJson(['success' => true]);
+        $this->assertEquals('inactive', $branch2->fresh()->status);
+    }
+
     public function test_last_active_owner_cannot_be_revoked(): void
     {
         $fixture = $this->createClinicFixture();
