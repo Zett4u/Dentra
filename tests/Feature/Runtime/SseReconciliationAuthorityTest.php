@@ -29,6 +29,16 @@ class SseReconciliationAuthorityTest extends TestCase
             'status' => 'active',
         ]);
 
+        // Baseline event so event1->id > 1
+        SseEvent::create([
+            'tenant_id' => $tenant->id,
+            'branch_id' => $branch1->id,
+            'event_type' => 'baseline',
+            'payload' => [],
+            'created_at' => now(),
+            'published_at' => now(),
+        ]);
+
         // Event for Branch 1
         $event1 = SseEvent::create([
             'tenant_id' => $tenant->id,

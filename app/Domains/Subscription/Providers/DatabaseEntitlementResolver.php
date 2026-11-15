@@ -92,7 +92,8 @@ class DatabaseEntitlementResolver implements EntitlementResolver
                 'data_export' => true,
             ],
             expiresAt: $subscription->expires_at,
-            gracePeriodEndsAt: $subscription->grace_period_ends_at
+            gracePeriodEndsAt: $subscription->grace_period_ends_at,
+            version: $subscription->subscription_version ? (int) $subscription->subscription_version : null
         );
     }
 

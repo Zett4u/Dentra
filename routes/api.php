@@ -84,7 +84,7 @@ Route::middleware(['auth:sanctum', 'tenant.context', 'branch.context'])->group(f
     })->name('api.exports.download');
 
     // Cross-Cutting Runtime SSE Stream Endpoint (Octane)
-    Route::prefix('v1')->group(function () {
+    Route::prefix('v1')->middleware(['web'])->group(function () {
         Route::get('/sse', [SseStreamController::class, 'stream'])->name('api.v1.sse');
     });
 

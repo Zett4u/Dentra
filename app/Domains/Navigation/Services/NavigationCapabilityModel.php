@@ -260,6 +260,7 @@ class NavigationCapabilityModel
         return [
             'subscription_state' => $subState->value,
             'plan_code' => $planCode,
+            'version' => (int) ($effectiveAccess->getVersion() ?? 0),
             'entitlements' => $normalizedEntitlements,
             'role' => $effectiveRole,
             'branch_role' => $branchRole,

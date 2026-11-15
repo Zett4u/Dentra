@@ -20,20 +20,28 @@ class SseStreamController extends Controller
      */
     public function stream(Request $request): StreamedResponse
     {
-        $user = $request->user();
+        $user = $request->user() ?? $request->user('web') ?? $request->user('sanctum');
+
+        if (! $user && $request->query('token')) {
+            $token = \Laravel\Sanctum\PersonalAccessToken::findToken($request->query('token'));
+            if ($token && $token->tokenable instanceof \App\Models\User) {
+                $user = $token->tokenable;
+            }
+        }
+
         if (! $user) {
             abort(401, 'Unauthenticated SSE connection attempt.');
         }
 
         $tenantContext = TenantContext::current();
-        $tenantId = $tenantContext ? $tenantContext->getTenantId() : (int) $request->session()->get('active_tenant_id');
+        $tenantId = $tenantContext ? $tenantContext->getTenantId() : (int) ($request->hasSession() ? $request->session()->get('active_tenant_id') : 0);
 
         if (! $tenantId) {
             $membership = $user->tenantMemberships()->where('status', 'active')->first();
             if (! $membership) {
                 abort(403, 'User does not belong to an active tenant.');
             }
-            $tenantId = $membership->tenant_id;
+            $tenantId = (int) $membership->tenant_id;
         }
 
         // Determine user branch authorization and admin bypass
@@ -58,20 +66,23 @@ class SseStreamController extends Controller
         ];
 
         return new StreamedResponse(function () use ($tenantId, $lastEventId, $user, $authorizedBranchIds, $isOrgAdmin, $request) {
-            // Disable output buffering for immediate transmission
-            if (ob_get_level() > 0) {
+            // Disable output buffering for immediate transmission in live server (not in tests where buffer captures output)
+            if (! app()->environment('testing') && ob_get_level() > 0) {
                 ob_end_flush();
             }
 
             // 1. Initial Connection Heartbeat & Event ID acknowledgment
+            echo "retry: 1500\n";
             echo ": connected\n\n";
             flush();
 
             // 2. Reconciliation Phase
-            if ($lastEventId > 0) {
+            $currentLastEventId = $lastEventId;
+
+            if ($currentLastEventId > 0) {
                 $reconciliation = $this->reconciliationService->reconcile(
                     $tenantId,
-                    $lastEventId,
+                    $currentLastEventId,
                     (int) $user->id,
                     $authorizedBranchIds,
                     $isOrgAdmin
@@ -87,8 +98,16 @@ class SseStreamController extends Controller
                         echo "event: {$event['event_type']}\n";
                         echo "data: " . json_encode($event['payload']) . "\n\n";
                         flush();
+                        if ($event['id'] > $currentLastEventId) {
+                            $currentLastEventId = (int) $event['id'];
+                        }
                     }
                 }
+            } else {
+                // If client connects without a cursor, capture current maximum event ID for the tenant
+                // so we stream only new live events, avoiding duplicate flood of past history
+                $maxId = \App\Models\SseEvent::where('tenant_id', $tenantId)->max('id');
+                $currentLastEventId = (int) ($maxId ?? 0);
             }
 
             // 3. Heartbeat Transmission
@@ -104,15 +123,48 @@ class SseStreamController extends Controller
             // In Octane daemon runtime, stream stays open streaming heartbeats and stream updates
             $heartbeatInterval = 15;
             $lastHeartbeat = time();
+            $connectionStartTime = time();
+            $maxLifetime = 25; // 25 seconds bounded cycle before graceful browser auto-reconnect
 
             while (! connection_aborted()) {
+                if ((time() - $connectionStartTime) >= $maxLifetime) {
+                    echo ": cycle_reconnect cursor: {$currentLastEventId}\n\n";
+                    flush();
+                    break;
+                }
+
+                // Poll for new live events after current cursor
+                $reconciliation = $this->reconciliationService->reconcile(
+                    $tenantId,
+                    $currentLastEventId,
+                    (int) $user->id,
+                    $authorizedBranchIds,
+                    $isOrgAdmin
+                );
+
+                if ($reconciliation['action'] === 'reconciliation_required') {
+                    echo "event: reconciliation_required\n";
+                    echo "data: " . json_encode($reconciliation) . "\n\n";
+                    flush();
+                } elseif ($reconciliation['action'] === 'replay' && ! empty($reconciliation['events'])) {
+                    foreach ($reconciliation['events'] as $event) {
+                        echo "id: {$event['id']}\n";
+                        echo "event: {$event['event_type']}\n";
+                        echo "data: " . json_encode($event['payload']) . "\n\n";
+                        flush();
+                        if ($event['id'] > $currentLastEventId) {
+                            $currentLastEventId = (int) $event['id'];
+                        }
+                    }
+                }
+
                 if ((time() - $lastHeartbeat) >= $heartbeatInterval) {
                     echo ": heartbeat\n\n";
                     flush();
                     $lastHeartbeat = time();
                 }
 
-                usleep(500000); // 500ms tick for Octane stream loop
+                usleep(500000); // 500ms tick for stream loop
             }
         }, 200, $headers);
     }

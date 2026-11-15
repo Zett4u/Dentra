@@ -101,6 +101,15 @@ class WebhookController extends Controller
             ], 200);
         }
 
+        // Unresolved tenant check for subscription events (fails closed with 422)
+        if (! $tenantId && (str_starts_with($eventType, 'subscription.') || str_starts_with($eventType, 'com.xoftware.subscription.') || $eventType === 'entitlement.updated')) {
+            return response()->json([
+                'error' => 'UNRESOLVED_TENANT_BINDING',
+                'message' => 'Target tenant could not be resolved from webhook payload.',
+                'webhook_id' => $webhookId,
+            ], 422);
+        }
+
         // 2. Authoritative path: Durable MySQL Idempotency Claim
         $claim = $this->securityService->claimDurableWebhook(
             webhookId: $webhookId,
@@ -130,8 +139,8 @@ class WebhookController extends Controller
 
         // 3. Process business mutations in transactional boundary
         try {
-            DB::transaction(function () use ($eventType, $payload, $eventData, $tenantId, $request) {
-                $this->processBusinessEvent($eventType, $payload, $eventData, $tenantId, $request);
+            $result = DB::transaction(function () use ($eventType, $payload, $eventData, $tenantId, $request) {
+                return $this->processBusinessEvent($eventType, $payload, $eventData, $tenantId, $request);
             });
 
             // Mark completed in MySQL idempotency log
@@ -141,10 +150,12 @@ class WebhookController extends Controller
             $this->securityService->markRedisProcessed($webhookId);
 
             return response()->json([
-                'status' => 'processed',
-                'message' => 'Webhook successfully processed.',
+                'status' => $result['status'] ?? 'processed',
+                'message' => $result['message'] ?? 'Webhook successfully processed.',
                 'webhook_id' => $webhookId,
                 'event_type' => $eventType,
+                'persisted_version' => $result['persisted_version'] ?? null,
+                'tenant_id' => $tenantId,
             ], 200);
         } catch (Throwable $e) {
             $event?->markFailed($e->getMessage());
@@ -159,20 +170,48 @@ class WebhookController extends Controller
 
     /**
      * Execute domain state changes according to event type with strict ordering and validation.
+     *
+     * @return array{status: string, message: string, persisted_version?: ?int, tenant_id?: ?int}
      */
-    private function processBusinessEvent(string $eventType, array $payload, array $eventData, ?int $tenantId, Request $request): void
+    private function processBusinessEvent(string $eventType, array $payload, array $eventData, ?int $tenantId, Request $request): array
     {
         switch (true) {
-            case str_starts_with($eventType, 'subscription.') || $eventType === 'entitlement.updated':
+            case str_starts_with($eventType, 'subscription.') || str_starts_with($eventType, 'com.xoftware.subscription.') || $eventType === 'entitlement.updated':
                 $isEntitlementEvent = ($eventType === 'entitlement.updated');
                 $rawStatus = $eventData['status'] ?? $payload['status'] ?? null;
+                $action = $eventData['action'] ?? $payload['action'] ?? null;
+
+                if (! $rawStatus && ! empty($action)) {
+                    $rawStatus = match ($action) {
+                        'suspend' => 'suspended',
+                        'resume' => 'active',
+                        'revoke' => 'canceled',
+                        default => null,
+                    };
+                }
+                if (! $rawStatus) {
+                    if (str_ends_with($eventType, '.suspended')) {
+                        $rawStatus = 'suspended';
+                    } elseif (str_ends_with($eventType, '.resumed')) {
+                        $rawStatus = 'active';
+                    } elseif (str_ends_with($eventType, '.expired')) {
+                        $rawStatus = 'expired';
+                    } elseif (str_ends_with($eventType, '.canceled') || str_ends_with($eventType, '.cancelled')) {
+                        $rawStatus = 'canceled';
+                    }
+                }
+
                 $hasExplicitGranted = array_key_exists('granted', $eventData) || array_key_exists('granted', $payload);
                 $grantedFlag = $hasExplicitGranted ? (bool) ($eventData['granted'] ?? $payload['granted']) : null;
 
                 if (! $tenantId || (! $isEntitlementEvent && ! $rawStatus)) {
                     Log::warning("Ignored webhook {$eventType}: missing tenant ID or status.", ['tenant_id' => $tenantId, 'status' => $rawStatus]);
 
-                    return;
+                    return [
+                        'status' => 'acknowledged',
+                        'message' => 'Missing tenant ID or unresolvable status.',
+                        'tenant_id' => $tenantId,
+                    ];
                 }
 
                 // Verify and lock tenant atomically under transaction to prevent concurrent creation races
@@ -180,7 +219,11 @@ class WebhookController extends Controller
                 if (! $tenant) {
                     Log::warning("Ignored webhook subscription update for non-existent tenant {$tenantId}");
 
-                    return;
+                    return [
+                        'status' => 'acknowledged',
+                        'message' => 'Tenant does not exist.',
+                        'tenant_id' => $tenantId,
+                    ];
                 }
 
                 // Pessimistic exclusive row lock on existing subscription before evaluating status fallback
@@ -193,12 +236,12 @@ class WebhookController extends Controller
                     $state = SubscriptionState::tryFrom($rawStatusStr);
                     if (! $state) {
                         $state = match (strtolower($rawStatusStr)) {
-                            'trial' => SubscriptionState::TRIAL,
+                            'trial', 'trialing' => SubscriptionState::TRIAL,
                             'active', 'renewed', 'resumed' => SubscriptionState::ACTIVE,
                             'past_due', 'grace_period' => SubscriptionState::GRACE_PERIOD,
                             'suspended', 'delinquent' => SubscriptionState::SUSPENDED,
                             'expired' => SubscriptionState::EXPIRED,
-                            'canceled', 'cancelled', 'terminated' => SubscriptionState::CANCELLED,
+                            'canceled', 'cancelled', 'terminated', 'revoked' => SubscriptionState::CANCELLED,
                             default => null,
                         };
                     }
@@ -206,7 +249,12 @@ class WebhookController extends Controller
                     if (! $state) {
                         Log::warning("Ignored webhook {$eventType} with untrusted/unmapped status: '{$rawStatusStr}' for tenant {$tenantId}");
 
-                        return;
+                        return [
+                            'status' => 'acknowledged',
+                            'message' => "Untrusted/unmapped status '{$rawStatusStr}'.",
+                            'persisted_version' => (int) ($existingSub?->subscription_version ?? 0),
+                            'tenant_id' => $tenantId,
+                        ];
                     }
                 } elseif ($isEntitlementEvent) {
                     if ($grantedFlag === false) {
@@ -218,7 +266,11 @@ class WebhookController extends Controller
                     } else {
                         Log::warning("Ignored unstatused entitlement.updated for tenant {$tenantId} without an existing subscription.");
 
-                        return;
+                        return [
+                            'status' => 'acknowledged',
+                            'message' => 'Unstatused entitlement update on non-existent subscription.',
+                            'tenant_id' => $tenantId,
+                        ];
                     }
                 }
 
@@ -259,7 +311,12 @@ class WebhookController extends Controller
                         if ($incomingExtSubId === null || $incomingExtSubId === '') {
                             Log::warning("Blocked subscription webhook event lacking subscription ID for already-bound tenant {$tenantId}. Authoritative ID: '{$existingSub->external_subscription_id}'");
 
-                            return;
+                            return [
+                                'status' => 'acknowledged',
+                                'message' => 'Blocked subscription webhook event lacking subscription ID.',
+                                'persisted_version' => (int) ($existingSub->subscription_version ?? 0),
+                                'tenant_id' => $tenantId,
+                            ];
                         }
 
                         if ($incomingExtSubId !== $existingSub->external_subscription_id) {
@@ -268,7 +325,12 @@ class WebhookController extends Controller
                             if (! $isLegitimateReplacement) {
                                 Log::warning("Blocked subscription event with mismatched/retired subscription ID '{$incomingExtSubId}' for tenant {$tenantId}. Authoritative ID is '{$existingSub->external_subscription_id}'");
 
-                                return;
+                                return [
+                                    'status' => 'acknowledged',
+                                    'message' => 'Blocked subscription event with mismatched subscription ID.',
+                                    'persisted_version' => (int) ($existingSub->subscription_version ?? 0),
+                                    'tenant_id' => $tenantId,
+                                ];
                             }
 
                             // Legitimate replacement: reset version sequence for the new subscription identity
@@ -286,32 +348,45 @@ class WebhookController extends Controller
                                 if ($incomingVersion <= (int) $existingSub->subscription_version) {
                                     Log::warning("Ignored duplicate or lower subscription version for tenant {$tenantId}. Incoming version: {$incomingVersion}, Current version: {$existingSub->subscription_version}");
 
-                                    return;
+                                    return [
+                                        'status' => 'acknowledged',
+                                        'message' => "Stale or duplicate subscription version {$incomingVersion} ignored. Current version is {$existingSub->subscription_version}.",
+                                        'persisted_version' => (int) $existingSub->subscription_version,
+                                        'tenant_id' => $tenantId,
+                                    ];
                                 }
                             }
                         } else {
-                            // Unversioned subscription.* events are ignored once a subscription is monotonic-version governed.
-                            if (! $isEntitlementEvent && $existingSub->subscription_version !== null && (int) $existingSub->subscription_version > 0) {
-                                Log::warning("Ignored unversioned webhook on version-governed subscription for tenant {$tenantId}. Current version: {$existingSub->subscription_version}");
-
-                                return;
-                            }
-
                             // Fall back to strict timestamp ordering for unversioned updates and entitlement syncs
                             if ($eventTime && $existingSub->last_synced_at) {
                                 if ($eventTime->lte($existingSub->last_synced_at)) {
                                     Log::warning("Ignored out-of-order webhook event for tenant {$tenantId}. Event time: {$eventTime->toISOString()}, Last synced: {$existingSub->last_synced_at->toISOString()}");
 
-                                    return;
+                                    return [
+                                        'status' => 'processed',
+                                        'message' => 'Stale out-of-order event ignored.',
+                                        'persisted_version' => (int) ($existingSub->subscription_version ?? 0),
+                                        'tenant_id' => $tenantId,
+                                    ];
                                 }
                             } elseif ($isEntitlementEvent && $existingSub->last_synced_at && ! $eventTime) {
                                 Log::warning("Ignored timestamp-less unversioned entitlement.updated event for tenant {$tenantId}");
 
-                                return;
+                                return [
+                                    'status' => 'acknowledged',
+                                    'message' => 'Timestamp-less unversioned entitlement update ignored.',
+                                    'persisted_version' => (int) ($existingSub->subscription_version ?? 0),
+                                    'tenant_id' => $tenantId,
+                                ];
                             } elseif ($isRestricted && $attemptingReactivation) {
                                 Log::warning("Blocked reactivation attempt lacking event timestamp for tenant {$tenantId}");
 
-                                return;
+                                return [
+                                    'status' => 'acknowledged',
+                                    'message' => 'Blocked reactivation attempt lacking event timestamp.',
+                                    'persisted_version' => (int) ($existingSub->subscription_version ?? 0),
+                                    'tenant_id' => $tenantId,
+                                ];
                             }
                         }
                     }
@@ -321,7 +396,12 @@ class WebhookController extends Controller
                         if ($eventTime && $existingSub->last_synced_at && $eventTime->lt($existingSub->last_synced_at)) {
                             Log::warning("Blocked reactivation attempt with retrograde timestamp for tenant {$tenantId}");
 
-                            return;
+                            return [
+                                'status' => 'acknowledged',
+                                'message' => 'Blocked reactivation attempt with retrograde timestamp.',
+                                'persisted_version' => (int) ($existingSub->subscription_version ?? 0),
+                                'tenant_id' => $tenantId,
+                            ];
                         }
                     }
                 }
@@ -358,7 +438,7 @@ class WebhookController extends Controller
                         'last_synced_at' => $syncedAt,
                     ]);
                 } else {
-                    TenantSubscription::create([
+                    $existingSub = TenantSubscription::create([
                         'tenant_id' => $tenantId,
                         'status' => $state,
                         'plan_code' => $planCode,
@@ -371,7 +451,43 @@ class WebhookController extends Controller
                         'last_synced_at' => $syncedAt,
                     ]);
                 }
-                break;
+
+                // Transactional Outbox Integration: Record SSE event inside DB transaction
+                $outboxRelay = app(\App\Domains\Realtime\Services\OutboxRelayService::class);
+                $sseEvent = $outboxRelay->record(
+                    tenantId: (int) $tenantId,
+                    eventType: 'subscription.updated',
+                    payload: [
+                        'subscription_state' => $state->value,
+                        'plan_code' => $planCode,
+                        'version' => $finalVersion,
+                        'expires_at' => $expiresAt ? Carbon::parse($expiresAt)->toIso8601String() : null,
+                        'grace_period_ends_at' => $graceEndsAt ? Carbon::parse($graceEndsAt)->toIso8601String() : null,
+                        'quotas' => $eventData['quotas'] ?? $payload['quotas'] ?? null,
+                        'allows_write' => $state->allowsOperationalWrites(),
+                        'is_read_only' => $state->isReadOnlyMode(),
+                        'updated_at' => now()->toIso8601String(),
+                    ],
+                    branchId: null,
+                    userId: null
+                );
+
+                // Publish to Redis Stream after transaction commits
+                DB::afterCommit(function () use ($tenantId, $sseEvent) {
+                    try {
+                        app(\App\Domains\Realtime\Contracts\RedisStreamServiceInterface::class)->publish((int) $tenantId, $sseEvent);
+                        $sseEvent->update(['published_at' => now()]);
+                    } catch (Throwable $e) {
+                        Log::warning("Could not immediately publish sseEvent to Redis for tenant {$tenantId}: {$e->getMessage()}");
+                    }
+                });
+
+                return [
+                    'status' => 'processed',
+                    'message' => 'Subscription successfully synchronized.',
+                    'persisted_version' => $finalVersion,
+                    'tenant_id' => $tenantId,
+                ];
 
             case $eventType === 'tenant.status_changed':
                 if ($tenantId && isset($eventData['status'])) {
@@ -382,15 +498,31 @@ class WebhookController extends Controller
                         Log::warning("Invalid tenant status '{$eventData['status']}' received for tenant {$tenantId}");
                     }
                 }
-                break;
+
+                return [
+                    'status' => 'processed',
+                    'message' => 'Tenant status updated.',
+                    'tenant_id' => $tenantId,
+                ];
 
             case $eventType === 'tenant.provisioned':
-                Log::info("Tenant provisioned webhook processed for tenant_id: [{$tenantId}], org_uuid: [{$orgUuid}].");
-                break;
+                $orgUuidLog = $orgUuid ?? 'unknown';
+                Log::info("Tenant provisioned webhook processed for tenant_id: [{$tenantId}], org_uuid: [{$orgUuidLog}].");
+
+                return [
+                    'status' => 'processed',
+                    'message' => 'Tenant provisioned confirmed.',
+                    'tenant_id' => $tenantId,
+                ];
 
             default:
                 Log::info("Unhandled webhook event type: {$eventType}");
-                break;
+
+                return [
+                    'status' => 'processed',
+                    'message' => 'Event unhandled but acknowledged.',
+                    'tenant_id' => $tenantId,
+                ];
         }
     }
 }

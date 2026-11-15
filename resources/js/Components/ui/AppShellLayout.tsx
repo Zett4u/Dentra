@@ -9,6 +9,7 @@ import type {
     TenantSharedContext,
 } from '@/types/inertia';
 import { AlertBanner } from './StateFeedback';
+import { useClinicRealtime } from '@/hooks/useClinicRealtime';
 
 export interface AppShellLayoutProps {
     user?: AuthenticatedUser | null;
@@ -77,6 +78,11 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
         effectiveAccess !== undefined
             ? effectiveAccess
             : (page.props.effectiveAccess ?? resolvedNavigation?.effective_access ?? null);
+
+    const { isConnected: isRealtimeConnected, subscriptionAlert, dismissAlert } = useClinicRealtime({
+        tenantId: resolvedTenant?.id,
+        effectiveAccess: resolvedEffectiveAccess,
+    });
 
     const readSidebarCookie = (): boolean => {
         if (typeof document === 'undefined') return true;
@@ -898,6 +904,26 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                             </div>
                         </div>
                     </header>
+
+                    {subscriptionAlert && (
+                        <div className="px-4 pt-4 sm:px-6" data-testid="realtime-subscription-alert">
+                            <AlertBanner
+                                tone={subscriptionAlert.tone}
+                                title={subscriptionAlert.title}
+                                action={
+                                    <button
+                                        type="button"
+                                        onClick={dismissAlert}
+                                        className="text-xs font-semibold underline hover:opacity-80 cursor-pointer"
+                                    >
+                                        Dismiss
+                                    </button>
+                                }
+                            >
+                                {subscriptionAlert.message}
+                            </AlertBanner>
+                        </div>
+                    )}
 
                     {showBanner && banner && (
                         <div className="px-4 pt-4 sm:px-6">

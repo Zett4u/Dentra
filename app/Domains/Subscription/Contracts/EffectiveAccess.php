@@ -24,4 +24,6 @@ interface EffectiveAccess
     public function getExpiresAt(): ?DateTimeInterface;
 
     public function getGracePeriodEndsAt(): ?DateTimeInterface;
+
+    public function getVersion(): ?int;
 }

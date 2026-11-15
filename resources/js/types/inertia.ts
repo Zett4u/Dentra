@@ -50,6 +50,7 @@ export interface NavigationItem {
 export interface EffectiveAccessProjection {
     subscription_state: string;
     plan_code: string;
+    version?: number;
     entitlements: string[];
     role: string;
     branch_role: string;

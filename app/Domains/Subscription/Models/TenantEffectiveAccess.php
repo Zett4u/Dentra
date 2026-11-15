@@ -14,6 +14,7 @@ final class TenantEffectiveAccess implements EffectiveAccess
         private readonly array $entitlements = [],
         private readonly ?DateTimeInterface $expiresAt = null,
         private readonly ?DateTimeInterface $gracePeriodEndsAt = null,
+        private readonly ?int $version = null,
     ) {}
 
     public function getSubscriptionState(): SubscriptionState
@@ -63,5 +64,10 @@ final class TenantEffectiveAccess implements EffectiveAccess
     public function getGracePeriodEndsAt(): ?DateTimeInterface
     {
         return $this->gracePeriodEndsAt;
+    }
+
+    public function getVersion(): ?int
+    {
+        return $this->version;
     }
 }
