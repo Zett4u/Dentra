@@ -260,14 +260,25 @@ export default function AdminDoctors({
                                                         }`}
                                                     >
                                                         {d.is_verified
-                                                            ? 'Verified Active'
+                                                            ? 'Verified (Admin Review)'
                                                             : isPendingInvite
                                                             ? 'Invited (Pending)'
-                                                            : d.verification_status}
+                                                            : d.verification_status === 'rejected'
+                                                            ? 'Rejected'
+                                                            : 'Pending Admin Review'}
                                                     </span>
                                                     {d.verified_by_name && (
                                                         <div className="text-[10px] text-slate-400 mt-0.5">
-                                                            by {d.verified_by_name}
+                                                            Reviewed by {d.verified_by_name}
+                                                            {d.verified_at ? ` · ${new Date(d.verified_at).toLocaleDateString()}` : ''}
+                                                        </div>
+                                                    )}
+                                                    {d.verification_status === 'rejected' && d.rejection_reason && (
+                                                        <div
+                                                            data-testid={`dentist-rejection-reason-${d.user_id}`}
+                                                            className="mt-1 text-[10px] text-rose-700 bg-rose-50 border border-rose-200 rounded px-2 py-0.5 max-w-[200px] mx-auto"
+                                                        >
+                                                            {d.rejection_reason}
                                                         </div>
                                                     )}
                                                 </td>
@@ -301,7 +312,7 @@ export default function AdminDoctors({
                                                                                 onClick={() => handleVerifyDentist(d)}
                                                                                 className="px-2.5 py-1 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition disabled:opacity-50"
                                                                             >
-                                                                                Verify PRC
+                                                                                Verify Credentials (Admin Review)
                                                                             </button>
                                                                             <button
                                                                                 type="button"
@@ -444,21 +455,6 @@ export default function AdminDoctors({
                     </div>
                 </div>
             )}
-
-            <DentistScheduleModal
-                dentist={schedulingDentist}
-                branches={branches}
-                onClose={() => setSchedulingDentist(null)}
-                onSuccess={(msg) => {
-                    setActionError(null);
-                    setActionMessage(msg);
-                    reloadDoctors();
-                }}
-                onError={(err) => {
-                    setActionMessage(null);
-                    setActionError(err);
-                }}
-            />
         </AppShellLayout>
     );
 }

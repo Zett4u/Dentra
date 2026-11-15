@@ -41,12 +41,18 @@ export interface OnboardingStep {
     title: string;
     description: string;
     is_completed: boolean;
+    is_blocked?: boolean;
+    blocked_reason?: string | null;
+    missing_reason?: string | null;
     cta_label: string;
     cta_href: string;
 }
 
 export interface OnboardingProgressData {
     is_complete: boolean;
+    admin_setup_complete?: boolean;
+    clinical_readiness_complete?: boolean;
+    readiness_status_label?: string;
     completed_count: number;
     total_steps: number;
     completion_percent: number;
@@ -96,6 +102,7 @@ export interface FoundationDentist {
     is_verified: boolean;
     verified_at: string | null;
     verified_by_name?: string | null;
+    rejection_reason?: string | null;
     can_prescribe: boolean;
     can_supervise: boolean;
     can_collect_payments?: boolean;
@@ -165,6 +172,9 @@ export interface FoundationInvitation {
 export interface SeatGovernanceProps {
     plan_code: string;
     subscription_state: string;
+    expires_at?: string | null;
+    subscription_version?: number;
+    last_synced_at?: string | null;
     grace_period_ends_at: string | null;
     max_users: number;
     used_users: number;
@@ -330,6 +340,8 @@ export interface DashboardOverviewData {
         on_leave_today_doctors: number;
         active_staff: number;
         active_admins: number;
+        pending_invitations?: number;
+        operational_branches?: number;
         total_active_in_scope: number;
         preview: Array<{
             user_id: number;

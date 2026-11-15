@@ -9,7 +9,18 @@ import FoundationIndex from '@/Pages/Foundation/Index';
 import AdminRoles from '@/Pages/Admin/Roles';
 import AdminBranches from '@/Pages/Admin/Branches';
 import AdminExports from '@/Pages/Admin/Exports';
-import type { DashboardOverviewData, ReportsWorkspaceData, SeatGovernanceProps } from '@/Components/Admin/types';
+import AdminPreferences from '@/Pages/Admin/Preferences';
+import AdminDoctors from '@/Pages/Admin/Doctors';
+import { ClinicOnboardingWizard } from '@/Components/Admin/ClinicOnboardingWizard';
+import { DentistScheduleModal } from '@/Components/Admin/DentistScheduleModal';
+import {
+    DEFAULT_SCHEDULE,
+    type DashboardOverviewData,
+    type FoundationDentist,
+    type OnboardingProgressData,
+    type ReportsWorkspaceData,
+    type SeatGovernanceProps,
+} from '@/Components/Admin/types';
 import type { EffectiveAccessProjection } from '@/types/inertia';
 
 const routerGetMock = vi.fn();
@@ -124,11 +135,13 @@ const sampleSeatGovernance: SeatGovernanceProps = {
     plan_code: 'dentra_pro',
     subscription_state: 'active',
     grace_period_ends_at: null,
-    max_users: 15,
+    expires_at: '2027-01-13T00:00:00Z',
+    subscription_version: 5,
+    max_users: 25,
     used_users: 5,
     pending_invitations: 1,
     reserved_seats: 6,
-    max_doctors: 5,
+    max_doctors: 10,
     used_doctors: 2,
     pending_doctor_invitations: 0,
     reserved_doctor_seats: 2,
@@ -499,5 +512,150 @@ describe('Clinic Admin Dashboard & Modular Pages', () => {
             />
         );
         expect(screen.getByTestId('exports-table')).toHaveTextContent(/completed/i);
+    });
+
+    it('renders clinic profile editing, logo removal control, wizard readiness separation, staff pagination, doctor review standing, and schedule controls', () => {
+        const perms = {
+            can_manage_team: true,
+            can_invite_staff: true,
+            can_verify_doctors: true,
+            can_create_branches: true,
+            can_edit_branches: true,
+            can_toggle_branches: true,
+            can_manage_preferences: true,
+            can_manage_roles: true,
+            can_manage_schedules: true,
+            can_view_reports: true,
+            can_export_data: true,
+        };
+
+        const { unmount: unmountPrefs } = render(
+            <AdminPreferences
+                {...mockSharedPageProps}
+                tenant={{ ...mockSharedPageProps.tenant, logo_url: '/storage/tenants/10/logo.png' } as any}
+                adminPermissions={perms}
+                seatGovernance={sampleSeatGovernance}
+                clinicSettings={{
+                    name: 'Apex Dental Group',
+                    reply_to_email: 'hello@apexdental.ph',
+                    timezone: 'Asia/Manila',
+                    currency: 'PHP',
+                    default_clinical_chart: 'digital_index_card' as const,
+                    operations_mode: 'team_based' as const,
+                }}
+                procedureTemplates={[]}
+            />
+        );
+        expect(screen.getByTestId('input-clinic-name')).toHaveValue('Apex Dental Group');
+        expect(screen.getByTestId('select-clinic-timezone')).toBeInTheDocument();
+        expect(screen.getByTestId('select-clinic-currency')).toBeInTheDocument();
+        expect(screen.getByTestId('btn-remove-logo')).toBeInTheDocument();
+        unmountPrefs();
+
+        const onboarding: OnboardingProgressData = {
+            completed_count: 3,
+            total_steps: 7,
+            completion_percent: 43,
+            is_complete: false,
+            admin_setup_complete: false,
+            clinical_readiness_complete: false,
+            readiness_status_label: 'Setup in progress — verified practitioner schedule required',
+            steps: [
+                {
+                    id: 'profile',
+                    title: 'Clinic Profile & Operations',
+                    description: 'Save clinic display name, timezone, currency, and clinical preferences.',
+                    is_completed: false,
+                    is_blocked: false,
+                    missing_reason: 'Clinic identity & operations profile has not been saved yet.',
+                    cta_href: '/app/admin/preferences',
+                    cta_label: 'Configure Preferences',
+                },
+                {
+                    id: 'schedules',
+                    title: 'Configure Doctor Schedules',
+                    description: 'Set working days, shift hours, lunch breaks, and branch roster.',
+                    is_completed: false,
+                    is_blocked: true,
+                    blocked_reason: 'Blocked: Verify at least one active practitioner first.',
+                    cta_href: '/app/admin/schedules',
+                    cta_label: 'Configure Schedules',
+                },
+            ],
+        };
+        const { unmount: unmountWizard } = render(
+            <ClinicOnboardingWizard onboarding={onboarding} clinicName="Apex Dental Group" />
+        );
+        expect(screen.getByTestId('wizard-admin-setup-badge')).toBeInTheDocument();
+        expect(screen.getByTestId('wizard-clinical-readiness-badge')).toBeInTheDocument();
+        expect(screen.getByTestId('wizard-step-reason-schedules')).toHaveTextContent(/Verify at least one active practitioner first/i);
+        unmountWizard();
+
+        const manyMembers = Array.from({ length: 12 }, (_, idx) => ({
+            user_id: idx + 1,
+            name: `Member ${idx + 1}`,
+            email: `member${idx + 1}@clinic.ph`,
+            tenant_role: idx === 0 ? 'org_owner' : 'staff',
+            staff_category: idx === 0 ? null : 'receptionist',
+            status: 'active' as const,
+            assigned_branch_ids: [20],
+        }));
+        const { unmount: unmountPagedStaff } = render(
+            <AdminStaff
+                {...mockSharedPageProps}
+                adminPermissions={perms}
+                seatGovernance={sampleSeatGovernance}
+                branches={[{ id: 20, name: 'Makati Flagship', slug: 'makati', status: 'active', address: 'Makati', phone: '123', operating_hours: '9-6', memberships_count: 12 }]}
+                members={manyMembers}
+                invitations={[]}
+            />
+        );
+        expect(screen.getByTestId('staff-pagination')).toBeInTheDocument();
+        expect(screen.getByTestId('team-members-table')).toHaveTextContent('Member 1');
+        expect(screen.getByTestId('team-members-table')).not.toHaveTextContent('Member 12');
+        unmountPagedStaff();
+
+        const dentistSample: FoundationDentist = {
+            id: 99,
+            user_id: 99,
+            name: 'Dr. Elena Santos',
+            email: 'elena@clinic.ph',
+            license_number: 'PRC-889900',
+            specialization: 'Orthodontics',
+            verification_status: 'verified',
+            is_verified: true,
+            verified_at: '2026-11-12T10:00:00Z',
+            verified_by_name: 'Dr. Victoria Dominguez',
+            can_prescribe: true,
+            can_supervise: true,
+            primary_branch_id: 20,
+            schedules: [DEFAULT_SCHEDULE(20)],
+        };
+        const { unmount: unmountDoctors } = render(
+            <AdminDoctors
+                {...mockSharedPageProps}
+                adminPermissions={perms}
+                seatGovernance={sampleSeatGovernance}
+                branches={[{ id: 20, name: 'Makati Flagship', slug: 'makati', status: 'active', address: 'Makati', phone: '123', operating_hours: '9-6', memberships_count: 4 }]}
+                dentists={[dentistSample]}
+            />
+        );
+        expect(screen.getByText('Verified (Admin Review)')).toBeInTheDocument();
+        unmountDoctors();
+
+        render(
+            <DentistScheduleModal
+                dentist={dentistSample}
+                branches={[{ id: 20, name: 'Makati Flagship', slug: 'makati', status: 'active', address: 'Makati', phone: '123', operating_hours: '9-6', memberships_count: 4 }]}
+                onClose={() => {}}
+                onSuccess={() => {}}
+                onError={() => {}}
+            />
+        );
+        expect(screen.getByTestId('schedule-lunch-start')).toBeInTheDocument();
+        expect(screen.getByTestId('schedule-lunch-end')).toBeInTheDocument();
+        expect(screen.getByTestId('schedule-buffer-minutes')).toBeInTheDocument();
+        expect(screen.getByTestId('schedule-max-patients')).toBeInTheDocument();
+        expect(screen.getByTestId('schedule-leave-dates')).toBeInTheDocument();
     });
 });

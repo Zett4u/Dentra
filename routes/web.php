@@ -108,6 +108,7 @@ Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.acce
     Route::post('/foundation/clinical-preferences', [FrontendFoundationController::class, 'updateClinicalPreferences'])->name('app.foundation.clinical-preferences');
     Route::post('/foundation/preferences', [FrontendFoundationController::class, 'updateClinicalPreferences'])->name('app.foundation.preferences');
     Route::post('/foundation/clinic-branding', [FrontendFoundationController::class, 'storeClinicBranding'])->name('app.foundation.clinic-branding');
+    Route::delete('/foundation/clinic-branding', [FrontendFoundationController::class, 'destroyClinicBranding'])->name('app.foundation.clinic-branding.destroy');
     Route::post('/foundation/procedure-templates', [FrontendFoundationController::class, 'storeProcedureTemplate'])->name('app.foundation.procedure-templates.store');
     Route::post('/foundation/dentists/{userId}/credentials', [FrontendFoundationController::class, 'updateDentistCredentials'])->name('app.foundation.dentists.credentials');
     Route::post('/foundation/dentists/{userId}/schedule', [FrontendFoundationController::class, 'updateDentistSchedule'])->name('app.foundation.dentists.schedule');
@@ -163,6 +164,7 @@ Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.acce
 
     // S1-08 Reception & Staff Dashboard
     Route::get('/staff/dashboard', [StaffDashboardController::class, 'index'])->name('app.staff.dashboard');
+    Route::get('/reception', [StaffDashboardController::class, 'index'])->name('app.reception');
 
     // S1-08 Doctor Command Center (DCC)
     Route::get('/dcc', [DoctorCommandCenterController::class, 'index'])->name('app.dcc.index');

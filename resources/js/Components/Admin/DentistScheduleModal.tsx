@@ -19,6 +19,8 @@ export const DentistScheduleModal: React.FC<DentistScheduleModalProps> = ({
 }) => {
     const [scheduleBranchId, setScheduleBranchId] = useState<number>(branches[0]?.id ?? 1);
     const [scheduleForm, setScheduleForm] = useState<DentistBranchSchedule>(DEFAULT_SCHEDULE(branches[0]?.id ?? 1));
+    const [leaveDatesInput, setLeaveDatesInput] = useState('');
+    const [localError, setLocalError] = useState<string | null>(null);
     const [isSubmitting, setIsSubmitting] = useState(false);
 
     useEffect(() => {
@@ -27,6 +29,8 @@ export const DentistScheduleModal: React.FC<DentistScheduleModalProps> = ({
         setScheduleBranchId(targetBranch);
         const existing = dentist.schedules?.find((s) => s.branch_id === targetBranch);
         setScheduleForm(existing ? { ...existing } : DEFAULT_SCHEDULE(targetBranch));
+        setLeaveDatesInput((dentist.leave_dates ?? []).join(', '));
+        setLocalError(null);
     }, [dentist, branches]);
 
     if (!dentist) return null;
@@ -35,15 +39,46 @@ export const DentistScheduleModal: React.FC<DentistScheduleModalProps> = ({
         setScheduleBranchId(newBranchId);
         const existing = dentist.schedules?.find((s) => s.branch_id === newBranchId);
         setScheduleForm(existing ? { ...existing } : DEFAULT_SCHEDULE(newBranchId));
+        setLocalError(null);
     };
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
+        setLocalError(null);
+
+        const dayCodes = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
+        for (const day of dayCodes) {
+            const isWorking = Boolean(scheduleForm[`${day}_working`]);
+            const start = String(scheduleForm[`${day}_start`] ?? '').slice(0, 5);
+            const end = String(scheduleForm[`${day}_end`] ?? '').slice(0, 5);
+            if (isWorking && start && end && end <= start) {
+                const msg = `${day.toUpperCase()} shift end time (${end}) must be after start time (${start}).`;
+                setLocalError(msg);
+                onError(msg);
+                return;
+            }
+        }
+
+        const lunchStart = String(scheduleForm.lunch_start ?? '').slice(0, 5);
+        const lunchEnd = String(scheduleForm.lunch_end ?? '').slice(0, 5);
+        if (lunchStart && lunchEnd && lunchEnd <= lunchStart) {
+            const msg = `Break/lunch end time (${lunchEnd}) must be after start time (${lunchStart}).`;
+            setLocalError(msg);
+            onError(msg);
+            return;
+        }
+
+        const parsedLeaveDates = leaveDatesInput
+            .split(',')
+            .map((d) => d.trim())
+            .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d));
+
         setIsSubmitting(true);
         try {
             const res = await axios.post(`/app/foundation/dentists/${dentist.user_id}/schedule`, {
                 ...scheduleForm,
                 branch_id: scheduleBranchId,
+                leave_dates: parsedLeaveDates,
             });
             if (res.data?.success) {
                 onSuccess(res.data.message || 'Doctor weekly schedule saved.');
@@ -51,6 +86,7 @@ export const DentistScheduleModal: React.FC<DentistScheduleModalProps> = ({
             }
         } catch (err: unknown) {
             const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+            setLocalError(msg || 'Failed to save doctor schedule.');
             onError(msg || 'Failed to save doctor schedule.');
         } finally {
             setIsSubmitting(false);
@@ -81,7 +117,13 @@ export const DentistScheduleModal: React.FC<DentistScheduleModalProps> = ({
                 </div>
 
                 <form onSubmit={handleSubmit} className="space-y-4 mt-4 text-xs">
-                    <div className="grid grid-cols-2 gap-3">
+                    {localError && (
+                        <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
+                            {localError}
+                        </div>
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
                             <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
                                 Branch Location
@@ -113,9 +155,99 @@ export const DentistScheduleModal: React.FC<DentistScheduleModalProps> = ({
                                         slot_duration_minutes: Number(e.target.value),
                                     })
                                 }
+                                data-testid="schedule-slot-duration"
                                 className="w-full px-3 py-1.5 border border-slate-200 rounded-lg text-xs font-mono"
                             />
                         </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                        <div>
+                            <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                                Break / Lunch Start
+                            </label>
+                            <input
+                                type="time"
+                                data-testid="schedule-lunch-start"
+                                value={String(scheduleForm.lunch_start ?? '12:00').slice(0, 5)}
+                                onChange={(e) =>
+                                    setScheduleForm({
+                                        ...scheduleForm,
+                                        lunch_start: e.target.value,
+                                    })
+                                }
+                                className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs font-mono"
+                            />
+                        </div>
+                        <div>
+                            <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                                Break / Lunch End
+                            </label>
+                            <input
+                                type="time"
+                                data-testid="schedule-lunch-end"
+                                value={String(scheduleForm.lunch_end ?? '13:00').slice(0, 5)}
+                                onChange={(e) =>
+                                    setScheduleForm({
+                                        ...scheduleForm,
+                                        lunch_end: e.target.value,
+                                    })
+                                }
+                                className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs font-mono"
+                            />
+                        </div>
+                        <div>
+                            <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                                Buffer (Min)
+                            </label>
+                            <input
+                                type="number"
+                                min={0}
+                                max={60}
+                                data-testid="schedule-buffer-minutes"
+                                value={scheduleForm.appointment_buffer_minutes ?? 0}
+                                onChange={(e) =>
+                                    setScheduleForm({
+                                        ...scheduleForm,
+                                        appointment_buffer_minutes: Number(e.target.value),
+                                    })
+                                }
+                                className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs font-mono"
+                            />
+                        </div>
+                        <div>
+                            <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                                Max Patients/Day
+                            </label>
+                            <input
+                                type="number"
+                                min={1}
+                                max={100}
+                                data-testid="schedule-max-patients"
+                                value={scheduleForm.max_patients_per_day ?? 16}
+                                onChange={(e) =>
+                                    setScheduleForm({
+                                        ...scheduleForm,
+                                        max_patients_per_day: Number(e.target.value),
+                                    })
+                                }
+                                className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs font-mono"
+                            />
+                        </div>
+                    </div>
+
+                    <div>
+                        <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                            Planned Leave / Unavailable Dates (YYYY-MM-DD, comma-separated)
+                        </label>
+                        <input
+                            type="text"
+                            data-testid="schedule-leave-dates"
+                            value={leaveDatesInput}
+                            onChange={(e) => setLeaveDatesInput(e.target.value)}
+                            placeholder="e.g. 2026-12-24, 2026-12-25"
+                            className="w-full px-3 py-1.5 border border-slate-200 rounded-lg text-xs font-mono"
+                        />
                     </div>
 
                     <div className="space-y-2 border border-slate-100 rounded-xl p-3 bg-slate-50/50">

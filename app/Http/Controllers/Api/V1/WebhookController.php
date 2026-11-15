@@ -411,6 +411,23 @@ class WebhookController extends Controller
                 $graceEndsAt = $eventData['grace_period_ends_at'] ?? $payload['grace_period_ends_at'] ?? $existingSub?->grace_period_ends_at;
                 $incomingCapabilities = $eventData['capabilities'] ?? $eventData['entitlements'] ?? $payload['capabilities'] ?? $payload['entitlements'] ?? null;
                 $entitlements = is_array($incomingCapabilities) ? $incomingCapabilities : $existingSub?->entitlements;
+                $incomingQuotas = $eventData['quotas'] ?? $payload['quotas'] ?? null;
+                if (is_array($incomingQuotas)) {
+                    $entitlements = is_array($entitlements) ? $entitlements : [];
+                    $quotaToNestedMap = [
+                        'max_users' => 'users',
+                        'max_doctors' => 'doctors',
+                        'max_branches' => 'branches',
+                    ];
+                    foreach ($quotaToNestedMap as $quotaKey => $nestedKey) {
+                        if (isset($incomingQuotas[$quotaKey]) && is_numeric($incomingQuotas[$quotaKey])) {
+                            $limitValue = (int) $incomingQuotas[$quotaKey];
+                            $entitlements[$quotaKey] = $limitValue;
+                            $existingNested = is_array($entitlements[$nestedKey] ?? null) ? $entitlements[$nestedKey] : [];
+                            $entitlements[$nestedKey] = array_merge($existingNested, ['limit' => $limitValue]);
+                        }
+                    }
+                }
 
                 $hasExplicitPlanCode = array_key_exists('plan_code', $eventData) || array_key_exists('plan_code', $payload);
                 if ($isEntitlementEvent && ! $hasExplicitPlanCode && $planCode === 'clinic-starter' && is_array($entitlements)) {

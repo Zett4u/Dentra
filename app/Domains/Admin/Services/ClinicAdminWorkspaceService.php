@@ -205,9 +205,13 @@ class ClinicAdminWorkspaceService
 
         $isProOrHigher = str_contains(strtolower($planCode), 'pro') || str_contains(strtolower($planCode), 'enterprise');
 
-        $maxUsers = isset($entitlements['max_users']) ? (int) $entitlements['max_users'] : ($isProOrHigher ? 25 : 5);
-        $maxDoctors = isset($entitlements['max_doctors']) ? (int) $entitlements['max_doctors'] : ($isProOrHigher ? 10 : 2);
-        $maxBranches = isset($entitlements['max_branches']) ? (int) $entitlements['max_branches'] : ($isProOrHigher ? 5 : 1);
+        $rawMaxUsers = $entitlements['max_users'] ?? data_get($entitlements, 'users.limit');
+        $rawMaxDoctors = $entitlements['max_doctors'] ?? data_get($entitlements, 'doctors.limit');
+        $rawMaxBranches = $entitlements['max_branches'] ?? data_get($entitlements, 'branches.limit');
+
+        $maxUsers = is_numeric($rawMaxUsers) ? (int) $rawMaxUsers : ($isProOrHigher ? 25 : 5);
+        $maxDoctors = is_numeric($rawMaxDoctors) ? (int) $rawMaxDoctors : ($isProOrHigher ? 10 : 2);
+        $maxBranches = is_numeric($rawMaxBranches) ? (int) $rawMaxBranches : ($isProOrHigher ? 5 : 1);
 
         $activeMemberships = TenantMembership::where('tenant_id', $tenantId)->where('status', 'active')->get();
         $usedUsers = $activeMemberships->count();
@@ -228,6 +232,9 @@ class ClinicAdminWorkspaceService
         return [
             'plan_code' => $planCode,
             'subscription_state' => $subState,
+            'expires_at' => $sub?->expires_at?->toIso8601String(),
+            'subscription_version' => (int) ($sub?->subscription_version ?? 1),
+            'last_synced_at' => $sub?->last_synced_at?->toIso8601String(),
             'grace_period_ends_at' => $sub?->grace_period_ends_at?->toIso8601String(),
             'max_users' => $maxUsers,
             'used_users' => $usedUsers,
@@ -431,6 +438,8 @@ class ClinicAdminWorkspaceService
             'on_leave_today_doctors' => $onLeaveToday,
             'active_staff' => $staffCount,
             'active_admins' => $adminCount,
+            'pending_invitations' => (int) ($quotas['pending_invitations'] ?? 0),
+            'operational_branches' => (int) ($quotas['used_branches'] ?? 0),
             'total_active_in_scope' => $scopedMemberships->count(),
             'preview' => $doctorStandingPreview,
         ];
@@ -857,9 +866,31 @@ class ClinicAdminWorkspaceService
             ->groupBy('user_id');
 
         $profiles = DentistProfile::where('tenant_id', $tenantId)
-            ->with('verifiedBy')
+            ->with(['verifiedBy', 'revokedBy'])
             ->get()
             ->keyBy('user_id');
+
+        $rejectedProfileIds = $profiles
+            ->filter(fn (DentistProfile $p) => $p->verification_status === 'rejected')
+            ->pluck('id')
+            ->values()
+            ->all();
+        $rejectionReasons = [];
+        if (! empty($rejectedProfileIds)) {
+            $rejectionEvents = SecurityAuditEvent::where('tenant_id', $tenantId)
+                ->where('action', 'dentist_credentials.rejected')
+                ->where('resource_type', 'dentist_profile')
+                ->whereIn('resource_id', $rejectedProfileIds)
+                ->orderByDesc('id')
+                ->get(['resource_id', 'context']);
+
+            foreach ($rejectionEvents as $ev) {
+                $rid = (int) $ev->resource_id;
+                if (! isset($rejectionReasons[$rid]) && is_array($ev->context) && ! empty($ev->context['reason'])) {
+                    $rejectionReasons[$rid] = (string) $ev->context['reason'];
+                }
+            }
+        }
 
         $schedulesByDoctor = DentistSchedule::where('tenant_id', $tenantId)
             ->whereIn('dentist_user_id', $doctorIds ?: [0])
@@ -938,7 +969,10 @@ class ClinicAdminWorkspaceService
                 'verification_status' => $profile?->verification_status ?? 'unverified',
                 'is_verified' => $profile?->isVerified() ?? false,
                 'verified_at' => $profile?->verified_at?->toIso8601String(),
-                'verified_by_name' => $profile?->verifiedBy?->name,
+                'verified_by_name' => $profile?->verifiedBy?->name ?? $profile?->revokedBy?->name,
+                'rejection_reason' => ($profile && $profile->verification_status === 'rejected')
+                    ? ($rejectionReasons[(int) $profile->id] ?? null)
+                    : null,
                 'can_prescribe' => (bool) ($profile?->can_prescribe ?? false),
                 'can_supervise' => (bool) ($profile?->can_supervise ?? false),
                 'can_collect_payments' => (bool) ($profile?->can_collect_payments ?? false),
@@ -970,6 +1004,7 @@ class ClinicAdminWorkspaceService
                 'is_verified' => false,
                 'verified_at' => null,
                 'verified_by_name' => null,
+                'rejection_reason' => null,
                 'can_prescribe' => false,
                 'can_supervise' => false,
                 'can_collect_payments' => false,
@@ -1251,6 +1286,8 @@ class ClinicAdminWorkspaceService
             'branch.updated' => 'Operational branch settings updated',
             'clinic.operations_mode.updated' => 'Clinic operations workflow mode updated',
             'clinic.preferences.updated' => 'Clinic clinical charting preferences updated',
+            'clinic.branding.updated' => 'Clinic branding logo uploaded',
+            'clinic.branding.removed' => 'Clinic branding logo removed',
             'workforce.invitation.sent' => 'Workforce onboarding invitation sent',
             'workforce.invitation.resent' => 'Workforce invitation email resent',
             'workforce.invitation.revoked' => 'Workforce invitation revoked',
@@ -1261,7 +1298,8 @@ class ClinicAdminWorkspaceService
             'workforce.branch.assigned' => 'Team member assigned to branch',
             'workforce.branch.unassigned' => 'Team member removed from branch',
             'dentist_credentials.updated' => 'Doctor PRC license and privileges updated',
-            'dentist_credentials.verified' => 'Doctor PRC credentials verified',
+            'dentist_credentials.verified' => 'Doctor PRC credentials verified (admin review)',
+            'dentist_credentials.rejected' => 'Doctor PRC credentials rejected',
             'dentist_credentials.revoked' => 'Doctor clinical standing revoked',
             'dentist_schedule.updated' => 'Doctor weekly branch schedule updated',
         ];
@@ -1281,6 +1319,9 @@ class ClinicAdminWorkspaceService
      *
      * @return array{
      *     is_complete: bool,
+     *     admin_setup_complete: bool,
+     *     clinical_readiness_complete: bool,
+     *     readiness_status_label: string,
      *     completed_count: int,
      *     total_steps: int,
      *     completion_percent: int,
@@ -1289,6 +1330,9 @@ class ClinicAdminWorkspaceService
      *         title: string,
      *         description: string,
      *         is_completed: bool,
+     *         is_blocked: bool,
+     *         blocked_reason: ?string,
+     *         missing_reason: ?string,
      *         cta_label: string,
      *         cta_href: string
      *     }>
@@ -1299,9 +1343,13 @@ class ClinicAdminWorkspaceService
         $tenant = Tenant::find($tenantId);
         $branches = Branch::withoutGlobalScopes()->where('tenant_id', $tenantId)->get();
         $activeBranches = $branches->where('status', 'active');
+        $prefs = is_array($tenant?->clinical_preferences) ? $tenant->clinical_preferences : [];
 
-        // Step 1: Clinic Profile
-        $hasProfile = $tenant && ! empty($tenant->name) && (! empty($tenant->reply_to_email) || ! empty($tenant->timezone));
+        // Step 1: Clinic Profile (do not treat seeded default timezone alone as configured)
+        $hasProfile = $tenant
+            && ! empty($tenant->name)
+            && ! empty($tenant->timezone)
+            && (! empty($tenant->reply_to_email) || ! empty($prefs['profile_completed_at']));
 
         // Step 2: Clinic Branding
         $hasBranding = $tenant && ! empty($tenant->logo_url);
@@ -1309,27 +1357,57 @@ class ClinicAdminWorkspaceService
         // Step 3: Branches & Operating Hours
         $hasBranchesAndHours = $activeBranches->isNotEmpty() && $activeBranches->contains(function (Branch $b) {
             $hours = $b->operating_hours;
-            return is_array($hours) || (is_string($hours) && trim($hours) !== '');
+
+            return (is_array($hours) && count($hours) > 0) || (is_string($hours) && trim($hours) !== '');
         });
 
         // Step 4: Invite Team Members
-        $workforceCount = TenantMembership::where('tenant_id', $tenantId)->count();
-        $invitationCount = WorkforceInvitation::where('tenant_id', $tenantId)->count();
+        $workforceCount = TenantMembership::where('tenant_id', $tenantId)
+            ->where('status', 'active')
+            ->count();
+        $invitationCount = WorkforceInvitation::where('tenant_id', $tenantId)
+            ->whereIn('status', ['pending', 'accepted'])
+            ->count();
         $hasTeamMembers = ($workforceCount > 1) || ($invitationCount > 0);
 
-        // Step 5: Verify Doctors
-        $verifiedDoctorCount = DentistProfile::withoutGlobalScopes()
+        // Step 5: Verify Doctors (only active verified dentists qualify)
+        $verifiedDoctorUserIds = DentistProfile::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->where('verification_status', 'verified')
-            ->count();
-        $hasVerifiedDoctors = $verifiedDoctorCount >= 1;
+            ->where('status', 'active')
+            ->pluck('user_id')
+            ->values()
+            ->all();
+        $hasVerifiedDoctors = count($verifiedDoctorUserIds) >= 1;
 
-        // Step 6: Configure Schedules
-        $schedulesCount = DentistSchedule::withoutGlobalScopes()->where('tenant_id', $tenantId)->count();
+        // Step 6: Configure Schedules (at least one verified doctor must have an active working day shift)
+        $schedulesCount = empty($verifiedDoctorUserIds)
+            ? 0
+            : DentistSchedule::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->whereIn('dentist_user_id', $verifiedDoctorUserIds)
+                ->where(function ($q): void {
+                    $q->where('mon_working', true)
+                        ->orWhere('tue_working', true)
+                        ->orWhere('wed_working', true)
+                        ->orWhere('thu_working', true)
+                        ->orWhere('fri_working', true)
+                        ->orWhere('sat_working', true)
+                        ->orWhere('sun_working', true);
+                })
+                ->count();
         $hasSchedules = $schedulesCount >= 1;
 
-        // Step 7: Review Clinic Readiness
-        $isReady = $hasProfile && $hasBranding && $hasBranchesAndHours && $hasTeamMembers && $hasVerifiedDoctors && $hasSchedules;
+        // Step 7: Review Clinic Readiness (distinguishes administrative setup from clinical readiness)
+        $adminSetupComplete = $hasProfile && $hasBranding && $hasBranchesAndHours && $hasTeamMembers;
+        $clinicalReadinessComplete = $hasVerifiedDoctors && $hasSchedules;
+        $isReady = $adminSetupComplete && $clinicalReadinessComplete;
+
+        $readinessStatusLabel = $isReady
+            ? 'Clinically Operational'
+            : ($adminSetupComplete
+                ? 'Admin Configured · Awaiting Clinical Readiness'
+                : 'Setup In Progress');
 
         $steps = [
             [
@@ -1337,6 +1415,9 @@ class ClinicAdminWorkspaceService
                 'title' => 'Clinic Profile',
                 'description' => 'Configure clinic legal name, timezone, contact email, and defaults.',
                 'is_completed' => (bool) $hasProfile,
+                'is_blocked' => false,
+                'blocked_reason' => null,
+                'missing_reason' => $hasProfile ? null : 'Set clinic contact/reply-to email, timezone, and profile settings.',
                 'cta_label' => 'Configure Profile',
                 'cta_href' => '/app/admin/preferences',
             ],
@@ -1345,6 +1426,9 @@ class ClinicAdminWorkspaceService
                 'title' => 'Clinic Branding',
                 'description' => 'Upload practice logo to display on clinic headers, queues, and receipts.',
                 'is_completed' => (bool) $hasBranding,
+                'is_blocked' => false,
+                'blocked_reason' => null,
+                'missing_reason' => $hasBranding ? null : 'Upload a PNG, JPG, or WebP clinic logo.',
                 'cta_label' => 'Upload Logo',
                 'cta_href' => '/app/admin/preferences',
             ],
@@ -1353,6 +1437,9 @@ class ClinicAdminWorkspaceService
                 'title' => 'Branches & Operating Hours',
                 'description' => 'Set up practice locations and structured 7-day operating hours.',
                 'is_completed' => (bool) $hasBranchesAndHours,
+                'is_blocked' => false,
+                'blocked_reason' => null,
+                'missing_reason' => $hasBranchesAndHours ? null : 'Configure at least one active branch with structured operating hours.',
                 'cta_label' => 'Manage Branches',
                 'cta_href' => '/app/admin/branches',
             ],
@@ -1361,14 +1448,20 @@ class ClinicAdminWorkspaceService
                 'title' => 'Invite Team Members',
                 'description' => 'Invite clinic administrators, doctors, and receptionists.',
                 'is_completed' => (bool) $hasTeamMembers,
+                'is_blocked' => false,
+                'blocked_reason' => null,
+                'missing_reason' => $hasTeamMembers ? null : 'Invite at least one doctor, receptionist, or staff member.',
                 'cta_label' => 'Invite Team',
                 'cta_href' => '/app/admin/staff',
             ],
             [
                 'id' => 'verify_doctors',
                 'title' => 'Verify Doctors',
-                'description' => 'Verify PRC license numbers and clinical credentials for your doctors.',
+                'description' => 'Complete admin PRC credential review for your active doctors.',
                 'is_completed' => (bool) $hasVerifiedDoctors,
+                'is_blocked' => false,
+                'blocked_reason' => null,
+                'missing_reason' => $hasVerifiedDoctors ? null : 'Review and approve PRC credentials for at least one active doctor.',
                 'cta_label' => 'Verify Doctors',
                 'cta_href' => '/app/admin/doctors',
             ],
@@ -1377,6 +1470,9 @@ class ClinicAdminWorkspaceService
                 'title' => 'Configure Schedules',
                 'description' => 'Define weekly shift times, chair assignments, and appointment slot durations.',
                 'is_completed' => (bool) $hasSchedules,
+                'is_blocked' => ! $hasVerifiedDoctors,
+                'blocked_reason' => ! $hasVerifiedDoctors ? 'Requires at least one verified doctor before clinical shift schedules can take effect.' : null,
+                'missing_reason' => $hasSchedules ? null : 'Configure active working days and shift hours for a verified doctor.',
                 'cta_label' => 'Set Schedules',
                 'cta_href' => '/app/admin/schedules',
             ],
@@ -1385,6 +1481,9 @@ class ClinicAdminWorkspaceService
                 'title' => 'Review Clinic Readiness',
                 'description' => 'Verify that appointments, reception, queue, and billing are operational.',
                 'is_completed' => (bool) $isReady,
+                'is_blocked' => ! $clinicalReadinessComplete,
+                'blocked_reason' => ! $clinicalReadinessComplete ? 'Clinical readiness is blocked until at least one doctor is verified and scheduled.' : null,
+                'missing_reason' => $isReady ? null : 'Complete all administrative setup and clinical readiness steps above.',
                 'cta_label' => 'Open Reception',
                 'cta_href' => '/app/reception',
             ],
@@ -1395,6 +1494,9 @@ class ClinicAdminWorkspaceService
 
         return [
             'is_complete' => $completedCount === $totalSteps,
+            'admin_setup_complete' => $adminSetupComplete,
+            'clinical_readiness_complete' => $clinicalReadinessComplete,
+            'readiness_status_label' => $readinessStatusLabel,
             'completed_count' => $completedCount,
             'total_steps' => $totalSteps,
             'completion_percent' => (int) round(($completedCount / $totalSteps) * 100),

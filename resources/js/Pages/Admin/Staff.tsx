@@ -7,6 +7,7 @@ import { AdminModuleNav } from '@/Components/Admin/AdminModuleNav';
 import { InviteTeamModal } from '@/Components/Admin/InviteTeamModal';
 import { MemberDetailDrawer } from '@/Components/Admin/MemberDetailDrawer';
 import type { AdminBaseProps, FoundationInvitation, FoundationMember } from '@/Components/Admin/types';
+import { Pagination } from '@/Components/ui/Pagination';
 
 type StaffViewMode = 'directory' | 'invitations' | 'matrix';
 
@@ -40,6 +41,8 @@ export default function AdminStaff({
     const [roleFilter, setRoleFilter] = useState('all');
     const [statusFilter, setStatusFilter] = useState('all');
     const [branchFilter, setBranchFilter] = useState('all');
+    const [currentPage, setCurrentPage] = useState(1);
+    const [pageSize, setPageSize] = useState(10);
     const [showInviteModal, setShowInviteModal] = useState(false);
     const [selectedMember, setSelectedMember] = useState<FoundationMember | null>(null);
     const [busyMatrixKey, setBusyMatrixKey] = useState<string | null>(null);
@@ -61,6 +64,13 @@ export default function AdminStaff({
             );
         });
     }, [members, searchQuery, roleFilter, statusFilter, branchFilter]);
+
+    const totalPages = Math.max(1, Math.ceil(filteredMembers.length / pageSize));
+    const safeCurrentPage = Math.min(currentPage, totalPages);
+    const paginatedMembers = useMemo(() => {
+        const start = (safeCurrentPage - 1) * pageSize;
+        return filteredMembers.slice(start, start + pageSize);
+    }, [filteredMembers, safeCurrentPage, pageSize]);
 
     const pendingInvitationsCount = useMemo(
         () => invitations.filter((inv) => inv.status === 'pending').length,
@@ -229,14 +239,20 @@ export default function AdminStaff({
                                 <input
                                     type="search"
                                     value={searchQuery}
-                                    onChange={(e) => setSearchQuery(e.target.value)}
+                                    onChange={(e) => {
+                                        setSearchQuery(e.target.value);
+                                        setCurrentPage(1);
+                                    }}
                                     placeholder="Search name, email, or WF code..."
                                     data-testid="input-search-team"
                                     className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-slate-800 text-xs w-56"
                                 />
                                 <select
                                     value={roleFilter}
-                                    onChange={(e) => setRoleFilter(e.target.value)}
+                                    onChange={(e) => {
+                                        setRoleFilter(e.target.value);
+                                        setCurrentPage(1);
+                                    }}
                                     aria-label="Filter by role"
                                     className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700"
                                 >
@@ -249,7 +265,10 @@ export default function AdminStaff({
                                 </select>
                                 <select
                                     value={statusFilter}
-                                    onChange={(e) => setStatusFilter(e.target.value)}
+                                    onChange={(e) => {
+                                        setStatusFilter(e.target.value);
+                                        setCurrentPage(1);
+                                    }}
                                     aria-label="Filter by status"
                                     className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700"
                                 >
@@ -261,7 +280,10 @@ export default function AdminStaff({
                                 {branches.length > 1 && (
                                     <select
                                         value={branchFilter}
-                                        onChange={(e) => setBranchFilter(e.target.value)}
+                                        onChange={(e) => {
+                                            setBranchFilter(e.target.value);
+                                            setCurrentPage(1);
+                                        }}
                                         aria-label="Filter by branch"
                                         className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700"
                                     >
@@ -297,7 +319,7 @@ export default function AdminStaff({
                                             </td>
                                         </tr>
                                     ) : (
-                                        filteredMembers.map((m) => (
+                                        paginatedMembers.map((m) => (
                                             <tr key={m.user_id} className="hover:bg-slate-50/50" data-testid={`team-member-row-${m.user_id}`}>
                                                 <td className="py-3.5 px-4 font-bold text-slate-900">
                                                     <div>{m.name}</div>
@@ -380,6 +402,23 @@ export default function AdminStaff({
                                 </tbody>
                             </table>
                         </div>
+                        {filteredMembers.length > 0 && (
+                            <div data-testid="staff-pagination" className="border-t border-slate-100 px-4 py-3 bg-slate-50/50">
+                                <Pagination
+                                    currentPage={safeCurrentPage}
+                                    totalPages={totalPages}
+                                    totalItems={filteredMembers.length}
+                                    pageSize={pageSize}
+                                    pageSizeOptions={[10, 25, 50]}
+                                    onPageChange={setCurrentPage}
+                                    onPageSizeChange={(size) => {
+                                        setPageSize(size);
+                                        setCurrentPage(1);
+                                    }}
+                                    itemLabel="members"
+                                />
+                            </div>
+                        )}
                     </div>
                 )}
 

@@ -91,6 +91,22 @@ export const DentistCredentialsModal: React.FC<DentistCredentialsModalProps> = (
                     </button>
                 </div>
 
+                <div className="mt-3 rounded-xl border border-indigo-200 bg-indigo-50/70 px-3 py-2 text-[11px] text-indigo-950 flex items-start gap-2">
+                    <i className="bi bi-shield-check text-indigo-600 mt-0.5 shrink-0" />
+                    <span>
+                        Credential verification records internal Clinic Owner / Administrator review of the practitioner&apos;s submitted PRC license and PTR evidence (not a live external PRC registry query).
+                    </span>
+                </div>
+
+                {dentist.verification_status === 'rejected' && dentist.rejection_reason && (
+                    <div
+                        data-testid="modal-dentist-rejection-reason"
+                        className="mt-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] text-rose-900"
+                    >
+                        <strong>Prior Rejection Reason:</strong> {dentist.rejection_reason}
+                    </div>
+                )}
+
                 <form onSubmit={handleSubmit} className="space-y-4 mt-4">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>

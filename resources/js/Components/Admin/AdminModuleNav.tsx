@@ -74,10 +74,19 @@ export const AdminModuleNav: React.FC<AdminModuleNavProps> = ({
                     </div>
                     <div className="flex items-center gap-2">
                         {seatGovernance && !showSeatGovernance && (
-                            <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-600 font-mono">
+                            <span
+                                data-testid="admin-nav-plan-summary"
+                                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-600 font-mono"
+                            >
                                 <span>Plan: {seatGovernance.plan_code.replace('dentra_', '').replace('clinic-', '').toUpperCase()}</span>
                                 <span>•</span>
                                 <span>Seats: {seatGovernance.reserved_seats}/{seatGovernance.max_users}</span>
+                                {seatGovernance.subscription_version ? (
+                                    <>
+                                        <span>•</span>
+                                        <span>v{seatGovernance.subscription_version}</span>
+                                    </>
+                                ) : null}
                             </span>
                         )}
                         <Link

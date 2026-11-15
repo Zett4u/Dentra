@@ -34,10 +34,13 @@ export default function AdminPreferences({
         clinicSettings?.operations_mode ?? 'team_based'
     );
     const [clinicReplyToEmail, setClinicReplyToEmail] = useState(clinicSettings?.reply_to_email ?? '');
-    const [clinicDisplayName] = useState(clinicSettings?.name ?? tenant?.name ?? '');
+    const [clinicDisplayName, setClinicDisplayName] = useState(clinicSettings?.name ?? tenant?.name ?? '');
+    const [clinicTimezone, setClinicTimezone] = useState(clinicSettings?.timezone ?? tenant?.timezone ?? 'Asia/Manila');
+    const [clinicCurrency, setClinicCurrency] = useState(clinicSettings?.currency ?? tenant?.currency ?? 'PHP');
     const [selectedLogoFile, setSelectedLogoFile] = useState<File | null>(null);
     const [logoPreviewUrl, setLogoPreviewUrl] = useState<string | null>(null);
     const [isUploadingLogo, setIsUploadingLogo] = useState(false);
+    const [isRemovingLogo, setIsRemovingLogo] = useState(false);
     const [tplKeyword, setTplKeyword] = useState('');
     const [tplFinding, setTplFinding] = useState('');
     const [tplFee, setTplFee] = useState('');
@@ -79,6 +82,27 @@ export default function AdminPreferences({
         }
     };
 
+    const handleRemoveLogo = async () => {
+        if (isReadOnly) return;
+        setIsRemovingLogo(true);
+        setActionMessage(null);
+        setActionError(null);
+        try {
+            const res = await axios.delete('/app/foundation/clinic-branding');
+            if (res.data?.success) {
+                setSelectedLogoFile(null);
+                setLogoPreviewUrl(null);
+                setActionMessage(res.data.message || 'Clinic branding logo removed.');
+                router.reload();
+            }
+        } catch (err: unknown) {
+            const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+            setActionError(msg || 'Failed to remove clinic branding logo.');
+        } finally {
+            setIsRemovingLogo(false);
+        }
+    };
+
     const handleSaveClinicalPreferences = async (e: React.FormEvent) => {
         e.preventDefault();
         if (isReadOnly) return;
@@ -89,7 +113,9 @@ export default function AdminPreferences({
             const res = await axios.post('/app/foundation/preferences', {
                 default_clinical_chart: defaultChartMode,
                 operations_mode: operationsMode,
-                name: clinicDisplayName || undefined,
+                name: clinicDisplayName.trim() || undefined,
+                timezone: clinicTimezone,
+                currency: clinicCurrency,
                 reply_to_email: clinicReplyToEmail ? clinicReplyToEmail.trim() : null,
             });
             if (res.data?.success) {
@@ -211,18 +237,18 @@ export default function AdminPreferences({
                             <div className="flex-1 space-y-3">
                                 <div>
                                     <label className="block text-xs font-bold text-slate-700 mb-1">
-                                        Select Image File (PNG, JPG, SVG, WebP · Max 2MB)
+                                        Select Image File (PNG, JPG, WebP · Max 2MB · SVG disallowed)
                                     </label>
                                     <input
                                         type="file"
-                                        accept="image/png,image/jpeg,image/svg+xml,image/webp"
+                                        accept="image/png,image/jpeg,image/webp"
                                         onChange={handleLogoFileChange}
                                         disabled={isReadOnly || isUploadingLogo}
                                         className="block w-full text-xs text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-slate-100 file:text-slate-700 hover:file:bg-slate-200 cursor-pointer disabled:opacity-50"
                                         data-testid="clinic-logo-input"
                                     />
                                 </div>
-                                <div className="flex items-center gap-3">
+                                <div className="flex flex-wrap items-center gap-3">
                                     <button
                                         type="submit"
                                         disabled={!selectedLogoFile || isReadOnly || isUploadingLogo}
@@ -253,6 +279,18 @@ export default function AdminPreferences({
                                             Cancel
                                         </button>
                                     )}
+                                    {tenant?.logo_url && !isReadOnly && (
+                                        <button
+                                            type="button"
+                                            onClick={handleRemoveLogo}
+                                            disabled={isRemovingLogo || isUploadingLogo}
+                                            data-testid="btn-remove-logo"
+                                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold transition-colors disabled:opacity-50 cursor-pointer"
+                                        >
+                                            <i className="bi bi-trash3" />
+                                            <span>{isRemovingLogo ? 'Removing...' : 'Remove Logo'}</span>
+                                        </button>
+                                    )}
                                 </div>
                             </div>
                         </form>
@@ -260,6 +298,73 @@ export default function AdminPreferences({
 
                     <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-2xs space-y-4">
                         <form onSubmit={handleSaveClinicalPreferences} className="space-y-6">
+                            <div className="space-y-3 pb-4 border-b border-slate-100" data-testid="clinic-profile-card">
+                                <div>
+                                    <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
+                                        <i className="bi bi-building-gear text-teal-600" />
+                                        <span>Clinic Practice Profile (Name, Timezone &amp; Currency)</span>
+                                    </h3>
+                                    <p className="text-[11px] text-slate-500 mt-0.5">
+                                        Configure official clinic display name, operational timezone for scheduling and queue timestamps, and currency.
+                                    </p>
+                                </div>
+                                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                    <div>
+                                        <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">
+                                            Clinic Display Name
+                                        </label>
+                                        <input
+                                            type="text"
+                                            disabled={isReadOnly}
+                                            value={clinicDisplayName}
+                                            onChange={(e) => setClinicDisplayName(e.target.value)}
+                                            placeholder="e.g. Zen Dental Clinic"
+                                            data-testid="input-clinic-name"
+                                            className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">
+                                            Timezone
+                                        </label>
+                                        <select
+                                            disabled={isReadOnly}
+                                            value={clinicTimezone}
+                                            onChange={(e) => setClinicTimezone(e.target.value)}
+                                            data-testid="select-clinic-timezone"
+                                            className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600"
+                                        >
+                                            <option value="Asia/Manila">Asia/Manila (GMT+8)</option>
+                                            <option value="Asia/Singapore">Asia/Singapore (GMT+8)</option>
+                                            <option value="Asia/Tokyo">Asia/Tokyo (GMT+9)</option>
+                                            <option value="UTC">UTC</option>
+                                            <option value="America/New_York">America/New_York</option>
+                                            <option value="America/Los_Angeles">America/Los_Angeles</option>
+                                            <option value="Europe/London">Europe/London</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">
+                                            Currency
+                                        </label>
+                                        <select
+                                            disabled={isReadOnly}
+                                            value={clinicCurrency}
+                                            onChange={(e) => setClinicCurrency(e.target.value)}
+                                            data-testid="select-clinic-currency"
+                                            className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs text-slate-800 bg-white font-mono focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600"
+                                        >
+                                            <option value="PHP">PHP (₱)</option>
+                                            <option value="USD">USD ($)</option>
+                                            <option value="SGD">SGD (S$)</option>
+                                            <option value="EUR">EUR (€)</option>
+                                            <option value="GBP">GBP (£)</option>
+                                            <option value="AUD">AUD (A$)</option>
+                                        </select>
+                                    </div>
+                                </div>
+                            </div>
+
                             <div className="space-y-3" data-testid="operations-mode-card">
                                 <div>
                                     <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">

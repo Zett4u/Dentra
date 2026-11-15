@@ -85,14 +85,39 @@ export default function AdminDashboard({
                 title="Clinic Admin Dashboard"
                 subtitle="Scoped operational overview across today's appointments, live queue, clinician readiness, collections, recalls, and alerts."
                 badge={
-                    <span
-                        data-testid="foundation-badge"
-                        className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-emerald-100 text-emerald-800 border border-emerald-300"
-                    >
-                        {seatGovernance?.plan_code
-                            ? seatGovernance.plan_code.replace('dentra_', 'DENTRA ').toUpperCase()
-                            : 'Active Clinic'}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                        <span
+                            data-testid="foundation-badge"
+                            className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-emerald-100 text-emerald-800 border border-emerald-300"
+                        >
+                            {seatGovernance?.plan_code
+                                ? seatGovernance.plan_code.replace('dentra_', 'DENTRA ').toUpperCase()
+                                : 'Active Clinic'}
+                        </span>
+                        {seatGovernance && (
+                            <span
+                                data-testid="dashboard-subscription-meta"
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200 font-mono"
+                            >
+                                <span>
+                                    Seats {seatGovernance.reserved_seats}/{seatGovernance.max_users}
+                                </span>
+                                {seatGovernance.subscription_version ? (
+                                    <span>· v{seatGovernance.subscription_version}</span>
+                                ) : null}
+                                {seatGovernance.expires_at ? (
+                                    <span>
+                                        · Exp{' '}
+                                        {new Date(seatGovernance.expires_at).toLocaleDateString('en-US', {
+                                            month: 'short',
+                                            day: 'numeric',
+                                            year: 'numeric',
+                                        })}
+                                    </span>
+                                ) : null}
+                            </span>
+                        )}
+                    </div>
                 }
                 actions={
                     <div className="flex flex-wrap items-center gap-2">
@@ -205,7 +230,7 @@ export default function AdminDashboard({
                     isReadOnly={isReadOnly}
                 />
 
-                {dashboard?.onboarding && !dashboard.onboarding.is_complete && (
+                {dashboard?.onboarding && (
                     <ClinicOnboardingWizard
                         onboarding={dashboard.onboarding}
                         clinicName={tenant?.name || 'Practice'}
@@ -589,6 +614,9 @@ export default function AdminDashboard({
                                 <div className="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
                                     <span className="text-slate-500">
                                         {staff?.total_active_in_scope ?? 0} total active workforce member(s)
+                                        {(staff?.pending_invitations ?? 0) > 0
+                                            ? ` · ${staff?.pending_invitations} pending invite(s)`
+                                            : ''}
                                     </span>
                                     <Link
                                         href="/app/admin/staff"

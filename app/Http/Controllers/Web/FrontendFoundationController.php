@@ -431,76 +431,7 @@ class FrontendFoundationController extends Controller
      */
     private function resolveTenantQuotas(int $tenantId): array
     {
-        $sub = TenantSubscription::where('tenant_id', $tenantId)->orderByDesc('id')->first();
-        $planCode = $sub?->plan_code ?? 'dentra_starter';
-        $subState = $sub?->status instanceof SubscriptionState ? $sub->status->value : (string) ($sub?->status ?? 'active');
-        $entitlements = is_array($sub?->entitlements) ? $sub->entitlements : [];
-
-        $isProOrHigher = str_contains(strtolower($planCode), 'pro') || str_contains(strtolower($planCode), 'enterprise');
-
-        $maxUsers = isset($entitlements['max_users']) ? (int) $entitlements['max_users'] : ($isProOrHigher ? 25 : 5);
-        $maxDoctors = isset($entitlements['max_doctors']) ? (int) $entitlements['max_doctors'] : ($isProOrHigher ? 10 : 2);
-        $maxBranches = isset($entitlements['max_branches']) ? (int) $entitlements['max_branches'] : ($isProOrHigher ? 5 : 1);
-
-        $activeMemberships = TenantMembership::where('tenant_id', $tenantId)->where('status', 'active')->get();
-        $usedUsers = $activeMemberships->count();
-        $usedDoctors = $activeMemberships->where('role', 'doctor')->count();
-
-        $pendingInvites = WorkforceInvitation::where('tenant_id', $tenantId)
-            ->where('status', 'pending')
-            ->where('expires_at', '>', now())
-            ->get();
-        $pendingCount = $pendingInvites->count();
-        $pendingDoctorCount = $pendingInvites->where('role', 'doctor')->count();
-
-        $usedBranches = Branch::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('status', 'active')
-            ->count();
-
-        return [
-            'plan_code' => $planCode,
-            'subscription_state' => $subState,
-            'grace_period_ends_at' => $sub?->grace_period_ends_at?->toIso8601String(),
-            'max_users' => $maxUsers,
-            'used_users' => $usedUsers,
-            'pending_invitations' => $pendingCount,
-            'reserved_seats' => $usedUsers + $pendingCount,
-            'max_doctors' => $maxDoctors,
-            'used_doctors' => $usedDoctors,
-            'pending_doctor_invitations' => $pendingDoctorCount,
-            'reserved_doctor_seats' => $usedDoctors + $pendingDoctorCount,
-            'max_branches' => $maxBranches,
-            'used_branches' => $usedBranches,
-            'delegable_capabilities' => [
-                ['key' => 'patients.create', 'label' => 'Register New Patients', 'group' => 'Patient Registry'],
-                ['key' => 'patients.edit', 'label' => 'Edit Patient Demographics', 'group' => 'Patient Registry'],
-                ['key' => 'appointments.create', 'label' => 'Schedule New Appointments', 'group' => 'Appointments & Follow-Ups'],
-                ['key' => 'appointments.reschedule', 'label' => 'Reschedule Appointments', 'group' => 'Appointments & Follow-Ups'],
-                ['key' => 'queue.manage', 'label' => 'Manage Live Reception Queue & Walk-Ins', 'group' => 'Live Queue'],
-                ['key' => 'billing.view', 'label' => 'View Invoices, Balances & Packages', 'group' => 'Billing & Receipts'],
-                ['key' => 'billing.write', 'label' => 'Create Invoices & Manage Billing', 'group' => 'Billing & Receipts'],
-                ['key' => 'billing.process_payment', 'label' => 'Record POS & Installment Payments', 'group' => 'Billing & Receipts'],
-                ['key' => 'reports.view', 'label' => 'View Operational & Financial Reports', 'group' => 'Reports & Audit'],
-                ['key' => 'services.manage', 'label' => 'Manage Clinic Procedure Templates', 'group' => 'Administration'],
-            ],
-            'role_permission_matrix' => [
-                ['category' => 'Patient Registration & Demographics', 'org_owner' => 'Full', 'admin' => 'Full', 'branch_admin' => 'Branch', 'doctor_verified' => 'Branch', 'doctor_unverified' => 'View Only', 'receptionist' => 'Branch', 'dental_assistant' => 'View Only (Delegable)', 'administrative_staff' => 'Branch'],
-                ['category' => 'Appointment Scheduling & Reschedule', 'org_owner' => 'Full', 'admin' => 'Full', 'branch_admin' => 'Branch', 'doctor_verified' => 'Assigned', 'doctor_unverified' => 'View Only', 'receptionist' => 'Branch', 'dental_assistant' => 'View Only (Delegable)', 'administrative_staff' => 'Branch'],
-                ['category' => 'Follow-Up Center & Recall Emails', 'org_owner' => 'Full', 'admin' => 'Full', 'branch_admin' => 'Branch', 'doctor_verified' => 'Create & Send', 'doctor_unverified' => 'Denied', 'receptionist' => 'Branch Send', 'dental_assistant' => 'View Only', 'administrative_staff' => 'Branch Send'],
-                ['category' => 'Live Queue & Walk-In Intake', 'org_owner' => 'Full', 'admin' => 'Full', 'branch_admin' => 'Branch', 'doctor_verified' => 'Chair Call & Complete', 'doctor_unverified' => 'Denied', 'receptionist' => 'Branch Intake', 'dental_assistant' => 'Assist Queue', 'administrative_staff' => 'View Only'],
-                ['category' => 'Doctor Command Center (DCC)', 'org_owner' => 'Denied (Unless Verified Doctor)', 'admin' => 'Denied (Unless Verified Doctor)', 'branch_admin' => 'Denied', 'doctor_verified' => 'Full Clinical Access', 'doctor_unverified' => 'Restricted (Pending PRC)', 'receptionist' => 'Denied', 'dental_assistant' => 'Denied', 'administrative_staff' => 'Denied'],
-                ['category' => 'Odontogram & Dental Charting Writes', 'org_owner' => 'Denied (Unless Verified Doctor)', 'admin' => 'Denied (Unless Verified Doctor)', 'branch_admin' => 'Denied', 'doctor_verified' => 'Full Charting', 'doctor_unverified' => 'Denied', 'receptionist' => 'Denied', 'dental_assistant' => 'Read-Limited', 'administrative_staff' => 'Denied'],
-                ['category' => 'Digital Index Card & Treatment Notes', 'org_owner' => 'Read-Limited', 'admin' => 'Read-Limited', 'branch_admin' => 'Read-Limited', 'doctor_verified' => 'Full Author & Sign', 'doctor_unverified' => 'Denied', 'receptionist' => 'Read-Limited', 'dental_assistant' => 'Read-Limited', 'administrative_staff' => 'Denied'],
-                ['category' => 'Clinical Encounter Sign-Off & Prescribing', 'org_owner' => 'Never Auto-Granted', 'admin' => 'Never Auto-Granted', 'branch_admin' => 'Never', 'doctor_verified' => 'Verified PRC Required', 'doctor_unverified' => 'Blocked Until Verified', 'receptionist' => 'Never', 'dental_assistant' => 'Never', 'administrative_staff' => 'Never'],
-                ['category' => 'Billing, Payments, Packages & Receipts', 'org_owner' => 'Full + Void', 'admin' => 'Full + Void', 'branch_admin' => 'Branch Billing', 'doctor_verified' => 'If Payment Flag Enabled', 'doctor_unverified' => 'Denied', 'receptionist' => 'Create & Collect', 'dental_assistant' => 'Denied (Unless Delegated)', 'administrative_staff' => 'Create & Collect'],
-                ['category' => 'Service Catalog & Procedure Templates', 'org_owner' => 'Full', 'admin' => 'Full', 'branch_admin' => 'Branch', 'doctor_verified' => 'Manage Templates', 'doctor_unverified' => 'View Only', 'receptionist' => 'View Only', 'dental_assistant' => 'View Only', 'administrative_staff' => 'View Only'],
-                ['category' => 'Staff & Doctor Administration', 'org_owner' => 'Full + Verify PRC', 'admin' => 'Full + Verify PRC', 'branch_admin' => 'Branch Staff Only', 'doctor_verified' => 'Denied (No Self-Verify)', 'doctor_unverified' => 'Denied', 'receptionist' => 'Denied', 'dental_assistant' => 'Denied', 'administrative_staff' => 'Denied'],
-                ['category' => 'Branch Configuration & Switching', 'org_owner' => 'Create / Edit / All Branches', 'admin' => 'Create / Edit / All Branches', 'branch_admin' => 'Assigned Branch Edit', 'doctor_verified' => 'Switch Assigned Branches', 'doctor_unverified' => 'Assigned Branch', 'receptionist' => 'Switch Assigned Branches', 'dental_assistant' => 'Switch Assigned Branches', 'administrative_staff' => 'Switch Assigned Branches'],
-                ['category' => 'Audit Logs & Activity History', 'org_owner' => 'Full Tenant Audit', 'admin' => 'Full Tenant Audit', 'branch_admin' => 'Branch Audit', 'doctor_verified' => 'Patient Activity', 'doctor_unverified' => 'Denied', 'receptionist' => 'Patient Activity', 'dental_assistant' => 'Denied', 'administrative_staff' => 'Delegable'],
-                ['category' => 'Cryptographic Data Export', 'org_owner' => 'Request & Decrypt', 'admin' => 'Request & Download', 'branch_admin' => 'Denied', 'doctor_verified' => 'Denied', 'doctor_unverified' => 'Denied', 'receptionist' => 'Denied', 'dental_assistant' => 'Denied', 'administrative_staff' => 'Denied'],
-            ],
-        ];
+        return app(\App\Domains\Admin\Services\ClinicAdminWorkspaceService::class)->resolveTenantQuotas($tenantId);
     }
 
     /**
@@ -674,14 +605,18 @@ class FrontendFoundationController extends Controller
             'default_clinical_chart' => 'required|string|in:digital_index_card,odontogram,split',
             'operations_mode' => 'nullable|string|in:solo_practice,team_based,custom',
             'reply_to_email' => 'nullable|email|max:150',
-            'name' => 'nullable|string|max:255',
-            'timezone' => 'nullable|string|max:64',
-            'currency' => 'nullable|string|max:10',
+            'name' => 'nullable|string|min:2|max:255',
+            'timezone' => 'nullable|string|timezone:all',
+            'currency' => 'nullable|string|size:3',
         ]);
 
         $tenant = Tenant::findOrFail($tenantId);
+        $prefs = is_array($tenant->clinical_preferences) ? $tenant->clinical_preferences : [];
+        $prefs['profile_completed_at'] = now()->toIso8601String();
+
         $updates = [
             'default_clinical_chart' => $validated['default_clinical_chart'],
+            'clinical_preferences' => $prefs,
         ];
         if (array_key_exists('reply_to_email', $validated)) {
             $updates['reply_to_email'] = ! empty($validated['reply_to_email']) ? trim($validated['reply_to_email']) : null;
@@ -714,12 +649,18 @@ class FrontendFoundationController extends Controller
             context: [
                 'default_clinical_chart' => $validated['default_clinical_chart'],
                 'operations_mode' => $tenant->operations_mode,
+                'timezone' => $tenant->timezone,
+                'currency' => $tenant->currency,
             ]
         );
 
         if ($request->wantsJson()) {
             return response()->json([
                 'success' => true,
+                'name' => $tenant->name,
+                'timezone' => $tenant->timezone,
+                'currency' => $tenant->currency,
+                'reply_to_email' => $tenant->reply_to_email,
                 'default_clinical_chart' => $tenant->default_clinical_chart,
                 'operations_mode' => $tenant->operations_mode,
                 'message' => 'Clinical preferences and operations mode updated.',
@@ -730,7 +671,7 @@ class FrontendFoundationController extends Controller
     }
 
     /**
-     * Upload and activate clinic branding logo image.
+     * Upload and activate clinic branding logo image (strictly validated raster images only).
      */
     public function storeClinicBranding(Request $request): JsonResponse|RedirectResponse
     {
@@ -743,7 +684,7 @@ class FrontendFoundationController extends Controller
         }
 
         $request->validate([
-            'logo' => 'required|file|image|mimes:jpeg,png,jpg,webp,svg|max:2048',
+            'logo' => 'required|file|image|mimes:jpeg,png,jpg,webp|max:2048',
         ]);
 
         $file = $request->file('logo');
@@ -751,16 +692,33 @@ class FrontendFoundationController extends Controller
             abort(422, 'INVALID_IMAGE: Uploaded branding file is corrupt or invalid.');
         }
 
-        $ext = $file->getClientOriginalExtension() ?: 'png';
+        // Verify actual raster image headers so SVG or spoofed files cannot bypass extension/MIME checks
+        $imageInfo = @getimagesize($file->getRealPath());
+        $allowedImageTypes = [
+            IMAGETYPE_JPEG => 'jpg',
+            IMAGETYPE_PNG => 'png',
+            IMAGETYPE_WEBP => 'webp',
+        ];
+        if ($imageInfo === false || ! isset($allowedImageTypes[$imageInfo[2]])) {
+            throw ValidationException::withMessages([
+                'logo' => 'Only valid PNG, JPG, and WebP raster images are permitted. SVG and spoofed files are rejected.',
+            ]);
+        }
+
+        $ext = $allowedImageTypes[$imageInfo[2]];
         $filename = 'logo_' . time() . '_' . Str::random(8) . '.' . $ext;
         $dir = "tenant_branding/{$tenantId}";
         $path = $file->storeAs($dir, $filename, 'public');
 
         $tenant = Tenant::findOrFail($tenantId);
-        $prefs = $tenant->clinical_preferences ?? [];
+        $prefs = is_array($tenant->clinical_preferences) ? $tenant->clinical_preferences : [];
 
-        // Delete old logo file if exists
-        if (! empty($prefs['logo_path']) && Storage::disk('public')->exists($prefs['logo_path'])) {
+        // Delete old logo file if exists within this tenant's branding folder
+        if (
+            ! empty($prefs['logo_path']) &&
+            str_starts_with((string) $prefs['logo_path'], "tenant_branding/{$tenantId}/") &&
+            Storage::disk('public')->exists($prefs['logo_path'])
+        ) {
             Storage::disk('public')->delete($prefs['logo_path']);
         }
 
@@ -794,6 +752,61 @@ class FrontendFoundationController extends Controller
         }
 
         return redirect()->back()->with('success', 'Clinic branding logo uploaded and activated successfully.');
+    }
+
+    /**
+     * Remove the clinic's active branding logo and clear stored asset.
+     */
+    public function destroyClinicBranding(Request $request): JsonResponse|RedirectResponse
+    {
+        $tenantId = (int) TenantContext::current()->getTenantId();
+        $actor = $request->user();
+
+        $membership = $actor?->getActiveTenantMembership($tenantId);
+        if (! $membership || ! in_array($membership->role, ['org_owner', 'admin'], true)) {
+            abort(403, 'UNAUTHORIZED_ADMIN: Clinic Administrator standing required to remove clinic branding.');
+        }
+
+        $tenant = Tenant::findOrFail($tenantId);
+        $prefs = is_array($tenant->clinical_preferences) ? $tenant->clinical_preferences : [];
+        $previousPath = $prefs['logo_path'] ?? null;
+
+        if (
+            ! empty($previousPath) &&
+            str_starts_with((string) $previousPath, "tenant_branding/{$tenantId}/") &&
+            Storage::disk('public')->exists($previousPath)
+        ) {
+            Storage::disk('public')->delete($previousPath);
+        }
+
+        unset($prefs['logo_url'], $prefs['logo_path']);
+        $tenant->update(['clinical_preferences' => $prefs]);
+
+        $this->capabilityResolver->invalidateTenant($tenantId);
+        $this->capabilityResolver->clearCache();
+
+        app(SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'user',
+            actorId: (int) $actor->id,
+            action: 'clinic.branding.removed',
+            tenantId: $tenantId,
+            resourceType: 'tenant',
+            resourceId: (int) $tenant->id,
+            context: [
+                'removed_logo_path' => $previousPath,
+            ]
+        );
+
+        if ($request->wantsJson()) {
+            return response()->json([
+                'success' => true,
+                'status' => 'removed',
+                'logo_url' => null,
+                'message' => 'Clinic branding logo removed.',
+            ]);
+        }
+
+        return redirect()->back()->with('success', 'Clinic branding logo removed.');
     }
 
     /**
@@ -1794,8 +1807,19 @@ class FrontendFoundationController extends Controller
             ->where('user_id', $userId)
             ->firstOrFail();
 
-        if ($targetMembership->role === 'org_owner' && $actorMembership->role !== 'org_owner') {
-            abort(403, 'OWNER_PROTECTION: An Administrator cannot suspend a Clinic Owner.');
+        if ($targetMembership->role === 'org_owner') {
+            if ($actorMembership->role !== 'org_owner') {
+                abort(403, 'OWNER_PROTECTION: An Administrator cannot suspend a Clinic Owner.');
+            }
+
+            $remainingOwners = TenantMembership::where('tenant_id', $tenantId)
+                ->where('role', 'org_owner')
+                ->where('status', 'active')
+                ->where('id', '!=', $targetMembership->id)
+                ->count();
+            if ($remainingOwners === 0) {
+                abort(422, 'CANNOT_SUSPEND_LAST_OWNER: Cannot suspend the last active Clinic Owner.');
+            }
         }
 
         $validated = $request->validate([
@@ -2167,6 +2191,25 @@ class FrontendFoundationController extends Controller
         ]);
 
         $branch = Branch::withoutGlobalScopes()->where('tenant_id', $tenantId)->findOrFail((int) $validated['branch_id']);
+
+        $timeErrors = [];
+        foreach (['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as $day) {
+            if (! empty($validated["{$day}_working"])) {
+                $start = substr(trim((string) $validated["{$day}_start"]), 0, 5);
+                $end = substr(trim((string) $validated["{$day}_end"]), 0, 5);
+                if ($end <= $start) {
+                    $timeErrors["{$day}_end"] = strtoupper($day) . " shift end time ({$end}) must be after start time ({$start}).";
+                }
+            }
+        }
+        $lunchStart = ! empty($validated['lunch_start']) ? substr(trim((string) $validated['lunch_start']), 0, 5) : null;
+        $lunchEnd = ! empty($validated['lunch_end']) ? substr(trim((string) $validated['lunch_end']), 0, 5) : null;
+        if ($lunchStart && $lunchEnd && $lunchEnd <= $lunchStart) {
+            $timeErrors['lunch_end'] = "Lunch/break end time ({$lunchEnd}) must be after start time ({$lunchStart}).";
+        }
+        if (! empty($timeErrors)) {
+            throw ValidationException::withMessages($timeErrors);
+        }
 
         if ($membership->role === 'branch_admin') {
             $actorHasBranch = BranchMembership::where('tenant_id', $tenantId)
