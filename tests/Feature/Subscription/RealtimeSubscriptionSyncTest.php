@@ -339,6 +339,86 @@ class RealtimeSubscriptionSyncTest extends TestCase
         $this->assertStringContainsString('plan_enterprise_dentra', $content);
     }
 
+    public function test_sse_rejects_query_string_token_with_401(): void
+    {
+        $this->actingAs($this->owner);
+
+        // Security Gate 2: Prohibit secrets in URL query string
+        $response = $this->get('/api/v1/sse?token=malicious_or_leaked_token');
+        $response->assertStatus(401);
+    }
+
+    public function test_sse_rejects_unauthenticated_request_with_401(): void
+    {
+        $response = $this->get('/api/v1/sse');
+        $response->assertStatus(401);
+    }
+
+    public function test_sse_rejects_revoked_tenant_membership_with_403(): void
+    {
+        // Revoke the owner's membership
+        TenantMembership::where('tenant_id', $this->tenant->id)
+            ->where('user_id', $this->owner->id)
+            ->update(['status' => 'suspended']);
+
+        $this->actingAs($this->owner);
+
+        $response = $this->get('/api/v1/sse');
+        $response->assertStatus(403);
+    }
+
+    public function test_sse_accepts_bearer_token_in_authorization_header(): void
+    {
+        $token = $this->owner->createToken('sse-api-client')->plainTextToken;
+
+        $response = $this->withHeaders([
+            'Authorization' => "Bearer {$token}",
+            'X-SSE-Test-Mode' => 'true',
+        ])->get('/api/v1/sse');
+
+        $response->assertStatus(200);
+        $content = $response->streamedContent();
+        $this->assertStringContainsString(': connected', $content);
+    }
+
+    public function test_sse_stream_enforces_tenant_isolation(): void
+    {
+        // Another tenant's event
+        $otherTenant = Tenant::create([
+            'name' => 'Foreign Dental Clinic',
+            'slug' => 'foreign-dental-' . Str::random(6),
+            'status' => 'active',
+        ]);
+
+        $foreignEvent = SseEvent::create([
+            'tenant_id' => $otherTenant->id,
+            'event_type' => 'subscription.updated',
+            'payload' => [
+                'subscription_state' => 'active',
+                'plan_code' => 'plan_foreign_secret',
+                'version' => 99,
+                'allows_write' => true,
+                'is_read_only' => false,
+            ],
+            'created_at' => now(),
+            'published_at' => now(),
+        ]);
+
+        $this->actingAs($this->owner);
+
+        $response = $this->withHeaders([
+            'Last-Event-ID' => (string) ($foreignEvent->id - 1),
+            'X-SSE-Test-Mode' => 'true',
+        ])->get('/api/v1/sse');
+
+        $response->assertStatus(200);
+        $content = $response->streamedContent();
+
+        // Foreign event must NOT be leaked to this tenant's SSE stream
+        $this->assertStringNotContainsString('plan_foreign_secret', $content);
+        $this->assertStringNotContainsString("id: {$foreignEvent->id}", $content);
+    }
+
     public function test_subscription_suspension_via_webhook_enforces_read_only_mode(): void
     {
         TenantSubscription::create([

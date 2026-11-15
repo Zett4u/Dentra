@@ -33,9 +33,10 @@ class SseReconciliationService
         int $lastEventId,
         int $userId,
         array $authorizedBranchIds = [],
-        bool $isOrgAdmin = false
+        bool $isOrgAdmin = false,
+        bool $allowZeroCursor = false
     ): array {
-        if ($lastEventId <= 0) {
+        if ($lastEventId < 0 || ($lastEventId === 0 && ! $allowZeroCursor)) {
             return ['action' => 'none'];
         }
 

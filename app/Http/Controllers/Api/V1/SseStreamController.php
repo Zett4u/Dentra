@@ -6,6 +6,7 @@ use App\Context\TenantContext;
 use App\Domains\Realtime\Services\SseReconciliationService;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class SseStreamController extends Controller
@@ -20,14 +21,17 @@ class SseStreamController extends Controller
      */
     public function stream(Request $request): StreamedResponse
     {
-        $user = $request->user() ?? $request->user('web') ?? $request->user('sanctum');
-
-        if (! $user && $request->query('token')) {
-            $token = \Laravel\Sanctum\PersonalAccessToken::findToken($request->query('token'));
-            if ($token && $token->tokenable instanceof \App\Models\User) {
-                $user = $token->tokenable;
-            }
+        // Security Gate 2: Prohibit secrets/tokens in URL query parameters
+        if ($request->has('token') || $request->has('bearer')) {
+            Log::warning('Rejected SSE connection attempt containing credential in query string', [
+                'ip' => $request->ip(),
+                'user_agent' => $request->userAgent(),
+            ]);
+            abort(401, 'Credentials in URL parameters are strictly prohibited. Use secure session cookies or standard Authorization header.');
         }
+
+        // Authenticate via secure web session cookie or standard Authorization header (Sanctum)
+        $user = $request->user() ?? $request->user('web') ?? $request->user('sanctum');
 
         if (! $user) {
             abort(401, 'Unauthenticated SSE connection attempt.');
@@ -37,15 +41,25 @@ class SseStreamController extends Controller
         $tenantId = $tenantContext ? $tenantContext->getTenantId() : (int) ($request->hasSession() ? $request->session()->get('active_tenant_id') : 0);
 
         if (! $tenantId) {
-            $membership = $user->tenantMemberships()->where('status', 'active')->first();
-            if (! $membership) {
+            $primaryMembership = $user->tenantMemberships()->where('status', 'active')->first();
+            if (! $primaryMembership) {
                 abort(403, 'User does not belong to an active tenant.');
             }
-            $tenantId = (int) $membership->tenant_id;
+            $tenantId = (int) $primaryMembership->tenant_id;
+        }
+
+        // Verify active tenant membership (defense against revoked or suspended access)
+        $activeMembership = $user->tenantMemberships()
+            ->where('tenant_id', $tenantId)
+            ->where('status', 'active')
+            ->first();
+
+        if (! $activeMembership) {
+            abort(403, 'User does not have an active membership in the requested tenant.');
         }
 
         // Determine user branch authorization and admin bypass
-        $userRole = $tenantContext ? $tenantContext->getRole() : ($user->role ?? 'staff');
+        $userRole = $tenantContext ? $tenantContext->getRole() : $activeMembership->role;
         $isOrgAdmin = in_array($userRole, ['org_owner', 'admin'], true);
 
         $authorizedBranchIds = $user->branchMemberships()
@@ -139,7 +153,8 @@ class SseStreamController extends Controller
                     $currentLastEventId,
                     (int) $user->id,
                     $authorizedBranchIds,
-                    $isOrgAdmin
+                    $isOrgAdmin,
+                    allowZeroCursor: true
                 );
 
                 if ($reconciliation['action'] === 'reconciliation_required') {
