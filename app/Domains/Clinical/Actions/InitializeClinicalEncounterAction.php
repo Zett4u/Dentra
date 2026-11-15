@@ -53,10 +53,21 @@ class InitializeClinicalEncounterAction
             throw new AccessDeniedHttpException('You do not have permission to view encounters for this branch.');
         }
 
+        // Clinical Encounter Workspace Authorization:
+        // Only licensed dentists (or an org_owner/admin who also holds a verified DentistProfile in this tenant)
+        // may access the clinical encounter workspace. Non-practitioner owners/admins, receptionists/staff,
+        // patients, and platform operators are forbidden.
+        $dentistProfile = $actor->getDentistProfile($tenantId);
+        $isAuthorizedClinician = $actorRole === 'doctor'
+            || (in_array($actorRole, ['org_owner', 'admin', 'branch_admin'], true) && $dentistProfile && $dentistProfile->isVerified());
+
+        if (! $isAuthorizedClinician) {
+            throw new AccessDeniedHttpException('UNAUTHORIZED_CLINICAL_WORKSPACE_ACCESS: Clinical encounter workspace is restricted to licensed dentists.');
+        }
+
         // Professional Credential Governance:
         // Revoking standing immediately blocks new/in-progress clinical encounters while preserving historical completed encounters.
         if ($actorRole === 'doctor' && $visit->status !== 'completed') {
-            $dentistProfile = $actor->getDentistProfile($tenantId);
             if (! $dentistProfile || ! $dentistProfile->isVerified()) {
                 throw new AccessDeniedHttpException('DOCTOR_CREDENTIALS_REVOKED: Clinical encounters require active, verified professional standing.');
             }

@@ -777,6 +777,10 @@ class Role3DoctorDccAndClinicalSecurityTest extends TestCase
                 ->assertStatus(403);
 
             $this->actWithContext($this->tenantA, $this->branchA1, $blockedDoctor, 'doctor')
+                ->getJson("/app/clinical/encounters/{$visit->id}")
+                ->assertStatus(403);
+
+            $this->actWithContext($this->tenantA, $this->branchA1, $blockedDoctor, 'doctor')
                 ->postJson("/app/clinical/encounters/{$visit->id}/notes", [
                     'subjective' => 'Unauthorized SOAP entry',
                     'version' => 1,
@@ -838,6 +842,10 @@ class Role3DoctorDccAndClinicalSecurityTest extends TestCase
 
         // Even org_owner without a verified DentistProfile cannot author clinical records or call chairside patients
         $this->actWithContext($this->tenantA, $this->branchA1, $this->ownerA, 'org_owner', true)
+            ->getJson("/app/clinical/encounters/{$visit->id}")
+            ->assertStatus(403);
+
+        $this->actWithContext($this->tenantA, $this->branchA1, $this->ownerA, 'org_owner', true)
             ->postJson("/app/queue/tickets/{$ticket->id}/call")
             ->assertStatus(403);
 
@@ -890,7 +898,11 @@ class Role3DoctorDccAndClinicalSecurityTest extends TestCase
             'paid_amount' => 0,
         ]);
 
-        // Receptionist cannot author clinical notes, odontogram, attachments, new procedures, or complete visits
+        // Receptionist cannot access the clinical encounter workspace or author clinical notes, odontogram, attachments, new procedures, or complete visits
+        $this->actWithContext($this->tenantA, $this->branchA1, $this->staffA, 'staff')
+            ->getJson("/app/clinical/encounters/{$visit->id}")
+            ->assertStatus(403);
+
         $this->actWithContext($this->tenantA, $this->branchA1, $this->staffA, 'staff')
             ->postJson("/app/clinical/encounters/{$visit->id}/notes", [
                 'subjective' => 'Staff trying SOAP edit',
@@ -942,9 +954,13 @@ class Role3DoctorDccAndClinicalSecurityTest extends TestCase
         $this->assertEquals(1500.00, (float) $ledgerRow->paid_amount);
         $this->assertSame($this->verifiedDoctorA->id, (int) $ledgerRow->signed_by_user_id);
 
-        // Patient role cannot access DCC or mutate clinical records
+        // Patient role cannot access DCC, clinical encounter workspace, or mutate clinical records
         $this->actWithContext($this->tenantA, $this->branchA1, $this->patientUserA, 'patient')
             ->getJson('/app/dcc/summary')
+            ->assertStatus(403);
+
+        $this->actWithContext($this->tenantA, $this->branchA1, $this->patientUserA, 'patient')
+            ->getJson("/app/clinical/encounters/{$visit->id}")
             ->assertStatus(403);
 
         $this->actWithContext($this->tenantA, $this->branchA1, $this->patientUserA, 'patient')
