@@ -83,11 +83,6 @@ Route::middleware(['auth:sanctum', 'tenant.context', 'branch.context'])->group(f
         ]);
     })->name('api.exports.download');
 
-    // Cross-Cutting Runtime SSE Stream Endpoint (Octane)
-    Route::prefix('v1')->middleware(['web'])->group(function () {
-        Route::get('/sse', [SseStreamController::class, 'stream'])->name('api.v1.sse');
-    });
-
     // Medical Document Download (Signed URL & Tenant Isolated)
     Route::get('/documents/download', function (
         Request $request,
@@ -137,6 +132,11 @@ Route::middleware(['auth:sanctum', 'tenant.context', 'branch.context'])->group(f
             'Content-Disposition' => 'attachment; filename="'.basename($path).'"',
         ]);
     })->name('api.documents.download');
+});
+
+// Cross-Cutting Runtime SSE Stream Endpoint (Octane / REST + SSE)
+Route::prefix('v1')->middleware(['web'])->group(function () {
+    Route::get('/sse', [SseStreamController::class, 'stream'])->name('api.v1.sse');
 });
 
 // Interactive Reminder Patient Action Endpoint (Single-Use Token Proof)
