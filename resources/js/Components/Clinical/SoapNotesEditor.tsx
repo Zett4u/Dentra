@@ -9,6 +9,8 @@ export interface ClinicalNoteData {
     plan: string;
     is_locked: boolean;
     locked_at: string | null;
+    signed_by_name?: string | null;
+    signed_by_license?: string | null;
     version: number;
     amendments: Array<{
         id: number;
@@ -24,6 +26,7 @@ interface SoapNotesEditorProps {
     initialNote: ClinicalNoteData;
     isLocked?: boolean;
     onNoteSaved?: (version: number) => void;
+    onNoteSigned?: () => void;
 }
 
 export const SoapNotesEditor: React.FC<SoapNotesEditorProps> = ({
@@ -31,13 +34,17 @@ export const SoapNotesEditor: React.FC<SoapNotesEditorProps> = ({
     initialNote,
     isLocked: propIsLocked,
     onNoteSaved,
+    onNoteSigned,
 }) => {
     const [subjective, setSubjective] = useState(initialNote.subjective || '');
     const [objective, setObjective] = useState(initialNote.objective || '');
     const [assessment, setAssessment] = useState(initialNote.assessment || '');
     const [plan, setPlan] = useState(initialNote.plan || '');
     const [version, setVersion] = useState(initialNote.version);
-    const isLocked = propIsLocked ?? initialNote.is_locked;
+    const [localLocked, setLocalLocked] = useState<boolean>(Boolean(initialNote.is_locked));
+    const [signedByName, setSignedByName] = useState<string | null>(initialNote.signed_by_name || null);
+    const [signedByLicense, setSignedByLicense] = useState<string | null>(initialNote.signed_by_license || null);
+    const isLocked = Boolean(propIsLocked || localLocked);
     const [amendments, setAmendments] = useState(initialNote.amendments || []);
 
     const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'dirty' | 'error'>('saved');
@@ -78,8 +85,12 @@ export const SoapNotesEditor: React.FC<SoapNotesEditorProps> = ({
         }
     };
 
-    const persistNotes = useCallback(async () => {
+    const persistNotes = useCallback(async (signNote = false) => {
         if (isLocked) return;
+        if (debounceTimerRef.current) {
+            clearTimeout(debounceTimerRef.current);
+            debounceTimerRef.current = null;
+        }
         setSaveStatus('saving');
         setErrorMessage(null);
 
@@ -90,6 +101,7 @@ export const SoapNotesEditor: React.FC<SoapNotesEditorProps> = ({
                 assessment,
                 plan,
                 version,
+                sign: signNote,
             });
 
             const data = response.data;
@@ -100,6 +112,16 @@ export const SoapNotesEditor: React.FC<SoapNotesEditorProps> = ({
                     setVersion(data.version);
                     onNoteSaved?.(data.version);
                 }
+                if (data.is_locked) {
+                    setLocalLocked(true);
+                    if (data.signed_by_name) {
+                        setSignedByName(data.signed_by_name);
+                    }
+                    if (data.signed_by_license) {
+                        setSignedByLicense(data.signed_by_license);
+                    }
+                    onNoteSigned?.();
+                }
             } else {
                 setSaveStatus('error');
                 setErrorMessage(data.message || 'Failed to save notes.');
@@ -109,7 +131,7 @@ export const SoapNotesEditor: React.FC<SoapNotesEditorProps> = ({
             const msg = err.response?.data?.message || err.message || 'Network error saving clinical notes.';
             setErrorMessage(msg);
         }
-    }, [visitId, subjective, objective, assessment, plan, version, isLocked, onNoteSaved]);
+    }, [visitId, subjective, objective, assessment, plan, version, isLocked, onNoteSaved, onNoteSigned]);
 
     // Handle field changes and trigger debounced auto-save
     const handleFieldChange = (setter: React.Dispatch<React.SetStateAction<string>>, value: string) => {
@@ -121,7 +143,7 @@ export const SoapNotesEditor: React.FC<SoapNotesEditorProps> = ({
         }
 
         debounceTimerRef.current = setTimeout(() => {
-            void persistNotes();
+            void persistNotes(false);
         }, 1500);
     };
 
@@ -164,13 +186,17 @@ export const SoapNotesEditor: React.FC<SoapNotesEditorProps> = ({
                     <h2 className="text-sm font-bold text-slate-900">SOAP Clinical Notes</h2>
                 </div>
 
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-2 sm:gap-3">
                     {isLocked ? (
-                        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-slate-100 text-slate-600 text-xs font-medium border border-slate-200">
-                            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-slate-100 text-slate-700 text-xs font-medium border border-slate-200">
+                            <svg className="w-3.5 h-3.5 text-emerald-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
                             </svg>
-                            <span>Finalized & Locked</span>
+                            <span>
+                                Finalized & Locked
+                                {signedByName ? ` · ${signedByName}` : ''}
+                                {signedByLicense ? ` (PRC ${signedByLicense})` : ''}
+                            </span>
                         </div>
                     ) : (
                         <div className="flex items-center gap-2 text-xs">
@@ -206,22 +232,42 @@ export const SoapNotesEditor: React.FC<SoapNotesEditorProps> = ({
                     )}
 
                     {!isLocked && (
-                        <button
-                            type="button"
-                            onClick={() => { void persistNotes(); }}
-                            disabled={saveStatus === 'saving'}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors shadow-xs disabled:opacity-50"
-                        >
-                            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-3m-1 4l-3 3m0 0l-3-3m3 3V4" />
-                            </svg>
-                            <span>Save Now</span>
-                        </button>
+                        <>
+                            <button
+                                type="button"
+                                data-testid="btn-soap-save-draft"
+                                onClick={() => { void persistNotes(false); }}
+                                disabled={saveStatus === 'saving'}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors shadow-xs disabled:opacity-50"
+                            >
+                                <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-3m-1 4l-3 3m0 0l-3-3m3 3V4" />
+                                </svg>
+                                <span>Save Now</span>
+                            </button>
+                            <button
+                                type="button"
+                                data-testid="btn-soap-sign-lock"
+                                onClick={() => {
+                                    if (window.confirm('Sign and lock this SOAP note? Once signed, further edits require a timestamped clinical amendment.')) {
+                                        void persistNotes(true);
+                                    }
+                                }}
+                                disabled={saveStatus === 'saving'}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors disabled:opacity-50"
+                            >
+                                <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+                                </svg>
+                                <span>Sign &amp; Lock SOAP Note</span>
+                            </button>
+                        </>
                     )}
 
                     {isLocked && (
                         <button
                             type="button"
+                            data-testid="btn-soap-add-amendment"
                             onClick={() => setIsAmendmentOpen(true)}
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors"
                         >

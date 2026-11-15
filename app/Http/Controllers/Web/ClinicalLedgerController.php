@@ -7,9 +7,11 @@ use App\Context\TenantContext;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Http\Controllers\Controller;
+use App\Models\BranchMembership;
 use App\Models\LedgerEditLog;
 use App\Models\PatientVisit;
 use App\Models\VisitTreatmentLedger;
+use App\Services\Audit\SecurityAuditService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -145,19 +147,24 @@ class ClinicalLedgerController extends Controller
             abort(403, 'Cross-branch clinical encounter access is forbidden.');
         }
 
-        // Role & Capability Authorization Check
+        // Strict Verified Dentist Authority for clinical authoring vs Reception/Admin payment collection
         $actorRole = $tenantContext->getRole() ?: $actor->role;
         $capabilityResolver = app(CapabilityResolver::class);
 
-        $canClinicalWrite = in_array($actorRole, ['org_owner', 'admin'], true)
-            || ($actorRole === 'doctor' && $actor->isVerifiedDentist($tenantId))
-            || $capabilityResolver->can($actor, 'clinical_records.write', $tenantContext, $branchContext);
+        $tenantTracksBranches = BranchMembership::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->exists();
+        $hasBranchAccess = ! $tenantTracksBranches
+            || ($branchContext->isOrgAdminBypass() ?? false)
+            || (bool) $actor->getActiveBranchMembership($tenantId, $branchId);
+
+        $canClinicalWrite = $actor->isVerifiedDentist($tenantId) && $hasBranchAccess;
 
         $canCollectPayment = $capabilityResolver->can($actor, 'invoices.collect_payment', $tenantContext, $branchContext)
             || in_array($actorRole, ['staff', 'admin', 'org_owner'], true);
 
         if (! $canClinicalWrite && ! $canCollectPayment) {
-            abort(403, 'UNAUTHORIZED_CLINICAL_ACCESS: You do not have permission to modify clinical treatment records.');
+            abort(403, 'UNAUTHORIZED_CLINICAL_ACCESS: Only a verified dentist may author treatment procedures.');
         }
 
         $validated = $request->validate([
@@ -236,8 +243,56 @@ class ClinicalLedgerController extends Controller
         }
 
         // If visit is already completed, require an explicit edit reason
-        if ($isCompleted && empty(trim((string) ($validated['edit_reason'] ?? '')))) {
+        if ($isCompleted && $canClinicalWrite && empty(trim((string) ($validated['edit_reason'] ?? '')))) {
             abort(422, 'AMENDMENT_REASON_REQUIRED: Modifying treatment rows for a finalized encounter requires an audit reason.');
+        }
+
+        if (! $canClinicalWrite && $canCollectPayment) {
+            DB::transaction(function () use ($tenantId, $patientVisit, $actor, $rowsData, $existingRows, $isCompleted, $editReason) {
+                $existingMap = $existingRows->keyBy('id');
+                foreach ($rowsData as $item) {
+                    $existing = $existingMap[$item['id']];
+                    $newPaid = round((float) ($item['paid_amount'] ?? 0), 2);
+                    $oldPaid = round((float) $existing->paid_amount, 2);
+
+                    if ($newPaid !== $oldPaid) {
+                        $existing->paid_amount = $newPaid;
+                        $existing->save();
+
+                        if ($isCompleted) {
+                            LedgerEditLog::create([
+                                'tenant_id' => $tenantId,
+                                'branch_id' => $patientVisit->branch_id,
+                                'ledger_id' => $existing->id,
+                                'visit_id' => $patientVisit->id,
+                                'patient_id' => $patientVisit->patient_id,
+                                'doctor_id' => $existing->doctor_id ?: $patientVisit->doctor_id,
+                                'field_changed' => 'paid_amount',
+                                'old_value' => (string) $oldPaid,
+                                'new_value' => (string) $newPaid,
+                                'edit_reason' => $editReason,
+                                'edited_by_user_id' => $actor->id,
+                            ]);
+                        }
+                    }
+                }
+            });
+
+            app(SecurityAuditService::class)->logSecurityEvent(
+                actorType: 'user',
+                actorId: (int) $actor->id,
+                action: 'clinical_ledger.payment_recorded',
+                tenantId: $tenantId,
+                resourceType: 'patient_visit',
+                resourceId: $patientVisit->id,
+                context: [
+                    'visit_id' => $patientVisit->id,
+                    'patient_id' => $patientVisit->patient_id,
+                    'branch_id' => $patientVisit->branch_id,
+                ]
+            );
+
+            return $this->index($request, $patientVisit->id);
         }
 
         DB::transaction(function () use ($tenantId, $patientVisit, $actor, $rowsData, $isCompleted, $editReason, $existingRows) {
@@ -313,6 +368,21 @@ class ClinicalLedgerController extends Controller
                 ]);
             }
         });
+
+        app(SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'user',
+            actorId: (int) $actor->id,
+            action: 'clinical_ledger.procedure_saved',
+            tenantId: $tenantId,
+            resourceType: 'patient_visit',
+            resourceId: $patientVisit->id,
+            context: [
+                'visit_id' => $patientVisit->id,
+                'patient_id' => $patientVisit->patient_id,
+                'branch_id' => $patientVisit->branch_id,
+                'row_count' => count($rowsData),
+            ]
+        );
 
         // Return refreshed data
         return $this->index($request, $patientVisit->id);

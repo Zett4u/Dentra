@@ -8,9 +8,12 @@ use App\Domains\Clinical\Actions\GetPatientOdontogramAction;
 use App\Domains\Clinical\Actions\SaveToothConditionAction;
 use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Http\Controllers\Controller;
+use App\Models\BranchMembership;
 use App\Models\PatientVisit;
+use App\Services\Audit\SecurityAuditService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 class ClinicalOdontogramController extends Controller
@@ -80,11 +83,37 @@ class ClinicalOdontogramController extends Controller
         // Enforce subscription operational write check (Expired Clinic B)
         $this->assertClinicalWriteAllowed($tenantId);
 
+        $actor = $request->user();
+        if (! $actor || ! $actor->isVerifiedDentist($tenantId)) {
+            abort(403, 'UNAUTHORIZED_ODONTOGRAM_WRITE: Only a verified dentist can modify the odontogram.');
+        }
+
+        $tenantTracksBranches = BranchMembership::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->exists();
+        if ($tenantTracksBranches && $branchId > 0 && ! ($branchContext->isOrgAdminBypass() ?? false) && ! $actor->getActiveBranchMembership($tenantId, $branchId)) {
+            abort(403, 'Doctor does not hold active membership in the selected branch.');
+        }
+
+        $validSurfaces = ['whole', 'M', 'D', 'O', 'I', 'B', 'F', 'L', 'P', 'mesial', 'distal', 'occlusal', 'incisal', 'buccal', 'facial', 'lingual', 'palatal'];
+
         $request->validate([
             'tooth_numbers' => 'required|array|min:1',
-            'tooth_numbers.*' => 'integer',
+            'tooth_numbers.*' => ['required', 'integer', Rule::in(SaveToothConditionAction::VALID_TEETH)],
             'condition' => 'required|string',
-            'surfaces' => 'nullable',
+            'surfaces' => [
+                'nullable',
+                function (string $attribute, mixed $value, \Closure $fail) use ($validSurfaces): void {
+                    $tokens = is_array($value)
+                        ? $value
+                        : array_filter(array_map('trim', explode(',', (string) $value)), static fn (string $v) => $v !== '');
+                    foreach ($tokens as $token) {
+                        if (! in_array($token, $validSurfaces, true)) {
+                            $fail("The selected surface '{$token}' is invalid.");
+                        }
+                    }
+                },
+            ],
             'severity' => 'nullable|string|max:30',
             'notes' => 'nullable|string|max:1000',
         ]);
@@ -102,11 +131,34 @@ class ClinicalOdontogramController extends Controller
             abort(403, 'Cross-branch clinical encounter access is forbidden.');
         }
 
+        if ($patientVisit->status === 'completed') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Cannot modify odontogram on a completed encounter.',
+            ], 422);
+        }
+
         $odontogram = $this->saveToothConditionAction->execute(
             $patientVisit->patient_id,
             $patientVisit->id,
-            $request->user(),
+            $actor,
             $request->all()
+        );
+
+        app(SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'user',
+            actorId: (int) $actor->id,
+            action: 'odontogram.condition_recorded',
+            tenantId: $tenantId,
+            resourceType: 'patient_visit',
+            resourceId: $patientVisit->id,
+            context: [
+                'visit_id' => $patientVisit->id,
+                'patient_id' => $patientVisit->patient_id,
+                'branch_id' => $patientVisit->branch_id,
+                'tooth_numbers' => $request->input('tooth_numbers'),
+                'condition' => $request->input('condition'),
+            ]
         );
 
         return response()->json([
@@ -137,9 +189,21 @@ class ClinicalOdontogramController extends Controller
         // Enforce subscription operational write check (Expired Clinic B)
         $this->assertClinicalWriteAllowed($tenantId);
 
+        $actor = $request->user();
+        if (! $actor || ! $actor->isVerifiedDentist($tenantId)) {
+            abort(403, 'UNAUTHORIZED_ODONTOGRAM_WRITE: Only a verified dentist can modify the odontogram.');
+        }
+
+        $tenantTracksBranches = BranchMembership::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->exists();
+        if ($tenantTracksBranches && $branchId > 0 && ! ($branchContext->isOrgAdminBypass() ?? false) && ! $actor->getActiveBranchMembership($tenantId, $branchId)) {
+            abort(403, 'Doctor does not hold active membership in the selected branch.');
+        }
+
         $request->validate([
             'tooth_numbers' => 'required|array|min:1',
-            'tooth_numbers.*' => 'integer',
+            'tooth_numbers.*' => ['required', 'integer', Rule::in(SaveToothConditionAction::VALID_TEETH)],
         ]);
 
         $patientVisit = PatientVisit::where('id', $visit)
@@ -155,6 +219,13 @@ class ClinicalOdontogramController extends Controller
             abort(403, 'Cross-branch clinical encounter access is forbidden.');
         }
 
+        if ($patientVisit->status === 'completed') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Cannot modify odontogram on a completed encounter.',
+            ], 422);
+        }
+
         $payload = [
             'tooth_numbers' => $request->input('tooth_numbers'),
             'condition'     => 'sound',
@@ -164,8 +235,23 @@ class ClinicalOdontogramController extends Controller
         $odontogram = $this->saveToothConditionAction->execute(
             $patientVisit->patient_id,
             $patientVisit->id,
-            $request->user(),
+            $actor,
             $payload
+        );
+
+        app(SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'user',
+            actorId: (int) $actor->id,
+            action: 'odontogram.cleared',
+            tenantId: $tenantId,
+            resourceType: 'patient_visit',
+            resourceId: $patientVisit->id,
+            context: [
+                'visit_id' => $patientVisit->id,
+                'patient_id' => $patientVisit->patient_id,
+                'branch_id' => $patientVisit->branch_id,
+                'tooth_numbers' => $request->input('tooth_numbers'),
+            ]
         );
 
         return response()->json([

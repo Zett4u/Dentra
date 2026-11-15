@@ -61,16 +61,87 @@ interface DoctorInfo {
     id: number;
     name: string;
     specialization: string;
+    license_number?: string | null;
+    verification_status?: 'unverified' | 'verified' | 'suspended' | 'revoked' | string;
+    can_prescribe?: boolean;
     queue_status: 'available' | 'idle' | 'break_time' | 'rest_day';
+}
+
+interface TodaySchedule {
+    branch_name: string;
+    day_label: string;
+    date: string;
+    has_configured_schedule: boolean;
+    is_working_day: boolean;
+    is_on_leave_today: boolean;
+    start_time: string | null;
+    end_time: string | null;
+    lunch_start: string | null;
+    lunch_end: string | null;
+    slot_duration_minutes: number;
+    leave_dates: string[];
+}
+
+interface IncompleteNoteItem {
+    visit_id: number;
+    patient_id: number;
+    patient_name: string;
+    chart_number: string | null;
+    visit_status: string;
+    chief_complaint: string | null;
+    started_at: string | null;
+    has_note: boolean;
+    is_locked: boolean;
+}
+
+interface PendingPlanItem {
+    id: string;
+    source_type: 'ledger' | 'odontogram';
+    visit_id: number | null;
+    patient_id: number;
+    patient_name: string;
+    chart_number: string | null;
+    tooth_number: string | null;
+    finding: string;
+    fee: number;
+    ledger_date: string | null;
+}
+
+interface FollowUpItem {
+    id: number;
+    patient_id: number;
+    patient_name: string;
+    chart_number: string | null;
+    source_visit_id: number | null;
+    recommended_due_date: string | null;
+    followup_type: string;
+    interval_label: string | null;
+    status: string;
+    notes: string | null;
+}
+
+interface DccCounters {
+    waiting: number;
+    inConsultation: number;
+    totalAppointments: number;
+    completed: number;
+    incompleteNotes: number;
+    pendingPlans: number;
+    followUpsDue: number;
 }
 
 interface CommandCenterProps extends SharedInertiaProps {
     doctor: DoctorInfo;
+    todaySchedule?: TodaySchedule;
     currentPatient: DCCPatient | null;
     waitingQueue: DCCPatient[];
     completedQueue?: DCCPatient[];
     availableWalkIns: WalkInItem[];
     appointments: DCCAppointment[];
+    incompleteClinicalNotes?: IncompleteNoteItem[];
+    pendingTreatmentPlans?: PendingPlanItem[];
+    followUpCases?: FollowUpItem[];
+    counters?: DccCounters;
     patientOptions?: PatientOption[];
     stats?: {
         totalScheduled: number;
@@ -94,10 +165,15 @@ interface WalkInSuccessTicket {
 
 export default function DoctorCommandCenter({
     doctor,
+    todaySchedule,
     currentPatient: initialCurrentPatient,
     waitingQueue: initialWaitingQueue = [],
     availableWalkIns: initialWalkIns = [],
     appointments: initialAppointments = [],
+    incompleteClinicalNotes = [],
+    pendingTreatmentPlans = [],
+    followUpCases = [],
+    counters,
     patientOptions = [],
 }: CommandCenterProps) {
     const [currentPatient, setCurrentPatient] = useState<DCCPatient | null>(initialCurrentPatient);
@@ -196,7 +272,19 @@ export default function DoctorCommandCenter({
                 const data = JSON.parse(event.data);
                 if (data.type && data.type.startsWith('queue.')) {
                     router.reload({
-                        only: ['currentPatient', 'waitingQueue', 'availableWalkIns', 'appointments', 'stats', 'doctor'],
+                        only: [
+                            'currentPatient',
+                            'waitingQueue',
+                            'availableWalkIns',
+                            'appointments',
+                            'stats',
+                            'doctor',
+                            'todaySchedule',
+                            'incompleteClinicalNotes',
+                            'pendingTreatmentPlans',
+                            'followUpCases',
+                            'counters',
+                        ],
                     });
                 }
             } catch {
@@ -572,6 +660,89 @@ export default function DoctorCommandCenter({
                             </svg>
                             <span>Open Public TV Display</span>
                         </button>
+                    </div>
+                </div>
+
+                {/* Verified Practitioner & Today's Schedule Status Strip */}
+                <div
+                    data-testid="dcc-practitioner-strip"
+                    className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4"
+                >
+                    <div className="flex flex-wrap items-center gap-3">
+                        <div className="h-10 w-10 rounded-xl bg-slate-900 text-white font-black text-sm flex items-center justify-center shrink-0">
+                            {doctor.name.replace(/^Dr\.?\s*/i, '').slice(0, 2).toUpperCase()}
+                        </div>
+                        <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-sm font-bold text-slate-900">{doctor.name}</span>
+                                <span
+                                    data-testid="dcc-verification-badge"
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+                                        doctor.verification_status === 'verified'
+                                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                            : 'bg-amber-50 text-amber-800 border-amber-200'
+                                    }`}
+                                >
+                                    {doctor.verification_status === 'verified' ? 'Verified Practitioner' : 'Verification Pending'}
+                                </span>
+                                {doctor.can_prescribe && (
+                                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                                        Rx Enabled
+                                    </span>
+                                )}
+                            </div>
+                            <p className="text-xs text-slate-500 mt-0.5">
+                                {doctor.specialization}
+                                {doctor.license_number ? ` · PRC ${doctor.license_number}` : ''}
+                            </p>
+                        </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                        {todaySchedule && (
+                            <div
+                                data-testid="dcc-today-schedule-pill"
+                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border font-semibold ${
+                                    todaySchedule.is_on_leave_today
+                                        ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                        : todaySchedule.is_working_day
+                                            ? 'bg-slate-50 text-slate-700 border-slate-200'
+                                            : 'bg-slate-50 text-slate-500 border-slate-200'
+                                }`}
+                            >
+                                <span className="font-bold text-slate-900">{todaySchedule.branch_name}:</span>
+                                {todaySchedule.is_on_leave_today ? (
+                                    <span>On Leave ({todaySchedule.date})</span>
+                                ) : todaySchedule.is_working_day && todaySchedule.start_time && todaySchedule.end_time ? (
+                                    <span>
+                                        {todaySchedule.day_label} {todaySchedule.start_time} – {todaySchedule.end_time}
+                                        {todaySchedule.lunch_start && todaySchedule.lunch_end
+                                            ? ` (Lunch ${todaySchedule.lunch_start}–${todaySchedule.lunch_end})`
+                                            : ''}
+                                    </span>
+                                ) : todaySchedule.has_configured_schedule ? (
+                                    <span>{todaySchedule.day_label} — Rest Day</span>
+                                ) : (
+                                    <span>Schedule Pending</span>
+                                )}
+                            </div>
+                        )}
+                        {counters && (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-semibold">
+                                    Done: {counters.completed}
+                                </span>
+                                <span className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
+                                    Open Notes: {counters.incompleteNotes}
+                                </span>
+                                <span className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 font-semibold">
+                                    Plans: {counters.pendingPlans}
+                                </span>
+                                <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">
+                                    Follow-Ups: {counters.followUpsDue}
+                                </span>
+                            </div>
+                        )}
                     </div>
                 </div>
 
@@ -1173,6 +1344,150 @@ export default function DoctorCommandCenter({
                             <div className="p-3.5 px-5 border-t border-slate-100 text-xs text-slate-400 bg-slate-50/50">
                                 <span>Walk-in queue</span>
                             </div>
+                        </div>
+                    </div>
+                </div>
+
+                {/* ═══════════════════════════════════════════════════════════
+                    SECTION 3: CLINICAL ACTION CENTER (DATABASE-BACKED QUEUE & CHART WORKLIST)
+                    ═══════════════════════════════════════════════════════════ */}
+                <div
+                    data-testid="dcc-clinical-action-center"
+                    className="grid grid-cols-1 lg:grid-cols-3 gap-6"
+                >
+                    {/* Card 1: Incomplete Clinical Notes */}
+                    <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs flex flex-col overflow-hidden">
+                        <div className="p-4 px-5 border-b border-slate-100 flex items-center justify-between gap-2 bg-slate-50/40">
+                            <div>
+                                <h3 className="text-sm font-bold text-slate-900">Incomplete Clinical Notes</h3>
+                                <p className="text-[11px] text-slate-500">Unsigned or active encounters needing SOAP completion</p>
+                            </div>
+                            <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                                {incompleteClinicalNotes.length}
+                            </span>
+                        </div>
+                        <div className="divide-y divide-slate-100 flex-grow">
+                            {incompleteClinicalNotes.length === 0 ? (
+                                <div className="p-6 text-center text-xs text-slate-400">
+                                    All assigned encounters have signed SOAP documentation.
+                                </div>
+                            ) : (
+                                incompleteClinicalNotes.slice(0, 6).map((item) => (
+                                    <div key={item.visit_id} className="p-3.5 px-5 flex items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors">
+                                        <div className="min-w-0">
+                                            <div className="text-xs font-bold text-slate-900 truncate">{item.patient_name}</div>
+                                            <div className="text-[11px] text-slate-500 truncate">
+                                                {item.chart_number ? `#${item.chart_number} · ` : ''}
+                                                {item.chief_complaint || 'Consultation encounter'}
+                                            </div>
+                                            <div className="mt-1 flex items-center gap-1.5 text-[10px]">
+                                                <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-semibold uppercase">
+                                                    {item.has_note ? 'Unsigned Draft' : item.visit_status}
+                                                </span>
+                                                {item.started_at && (
+                                                    <span className="text-slate-400">{item.started_at}</span>
+                                                )}
+                                            </div>
+                                        </div>
+                                        <Link
+                                            href={`/app/clinical/encounters/${item.visit_id}`}
+                                            data-testid={`dcc-incomplete-note-${item.visit_id}`}
+                                            className="shrink-0 px-3 py-1.5 rounded-xl text-[11px] font-bold bg-slate-900 hover:bg-slate-800 text-white transition-colors"
+                                        >
+                                            Resume Chart
+                                        </Link>
+                                    </div>
+                                ))
+                            )}
+                        </div>
+                    </div>
+
+                    {/* Card 2: Pending Treatment Plans */}
+                    <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs flex flex-col overflow-hidden">
+                        <div className="p-4 px-5 border-b border-slate-100 flex items-center justify-between gap-2 bg-slate-50/40">
+                            <div>
+                                <h3 className="text-sm font-bold text-slate-900">Pending Treatment Plans</h3>
+                                <p className="text-[11px] text-slate-500">Proposed procedures awaiting execution or billing</p>
+                            </div>
+                            <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                                {pendingTreatmentPlans.length}
+                            </span>
+                        </div>
+                        <div className="divide-y divide-slate-100 flex-grow">
+                            {pendingTreatmentPlans.length === 0 ? (
+                                <div className="p-6 text-center text-xs text-slate-400">
+                                    No pending proposed treatment plans assigned to you.
+                                </div>
+                            ) : (
+                                pendingTreatmentPlans.slice(0, 6).map((plan) => (
+                                    <div key={plan.id} className="p-3.5 px-5 flex items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors">
+                                        <div className="min-w-0">
+                                            <div className="text-xs font-bold text-slate-900 truncate">{plan.patient_name}</div>
+                                            <div className="text-[11px] text-slate-600 truncate">
+                                                {plan.tooth_number ? `Tooth ${plan.tooth_number}: ` : ''}
+                                                {plan.finding}
+                                            </div>
+                                            <div className="mt-1 flex items-center gap-2 text-[10px] text-slate-400">
+                                                <span className="uppercase font-semibold text-blue-700">{plan.source_type}</span>
+                                                {plan.ledger_date && <span>{plan.ledger_date}</span>}
+                                                {plan.fee > 0 && <span className="font-mono text-slate-600">PHP {plan.fee.toFixed(2)}</span>}
+                                            </div>
+                                        </div>
+                                        <Link
+                                            href={plan.visit_id ? `/app/clinical/encounters/${plan.visit_id}` : `/app/patients?patient_id=${plan.patient_id}`}
+                                            data-testid={`dcc-pending-plan-${plan.id}`}
+                                            className="shrink-0 px-3 py-1.5 rounded-xl text-[11px] font-bold bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white border border-blue-200 hover:border-transparent transition-colors"
+                                        >
+                                            Open Plan
+                                        </Link>
+                                    </div>
+                                ))
+                            )}
+                        </div>
+                    </div>
+
+                    {/* Card 3: Follow-Up Cases */}
+                    <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs flex flex-col overflow-hidden">
+                        <div className="p-4 px-5 border-b border-slate-100 flex items-center justify-between gap-2 bg-slate-50/40">
+                            <div>
+                                <h3 className="text-sm font-bold text-slate-900">Follow-Up Cases</h3>
+                                <p className="text-[11px] text-slate-500">Scheduled recall and clinical follow-ups</p>
+                            </div>
+                            <Link
+                                href="/app/follow-ups"
+                                className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition-colors"
+                            >
+                                {followUpCases.length} Due &rarr;
+                            </Link>
+                        </div>
+                        <div className="divide-y divide-slate-100 flex-grow">
+                            {followUpCases.length === 0 ? (
+                                <div className="p-6 text-center text-xs text-slate-400">
+                                    No pending clinical follow-ups scheduled for this branch.
+                                </div>
+                            ) : (
+                                followUpCases.slice(0, 6).map((fu) => (
+                                    <div key={fu.id} className="p-3.5 px-5 flex items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors">
+                                        <div className="min-w-0">
+                                            <div className="text-xs font-bold text-slate-900 truncate">{fu.patient_name}</div>
+                                            <div className="text-[11px] text-slate-600 truncate">
+                                                {fu.interval_label || fu.followup_type}
+                                                {fu.recommended_due_date ? ` · Due ${fu.recommended_due_date}` : ''}
+                                            </div>
+                                            {fu.notes && (
+                                                <div className="text-[10px] text-slate-400 truncate mt-0.5">{fu.notes}</div>
+                                            )}
+                                        </div>
+                                        <Link
+                                            href={fu.source_visit_id ? `/app/clinical/encounters/${fu.source_visit_id}` : '/app/follow-ups'}
+                                            data-testid={`dcc-followup-${fu.id}`}
+                                            className="shrink-0 px-3 py-1.5 rounded-xl text-[11px] font-bold bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white border border-emerald-200 hover:border-transparent transition-colors"
+                                        >
+                                            Review
+                                        </Link>
+                                    </div>
+                                ))
+                            )}
                         </div>
                     </div>
                 </div>

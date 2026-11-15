@@ -7,8 +7,11 @@ use App\Context\TenantContext;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Http\Controllers\Controller;
+use App\Models\BranchMembership;
 use App\Models\PatientVisit;
+use App\Models\User;
 use App\Models\VisitAttachment;
+use App\Services\Audit\SecurityAuditService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -25,36 +28,7 @@ class ClinicalAttachmentController extends Controller
      */
     public function store(Request $request, int $visit): JsonResponse
     {
-        $tenantContext = TenantContext::current();
-        if (! $tenantContext) {
-            abort(403, 'TENANT_CONTEXT_REQUIRED');
-        }
-
-        $branchContext = BranchContext::current();
-        if (! $branchContext) {
-            abort(403, 'BRANCH_ACCESS_DENIED');
-        }
-
-        $tenantId = (int) $tenantContext->getTenantId();
-        $branchId = (int) $branchContext->getBranchId();
-
-        // Enforce subscription operational write check (Expired Clinic B)
-        $this->assertClinicalWriteAllowed($tenantId);
-
-        $actor = $request->user();
-
-        $patientVisit = PatientVisit::where('id', $visit)
-            ->where('tenant_id', $tenantId)
-            ->first();
-
-        if (! $patientVisit) {
-            throw new NotFoundHttpException('Encounter visit not found.');
-        }
-
-        // Branch Isolation: Restrict to current branch unless org admin bypass
-        if (! ($branchContext->isOrgAdminBypass() ?? false) && (int) $patientVisit->branch_id !== $branchId) {
-            abort(403, 'Cross-branch clinical encounter access is forbidden.');
-        }
+        [$tenantContext, $branchContext, $tenantId, $branchId, $actor, $patientVisit] = $this->resolveAuthorizedWriteContext($request, $visit, 'upload');
 
         if ($patientVisit->status === 'completed') {
             return response()->json([
@@ -123,6 +97,22 @@ class ClinicalAttachmentController extends Controller
             ]);
         });
 
+        app(SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'user',
+            actorId: (int) $actor->id,
+            action: 'clinical_attachment.uploaded',
+            tenantId: $tenantId,
+            resourceType: 'visit_attachment',
+            resourceId: $attachment->id,
+            context: [
+                'visit_id' => $patientVisit->id,
+                'patient_id' => $patientVisit->patient_id,
+                'branch_id' => $patientVisit->branch_id,
+                'attachment_type' => $attachment->attachment_type,
+                'mime_type' => $attachment->mime_type,
+            ]
+        );
+
         return response()->json([
             'success' => true,
             'message' => 'Attachment uploaded successfully.',
@@ -189,9 +179,25 @@ class ClinicalAttachmentController extends Controller
 
         $fullPath = Storage::disk('local')->path($record->file_path);
 
+        app(SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'user',
+            actorId: (int) $actor->id,
+            action: 'clinical_attachment.viewed',
+            tenantId: $tenantId,
+            resourceType: 'visit_attachment',
+            resourceId: $record->id,
+            context: [
+                'visit_id' => $record->visit_id,
+                'patient_id' => $record->patient_id,
+                'branch_id' => $record->branch_id,
+            ]
+        );
+
         return response()->file($fullPath, [
             'Content-Type' => $record->mime_type ?: 'image/jpeg',
             'Content-Disposition' => 'inline; filename="'.$record->file_name.'"',
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control' => 'private, no-store, max-age=0',
         ]);
     }
 
@@ -200,36 +206,7 @@ class ClinicalAttachmentController extends Controller
      */
     public function destroy(Request $request, int $visit, int $attachment): JsonResponse
     {
-        $tenantContext = TenantContext::current();
-        if (! $tenantContext) {
-            abort(403, 'TENANT_CONTEXT_REQUIRED');
-        }
-
-        $branchContext = BranchContext::current();
-        if (! $branchContext) {
-            abort(403, 'BRANCH_ACCESS_DENIED');
-        }
-
-        $tenantId = (int) $tenantContext->getTenantId();
-        $branchId = (int) $branchContext->getBranchId();
-
-        // Enforce subscription operational write check (Expired Clinic B)
-        $this->assertClinicalWriteAllowed($tenantId);
-
-        $actor = $request->user();
-
-        $patientVisit = PatientVisit::where('id', $visit)
-            ->where('tenant_id', $tenantId)
-            ->first();
-
-        if (! $patientVisit) {
-            throw new NotFoundHttpException('Encounter visit not found.');
-        }
-
-        // Branch Isolation
-        if (! ($branchContext->isOrgAdminBypass() ?? false) && (int) $patientVisit->branch_id !== $branchId) {
-            abort(403, 'Cross-branch clinical encounter access is forbidden.');
-        }
+        [$tenantContext, $branchContext, $tenantId, $branchId, $actor, $patientVisit] = $this->resolveAuthorizedWriteContext($request, $visit, 'delete');
 
         if ($patientVisit->status === 'completed') {
             return response()->json([
@@ -261,12 +238,76 @@ class ClinicalAttachmentController extends Controller
             Storage::disk('local')->delete($record->file_path);
         }
 
+        $recordId = $record->id;
         $record->delete();
+
+        app(SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'user',
+            actorId: (int) $actor->id,
+            action: 'clinical_attachment.deleted',
+            tenantId: $tenantId,
+            resourceType: 'visit_attachment',
+            resourceId: $recordId,
+            context: [
+                'visit_id' => $patientVisit->id,
+                'patient_id' => $patientVisit->patient_id,
+                'branch_id' => $patientVisit->branch_id,
+            ]
+        );
 
         return response()->json([
             'success' => true,
             'message' => 'Attachment deleted successfully.',
         ]);
+    }
+
+    /**
+     * Resolve and authorize tenant, branch, subscription write status, and verified dentist authority.
+     *
+     * @return array{0: TenantContext, 1: BranchContext, 2: int, 3: int, 4: User, 5: PatientVisit}
+     */
+    private function resolveAuthorizedWriteContext(Request $request, int $visit, string $verb): array
+    {
+        $tenantContext = TenantContext::current();
+        if (! $tenantContext) {
+            abort(403, 'TENANT_CONTEXT_REQUIRED');
+        }
+
+        $branchContext = BranchContext::current();
+        if (! $branchContext) {
+            abort(403, 'BRANCH_ACCESS_DENIED');
+        }
+
+        $tenantId = (int) $tenantContext->getTenantId();
+        $branchId = (int) $branchContext->getBranchId();
+
+        $this->assertClinicalWriteAllowed($tenantId);
+
+        $patientVisit = PatientVisit::where('id', $visit)
+            ->where('tenant_id', $tenantId)
+            ->first();
+
+        if (! $patientVisit) {
+            throw new NotFoundHttpException('Encounter visit not found.');
+        }
+
+        if (! ($branchContext->isOrgAdminBypass() ?? false) && (int) $patientVisit->branch_id !== $branchId) {
+            abort(403, 'Cross-branch clinical encounter access is forbidden.');
+        }
+
+        $actor = $request->user();
+        if (! $actor || ! $actor->isVerifiedDentist($tenantId)) {
+            abort(403, "UNAUTHORIZED_CLINICAL_ATTACHMENT: Only a verified dentist may {$verb} clinical attachments.");
+        }
+
+        $tenantTracksBranches = BranchMembership::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->exists();
+        if ($tenantTracksBranches && $branchId > 0 && ! ($branchContext->isOrgAdminBypass() ?? false) && ! $actor->getActiveBranchMembership($tenantId, $branchId)) {
+            abort(403, 'Doctor does not hold active membership in the selected branch.');
+        }
+
+        return [$tenantContext, $branchContext, $tenantId, $branchId, $actor, $patientVisit];
     }
 
     private function assertClinicalWriteAllowed(int $tenantId): void

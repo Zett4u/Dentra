@@ -2,18 +2,22 @@
 
 namespace App\Domains\Clinical\Actions;
 
+use App\Context\BranchContext;
 use App\Context\TenantContext;
 use App\Domains\Appointment\Services\CalendarChangePublisher;
 use App\Domains\Billing\Actions\CreateInvoiceFromVisitAction;
+use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Models\Appointment;
 use App\Models\Branch;
 use App\Models\BranchMembership;
+use App\Models\ClinicalNote;
 use App\Models\DentistChairSession;
 use App\Models\PatientVisit;
 use App\Models\QueueTicket;
 use App\Models\TenantMembership;
 use App\Models\User;
 use App\Models\VisitTreatmentLedger;
+use App\Services\Audit\SecurityAuditService;
 use Carbon\Carbon;
 use Carbon\CarbonImmutable;
 use DomainException;
@@ -53,10 +57,21 @@ class CompleteClinicalEncounterAction
      */
     public function execute(PatientVisit $visit, User $actor, array $data = []): array
     {
-        // 1. Strict Tenant Boundary Isolation
+        // 1. Strict Tenant, Subscription & Branch Boundary Isolation
         $tenantId = (int) TenantContext::current()->getTenantId();
         if ((int) $visit->tenant_id !== $tenantId) {
             throw new AccessDeniedHttpException('Cross-tenant clinical access is strictly denied.');
+        }
+
+        $effectiveAccess = app(EntitlementResolver::class)->resolveForTenant($tenantId);
+        if ($effectiveAccess->isReadOnly()) {
+            throw new AccessDeniedHttpException('READ_ONLY_MODE: Cannot complete clinical encounters while subscription is in read-only mode.');
+        }
+
+        $branchContext = BranchContext::current();
+        $activeBranchId = (int) ($branchContext?->getBranchId() ?? 0);
+        if ($activeBranchId > 0 && ! ($branchContext?->isOrgAdminBypass() ?? false) && (int) $visit->branch_id !== $activeBranchId) {
+            throw new AccessDeniedHttpException('Cross-branch encounter completion is prohibited.');
         }
 
         $tenantMembership = TenantMembership::where('tenant_id', $visit->tenant_id)
@@ -64,26 +79,21 @@ class CompleteClinicalEncounterAction
             ->where('status', 'active')
             ->first();
 
-        $actorRole = $tenantMembership?->role ?? $actor->role;
-
-        if (!$tenantMembership && !in_array($actorRole, ['admin', 'org_owner'], true)) {
+        if (! $tenantMembership) {
             throw new AccessDeniedHttpException('Actor is not a member of this clinic tenant.');
         }
 
-        // 2. Role Verification
-        if (!in_array($actorRole, ['doctor', 'staff', 'admin', 'org_owner'], true)) {
-            throw new AccessDeniedHttpException('Only authorized clinical staff may complete an encounter.');
+        // 2. Strict Verified Dentist Credential & Branch Membership Governance
+        if (! $actor->isVerifiedDentist($tenantId)) {
+            throw new AccessDeniedHttpException('Only a verified dentist may complete a clinical encounter.');
         }
 
-        // If actor is a doctor, verify branch membership
-        if ($actorRole === 'doctor') {
-            $isMember = BranchMembership::where('tenant_id', $visit->tenant_id)
-                ->where('branch_id', $visit->branch_id)
-                ->where('user_id', $actor->id)
-                ->where('status', 'active')
-                ->exists();
+        $tenantTracksBranches = BranchMembership::withoutGlobalScopes()
+            ->where('tenant_id', $visit->tenant_id)
+            ->exists();
 
-            if (!$isMember && (int) $visit->treating_doctor_id !== (int) $actor->id) {
+        if ($tenantTracksBranches && ! ($branchContext?->isOrgAdminBypass() ?? false)) {
+            if (! $actor->getActiveBranchMembership((int) $visit->tenant_id, (int) $visit->branch_id)) {
                 throw new AccessDeniedHttpException('Doctor is not authorized for this branch encounter.');
             }
         }
@@ -358,7 +368,37 @@ class CompleteClinicalEncounterAction
                 }
             }
 
-            // 11. Broadcast VISIT_COMPLETED Event
+            // 11. Sign and lock Clinical Note on encounter completion
+            $clinicalNote = ClinicalNote::withoutGlobalScopes()->firstOrCreate(
+                [
+                    'tenant_id' => $visit->tenant_id,
+                    'visit_id' => $lockedVisit->id,
+                ],
+                [
+                    'branch_id' => $lockedVisit->branch_id,
+                    'patient_id' => $lockedVisit->patient_id,
+                    'doctor_id' => $actor->id,
+                    'subjective' => $lockedVisit->chief_complaint ?? '',
+                    'objective' => '',
+                    'assessment' => '',
+                    'plan' => $data['clinical_summary'] ?? '',
+                    'is_locked' => true,
+                    'locked_at' => now(),
+                    'locked_by' => $actor->id,
+                    'version' => 1,
+                ]
+            );
+
+            if (! $clinicalNote->is_locked) {
+                $clinicalNote->update([
+                    'is_locked' => true,
+                    'locked_at' => now(),
+                    'locked_by' => $actor->id,
+                    'doctor_id' => $actor->id,
+                ]);
+            }
+
+            // 12. Broadcast VISIT_COMPLETED Event & Record Immutable Security Audit Event
             $this->calendarChangePublisher->record(
                 tenantId: $visit->tenant_id,
                 branchId: $visit->branch_id,
@@ -368,6 +408,24 @@ class CompleteClinicalEncounterAction
                 changeDate: $today,
                 dentistUserId: $visit->treating_doctor_id,
                 queueTicketId: $lockedVisit->queue_ticket_id
+            );
+
+            app(SecurityAuditService::class)->logSecurityEvent(
+                actorType: 'user',
+                actorId: (int) $actor->id,
+                action: 'clinical_encounter.completed',
+                tenantId: (int) $visit->tenant_id,
+                resourceType: 'patient_visit',
+                resourceId: $lockedVisit->id,
+                context: [
+                    'visit_id' => $lockedVisit->id,
+                    'patient_id' => $lockedVisit->patient_id,
+                    'branch_id' => $lockedVisit->branch_id,
+                    'follow_up_decision' => $followUpDecision,
+                    'total_billed' => $totalBilled,
+                    'total_paid' => $totalPaid,
+                    'balance_due' => $balanceDue,
+                ]
             );
 
             // 12. Build Receipt Line Items Payload

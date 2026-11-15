@@ -153,6 +153,7 @@ class DccLiveQueueOperationsTest extends TestCase
             'chair_count' => 1,
             'queue_status' => 'available',
         ]);
+        $this->profileA1->verify($this->orgAdminA);
 
         $this->dentistA2 = User::create([
             'first_name' => 'Clara',
@@ -184,6 +185,7 @@ class DccLiveQueueOperationsTest extends TestCase
             'chair_count' => 1,
             'queue_status' => 'available',
         ]);
+        $this->profileA2->verify($this->orgAdminA);
 
         // 4. Patients
         $this->patientA1 = $this->createPatientRecord($this->tenantA, $this->branchA1, [

@@ -88,7 +88,7 @@ class VisitCompletionTest extends TestCase
             'status' => 'active',
         ]);
 
-        DentistProfile::create([
+        $profileA = DentistProfile::create([
             'tenant_id' => $this->tenantA->id,
             'user_id' => $this->dentistA->id,
             'license_number' => 'DENT-10001',
@@ -96,6 +96,23 @@ class VisitCompletionTest extends TestCase
             'status' => 'active',
             'queue_status' => 'available',
         ]);
+
+        $adminA = User::create([
+            'first_name' => 'Owner',
+            'last_name' => 'SmileCare',
+            'email' => 'owner.a.' . uniqid() . '@smilecare.test',
+            'password' => bcrypt('Secret123!'),
+            'role' => 'admin',
+            'status' => 'active',
+        ]);
+        TenantMembership::create([
+            'tenant_id' => $this->tenantA->id,
+            'user_id' => $adminA->id,
+            'role' => 'org_owner',
+            'status' => 'active',
+            'joined_at' => now(),
+        ]);
+        $profileA->verify($adminA);
 
         // Patient A
         $phoneEnc = $this->cryptoService->encryptPhone('+639171234567');

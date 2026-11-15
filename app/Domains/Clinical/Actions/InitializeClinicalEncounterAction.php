@@ -5,7 +5,9 @@ namespace App\Domains\Clinical\Actions;
 use App\Context\BranchContext;
 use App\Context\TenantContext;
 use App\Domains\Patient\Services\PatientCryptoService;
+use App\Models\ClinicalFollowUp;
 use App\Models\ClinicalNote;
+use App\Models\PatientToothRecord;
 use App\Models\PatientVisit;
 use App\Models\User;
 use App\Models\VisitAttachment;
@@ -81,7 +83,7 @@ class InitializeClinicalEncounterAction
             );
         });
 
-        $note->load(['amendments.doctor', 'doctor']);
+        $note->load(['amendments.doctor', 'doctor', 'lockedByUser']);
 
         // Load Attachments (S1-09.2)
         $attachments = VisitAttachment::where('visit_id', $visit->id)
@@ -142,6 +144,139 @@ class InitializeClinicalEncounterAction
         $prevPaid = (float) $previousRows->sum('paid_amount');
         $previousBalance = max(0, $prevNet - $prevPaid);
 
+        $cryptoService = app(PatientCryptoService::class);
+        $allergiesText = $cryptoService->decryptClinicalText($visit->patient->allergies_ciphertext) ?? '';
+        $medicalAlertsText = $cryptoService->decryptClinicalText($visit->patient->medical_alerts_ciphertext) ?? '';
+        $emergencyContactPhone = $visit->patient->emergency_contact_phone_ciphertext
+            ? $cryptoService->decryptEmergencyPhone($visit->patient->emergency_contact_phone_ciphertext)
+            : null;
+
+        $treatingDoctorProfile = $visit->treatingDoctor?->getDentistProfile($tenantId);
+        $signerUser = $note->lockedByUser ?? $note->doctor;
+        $signerProfile = $note->is_locked ? $signerUser?->getDentistProfile($tenantId) : null;
+
+        // Longitudinal Patient History across Clinic Visits (Tab 3 & Tab 2 Safety Context)
+        $pastVisits = PatientVisit::where('tenant_id', $tenantId)
+            ->where('patient_id', $visit->patient_id)
+            ->where('status', '!=', 'cancelled')
+            ->with([
+                'treatingDoctor',
+                'branch',
+                'clinicalNote.amendments',
+                'treatmentLedgers',
+            ])
+            ->orderByDesc('started_at')
+            ->orderByDesc('id')
+            ->limit(20)
+            ->get()
+            ->map(function (PatientVisit $pastVisit) use ($visit) {
+                $pastNote = $pastVisit->clinicalNote;
+
+                return [
+                    'id' => (int) $pastVisit->id,
+                    'is_current' => (int) $pastVisit->id === (int) $visit->id,
+                    'visit_type' => $pastVisit->visit_type,
+                    'status' => $pastVisit->status,
+                    'started_at' => $pastVisit->started_at?->toIso8601String(),
+                    'completed_at' => $pastVisit->completed_at?->toIso8601String(),
+                    'chief_complaint' => $pastVisit->chief_complaint,
+                    'clinical_summary' => $pastVisit->clinical_summary,
+                    'doctor_name' => $pastVisit->treatingDoctor
+                        ? User::formatDoctorName($pastVisit->treatingDoctor)
+                        : 'Attending Dentist',
+                    'branch_name' => $pastVisit->branch?->name ?? 'Main Clinic',
+                    'soap_summary' => $pastNote ? [
+                        'subjective' => $pastNote->subjective ?? '',
+                        'objective' => $pastNote->objective ?? '',
+                        'assessment' => $pastNote->assessment ?? '',
+                        'plan' => $pastNote->plan ?? '',
+                        'is_locked' => (bool) $pastNote->is_locked,
+                    ] : null,
+                    'amendments_count' => $pastNote ? $pastNote->amendments->count() : 0,
+                    'procedures' => $pastVisit->treatmentLedgers->map(fn ($row) => [
+                        'id' => (int) $row->id,
+                        'procedure_name' => $row->finding,
+                        'tooth_numbers' => $row->tooth_number,
+                        'status' => $row->status ?? 'in_progress',
+                        'final_price' => round(max(0, (float) $row->fee - (float) $row->discount_amount), 2),
+                        'paid_amount' => round((float) $row->paid_amount, 2),
+                    ])->values()->all(),
+                ];
+            })
+            ->values()
+            ->all();
+
+        $pendingLedgerPlans = VisitTreatmentLedger::where('tenant_id', $tenantId)
+            ->where('patient_id', $visit->patient_id)
+            ->where('is_deleted', false)
+            ->where('status', 'planned')
+            ->orderByDesc('id')
+            ->limit(25)
+            ->get()
+            ->map(fn ($row) => [
+                'source' => 'ledger',
+                'id' => (int) $row->id,
+                'visit_id' => (int) $row->visit_id,
+                'tooth_number' => $row->tooth_number,
+                'procedure_name' => $row->finding,
+                'fee' => round(max(0, (float) $row->fee - (float) $row->discount_amount), 2),
+                'notes' => $row->remarks,
+            ]);
+
+        $proposedToothPlans = PatientToothRecord::where('tenant_id', $tenantId)
+            ->where('patient_id', $visit->patient_id)
+            ->where('is_active', true)
+            ->where('treatment_status', 'proposed')
+            ->orderByDesc('recorded_at')
+            ->limit(25)
+            ->get()
+            ->map(fn ($row) => [
+                'source' => 'odontogram',
+                'id' => (int) $row->id,
+                'visit_id' => $row->visit_id ? (int) $row->visit_id : null,
+                'tooth_number' => (string) $row->tooth_number,
+                'procedure_name' => $row->procedure_name ?: ucfirst(str_replace('_', ' ', $row->condition)),
+                'fee' => null,
+                'notes' => $row->notes,
+            ]);
+
+        $followUps = ClinicalFollowUp::where('tenant_id', $tenantId)
+            ->where('patient_id', $visit->patient_id)
+            ->orderByDesc('recommended_due_date')
+            ->orderByDesc('id')
+            ->limit(15)
+            ->get()
+            ->map(fn ($fu) => [
+                'id' => (int) $fu->id,
+                'followup_type' => $fu->followup_type,
+                'recommended_due_date' => $fu->recommended_due_date?->format('Y-m-d'),
+                'interval_label' => $fu->interval_label,
+                'status' => $fu->status,
+                'notes' => $fu->notes,
+            ])
+            ->values()
+            ->all();
+
+        $historicalAttachments = VisitAttachment::where('tenant_id', $tenantId)
+            ->where('patient_id', $visit->patient_id)
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->limit(30)
+            ->get()
+            ->map(fn ($att) => [
+                'id' => (int) $att->id,
+                'visit_id' => (int) $att->visit_id,
+                'attachment_type' => $att->attachment_type,
+                'caption' => $att->caption,
+                'file_name' => $att->file_name,
+                'file_size' => (int) $att->file_size,
+                'mime_type' => $att->mime_type,
+                'view_url' => route('app.clinical.attachments.show', ['visit' => $att->visit_id, 'attachment' => $att->id]),
+                'uploaded_at' => $att->created_at?->toIso8601String(),
+            ])
+            ->values()
+            ->all();
+
         return [
             'default_clinical_chart' => $defaultClinicalChart,
             'visit' => [
@@ -173,22 +308,27 @@ class InitializeClinicalEncounterAction
                 'gender' => $visit->patient->gender,
                 'contact_number' => $visit->patient->phone,
                 'emergency_contact' => $visit->patient->emergency_contact_name,
-                'allergies' => $this->splitClinicalList(
-                    app(PatientCryptoService::class)->decryptClinicalText($visit->patient->allergies_ciphertext)
-                ),
-                'medical_alerts' => $this->splitClinicalList(
-                    app(PatientCryptoService::class)->decryptClinicalText($visit->patient->medical_alerts_ciphertext)
-                ),
+                'emergency_contact_phone' => $emergencyContactPhone,
+                'allergies' => $this->splitClinicalList($allergiesText),
+                'medical_alerts' => $this->splitClinicalList($medicalAlertsText),
+                'allergies_text' => $allergiesText,
+                'medical_alerts_text' => $medicalAlertsText,
+                'medical_alerts_updated_at' => $visit->patient->medical_alerts_updated_at?->toIso8601String(),
             ],
             'treating_doctor' => [
-                'id' => $visit->treatingDoctor->id,
-                'name' => $visit->treatingDoctor->name,
-                'email' => $visit->treatingDoctor->email,
+                'id' => $visit->treatingDoctor?->id ?? $visit->treating_doctor_id,
+                'name' => $visit->treatingDoctor?->name ?? 'Attending Dentist',
+                'email' => $visit->treatingDoctor?->email,
+                'license_number' => $treatingDoctorProfile?->license_number,
+                'specialization' => $treatingDoctorProfile?->specialization,
+                'can_prescribe' => (bool) ($treatingDoctorProfile?->can_prescribe ?? false),
+                'verification_status' => $treatingDoctorProfile?->verification_status ?? 'unverified',
+                'is_verified' => (bool) ($treatingDoctorProfile?->isVerified() ?? false),
             ],
             'scheduled_doctor' => [
-                'id' => $visit->scheduledDoctor->id,
-                'name' => $visit->scheduledDoctor->name,
-                'email' => $visit->scheduledDoctor->email,
+                'id' => $visit->scheduledDoctor?->id ?? $visit->treatingDoctor?->id,
+                'name' => $visit->scheduledDoctor?->name ?? $visit->treatingDoctor?->name ?? 'Attending Dentist',
+                'email' => $visit->scheduledDoctor?->email ?? $visit->treatingDoctor?->email,
             ],
             'queue_ticket' => $visit->queueTicket ? [
                 'id' => $visit->queueTicket->id,
@@ -213,6 +353,8 @@ class InitializeClinicalEncounterAction
                 'plan' => $note->plan ?? '',
                 'is_locked' => (bool) $note->is_locked,
                 'locked_at' => $note->locked_at?->toIso8601String(),
+                'signed_by_name' => $note->is_locked && $signerUser ? User::formatDoctorName($signerUser) : null,
+                'signed_by_license' => $signerProfile?->license_number,
                 'version' => $note->version,
                 'amendments' => $note->amendments->map(fn ($a) => [
                     'id' => $a->id,
@@ -298,6 +440,12 @@ class InitializeClinicalEncounterAction
                 ],
             ],
             'odontogram' => $odontogramData,
+            'patient_history' => [
+                'past_visits' => $pastVisits,
+                'pending_treatment_plans' => $pendingLedgerPlans->concat($proposedToothPlans)->values()->all(),
+                'follow_ups' => $followUps,
+                'historical_attachments' => $historicalAttachments,
+            ],
         ];
     }
 

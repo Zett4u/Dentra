@@ -11,8 +11,12 @@ export interface EncounterPatient {
     gender: string | null;
     contact_number: string | null;
     emergency_contact: string | null;
+    emergency_contact_phone?: string | null;
     allergies?: string[];
     medical_alerts?: string[];
+    allergies_text?: string | null;
+    medical_alerts_text?: string | null;
+    medical_alerts_updated_at?: string | null;
 }
 
 export interface EncounterVisit {

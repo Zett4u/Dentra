@@ -10,6 +10,7 @@ use App\Domains\Patient\Services\PatientCryptoService;
 use App\Domains\Subscription\Providers\MockSubscriptionProvider;
 use App\Models\Branch;
 use App\Models\BranchMembership;
+use App\Models\DentistProfile;
 use App\Models\Invoice;
 use App\Models\Patient;
 use App\Models\PatientBranchAssignment;
@@ -100,6 +101,32 @@ class FormalInvoicingAndPaymentTest extends TestCase
             'role' => 'doctor',
             'status' => 'active',
         ]);
+
+        $profileA = DentistProfile::create([
+            'tenant_id' => $this->tenantA->id,
+            'user_id' => $this->dentistA->id,
+            'license_number' => 'PRC-INV-1001',
+            'specialization' => 'General Dentistry',
+            'status' => 'active',
+            'queue_status' => 'available',
+        ]);
+
+        $adminA = User::create([
+            'first_name' => 'Owner',
+            'last_name' => 'Dominguez',
+            'email' => 'owner.a.' . uniqid() . '@example.com',
+            'password' => bcrypt('password'),
+            'role' => 'admin',
+            'status' => 'active',
+        ]);
+        TenantMembership::create([
+            'tenant_id' => $this->tenantA->id,
+            'user_id' => $adminA->id,
+            'role' => 'org_owner',
+            'status' => 'active',
+            'joined_at' => now(),
+        ]);
+        $profileA->verify($adminA);
 
         BranchMembership::create([
             'tenant_id' => $this->tenantA->id,

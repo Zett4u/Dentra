@@ -12,11 +12,81 @@ import { CompleteVisitModal } from '@/Components/Clinical/CompleteVisitModal';
 import { VisitReceiptModal } from '@/Components/Clinical/VisitReceiptModal';
 import PatientPackageTab from '@/Components/Clinical/PatientPackageTab';
 
+interface PatientHistoryPastVisit {
+    id: number;
+    is_current: boolean;
+    visit_type: string;
+    status: string;
+    started_at: string | null;
+    completed_at: string | null;
+    chief_complaint: string | null;
+    clinical_summary: string | null;
+    doctor_name: string;
+    branch_name: string;
+    soap_summary: {
+        subjective: string;
+        objective: string;
+        assessment: string;
+        plan: string;
+        is_locked: boolean;
+    } | null;
+    amendments_count: number;
+    procedures: Array<{
+        id: number;
+        procedure_name: string;
+        tooth_numbers: string | null;
+        status: string;
+        final_price: number;
+        paid_amount: number;
+    }>;
+}
+
+interface PatientHistoryPayload {
+    past_visits: PatientHistoryPastVisit[];
+    pending_treatment_plans: Array<{
+        source: 'ledger' | 'odontogram';
+        id: number;
+        visit_id: number | null;
+        tooth_number: string | null;
+        procedure_name: string;
+        fee: number | null;
+        notes: string | null;
+    }>;
+    follow_ups: Array<{
+        id: number;
+        followup_type: string;
+        recommended_due_date: string | null;
+        interval_label: string | null;
+        status: string;
+        notes: string | null;
+    }>;
+    historical_attachments: Array<{
+        id: number;
+        visit_id: number;
+        attachment_type: string;
+        caption: string | null;
+        file_name: string;
+        file_size: number;
+        mime_type: string | null;
+        view_url: string;
+        uploaded_at: string | null;
+    }>;
+}
+
 interface EncounterPayload {
     default_clinical_chart?: 'digital_index_card' | 'odontogram' | 'split';
     visit: EncounterVisit;
     patient: EncounterPatient;
-    treating_doctor: { id: number; name: string; email: string };
+    treating_doctor: {
+        id: number;
+        name: string;
+        email: string;
+        license_number?: string | null;
+        specialization?: string | null;
+        can_prescribe?: boolean;
+        verification_status?: string;
+        is_verified?: boolean;
+    };
     scheduled_doctor: { id: number; name: string; email: string };
     queue_ticket: {
         id: number;
@@ -41,6 +111,7 @@ interface EncounterPayload {
         patient_balance_summary: PatientBalanceSummary;
     };
     odontogram?: OdontogramPayload;
+    patient_history?: PatientHistoryPayload;
 }
 
 interface WorkspaceProps {
@@ -64,6 +135,12 @@ export default function Workspace({ encounter }: WorkspaceProps) {
 
     // Visit Completion & Receipt State (S1-09.4, Manual pp. 89–95)
     const [currentVisit, setCurrentVisit] = useState<EncounterVisit>(visit);
+    const [patientState, setPatientState] = useState<EncounterPatient>(patient);
+    const [noteLockedState, setNoteLockedState] = useState<boolean>(Boolean(clinical_note.is_locked));
+    const [allergiesInput, setAllergiesInput] = useState<string>(patient.allergies_text || (patient.allergies || []).join(', '));
+    const [medicalAlertsInput, setMedicalAlertsInput] = useState<string>(patient.medical_alerts_text || (patient.medical_alerts || []).join(', '));
+    const [isSavingAlerts, setIsSavingAlerts] = useState<boolean>(false);
+    const [alertsFeedback, setAlertsFeedback] = useState<string | null>(null);
     const [isCompleteModalOpen, setIsCompleteModalOpen] = useState(false);
     const [isReceiptModalOpen, setIsReceiptModalOpen] = useState(false);
     const [latestLedgerRows, setLatestLedgerRows] = useState<TreatmentLedgerRow[]>(ledger?.rows || []);
@@ -79,6 +156,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
             status: 'completed',
             completed_at: new Date().toISOString(),
         }));
+        setNoteLockedState(true);
         if (result.receipt) {
             setCompletedReceipt(result.receipt);
         }
@@ -97,7 +175,44 @@ export default function Workspace({ encounter }: WorkspaceProps) {
             sharedProps.navigation?.is_read_only ??
             false
     );
-    const isEncounterLocked = isReadOnly || clinical_note.is_locked || currentVisit.status === 'completed';
+    const isEncounterLocked = isReadOnly || noteLockedState || currentVisit.status === 'completed';
+
+    const splitAlertTokens = (raw: string) =>
+        raw
+            .split(/[,;\n]+/)
+            .map((item) => item.trim())
+            .filter(Boolean);
+
+    const handleSaveMedicalAlerts = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (isReadOnly) return;
+        setIsSavingAlerts(true);
+        setAlertsFeedback(null);
+
+        try {
+            const response = await axios.patch(`/app/patients/${patientState.id}/medical-alerts`, {
+                allergies_summary: allergiesInput.trim() || null,
+                medical_alerts_summary: medicalAlertsInput.trim() || null,
+            });
+            if (response.data?.success) {
+                setPatientState((prev) => ({
+                    ...prev,
+                    allergies_text: allergiesInput.trim() || null,
+                    medical_alerts_text: medicalAlertsInput.trim() || null,
+                    allergies: splitAlertTokens(allergiesInput),
+                    medical_alerts: splitAlertTokens(medicalAlertsInput),
+                    medical_alerts_updated_at: new Date().toISOString(),
+                }));
+                setAlertsFeedback('Clinical safety alerts updated.');
+            } else {
+                setAlertsFeedback(response.data?.message || 'Unable to update medical alerts.');
+            }
+        } catch (err: any) {
+            setAlertsFeedback(err.response?.data?.message || err.message || 'Network error saving medical alerts.');
+        } finally {
+            setIsSavingAlerts(false);
+        }
+    };
 
     const handleRevert = async () => {
         if (!queue_ticket?.id) {
@@ -179,7 +294,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
             <div className="min-h-screen bg-slate-50 flex flex-col">
                 {/* 1. Master Workspace Patient Header */}
                 <WorkspaceHeader
-                    patient={patient}
+                    patient={patientState}
                     visit={currentVisit}
                     treatingDoctor={treating_doctor}
                     scheduledDoctor={scheduled_doctor}
@@ -187,6 +302,62 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                     onOpenCompleteModal={isReadOnly ? undefined : () => setIsCompleteModalOpen(true)}
                     onViewReceipt={completedReceipt ? () => setIsReceiptModalOpen(true) : undefined}
                 />
+
+                {/* Clinical Safety & Medical Alerts Banner */}
+                <div
+                    data-testid="cw-medical-alerts-banner"
+                    className={`border-b ${
+                        (patientState.allergies && patientState.allergies.length > 0) ||
+                        (patientState.medical_alerts && patientState.medical_alerts.length > 0)
+                            ? 'bg-rose-50 border-rose-200'
+                            : 'bg-slate-50 border-slate-200'
+                    }`}
+                >
+                    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-bold uppercase tracking-wider text-slate-700">
+                                Clinical Alerts:
+                            </span>
+                            {patientState.allergies && patientState.allergies.length > 0 && (
+                                <div className="inline-flex flex-wrap items-center gap-1">
+                                    {patientState.allergies.map((allergy, idx) => (
+                                        <span
+                                            key={`allergy-${idx}`}
+                                            className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-300 font-bold text-[11px]"
+                                        >
+                                            Allergy: {allergy}
+                                        </span>
+                                    ))}
+                                </div>
+                            )}
+                            {patientState.medical_alerts && patientState.medical_alerts.length > 0 && (
+                                <div className="inline-flex flex-wrap items-center gap-1">
+                                    {patientState.medical_alerts.map((alertItem, idx) => (
+                                        <span
+                                            key={`alert-${idx}`}
+                                            className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 font-bold text-[11px]"
+                                        >
+                                            Alert: {alertItem}
+                                        </span>
+                                    ))}
+                                </div>
+                            )}
+                            {(!patientState.allergies || patientState.allergies.length === 0) &&
+                                (!patientState.medical_alerts || patientState.medical_alerts.length === 0) && (
+                                    <span className="text-slate-500">
+                                        No allergies or medical alerts recorded for this patient.
+                                    </span>
+                                )}
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => setActiveTab('overview')}
+                            className="text-blue-700 hover:text-blue-900 font-semibold hover:underline cursor-pointer"
+                        >
+                            Update Safety Alerts &rarr;
+                        </button>
+                    </div>
+                </div>
 
                 {/* 2. Workspace Navigation Tabs (Mirrors Legacy V1 Tabs) */}
                 <div className="bg-white border-b border-slate-200">
@@ -366,6 +537,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                 visitId={currentVisit.id}
                                 initialNote={clinical_note}
                                 isLocked={isEncounterLocked}
+                                onNoteSigned={() => setNoteLockedState(true)}
                             />
 
                             {/* Clinical File Attachments & Photos (S1-09.2, Manual pp. 80–88) */}
@@ -469,34 +641,198 @@ export default function Workspace({ encounter }: WorkspaceProps) {
 
                     {/* TAB 2: Overview */}
                     {activeTab === 'overview' && (
-                        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
-                            <h3 className="text-sm font-bold text-slate-900 border-b border-slate-100 pb-3">
-                                Patient Demographic & Contact Details
-                            </h3>
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-                                <div>
-                                    <span className="font-semibold text-slate-500 block">Full Name:</span>
-                                    <span className="text-slate-900 font-medium">{patient.name}</span>
+                        <div className="space-y-6">
+                            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                                {/* Demographics & Emergency Contact */}
+                                <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
+                                    <h3 className="text-sm font-bold text-slate-900 border-b border-slate-100 pb-3">
+                                        Patient Demographic &amp; Contact Details
+                                    </h3>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                                        <div>
+                                            <span className="font-semibold text-slate-500 block">Full Name:</span>
+                                            <span className="text-slate-900 font-medium">{patientState.name}</span>
+                                        </div>
+                                        <div>
+                                            <span className="font-semibold text-slate-500 block">Chart Number:</span>
+                                            <span className="text-slate-900 font-mono">#{patientState.chart_number || 'N/A'}</span>
+                                        </div>
+                                        <div>
+                                            <span className="font-semibold text-slate-500 block">Date of Birth:</span>
+                                            <span className="text-slate-900">{patientState.date_of_birth || 'Not recorded'}</span>
+                                        </div>
+                                        <div>
+                                            <span className="font-semibold text-slate-500 block">Gender:</span>
+                                            <span className="text-slate-900 capitalize">{patientState.gender || 'Not specified'}</span>
+                                        </div>
+                                        <div>
+                                            <span className="font-semibold text-slate-500 block">Contact Phone:</span>
+                                            <span className="text-slate-900 font-mono">{patientState.contact_number || 'None'}</span>
+                                        </div>
+                                        <div>
+                                            <span className="font-semibold text-slate-500 block">Emergency Contact:</span>
+                                            <span className="text-slate-900">
+                                                {patientState.emergency_contact || 'None'}
+                                                {patientState.emergency_contact_phone ? ` (${patientState.emergency_contact_phone})` : ''}
+                                            </span>
+                                        </div>
+                                    </div>
                                 </div>
-                                <div>
-                                    <span className="font-semibold text-slate-500 block">Chart Number:</span>
-                                    <span className="text-slate-900 font-mono">#{patient.chart_number || 'N/A'}</span>
+
+                                {/* Attending Doctor Verification Card */}
+                                <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
+                                    <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                                        <h3 className="text-sm font-bold text-slate-900">
+                                            Attending Practitioner Credentials
+                                        </h3>
+                                        <span
+                                            className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+                                                treating_doctor.is_verified
+                                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                                    : 'bg-amber-50 text-amber-800 border-amber-200'
+                                            }`}
+                                        >
+                                            {treating_doctor.is_verified ? 'Verified Practitioner' : 'Pending Verification'}
+                                        </span>
+                                    </div>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                                        <div>
+                                            <span className="font-semibold text-slate-500 block">Treating Dentist:</span>
+                                            <span className="text-slate-900 font-semibold">{treating_doctor.name}</span>
+                                        </div>
+                                        <div>
+                                            <span className="font-semibold text-slate-500 block">PRC License No.:</span>
+                                            <span className="text-slate-900 font-mono">{treating_doctor.license_number || 'Not on file'}</span>
+                                        </div>
+                                        <div>
+                                            <span className="font-semibold text-slate-500 block">Specialization:</span>
+                                            <span className="text-slate-900">{treating_doctor.specialization || 'General Dentistry'}</span>
+                                        </div>
+                                        <div>
+                                            <span className="font-semibold text-slate-500 block">Prescription Authority:</span>
+                                            <span className="text-slate-900 font-medium">{treating_doctor.can_prescribe ? 'Authorized' : 'Restricted'}</span>
+                                        </div>
+                                    </div>
                                 </div>
-                                <div>
-                                    <span className="font-semibold text-slate-500 block">Date of Birth:</span>
-                                    <span className="text-slate-900">{patient.date_of_birth || 'Not recorded'}</span>
+                            </div>
+
+                            {/* Live Chairside Allergies & Medical Alerts Editor */}
+                            <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
+                                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                                    <div>
+                                        <h3 className="text-sm font-bold text-slate-900">
+                                            Allergies &amp; Medical Alerts (Live Chairside Update)
+                                        </h3>
+                                        <p className="text-[11px] text-slate-500">
+                                            Comma-separated critical allergies, drug sensitivities, and medical alerts persisted directly to patient record.
+                                        </p>
+                                    </div>
+                                    {patientState.medical_alerts_updated_at && (
+                                        <span className="text-[11px] text-slate-400">
+                                            Updated {new Date(patientState.medical_alerts_updated_at).toLocaleString()}
+                                        </span>
+                                    )}
                                 </div>
-                                <div>
-                                    <span className="font-semibold text-slate-500 block">Gender:</span>
-                                    <span className="text-slate-900 capitalize">{patient.gender || 'Not specified'}</span>
+
+                                <form onSubmit={(e) => { void handleSaveMedicalAlerts(e); }} className="space-y-4">
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                        <div>
+                                            <label className="block text-xs font-semibold text-slate-700 mb-1">
+                                                Allergies Summary
+                                            </label>
+                                            <textarea
+                                                rows={3}
+                                                disabled={isReadOnly}
+                                                data-testid="cw-input-allergies"
+                                                value={allergiesInput}
+                                                onChange={(e) => setAllergiesInput(e.target.value)}
+                                                placeholder="e.g., Penicillin, Latex, NSAIDs"
+                                                className="w-full text-xs rounded-lg border border-slate-200 p-2.5 focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                                            />
+                                        </div>
+                                        <div>
+                                            <label className="block text-xs font-semibold text-slate-700 mb-1">
+                                                Medical Alerts &amp; Conditions
+                                            </label>
+                                            <textarea
+                                                rows={3}
+                                                disabled={isReadOnly}
+                                                data-testid="cw-input-medical-alerts"
+                                                value={medicalAlertsInput}
+                                                onChange={(e) => setMedicalAlertsInput(e.target.value)}
+                                                placeholder="e.g., Hypertension, Anticoagulant therapy, Pregnancy"
+                                                className="w-full text-xs rounded-lg border border-slate-200 p-2.5 focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                                            />
+                                        </div>
+                                    </div>
+                                    <div className="flex flex-wrap items-center justify-between gap-3">
+                                        <div className="text-xs font-medium text-emerald-700">
+                                            {alertsFeedback}
+                                        </div>
+                                        <button
+                                            type="submit"
+                                            disabled={isReadOnly || isSavingAlerts}
+                                            data-testid="btn-save-medical-alerts"
+                                            className="px-4 py-2 text-xs font-bold text-white bg-slate-900 hover:bg-slate-800 rounded-xl shadow-xs disabled:opacity-50"
+                                        >
+                                            {isSavingAlerts ? 'Saving...' : 'Save Safety Alerts'}
+                                        </button>
+                                    </div>
+                                </form>
+                            </div>
+
+                            {/* Pending Treatment Plans & Follow-Ups */}
+                            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                                <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-3">
+                                    <h3 className="text-sm font-bold text-slate-900 border-b border-slate-100 pb-2.5">
+                                        Pending Treatment Plans ({encounter.patient_history?.pending_treatment_plans.length ?? 0})
+                                    </h3>
+                                    {!encounter.patient_history?.pending_treatment_plans.length ? (
+                                        <p className="text-xs text-slate-400">No pending planned procedures for this patient.</p>
+                                    ) : (
+                                        <div className="divide-y divide-slate-100 text-xs">
+                                            {encounter.patient_history.pending_treatment_plans.map((plan) => (
+                                                <div key={`${plan.source}-${plan.id}`} className="py-2 flex items-center justify-between gap-2">
+                                                    <div>
+                                                        <div className="font-semibold text-slate-900">
+                                                            {plan.tooth_number ? `Tooth ${plan.tooth_number} · ` : ''}
+                                                            {plan.procedure_name}
+                                                        </div>
+                                                        {plan.notes && <div className="text-[11px] text-slate-500">{plan.notes}</div>}
+                                                    </div>
+                                                    {plan.fee !== null && (
+                                                        <span className="font-mono font-semibold text-slate-700">₱{plan.fee.toFixed(2)}</span>
+                                                    )}
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
                                 </div>
-                                <div>
-                                    <span className="font-semibold text-slate-500 block">Contact Phone:</span>
-                                    <span className="text-slate-900 font-mono">{patient.contact_number || 'None'}</span>
-                                </div>
-                                <div>
-                                    <span className="font-semibold text-slate-500 block">Emergency Contact:</span>
-                                    <span className="text-slate-900">{patient.emergency_contact || 'None'}</span>
+
+                                <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-3">
+                                    <h3 className="text-sm font-bold text-slate-900 border-b border-slate-100 pb-2.5">
+                                        Scheduled Follow-Ups ({encounter.patient_history?.follow_ups.length ?? 0})
+                                    </h3>
+                                    {!encounter.patient_history?.follow_ups.length ? (
+                                        <p className="text-xs text-slate-400">No follow-up recalls scheduled.</p>
+                                    ) : (
+                                        <div className="divide-y divide-slate-100 text-xs">
+                                            {encounter.patient_history.follow_ups.map((fu) => (
+                                                <div key={fu.id} className="py-2 flex items-center justify-between gap-2">
+                                                    <div>
+                                                        <div className="font-semibold text-slate-900">
+                                                            {fu.interval_label || fu.followup_type}
+                                                        </div>
+                                                        {fu.notes && <div className="text-[11px] text-slate-500">{fu.notes}</div>}
+                                                    </div>
+                                                    <div className="text-right">
+                                                        <div className="font-mono text-slate-700">{fu.recommended_due_date || '—'}</div>
+                                                        <span className="text-[10px] uppercase font-bold text-emerald-700">{fu.status}</span>
+                                                    </div>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
                                 </div>
                             </div>
                         </div>
@@ -504,14 +840,111 @@ export default function Workspace({ encounter }: WorkspaceProps) {
 
                     {/* TAB 3: Timeline & History */}
                     {activeTab === 'timeline' && (
-                        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
-                            <h3 className="text-sm font-bold text-slate-900 border-b border-slate-100 pb-3">
-                                Encounter Session Timeline
-                            </h3>
-                            <div className="text-xs text-slate-600 space-y-2">
-                                <p>• Encounter initialized at: <strong>{visit.started_at ? new Date(visit.started_at).toLocaleString() : 'N/A'}</strong></p>
-                                <p>• Chief Complaint: <em>{visit.chief_complaint || 'None recorded at check-in'}</em></p>
-                                <p>• Primary Attending Doctor: <strong>{treating_doctor.name}</strong></p>
+                        <div className="space-y-6">
+                            <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
+                                <h3 className="text-sm font-bold text-slate-900 border-b border-slate-100 pb-3">
+                                    Past Consultations &amp; Encounter History ({encounter.patient_history?.past_visits.length ?? 0})
+                                </h3>
+                                {!encounter.patient_history?.past_visits.length ? (
+                                    <div className="text-xs text-slate-600 space-y-2">
+                                        <p>• Encounter initialized at: <strong>{visit.started_at ? new Date(visit.started_at).toLocaleString() : 'N/A'}</strong></p>
+                                        <p>• Chief Complaint: <em>{visit.chief_complaint || 'None recorded at check-in'}</em></p>
+                                        <p>• Primary Attending Doctor: <strong>{treating_doctor.name}</strong></p>
+                                    </div>
+                                ) : (
+                                    <div className="space-y-4">
+                                        {encounter.patient_history.past_visits.map((pv) => (
+                                            <div
+                                                key={pv.id}
+                                                className={`p-4 rounded-xl border text-xs space-y-2 ${
+                                                    pv.is_current ? 'border-blue-200 bg-blue-50/40' : 'border-slate-200 bg-slate-50/40'
+                                                }`}
+                                            >
+                                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                                    <div className="flex flex-wrap items-center gap-2">
+                                                        <span className="font-bold text-slate-900">
+                                                            {pv.started_at ? new Date(pv.started_at).toLocaleString() : `Visit #${pv.id}`}
+                                                        </span>
+                                                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-white border border-slate-200 text-slate-700">
+                                                            {pv.status}
+                                                        </span>
+                                                        {pv.is_current && (
+                                                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-600 text-white">
+                                                                Current Encounter
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                    {!pv.is_current && (
+                                                        <a
+                                                            href={`/app/clinical/encounters/${pv.id}`}
+                                                            className="text-blue-700 hover:text-blue-900 font-semibold hover:underline"
+                                                        >
+                                                            Open Encounter &rarr;
+                                                        </a>
+                                                    )}
+                                                </div>
+                                                <div className="text-slate-600">
+                                                    <strong>{pv.doctor_name}</strong> · {pv.branch_name}
+                                                    {pv.chief_complaint ? ` · Complaint: ${pv.chief_complaint}` : ''}
+                                                </div>
+                                                {pv.soap_summary && (pv.soap_summary.subjective || pv.soap_summary.objective || pv.soap_summary.assessment || pv.soap_summary.plan) && (
+                                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2 p-2.5 rounded-lg bg-white border border-slate-200/80 text-[11px]">
+                                                        {pv.soap_summary.subjective && <div><strong>S:</strong> {pv.soap_summary.subjective}</div>}
+                                                        {pv.soap_summary.objective && <div><strong>O:</strong> {pv.soap_summary.objective}</div>}
+                                                        {pv.soap_summary.assessment && <div><strong>A:</strong> {pv.soap_summary.assessment}</div>}
+                                                        {pv.soap_summary.plan && <div><strong>P:</strong> {pv.soap_summary.plan}</div>}
+                                                    </div>
+                                                )}
+                                                {pv.procedures.length > 0 && (
+                                                    <div className="flex flex-wrap gap-1.5">
+                                                        {pv.procedures.map((proc) => (
+                                                            <span
+                                                                key={proc.id}
+                                                                className="px-2 py-0.5 rounded bg-white border border-slate-200 text-[11px] text-slate-700"
+                                                            >
+                                                                {proc.tooth_numbers ? `#${proc.tooth_numbers} ` : ''}
+                                                                {proc.procedure_name} (₱{proc.final_price.toFixed(2)})
+                                                            </span>
+                                                        ))}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* Historical Attachments */}
+                            <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-3">
+                                <h3 className="text-sm font-bold text-slate-900 border-b border-slate-100 pb-2.5">
+                                    Historical Clinical Documents &amp; X-Rays ({encounter.patient_history?.historical_attachments.length ?? 0})
+                                </h3>
+                                {!encounter.patient_history?.historical_attachments.length ? (
+                                    <p className="text-xs text-slate-400">No historical radiographs or documents on file.</p>
+                                ) : (
+                                    <div className="divide-y divide-slate-100 text-xs">
+                                        {encounter.patient_history.historical_attachments.map((att) => (
+                                            <div key={att.id} className="py-2.5 flex items-center justify-between gap-3">
+                                                <div className="min-w-0">
+                                                    <div className="font-semibold text-slate-900 truncate">{att.file_name}</div>
+                                                    <div className="text-[11px] text-slate-500">
+                                                        {att.attachment_type}
+                                                        {att.caption ? ` · ${att.caption}` : ''}
+                                                        {att.uploaded_at ? ` · ${new Date(att.uploaded_at).toLocaleDateString()}` : ''}
+                                                    </div>
+                                                </div>
+                                                <a
+                                                    href={att.view_url}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    className="shrink-0 px-3 py-1 rounded-lg text-[11px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700"
+                                                >
+                                                    View
+                                                </a>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
                             </div>
                         </div>
                     )}

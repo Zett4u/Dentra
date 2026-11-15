@@ -11,9 +11,11 @@ use App\Domains\Queue\Actions\CheckInQueueTicketAction;
 use App\Domains\Queue\Actions\ClaimNextQueuePatientAction;
 use App\Domains\Queue\Actions\MarkQueueNoShowAction;
 use App\Domains\Queue\Actions\RevertQueueTicketAction;
+use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\AssignQueueDentistRequest;
 use App\Http\Requests\StoreQueueTicketRequest;
+use App\Models\BranchMembership;
 use App\Models\QueueTicket;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -42,6 +44,41 @@ class QueueTicketController extends Controller
     }
 
     /**
+     * Enforce non-read-only subscription before any queue mutation.
+     */
+    private function assertQueueWriteAllowed(int $tenantId): void
+    {
+        $effectiveAccess = app(EntitlementResolver::class)->resolveForTenant($tenantId);
+        if ($effectiveAccess->isReadOnly()) {
+            abort(403, 'READ_ONLY_MODE: Queue operations are disabled while the subscription is in read-only mode.');
+        }
+    }
+
+    /**
+     * Enforce verified dentist standing, branch membership, and active subscription for chair operations.
+     */
+    private function assertVerifiedChairOperator(Request $request, int $tenantId, int $branchId): void
+    {
+        $this->assertQueueWriteAllowed($tenantId);
+
+        $actor = $request->user();
+        if (! $actor || ! $actor->isVerifiedDentist($tenantId)) {
+            abort(403, 'UNVERIFIED_DENTIST: Active PRC license verification is required to call, claim, revert, or manage chair consultations.');
+        }
+
+        $branchContext = BranchContext::current();
+        $tenantTracksBranches = BranchMembership::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->exists();
+
+        if ($tenantTracksBranches && ! ($branchContext?->isOrgAdminBypass() ?? false)) {
+            if (! $actor->getActiveBranchMembership($tenantId, $branchId)) {
+                abort(403, 'BRANCH_ACCESS_DENIED: Doctor does not hold active membership in the selected branch.');
+            }
+        }
+    }
+
+    /**
      * Reception check-in: Admittance to clinic queue.
      */
     public function store(
@@ -49,6 +86,7 @@ class QueueTicketController extends Controller
         CheckInQueueTicketAction $action
     ): JsonResponse {
         [$tenantId, $branchId] = $this->requireTenantAndBranch();
+        $this->assertQueueWriteAllowed($tenantId);
 
         $data = array_merge($request->validated(), [
             'tenant_id' => $tenantId,
@@ -92,6 +130,7 @@ class QueueTicketController extends Controller
         AssignAlternateDentistAction $action
     ): JsonResponse {
         [$tenantId, $branchId] = $this->requireTenantAndBranch();
+        $this->assertQueueWriteAllowed($tenantId);
 
         $ticket = QueueTicket::where('id', (int) $ticketId)
             ->where('tenant_id', $tenantId)
@@ -135,6 +174,7 @@ class QueueTicketController extends Controller
         CancelQueueTicketAction $action
     ): JsonResponse {
         [$tenantId, $branchId] = $this->requireTenantAndBranch();
+        $this->assertQueueWriteAllowed($tenantId);
 
         $ticket = QueueTicket::where('id', (int) $ticketId)
             ->where('tenant_id', $tenantId)
@@ -180,6 +220,7 @@ class QueueTicketController extends Controller
         ClaimNextQueuePatientAction $action
     ): JsonResponse {
         [$tenantId, $branchId] = $this->requireTenantAndBranch();
+        $this->assertVerifiedChairOperator($request, $tenantId, $branchId);
 
         $dentistUserId = (int) ($request->input('dentist_user_id') ?: $request->user()->id);
 
@@ -228,6 +269,7 @@ class QueueTicketController extends Controller
         CallQueuePatientAction $action
     ): JsonResponse {
         [$tenantId, $branchId] = $this->requireTenantAndBranch();
+        $this->assertVerifiedChairOperator($request, $tenantId, $branchId);
 
         $ticket = QueueTicket::where('id', (int) $ticketId)
             ->where('tenant_id', $tenantId)
@@ -272,6 +314,7 @@ class QueueTicketController extends Controller
         CallQueuePatientAction $action
     ): JsonResponse {
         [$tenantId, $branchId] = $this->requireTenantAndBranch();
+        $this->assertVerifiedChairOperator($request, $tenantId, $branchId);
 
         $ticket = QueueTicket::where('id', (int) $ticketId)
             ->where('tenant_id', $tenantId)
@@ -316,6 +359,7 @@ class QueueTicketController extends Controller
         RevertQueueTicketAction $action
     ): JsonResponse {
         [$tenantId, $branchId] = $this->requireTenantAndBranch();
+        $this->assertVerifiedChairOperator($request, $tenantId, $branchId);
 
         $ticket = QueueTicket::where('id', (int) $ticketId)
             ->where('tenant_id', $tenantId)
@@ -358,6 +402,7 @@ class QueueTicketController extends Controller
         MarkQueueNoShowAction $action
     ): JsonResponse {
         [$tenantId, $branchId] = $this->requireTenantAndBranch();
+        $this->assertVerifiedChairOperator($request, $tenantId, $branchId);
 
         $ticket = QueueTicket::where('id', (int) $ticketId)
             ->where('tenant_id', $tenantId)

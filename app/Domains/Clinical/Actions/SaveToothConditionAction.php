@@ -73,9 +73,9 @@ class SaveToothConditionAction
             throw new AccessDeniedHttpException('User does not belong to active tenant.');
         }
 
-        // 2. Role authorization (Doctor only or tenant admin)
-        if (! in_array($membership->role, ['doctor', 'admin', 'org_owner'], true) && $actor->role !== 'doctor') {
-            throw new AccessDeniedHttpException('Only authorized dental practitioners can update tooth conditions.');
+        // 2. Role & Credential Authorization (Verified Dentist strictly required)
+        if (! $actor->isVerifiedDentist($tenantId)) {
+            throw new AccessDeniedHttpException('Only verified dental practitioners can update tooth conditions.');
         }
 
         // 3. Verify Patient exists in Tenant
@@ -153,7 +153,7 @@ class SaveToothConditionAction
             foreach ($toothNumbers as $tooth) {
                 $tooth = (int) $tooth;
                 if (! in_array($tooth, self::VALID_TEETH, true)) {
-                    continue;
+                    throw new BadRequestHttpException("Invalid FDI tooth number: {$tooth}");
                 }
 
                 $dentitionType = $tooth >= 51 ? 'primary' : 'permanent';

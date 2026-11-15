@@ -2,14 +2,18 @@
 
 namespace App\Http\Controllers\Web;
 
+use App\Context\BranchContext;
 use App\Context\TenantContext;
 use App\Domains\Clinical\Actions\CompleteClinicalEncounterAction;
 use App\Domains\Clinical\Actions\InitializeClinicalEncounterAction;
 use App\Http\Controllers\Controller;
+use App\Models\BranchMembership;
 use App\Models\ClinicalNote;
 use App\Models\ClinicalNoteAmendment;
 use App\Models\Invoice;
 use App\Models\PatientVisit;
+use App\Models\User;
+use App\Services\Audit\SecurityAuditService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -45,28 +49,55 @@ class ClinicalWorkspaceController extends Controller
     }
 
     /**
-     * Auto-save or update SOAP clinical notes for an open visit.
+     * Auto-save, update, or clinically sign and lock SOAP clinical notes for an open visit.
      */
     public function saveNotes(Request $request, int $visit): JsonResponse
     {
-        $tenantId = (int) TenantContext::current()->getTenantId();
-        $this->assertClinicalWriteAllowed($tenantId);
+        $tenantContext = TenantContext::current();
+        if (! $tenantContext) {
+            abort(403, 'TENANT_CONTEXT_REQUIRED');
+        }
+        $tenantId = (int) $tenantContext->getTenantId();
+        $patientVisit = PatientVisit::where('id', $visit)
+            ->where('tenant_id', $tenantId)
+            ->firstOrFail();
+
+        $this->assertVerifiedClinicalDentist($request, $tenantId, $patientVisit);
         $actor = $request->user();
+
         $validated = $request->validate([
             'subjective' => ['nullable', 'string'],
             'objective' => ['nullable', 'string'],
             'assessment' => ['nullable', 'string'],
             'plan' => ['nullable', 'string'],
             'version' => ['nullable', 'integer'],
+            'sign' => ['nullable', 'boolean'],
         ]);
 
-        $note = ClinicalNote::where('visit_id', $visit)
-            ->where('tenant_id', $tenantId)
-            ->first();
-
-        if (! $note) {
-            throw new NotFoundHttpException('Clinical note not found for this encounter.');
+        if ($patientVisit->status === 'completed') {
+            return response()->json([
+                'success' => false,
+                'message' => 'This encounter is already completed and locked. Please append an amendment.',
+            ], 422);
         }
+
+        $note = ClinicalNote::firstOrCreate(
+            [
+                'tenant_id' => $tenantId,
+                'visit_id' => $patientVisit->id,
+            ],
+            [
+                'branch_id' => $patientVisit->branch_id,
+                'patient_id' => $patientVisit->patient_id,
+                'doctor_id' => $actor->id,
+                'subjective' => ($patientVisit->chief_complaint ?: $patientVisit->appointment?->purpose) ?? '',
+                'objective' => '',
+                'assessment' => '',
+                'plan' => '',
+                'is_locked' => false,
+                'version' => 1,
+            ]
+        );
 
         if ($note->is_locked) {
             return response()->json([
@@ -80,22 +111,54 @@ class ClinicalWorkspaceController extends Controller
             throw new ConflictHttpException('The clinical note was modified by another session. Please reload to avoid overwriting changes.');
         }
 
-        DB::transaction(function () use ($note, $validated, $actor) {
-            $note->fill([
-                'subjective' => $validated['subjective'] ?? $note->subjective,
-                'objective' => $validated['objective'] ?? $note->objective,
-                'assessment' => $validated['assessment'] ?? $note->assessment,
-                'plan' => $validated['plan'] ?? $note->plan,
+        $shouldSign = $request->boolean('sign');
+
+        DB::transaction(function () use ($note, $validated, $actor, $shouldSign) {
+            $attributes = [
+                'subjective' => array_key_exists('subjective', $validated) ? ($validated['subjective'] ?? '') : $note->subjective,
+                'objective' => array_key_exists('objective', $validated) ? ($validated['objective'] ?? '') : $note->objective,
+                'assessment' => array_key_exists('assessment', $validated) ? ($validated['assessment'] ?? '') : $note->assessment,
+                'plan' => array_key_exists('plan', $validated) ? ($validated['plan'] ?? '') : $note->plan,
                 'doctor_id' => $actor->id,
                 'version' => $note->version + 1,
-            ]);
+            ];
+
+            if ($shouldSign) {
+                $attributes['is_locked'] = true;
+                $attributes['locked_at'] = now();
+                $attributes['locked_by'] = $actor->id;
+            }
+
+            $note->fill($attributes);
             $note->save();
         });
 
+        app(SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'user',
+            actorId: (int) $actor->id,
+            action: $shouldSign ? 'clinical_note.signed' : 'clinical_note.saved',
+            tenantId: $tenantId,
+            resourceType: 'clinical_note',
+            resourceId: $note->id,
+            context: [
+                'visit_id' => $patientVisit->id,
+                'patient_id' => $patientVisit->patient_id,
+                'branch_id' => $patientVisit->branch_id,
+                'is_locked' => (bool) $note->is_locked,
+                'version' => (int) $note->version,
+            ]
+        );
+
+        $dentistProfile = $note->is_locked ? $actor->getDentistProfile($tenantId) : null;
+
         return response()->json([
             'success' => true,
-            'message' => 'Clinical notes saved successfully.',
+            'message' => $shouldSign ? 'Clinical note signed and locked.' : 'Clinical notes saved successfully.',
             'version' => $note->version,
+            'is_locked' => (bool) $note->is_locked,
+            'locked_at' => $note->locked_at?->toIso8601String(),
+            'signed_by_name' => $note->is_locked ? User::formatDoctorName($actor) : null,
+            'signed_by_license' => $note->is_locked ? $dentistProfile?->license_number : null,
             'updated_at' => $note->updated_at?->toIso8601String(),
         ]);
     }
@@ -105,9 +168,18 @@ class ClinicalWorkspaceController extends Controller
      */
     public function addAmendment(Request $request, int $visit): JsonResponse
     {
-        $tenantId = (int) TenantContext::current()->getTenantId();
-        $this->assertClinicalWriteAllowed($tenantId);
+        $tenantContext = TenantContext::current();
+        if (! $tenantContext) {
+            abort(403, 'TENANT_CONTEXT_REQUIRED');
+        }
+        $tenantId = (int) $tenantContext->getTenantId();
+        $patientVisit = PatientVisit::where('id', $visit)
+            ->where('tenant_id', $tenantId)
+            ->firstOrFail();
+
+        $this->assertVerifiedClinicalDentist($request, $tenantId, $patientVisit);
         $actor = $request->user();
+
         $validated = $request->validate([
             'amendment_text' => ['required', 'string', 'min:3', 'max:5000'],
             'reason' => ['required', 'string', 'min:3', 'max:255'],
@@ -116,6 +188,13 @@ class ClinicalWorkspaceController extends Controller
         $note = ClinicalNote::where('visit_id', $visit)
             ->where('tenant_id', $tenantId)
             ->firstOrFail();
+
+        if (! $note->is_locked && $patientVisit->status !== 'completed') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Clinical note must be signed and locked before appending an amendment.',
+            ], 422);
+        }
 
         $amendment = DB::transaction(function () use ($note, $actor, $validated) {
             return ClinicalNoteAmendment::create([
@@ -127,6 +206,21 @@ class ClinicalWorkspaceController extends Controller
                 'signed_at' => now(),
             ]);
         });
+
+        app(SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'user',
+            actorId: (int) $actor->id,
+            action: 'clinical_note.amended',
+            tenantId: $tenantId,
+            resourceType: 'clinical_note_amendment',
+            resourceId: $amendment->id,
+            context: [
+                'visit_id' => $patientVisit->id,
+                'patient_id' => $patientVisit->patient_id,
+                'branch_id' => $patientVisit->branch_id,
+                'clinical_note_id' => $note->id,
+            ]
+        );
 
         return response()->json([
             'success' => true,
@@ -150,13 +244,17 @@ class ClinicalWorkspaceController extends Controller
         int $visit,
         CompleteClinicalEncounterAction $action
     ): JsonResponse {
-        $tenantId = (int) TenantContext::current()->getTenantId();
-        $this->assertClinicalWriteAllowed($tenantId);
-        $actor = $request->user();
-
+        $tenantContext = TenantContext::current();
+        if (! $tenantContext) {
+            abort(403, 'TENANT_CONTEXT_REQUIRED');
+        }
+        $tenantId = (int) $tenantContext->getTenantId();
         $patientVisit = PatientVisit::where('id', $visit)
             ->where('tenant_id', $tenantId)
             ->firstOrFail();
+
+        $this->assertVerifiedClinicalDentist($request, $tenantId, $patientVisit);
+        $actor = $request->user();
 
         $validated = $request->validate([
             'follow_up_decision' => ['required', 'string', 'in:none,scheduled,recall'],
@@ -215,6 +313,36 @@ class ClinicalWorkspaceController extends Controller
         $effectiveAccess = app(\App\Domains\Subscription\Contracts\EntitlementResolver::class)->resolveForTenant($tenantId);
         if ($effectiveAccess->isReadOnly()) {
             abort(403, 'READ_ONLY_MODE: Clinical record modifications and email dispatches are disabled while the subscription is in read-only mode.');
+        }
+    }
+
+    private function assertVerifiedClinicalDentist(Request $request, int $tenantId, PatientVisit $patientVisit): void
+    {
+        $this->assertClinicalWriteAllowed($tenantId);
+
+        if ((int) $patientVisit->tenant_id !== $tenantId) {
+            abort(403, 'Cross-tenant clinical access is prohibited.');
+        }
+
+        $branchContext = BranchContext::current();
+        $branchId = (int) ($branchContext?->getBranchId() ?? 0);
+        if ($branchId > 0 && ! ($branchContext?->isOrgAdminBypass() ?? false) && (int) $patientVisit->branch_id !== $branchId) {
+            abort(403, 'Cross-branch clinical access is prohibited.');
+        }
+
+        $actor = $request->user();
+        if (! $actor || ! $actor->isVerifiedDentist($tenantId)) {
+            abort(403, 'Only a verified dentist can author, sign, or complete clinical encounters.');
+        }
+
+        $tenantTracksBranches = BranchMembership::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->exists();
+
+        if ($tenantTracksBranches && $branchId > 0 && ! ($branchContext?->isOrgAdminBypass() ?? false)) {
+            if (! $actor->getActiveBranchMembership($tenantId, $branchId)) {
+                abort(403, 'Doctor is not an active member of this branch.');
+            }
         }
     }
 }

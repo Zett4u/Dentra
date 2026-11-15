@@ -90,7 +90,7 @@ class CallQueuePatientAction
                 );
             }
 
-            // 3. Create Patient Visit record
+            // 3. Reuse any existing open PatientVisit for this ticket/appointment or create a new one
             $appointmentPurpose = $ticket->appointment_id
                 ? \App\Models\Appointment::withoutGlobalScopes()
                     ->where('tenant_id', $ticket->tenant_id)
@@ -98,19 +98,47 @@ class CallQueuePatientAction
                     ->value('purpose')
                 : null;
             $scheduledDoctorId = $ticket->scheduled_dentist_user_id ?: ($ticket->dentist_user_id ?: $dentistUserId);
-            $visit = PatientVisit::create([
-                'tenant_id' => $ticket->tenant_id,
-                'branch_id' => $ticket->branch_id,
-                'patient_id' => $ticket->patient_id,
-                'doctor_id' => $scheduledDoctorId,
-                'treating_doctor_id' => $dentistUserId,
-                'appointment_id' => $ticket->appointment_id,
-                'queue_ticket_id' => $ticket->id,
-                'status' => 'open',
-                'visit_type' => $ticket->is_walk_in ? 'walk_in' : ($ticket->queue_type === 'open_time' ? 'open_time' : 'consultation'),
-                'chief_complaint' => $appointmentPurpose ?: null,
-                'started_at' => now(),
-            ]);
+
+            $visit = PatientVisit::withoutGlobalScopes()
+                ->where('tenant_id', $ticket->tenant_id)
+                ->where('branch_id', $ticket->branch_id)
+                ->where('patient_id', $ticket->patient_id)
+                ->where('status', 'open')
+                ->where(function ($q) use ($ticket) {
+                    $q->where('queue_ticket_id', $ticket->id);
+                    if ($ticket->appointment_id) {
+                        $q->orWhere('appointment_id', $ticket->appointment_id);
+                    }
+                    if ($ticket->visit_id) {
+                        $q->orWhere('id', $ticket->visit_id);
+                    }
+                })
+                ->lockForUpdate()
+                ->first();
+
+            if ($visit) {
+                $visit->update([
+                    'doctor_id' => $visit->doctor_id ?: $scheduledDoctorId,
+                    'treating_doctor_id' => $dentistUserId,
+                    'queue_ticket_id' => $ticket->id,
+                    'appointment_id' => $ticket->appointment_id ?: $visit->appointment_id,
+                    'chief_complaint' => $visit->chief_complaint ?: ($appointmentPurpose ?: null),
+                ]);
+            } else {
+                $visit = PatientVisit::create([
+                    'tenant_id' => $ticket->tenant_id,
+                    'branch_id' => $ticket->branch_id,
+                    'patient_id' => $ticket->patient_id,
+                    'doctor_id' => $scheduledDoctorId,
+                    'treating_doctor_id' => $dentistUserId,
+                    'appointment_id' => $ticket->appointment_id,
+                    'queue_ticket_id' => $ticket->id,
+                    'status' => 'open',
+                    'visit_type' => $ticket->is_walk_in ? 'walk_in' : ($ticket->queue_type === 'open_time' ? 'open_time' : 'consultation'),
+                    'chief_complaint' => $appointmentPurpose ?: null,
+                    'started_at' => now(),
+                ]);
+            }
 
             // 4. Set this ticket to current and assign to doctor if not yet assigned
             $ticket->dentist_user_id = $dentistUserId;
