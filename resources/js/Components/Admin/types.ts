@@ -92,7 +92,7 @@ export interface FoundationDentist {
     specialization: string;
     primary_branch_id?: number | null;
     chair_assignment?: string | null;
-    verification_status: 'unverified' | 'verified' | 'revoked';
+    verification_status: 'unverified' | 'verified' | 'revoked' | 'invited' | 'rejected';
     is_verified: boolean;
     verified_at: string | null;
     verified_by_name?: string | null;

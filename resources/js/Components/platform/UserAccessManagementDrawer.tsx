@@ -107,10 +107,12 @@ export const UserAccessManagementDrawer: React.FC<Props> = ({
             setSelectedRole(initialUser.role || 'staff');
             if (initialUser.memberships && initialUser.memberships.length > 0) {
                 const primary = initialUser.memberships[0];
-                setSelectedTenantId(primary.tenant_id);
-                setSelectedRole(primary.role || initialUser.role || 'staff');
-                setSelectedStaffCategory(primary.staff_category || '');
-                setSelectedPrimaryBranchId(primary.primary_branch_id || 0);
+                if (primary) {
+                    setSelectedTenantId(primary.tenant_id);
+                    setSelectedRole(primary.role || initialUser.role || 'staff');
+                    setSelectedStaffCategory(primary.staff_category || '');
+                    setSelectedPrimaryBranchId(primary.primary_branch_id || 0);
+                }
             }
         }
 
@@ -128,10 +130,12 @@ export const UserAccessManagementDrawer: React.FC<Props> = ({
                 setSelectedRole(u.role);
                 if (u.memberships && u.memberships.length > 0) {
                     const primary = u.memberships[0];
-                    setSelectedTenantId(primary.tenant_id);
-                    setSelectedRole(primary.role || u.role);
-                    setSelectedStaffCategory(primary.staff_category || '');
-                    setSelectedPrimaryBranchId(primary.primary_branch_id || 0);
+                    if (primary) {
+                        setSelectedTenantId(primary.tenant_id);
+                        setSelectedRole(primary.role || u.role);
+                        setSelectedStaffCategory(primary.staff_category || '');
+                        setSelectedPrimaryBranchId(primary.primary_branch_id || 0);
+                    }
                 }
             }
         } catch (err: any) {
@@ -329,7 +333,7 @@ export const UserAccessManagementDrawer: React.FC<Props> = ({
             isOpen={isOpen}
             onClose={onClose}
             title={userName}
-            subtitle={user?.email ? `${user.email} • ID #${user.id}` : 'Platform Security & Access Management'}
+            subtitle={loading ? 'Loading user details...' : (user?.email ? `${user.email} • ID #${user.id}` : 'Platform Security & Access Management')}
             widthClass="max-w-2xl"
         >
             <div className="space-y-6">

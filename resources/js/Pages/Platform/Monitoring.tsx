@@ -337,7 +337,7 @@ export default function PlatformMonitoring({
     };
 
     // --- SECURITY CHECKS STATE ---
-    const [securityCategoryFilter, setSecurityCategoryFilter] = useState<string>('all');
+    const [securityCategoryFilter] = useState<string>('all');
     const [securitySeverityFilter, setSecuritySeverityFilter] = useState<string>('all');
     const [securityStatusFilter, setSecurityStatusFilter] = useState<string>('all');
     const [securitySearch, setSecuritySearch] = useState<string>('');
@@ -1163,10 +1163,12 @@ export default function PlatformMonitoring({
                                     value={`${auditSortBy}:${auditSortDir}`}
                                     onChange={(e) => {
                                         const [sBy, sDir] = e.target.value.split(':');
-                                        setAuditSortBy(sBy);
-                                        setAuditSortDir(sDir);
+                                        const finalSortBy = sBy || 'occurred_at';
+                                        const finalSortDir = sDir || 'desc';
+                                        setAuditSortBy(finalSortBy);
+                                        setAuditSortDir(finalSortDir);
                                         setAuditPage(1);
-                                        void fetchServerAuditPage({ sort_by: sBy, sort_dir: sDir, page: 1 });
+                                        void fetchServerAuditPage({ sort_by: finalSortBy, sort_dir: finalSortDir, page: 1 });
                                     }}
                                     className="text-xs font-semibold rounded-xl border border-slate-200 px-3 py-2 bg-white text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#122a50]"
                                 >

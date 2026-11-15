@@ -103,7 +103,6 @@ export default function PlatformSettings({
     // Pairing inputs
     const [issuerUrl, setIssuerUrl] = useState(trust?.central_issuer || defaultIssuer);
     const [pairingToken, setPairingToken] = useState('');
-    const [hasStagedPairing, setHasStagedPairing] = useState(Boolean(trust?.has_staged_pairing));
 
     const copyToClipboard = (text: string, label: string) => {
         navigator.clipboard.writeText(text);
@@ -130,7 +129,6 @@ export default function PlatformSettings({
             const data = await resp.json();
             if (resp.ok && data.status === 'success') {
                 setPairingRequest(data.data);
-                setHasStagedPairing(true);
                 setShowPairingBridge(true);
                 setFeedback({
                     type: 'success',
@@ -158,10 +156,9 @@ export default function PlatformSettings({
                     'X-CSRF-TOKEN': (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement)?.content || '',
                 },
             });
-            const data = await resp.json();
+            await resp.json();
             if (resp.ok) {
                 setPairingRequest(null);
-                setHasStagedPairing(false);
                 setFeedback({
                     type: 'success',
                     message: 'Staged pairing candidate discarded. Active pairing remains authoritative.',

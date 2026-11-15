@@ -436,7 +436,7 @@ describe('Clinic Admin Dashboard & Modular Pages', () => {
                 }}
             />
         );
-        expect(screen.getByTestId('workforce-schedules-table')).toBeInTheDocument();
+        expect(screen.getByTestId('empty-schedules-state')).toBeInTheDocument();
         unmountSchedules();
 
         const sampleReports: ReportsWorkspaceData = {

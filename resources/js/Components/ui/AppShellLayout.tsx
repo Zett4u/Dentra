@@ -79,7 +79,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
             ? effectiveAccess
             : (page.props.effectiveAccess ?? resolvedNavigation?.effective_access ?? null);
 
-    const { isConnected: isRealtimeConnected, subscriptionAlert, dismissAlert } = useClinicRealtime({
+    const { subscriptionAlert, dismissAlert } = useClinicRealtime({
         tenantId: resolvedTenant?.id,
         effectiveAccess: resolvedEffectiveAccess,
     });
@@ -179,8 +179,8 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
     const brandInitials = React.useMemo(() => {
         if (!brandName) return 'DDA';
         const words = brandName.trim().split(/\s+/);
-        if (words.length === 1) return words[0].slice(0, 3).toUpperCase();
-        return words.map((w) => w[0]).slice(0, 3).join('').toUpperCase();
+        if (words.length === 1 && words[0]) return words[0].slice(0, 3).toUpperCase();
+        return words.map((w) => w[0] ?? '').slice(0, 3).join('').toUpperCase();
     }, [brandName]);
     const userName = resolvedUser?.name ?? 'Signed-in user';
     const shortName = userName.split(/\s+/)[0] || userName;
