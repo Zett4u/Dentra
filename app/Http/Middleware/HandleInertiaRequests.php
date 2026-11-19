@@ -65,8 +65,13 @@ class HandleInertiaRequests extends Middleware
                 return [
                     'user' => [
                         'id' => (int) $request->user()->id,
+                        'first_name' => (string) ($request->user()->first_name ?? ''),
+                        'middle_name' => (string) ($request->user()->middle_name ?? ''),
+                        'last_name' => (string) ($request->user()->last_name ?? ''),
+                        'suffix' => (string) ($request->user()->suffix ?? ''),
                         'name' => (string) $request->user()->name,
-                        'email' => '',
+                        'email' => (string) ($request->user()->email ?? ''),
+                        'phone' => (string) ($request->user()->phone ?? ''),
                         'is_platform_operator' => (bool) ($request->user()->isPlatformOperator()),
                     ],
                 ];

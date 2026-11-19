@@ -1,9 +1,14 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Head, Link, router } from '@inertiajs/react';
 import axios from 'axios';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
+import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
 import { Modal } from '@/Components/ui/Modal';
+import { RowActionsCell } from '@/Components/ui/RowActionMenu';
 import { AlertBanner } from '@/Components/ui/StateFeedback';
+import { StatusBadge, type StatusTone } from '@/Components/ui/StatusBadge';
+import { TablePagination } from '@/Components/ui/TablePagination';
+import { TableToolbar } from '@/Components/ui/TableToolbar';
 import { extractAxiosError } from '@/lib/httpErrors';
 
 interface SupportTicket {
@@ -50,11 +55,41 @@ interface SupportIndexProps {
     };
 }
 
+function getPriorityTone(priority: string): StatusTone {
+    switch (priority) {
+        case 'urgent':
+            return 'danger';
+        case 'high':
+            return 'warning';
+        case 'normal':
+            return 'info';
+        default:
+            return 'neutral';
+    }
+}
+
+function getTicketStatusTone(status: string): StatusTone {
+    switch (status) {
+        case 'open':
+            return 'success';
+        case 'in_progress':
+            return 'info';
+        case 'waiting_client':
+            return 'brand';
+        case 'resolved':
+            return 'success';
+        default:
+            return 'neutral';
+    }
+}
+
 export default function SupportIndex({ tickets, counts, clinics, filters }: SupportIndexProps) {
     const [searchTerm, setSearchTerm] = useState(filters.search || '');
     const [selectedStatus, setSelectedStatus] = useState(filters.status || 'all');
     const [selectedPriority, setSelectedPriority] = useState(filters.priority || 'all');
     const [selectedClinic, setSelectedClinic] = useState<string>(filters.tenant_id ? String(filters.tenant_id) : '');
+    const [currentPage, setCurrentPage] = useState(1);
+    const [pageSize, setPageSize] = useState(25);
 
     // New Ticket Modal State
     const [showNewModal, setShowNewModal] = useState(false);
@@ -75,17 +110,21 @@ export default function SupportIndex({ tickets, counts, clinics, filters }: Supp
             tenant_id: selectedClinic,
             [key]: value,
         };
-        // Remove empty filters
         Object.keys(query).forEach((k) => {
             if (!query[k] || query[k] === 'all') delete query[k];
         });
 
-        router.get('/app/platform/support', query, { preserveState: true });
+        setCurrentPage(1);
+        router.get('/app/platform/support', query, { preserveState: true, preserveScroll: true });
     };
 
-    const handleSearchSubmit = (e: React.FormEvent) => {
-        e.preventDefault();
-        applyFilter('search', searchTerm);
+    const handleResetFilters = () => {
+        setSearchTerm('');
+        setSelectedStatus('all');
+        setSelectedPriority('all');
+        setSelectedClinic('');
+        setCurrentPage(1);
+        router.get('/app/platform/support', {}, { preserveState: true, preserveScroll: true });
     };
 
     const handleCreateTicket = async (e: React.FormEvent) => {
@@ -123,35 +162,116 @@ export default function SupportIndex({ tickets, counts, clinics, filters }: Supp
 
     const selectedClinicObj = clinics.find((c) => c.id === formClinicId);
 
-    const getPriorityBadge = (priority: string) => {
-        switch (priority) {
-            case 'urgent':
-                return 'bg-rose-50 text-rose-800 border border-rose-200';
-            case 'high':
-                return 'bg-amber-50 text-amber-800 border border-amber-200';
-            case 'normal':
-                return 'bg-sky-50 text-sky-800 border border-sky-200';
-            default:
-                return 'bg-slate-100 text-slate-700 border border-slate-200';
-        }
-    };
+    const totalPages = Math.max(1, Math.ceil(tickets.length / pageSize));
+    const safePage = Math.min(currentPage, totalPages);
+    const paginatedTickets = useMemo(
+        () => tickets.slice((safePage - 1) * pageSize, safePage * pageSize),
+        [tickets, safePage, pageSize]
+    );
 
-    const getStatusBadge = (status: string) => {
-        switch (status) {
-            case 'open':
-                return 'bg-emerald-50 text-emerald-800 border border-emerald-200';
-            case 'in_progress':
-                return 'bg-sky-50 text-sky-800 border border-sky-200';
-            case 'waiting_client':
-                return 'bg-purple-50 text-purple-800 border border-purple-200';
-            case 'resolved':
-                return 'bg-teal-50 text-teal-800 border border-teal-200';
-            case 'closed':
-                return 'bg-slate-100 text-slate-700 border border-slate-200';
-            default:
-                return 'bg-slate-100 text-slate-700 border border-slate-200';
-        }
-    };
+    const hasActiveFilters =
+        searchTerm.trim() !== '' ||
+        selectedStatus !== 'all' ||
+        selectedPriority !== 'all' ||
+        selectedClinic !== '';
+
+    const columns: DataTableColumn<SupportTicket>[] = useMemo(
+        () => [
+            {
+                key: 'ticket_number',
+                header: 'Ticket',
+                kind: 'text',
+                nowrap: true,
+                sortValue: (t) => t.ticket_number,
+                render: (t) => (
+                    <span className="font-mono text-xs font-bold text-[#0f766e] tabular-nums">
+                        {t.ticket_number}
+                    </span>
+                ),
+            },
+            {
+                key: 'clinic',
+                header: 'Clinic / Branch',
+                kind: 'text',
+                sortValue: (t) => t.tenant_name.toLowerCase(),
+                render: (t) => (
+                    <div>
+                        <div className="font-semibold text-slate-900">{t.tenant_name}</div>
+                        {t.branch_name && <div className="text-xs text-slate-500">{t.branch_name}</div>}
+                    </div>
+                ),
+            },
+            {
+                key: 'subject',
+                header: 'Subject & Category',
+                kind: 'text',
+                sortValue: (t) => t.subject.toLowerCase(),
+                render: (t) => (
+                    <div className="max-w-xs min-w-0">
+                        <div className="truncate font-semibold text-slate-900">{t.subject}</div>
+                        <div className="mt-0.5 text-xs capitalize text-slate-500">
+                            {t.category.replace(/_/g, ' ')}
+                        </div>
+                    </div>
+                ),
+            },
+            {
+                key: 'messages_count',
+                header: 'Messages',
+                kind: 'number',
+                sortValue: (t) => t.messages_count,
+                render: (t) => <span className="font-semibold text-slate-700">{t.messages_count.toLocaleString()}</span>,
+            },
+            {
+                key: 'priority',
+                header: 'Priority',
+                kind: 'status',
+                sortValue: (t) => t.priority,
+                render: (t) => (
+                    <StatusBadge tone={getPriorityTone(t.priority)} size="sm">
+                        {t.priority.charAt(0).toUpperCase() + t.priority.slice(1)}
+                    </StatusBadge>
+                ),
+            },
+            {
+                key: 'status',
+                header: 'Status',
+                kind: 'status',
+                sortValue: (t) => t.status,
+                render: (t) => (
+                    <StatusBadge tone={getTicketStatusTone(t.status)} status={t.status} dot size="sm" />
+                ),
+            },
+            {
+                key: 'last_reply_at',
+                header: 'Last Reply',
+                kind: 'datetime',
+                sortValue: (t) => (t.last_reply_at ? new Date(t.last_reply_at).getTime() : 0),
+                render: (t) => (
+                    <span className="font-sans text-xs text-slate-600 tabular-nums">
+                        {t.last_reply_at ? new Date(t.last_reply_at).toLocaleString() : 'Just opened'}
+                    </span>
+                ),
+            },
+            {
+                key: 'actions',
+                header: 'Action',
+                kind: 'actions',
+                render: (t) => (
+                    <RowActionsCell>
+                        <Link
+                            href={`/app/platform/support/${t.id}`}
+                            className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-[#122a50] shadow-2xs transition-colors hover:bg-slate-50 no-underline"
+                        >
+                            <span>View Thread</span>
+                            <i className="bi bi-chevron-right text-[11px]" aria-hidden="true" />
+                        </Link>
+                    </RowActionsCell>
+                ),
+            },
+        ],
+        []
+    );
 
     return (
         <AppShellLayout
@@ -161,18 +281,20 @@ export default function SupportIndex({ tickets, counts, clinics, filters }: Supp
         >
             <Head title="Platform Support Center — Super Admin" />
 
-            <div className="max-w-7xl mx-auto space-y-6">
+            <div className="mx-auto w-full max-w-7xl min-w-0 space-y-6">
                 {/* Header */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex flex-col justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs sm:flex-row sm:items-center sm:p-5">
                     <div>
                         <div className="flex flex-wrap items-center gap-2">
-                            <h1 className="text-2xl font-bold text-[#122a50] tracking-tight">Support &amp; Messages</h1>
-                            <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-800 border border-indigo-200">
+                            <h1 className="text-lg font-bold tracking-tight text-[#122a50] sm:text-xl">
+                                Support &amp; Messages
+                            </h1>
+                            <StatusBadge tone="brand" size="sm">
                                 Clinic Helpdesk
-                            </span>
+                            </StatusBadge>
                         </div>
-                        <p className="text-sm text-slate-600 mt-1">
-                            Resolve technical, billing, and operational issues across all subscribed clinics with internal investigation notes.
+                        <p className="mt-0.5 text-xs text-slate-500">
+                            Resolve technical, billing, and operational issues across subscribed clinics.
                         </p>
                     </div>
 
@@ -182,17 +304,15 @@ export default function SupportIndex({ tickets, counts, clinics, filters }: Supp
                             setFormError(null);
                             setShowNewModal(true);
                         }}
-                        className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] md:min-h-9 rounded-xl text-xs font-bold bg-[#122a50] hover:bg-[#1a3a6c] text-white shadow-xs transition-colors cursor-pointer shrink-0 w-full sm:w-auto"
+                        className="inline-flex min-h-[44px] w-full shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#122a50] px-4 py-2 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#1a3a6c] sm:w-auto md:min-h-9"
                     >
-                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-                        </svg>
-                        Open Support Ticket
+                        <i className="bi bi-plus-lg" aria-hidden="true" />
+                        <span>Open Support Ticket</span>
                     </button>
                 </div>
 
                 {/* Status KPI Tabs */}
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
                     {[
                         { key: 'all', label: 'All Tickets', count: counts.all, color: 'text-slate-900' },
                         { key: 'open', label: 'Open', count: counts.open, color: 'text-emerald-700' },
@@ -201,7 +321,7 @@ export default function SupportIndex({ tickets, counts, clinics, filters }: Supp
                         { key: 'resolved', label: 'Resolved', count: counts.resolved, color: 'text-teal-700' },
                         { key: 'closed', label: 'Closed', count: counts.closed, color: 'text-slate-700' },
                     ].map((tab) => {
-                        const active = (selectedStatus === tab.key) || (!selectedStatus && tab.key === 'all');
+                        const active = selectedStatus === tab.key || (!selectedStatus && tab.key === 'all');
                         return (
                             <button
                                 key={tab.key}
@@ -210,151 +330,106 @@ export default function SupportIndex({ tickets, counts, clinics, filters }: Supp
                                     setSelectedStatus(tab.key);
                                     applyFilter('status', tab.key);
                                 }}
-                                className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer min-h-[44px] ${
+                                className={`min-h-[44px] cursor-pointer rounded-2xl border p-3.5 text-left transition-all ${
                                     active
-                                        ? 'bg-[#122a50] border-[#122a50] text-white shadow-sm'
-                                        : 'bg-white border-slate-200 hover:bg-slate-50 hover:border-slate-300 shadow-2xs'
+                                        ? 'border-[#122a50] bg-[#122a50] text-white shadow-sm'
+                                        : 'border-slate-200 bg-white shadow-2xs hover:border-slate-300 hover:bg-slate-50'
                                 }`}
                             >
                                 <div className={`text-xs font-semibold ${active ? 'text-slate-200' : 'text-slate-600'}`}>
                                     {tab.label}
                                 </div>
-                                <div className={`text-2xl font-bold font-mono mt-1 ${active ? 'text-white' : tab.color}`}>
-                                    {tab.count}
+                                <div className={`mt-1 text-2xl font-bold tabular-nums ${active ? 'text-white' : tab.color}`}>
+                                    {tab.count.toLocaleString()}
                                 </div>
                             </button>
                         );
                     })}
                 </div>
 
-                {/* Search & Filters */}
-                <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs flex flex-col md:flex-row gap-3">
-                    <form onSubmit={handleSearchSubmit} className="flex-1 relative flex items-center">
-                        <input
-                            type="text"
-                            value={searchTerm}
-                            onChange={(e) => setSearchTerm(e.target.value)}
-                            placeholder="Search by ticket #, subject, or clinic name..."
-                            aria-label="Search support tickets"
-                            className="w-full bg-white border border-slate-300 rounded-xl pl-4 pr-24 py-2.5 min-h-[44px] md:min-h-9 text-base sm:text-sm text-slate-900 placeholder-slate-500 focus:outline-none focus:border-[#0d9488] focus:ring-1 focus:ring-[#0d9488] transition-colors"
-                        />
-                        <button
-                            type="submit"
-                            className="absolute right-1.5 top-1.5 bottom-1.5 px-3 min-h-[36px] bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-lg text-xs font-semibold text-[#122a50] transition-colors cursor-pointer flex items-center"
-                        >
-                            Search
-                        </button>
-                    </form>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        <select
-                            value={selectedPriority}
-                            aria-label="Filter by priority"
-                            onChange={(e) => {
-                                setSelectedPriority(e.target.value);
-                                applyFilter('priority', e.target.value);
-                            }}
-                            className="bg-white border border-slate-300 rounded-xl px-3 py-2.5 min-h-[44px] md:min-h-9 text-base sm:text-xs font-medium text-slate-800 focus:outline-none focus:border-[#0d9488]"
-                        >
-                            <option value="all">All Priorities</option>
-                            <option value="urgent">Urgent</option>
-                            <option value="high">High</option>
-                            <option value="normal">Normal</option>
-                            <option value="low">Low</option>
-                        </select>
-
-                        <select
-                            value={selectedClinic}
-                            aria-label="Filter by clinic"
-                            onChange={(e) => {
-                                setSelectedClinic(e.target.value);
-                                applyFilter('tenant_id', e.target.value);
-                            }}
-                            className="bg-white border border-slate-300 rounded-xl px-3 py-2.5 min-h-[44px] md:min-h-9 text-base sm:text-xs font-medium text-slate-800 focus:outline-none focus:border-[#0d9488] w-full"
-                        >
-                            <option value="">All Clinics</option>
-                            {clinics.map((c) => (
-                                <option key={c.id} value={c.id}>
-                                    {c.name}
-                                </option>
-                            ))}
-                        </select>
-                    </div>
-                </div>
-
                 {/* Ticket Table */}
-                <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
-                    <div className="overflow-x-auto -mx-3 px-3 sm:mx-0 sm:px-0">
-                        <table className="w-full text-left border-collapse min-w-[640px]">
-                            <thead>
-                                <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold tracking-wider text-slate-600 uppercase">
-                                    <th className="py-3 px-4">Ticket</th>
-                                    <th className="py-3 px-4">Clinic / Branch</th>
-                                    <th className="py-3 px-4">Subject &amp; Category</th>
-                                    <th className="py-3 px-4">Priority</th>
-                                    <th className="py-3 px-4">Status</th>
-                                    <th className="py-3 px-4">Last Reply</th>
-                                    <th className="py-3 px-4 text-right">Action</th>
-                                </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-100 text-sm">
-                                {tickets.length === 0 ? (
-                                    <tr>
-                                        <td colSpan={7} className="py-12 text-center text-slate-600">
-                                            No support tickets found matching the selected criteria.
-                                        </td>
-                                    </tr>
-                                ) : (
-                                    tickets.map((t) => (
-                                        <tr key={t.id} className="hover:bg-slate-50 transition-colors">
-                                            <td className="py-3 px-4 font-mono text-xs font-bold text-[#0f766e]">
-                                                {t.ticket_number}
-                                            </td>
-                                            <td className="py-3 px-4">
-                                                <div className="font-semibold text-slate-900">{t.tenant_name}</div>
-                                                {t.branch_name && (
-                                                    <div className="text-xs text-slate-600">{t.branch_name}</div>
-                                                )}
-                                            </td>
-                                            <td className="py-3 px-4 max-w-xs">
-                                                <div className="font-semibold text-slate-900 truncate">{t.subject}</div>
-                                                <div className="flex items-center gap-2 mt-0.5 text-xs text-slate-600">
-                                                    <span className="capitalize">{t.category.replace('_', ' ')}</span>
-                                                    <span>•</span>
-                                                    <span>{t.messages_count} messages</span>
-                                                </div>
-                                            </td>
-                                            <td className="py-3 px-4">
-                                                <span className={`px-2 py-0.5 rounded-full text-xs font-semibold capitalize ${getPriorityBadge(t.priority)}`}>
-                                                    {t.priority}
-                                                </span>
-                                            </td>
-                                            <td className="py-3 px-4">
-                                                <span className={`px-2 py-0.5 rounded-full text-xs font-semibold capitalize ${getStatusBadge(t.status)}`}>
-                                                    {t.status.replace('_', ' ')}
-                                                </span>
-                                            </td>
-                                            <td className="py-3 px-4 text-xs text-slate-600 whitespace-nowrap">
-                                                {t.last_reply_at ? new Date(t.last_reply_at).toLocaleString() : 'Just opened'}
-                                            </td>
-                                            <td className="py-3 px-4 text-right whitespace-nowrap">
-                                                <Link
-                                                    href={`/app/platform/support/${t.id}`}
-                                                    className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 min-h-[44px] md:min-h-8 rounded-lg text-xs font-semibold bg-white hover:bg-slate-50 text-[#122a50] border border-slate-300 shadow-2xs transition-colors no-underline"
-                                                >
-                                                    View Thread
-                                                    <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-                                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-                                                    </svg>
-                                                </Link>
-                                            </td>
-                                        </tr>
-                                    ))
-                                )}
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
+                <DataTable
+                    caption="Platform support tickets"
+                    columns={columns}
+                    data={paginatedTickets}
+                    getRowKey={(t) => String(t.id)}
+                    testId="platform-support-table"
+                    toolbar={
+                        <TableToolbar
+                            embedded
+                            search={{
+                                value: searchTerm,
+                                onChange: setSearchTerm,
+                                onSubmit: (val) => applyFilter('search', val),
+                                placeholder: 'Search by ticket #, subject, or clinic name...',
+                                label: 'Search support tickets',
+                            }}
+                            filters={[
+                                {
+                                    key: 'priority',
+                                    label: 'Filter by priority',
+                                    value: selectedPriority,
+                                    onChange: (val) => {
+                                        setSelectedPriority(val);
+                                        applyFilter('priority', val);
+                                    },
+                                    options: [
+                                        { value: 'all', label: 'All Priorities' },
+                                        { value: 'urgent', label: 'Urgent' },
+                                        { value: 'high', label: 'High' },
+                                        { value: 'normal', label: 'Normal' },
+                                        { value: 'low', label: 'Low' },
+                                    ],
+                                },
+                                {
+                                    key: 'clinic',
+                                    label: 'Filter by clinic',
+                                    value: selectedClinic,
+                                    onChange: (val) => {
+                                        setSelectedClinic(val);
+                                        applyFilter('tenant_id', val);
+                                    },
+                                    allLabel: 'All Clinics',
+                                    options: clinics.map((c) => ({ value: String(c.id), label: c.name })),
+                                },
+                            ]}
+                            hasActiveFilters={hasActiveFilters}
+                            onResetFilters={handleResetFilters}
+                            actions={
+                                <button
+                                    type="button"
+                                    onClick={() => applyFilter('search', searchTerm)}
+                                    className="inline-flex h-9 cursor-pointer items-center rounded-lg border border-slate-200 bg-slate-100 px-3 text-xs font-semibold text-[#122a50] transition-colors hover:bg-slate-200"
+                                >
+                                    Search
+                                </button>
+                            }
+                        />
+                    }
+                    emptyState={{
+                        icon: 'bi-chat-left-text',
+                        title: 'No support tickets found',
+                        description: 'No support tickets found matching the selected criteria.',
+                        secondaryActionLabel: hasActiveFilters ? 'Reset Filters' : undefined,
+                        onSecondaryAction: hasActiveFilters ? handleResetFilters : undefined,
+                    }}
+                    pagination={
+                        <TablePagination
+                            currentPage={safePage}
+                            totalPages={totalPages}
+                            totalItems={tickets.length}
+                            pageSize={pageSize}
+                            pageSizeOptions={[10, 25, 50, 100]}
+                            onPageChange={setCurrentPage}
+                            onPageSizeChange={(sz) => {
+                                setPageSize(sz);
+                                setCurrentPage(1);
+                            }}
+                            itemLabel="tickets"
+                            testId="platform-support-pagination"
+                        />
+                    }
+                />
             </div>
 
             {/* New Ticket Modal */}
@@ -400,7 +475,7 @@ export default function SupportIndex({ tickets, counts, clinics, filters }: Supp
                                     type="button"
                                     onClick={() => setFormError(null)}
                                     aria-label="Dismiss error"
-                                    className="rounded-lg border border-red-300 bg-white px-2 py-1 text-xs font-bold text-red-900 hover:bg-red-100 cursor-pointer"
+                                    className="cursor-pointer rounded-lg border border-red-300 bg-white px-2 py-1 text-xs font-bold text-red-900 hover:bg-red-100"
                                 >
                                     Dismiss
                                 </button>
@@ -411,9 +486,9 @@ export default function SupportIndex({ tickets, counts, clinics, filters }: Supp
                     )}
 
                     <form id="form-create-support-ticket" onSubmit={handleCreateTicket} className="space-y-4">
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                             <div>
-                                <label className="block text-xs font-semibold text-slate-700 mb-1">Clinic *</label>
+                                <label className="mb-1 block text-xs font-semibold text-slate-700">Clinic *</label>
                                 <select
                                     value={formClinicId}
                                     onChange={(e) => {
@@ -422,7 +497,7 @@ export default function SupportIndex({ tickets, counts, clinics, filters }: Supp
                                         setFormBranchId('');
                                     }}
                                     required
-                                    className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-[#0d9488] focus:ring-1 focus:ring-[#0d9488]"
+                                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#0d9488] focus:outline-none focus:ring-1 focus:ring-[#0d9488]"
                                 >
                                     <option value="">Select Clinic...</option>
                                     {clinics.map((c) => (
@@ -434,12 +509,12 @@ export default function SupportIndex({ tickets, counts, clinics, filters }: Supp
                             </div>
 
                             <div>
-                                <label className="block text-xs font-semibold text-slate-700 mb-1">Branch (Optional)</label>
+                                <label className="mb-1 block text-xs font-semibold text-slate-700">Branch (Optional)</label>
                                 <select
                                     value={formBranchId}
                                     onChange={(e) => setFormBranchId(Number(e.target.value) || '')}
                                     disabled={!selectedClinicObj || selectedClinicObj.branches.length === 0}
-                                    className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-[#0d9488] focus:ring-1 focus:ring-[#0d9488] disabled:opacity-50 disabled:bg-slate-50"
+                                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#0d9488] focus:outline-none focus:ring-1 focus:ring-[#0d9488] disabled:bg-slate-50 disabled:opacity-50"
                                 >
                                     <option value="">All Branches / Main</option>
                                     {selectedClinicObj?.branches.map((b) => (
@@ -451,13 +526,13 @@ export default function SupportIndex({ tickets, counts, clinics, filters }: Supp
                             </div>
                         </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                             <div>
-                                <label className="block text-xs font-semibold text-slate-700 mb-1">Category *</label>
+                                <label className="mb-1 block text-xs font-semibold text-slate-700">Category *</label>
                                 <select
                                     value={formCategory}
                                     onChange={(e) => setFormCategory(e.target.value)}
-                                    className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-[#0d9488] focus:ring-1 focus:ring-[#0d9488]"
+                                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#0d9488] focus:outline-none focus:ring-1 focus:ring-[#0d9488]"
                                 >
                                     <option value="technical">Technical / System Issue</option>
                                     <option value="billing">Billing &amp; Subscriptions</option>
@@ -468,11 +543,11 @@ export default function SupportIndex({ tickets, counts, clinics, filters }: Supp
                             </div>
 
                             <div>
-                                <label className="block text-xs font-semibold text-slate-700 mb-1">Priority *</label>
+                                <label className="mb-1 block text-xs font-semibold text-slate-700">Priority *</label>
                                 <select
                                     value={formPriority}
                                     onChange={(e) => setFormPriority(e.target.value)}
-                                    className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-[#0d9488] focus:ring-1 focus:ring-[#0d9488]"
+                                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#0d9488] focus:outline-none focus:ring-1 focus:ring-[#0d9488]"
                                 >
                                     <option value="low">Low</option>
                                     <option value="normal">Normal</option>
@@ -483,26 +558,26 @@ export default function SupportIndex({ tickets, counts, clinics, filters }: Supp
                         </div>
 
                         <div>
-                            <label className="block text-xs font-semibold text-slate-700 mb-1">Subject *</label>
+                            <label className="mb-1 block text-xs font-semibold text-slate-700">Subject *</label>
                             <input
                                 type="text"
                                 value={formSubject}
                                 onChange={(e) => setFormSubject(e.target.value)}
                                 placeholder="Brief summary of the issue..."
                                 required
-                                className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-[#0d9488] focus:ring-1 focus:ring-[#0d9488]"
+                                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder-slate-400 focus:border-[#0d9488] focus:outline-none focus:ring-1 focus:ring-[#0d9488]"
                             />
                         </div>
 
                         <div>
-                            <label className="block text-xs font-semibold text-slate-700 mb-1">Initial Description / Notes *</label>
+                            <label className="mb-1 block text-xs font-semibold text-slate-700">Initial Description / Notes *</label>
                             <textarea
                                 rows={4}
                                 value={formMessage}
                                 onChange={(e) => setFormMessage(e.target.value)}
                                 placeholder="Describe the issue, reproduction steps or operator notes..."
                                 required
-                                className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-[#0d9488] focus:ring-1 focus:ring-[#0d9488]"
+                                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder-slate-400 focus:border-[#0d9488] focus:outline-none focus:ring-1 focus:ring-[#0d9488]"
                             />
                         </div>
                     </form>

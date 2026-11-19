@@ -35,6 +35,7 @@ use App\Http\Controllers\Web\Platform\PlatformSupportController;
 use App\Http\Controllers\Web\ProcedureTemplateController;
 use App\Http\Controllers\Web\PublicQueueDisplayController;
 use App\Http\Controllers\Web\QueueTicketController;
+use App\Http\Controllers\Web\UserProfileController;
 use App\Http\Controllers\Web\StaffDashboardController;
 use App\Http\Controllers\Web\WalkInIntakeController;
 use Illuminate\Support\Facades\Route;
@@ -84,6 +85,11 @@ Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.acce
     // Active Branch & Clinic Organization Switching (Non-Logout Context Switchers)
     Route::post('/context/switch-branch', [FrontendFoundationController::class, 'switchBranch'])->name('app.context.switch-branch');
     Route::post('/context/switch-tenant', [FrontendFoundationController::class, 'switchTenant'])->name('app.context.switch-tenant');
+
+    // Own-Profile Management (self-service only; never accepts a target user id)
+    Route::get('/profile', [UserProfileController::class, 'edit'])->name('app.profile.edit');
+    Route::patch('/profile', [UserProfileController::class, 'updateProfile'])->name('app.profile.update');
+    Route::post('/profile/password', [UserProfileController::class, 'updatePassword'])->middleware('throttle:10,1')->name('app.profile.password');
 
     // Persisted In-App Notifications (Strictly tenant-, user-, and branch-scoped)
     Route::get('/notifications', [InAppNotificationController::class, 'index'])->name('app.notifications.index');

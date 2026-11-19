@@ -197,13 +197,12 @@ describe('Stage 6 Hardening Frontend Regression Suite (FE-S6-01..12 & REQ-MODA-1
         );
 
         expect(screen.getByText('Shell Content')).toBeInTheDocument();
-        fireEvent.click(screen.getByTestId('nav-drawer-toggle'));
         const dashboardLinks = screen.getAllByRole('link', { name: /Dashboard/i });
         expect(dashboardLinks.length).toBeGreaterThan(0);
     });
 
-    it('REQ-MODA-181 & FE-S6-07: Staff Dashboard paginates appointments (5/page) and keeps View link in read-only mode', () => {
-        const appointments = Array.from({ length: 7 }, (_, idx) => ({
+    it('REQ-MODA-181 & FE-S6-07: Staff Dashboard paginates appointments (10/page) and keeps View link in read-only mode', () => {
+        const appointments = Array.from({ length: 12 }, (_, idx) => ({
             id: idx + 1,
             scheduling_type: 'fixed_one_hour',
             scheduled_start_at: '2026-11-18 09:00:00',
@@ -221,7 +220,7 @@ describe('Stage 6 Hardening Frontend Regression Suite (FE-S6-01..12 & REQ-MODA-1
 
         render(
             <StaffDashboard
-                metrics={{ waiting: 0, current: 0, confirmed: 7, done: 0 }}
+                metrics={{ waiting: 0, current: 0, confirmed: 12, done: 0 }}
                 queueTickets={[]}
                 appointments={appointments}
                 dentists={[]}
@@ -238,7 +237,7 @@ describe('Stage 6 Hardening Frontend Regression Suite (FE-S6-01..12 & REQ-MODA-1
         expect(screen.getByTestId('staff-appt-view-1')).toBeInTheDocument();
 
         fireEvent.click(screen.getByTestId('staff-appointments-next'));
-        expect(screen.getByText('Patient 6')).toBeInTheDocument();
+        expect(screen.getByText('Patient 11')).toBeInTheDocument();
     });
 
     it('FE-S6-07 & PERF-03: DCC CommandCenter shows readonly banner, disables mutating controls, and attaches calendar.changed listener', () => {

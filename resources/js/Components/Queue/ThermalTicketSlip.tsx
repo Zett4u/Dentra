@@ -23,26 +23,6 @@ export function ThermalTicketSlip({
 
     return (
         <div id="thermal-ticket-print" className="hidden print:block font-mono text-black">
-            <style>{`
-                @media print {
-                    body * {
-                        visibility: hidden !important;
-                    }
-                    #thermal-ticket-print, #thermal-ticket-print * {
-                        visibility: visible !important;
-                    }
-                    #thermal-ticket-print {
-                        position: fixed !important;
-                        left: 0 !important;
-                        top: 0 !important;
-                        width: 80mm !important;
-                        display: block !important;
-                        padding: 12px !important;
-                        font-family: monospace !important;
-                        color: #000 !important;
-                    }
-                }
-            `}</style>
             <div style={{ textAlign: 'center', width: '74mm', margin: '0 auto' }}>
                 <h2 style={{ fontSize: '15px', fontWeight: 'bold', margin: '0 0 2px', textTransform: 'uppercase' }}>
                     {resolvedClinicName}
@@ -57,7 +37,7 @@ export function ThermalTicketSlip({
                     </div>
                     <div style={{ fontSize: '11px' }}>Position #{queueNumber} in Line</div>
                 </div>
-                <table style={{ width: '100%', fontSize: '11px', textAlign: 'left', margin: '8px 0' }}>
+                <table className="print-borderless" style={{ width: '100%', fontSize: '11px', textAlign: 'left', margin: '8px 0' }}>
                     <tbody>
                         <tr>
                             <td style={{ color: '#444' }}>Time:</td>

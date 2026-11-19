@@ -174,9 +174,9 @@ export default function PlatformOverview({ metrics, appEnvironment }: Props) {
                     <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs">
                         <div className="flex items-center justify-between text-xs font-bold text-slate-500 uppercase tracking-wider">
                             <span>Total Clinics</span>
-                            <i className="bi bi-building text-base text-slate-400" />
+                            <i className="bi bi-building text-base text-slate-400" aria-hidden="true" />
                         </div>
-                        <div className="mt-2 text-2xl font-bold font-mono text-slate-900" data-testid="kpi-total-clinics">
+                        <div className="mt-2 text-2xl font-bold tabular-nums text-slate-900" data-testid="kpi-total-clinics">
                             {kpis.total_clinics}
                         </div>
                         <div className="mt-1 flex items-center gap-2 text-[11px] text-slate-500 font-medium">
@@ -190,9 +190,9 @@ export default function PlatformOverview({ metrics, appEnvironment }: Props) {
                     <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs">
                         <div className="flex items-center justify-between text-xs font-bold text-slate-500 uppercase tracking-wider">
                             <span>Active Subscriptions</span>
-                            <i className="bi bi-patch-check text-base text-emerald-600" />
+                            <i className="bi bi-patch-check text-base text-emerald-600" aria-hidden="true" />
                         </div>
-                        <div className="mt-2 text-2xl font-bold font-mono text-slate-900" data-testid="kpi-active-subscriptions">
+                        <div className="mt-2 text-2xl font-bold tabular-nums text-slate-900" data-testid="kpi-active-subscriptions">
                             {kpis.active_subscriptions}
                         </div>
                         <div className="mt-1 text-[11px] text-slate-500 font-medium">
@@ -204,9 +204,9 @@ export default function PlatformOverview({ metrics, appEnvironment }: Props) {
                     <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs">
                         <div className="flex items-center justify-between text-xs font-bold text-slate-500 uppercase tracking-wider">
                             <span>Unique Identities</span>
-                            <i className="bi bi-person-badge text-base text-[#122a50]" />
+                            <i className="bi bi-person-badge text-base text-[#122a50]" aria-hidden="true" />
                         </div>
-                        <div className="mt-2 text-2xl font-bold font-mono text-slate-900" data-testid="kpi-unique-identities">
+                        <div className="mt-2 text-2xl font-bold tabular-nums text-slate-900" data-testid="kpi-unique-identities">
                             {kpis.unique_identities}
                         </div>
                         <div className="mt-1 text-[11px] text-slate-500 font-medium">
@@ -218,9 +218,9 @@ export default function PlatformOverview({ metrics, appEnvironment }: Props) {
                     <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs">
                         <div className="flex items-center justify-between text-xs font-bold text-slate-500 uppercase tracking-wider">
                             <span>Active Memberships</span>
-                            <i className="bi bi-people text-base text-indigo-600" />
+                            <i className="bi bi-people text-base text-indigo-600" aria-hidden="true" />
                         </div>
-                        <div className="mt-2 text-2xl font-bold font-mono text-slate-900" data-testid="kpi-active-memberships">
+                        <div className="mt-2 text-2xl font-bold tabular-nums text-slate-900" data-testid="kpi-active-memberships">
                             {kpis.active_memberships}
                         </div>
                         <div className="mt-1 text-[11px] text-slate-500 font-medium">
@@ -232,9 +232,9 @@ export default function PlatformOverview({ metrics, appEnvironment }: Props) {
                     <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs">
                         <div className="flex items-center justify-between text-xs font-bold text-slate-500 uppercase tracking-wider">
                             <span>24h Appointments</span>
-                            <i className="bi bi-calendar-check text-base text-teal-600" />
+                            <i className="bi bi-calendar-check text-base text-teal-600" aria-hidden="true" />
                         </div>
-                        <div className="mt-2 text-2xl font-bold font-mono text-slate-900" data-testid="kpi-appointments-24h">
+                        <div className="mt-2 text-2xl font-bold tabular-nums text-slate-900" data-testid="kpi-appointments-24h">
                             {kpis.appointments_24h}
                         </div>
                         <div className="mt-1 text-[11px] text-slate-500 font-medium">
@@ -246,9 +246,9 @@ export default function PlatformOverview({ metrics, appEnvironment }: Props) {
                     <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs">
                         <div className="flex items-center justify-between text-xs font-bold text-slate-500 uppercase tracking-wider">
                             <span>Live Waiting Queue</span>
-                            <i className="bi bi-stopwatch text-base text-amber-600" />
+                            <i className="bi bi-stopwatch text-base text-amber-600" aria-hidden="true" />
                         </div>
-                        <div className="mt-2 text-2xl font-bold font-mono text-slate-900" data-testid="kpi-live-queue">
+                        <div className="mt-2 text-2xl font-bold tabular-nums text-slate-900" data-testid="kpi-live-queue">
                             {kpis.waiting_queue}
                         </div>
                         <div className="mt-1 text-[11px] text-slate-500 font-medium">
@@ -260,9 +260,9 @@ export default function PlatformOverview({ metrics, appEnvironment }: Props) {
                     <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs">
                         <div className="flex items-center justify-between text-xs font-bold text-slate-500 uppercase tracking-wider">
                             <span>Central Trust</span>
-                            <i className="bi bi-shield-lock text-base text-purple-600" />
+                            <i className="bi bi-shield-lock text-base text-purple-600" aria-hidden="true" />
                         </div>
-                        <div className="mt-2 text-lg font-bold font-mono text-slate-900 uppercase" data-testid="kpi-central-trust">
+                        <div className="mt-2 text-lg font-bold text-slate-900 uppercase" data-testid="kpi-central-trust">
                             {kpis.central_trust}
                         </div>
                         <div className="mt-1 text-[11px] text-slate-500 font-medium">
@@ -274,9 +274,9 @@ export default function PlatformOverview({ metrics, appEnvironment }: Props) {
                     <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs">
                         <div className="flex items-center justify-between text-xs font-bold text-slate-500 uppercase tracking-wider">
                             <span>System Error Rate</span>
-                            <i className="bi bi-activity text-base text-rose-600" />
+                            <i className="bi bi-activity text-base text-rose-600" aria-hidden="true" />
                         </div>
-                        <div className="mt-2 text-2xl font-bold font-mono text-slate-900" data-testid="kpi-error-rate">
+                        <div className="mt-2 text-2xl font-bold tabular-nums text-slate-900" data-testid="kpi-error-rate">
                             {kpis.error_rate}%
                         </div>
                         <div className="mt-1 text-[11px] text-slate-500 font-medium">
@@ -517,12 +517,12 @@ export default function PlatformOverview({ metrics, appEnvironment }: Props) {
 
                     {/* Chart 5: Subscription Status Breakdown */}
                     <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs space-y-3">
-                        <div className="flex items-center justify-between">
-                            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                                <i className="bi bi-shield-check text-emerald-600" />
+                        <div className="flex items-center justify-between gap-3">
+                            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2 min-w-0 leading-snug">
+                                <i className="bi bi-shield-check text-emerald-600 shrink-0" />
                                 <span>Subscription Lifecycle</span>
                             </h3>
-                            <span className="text-[10px] font-mono text-emerald-700 font-bold">Active Projections</span>
+                            <span className="text-[10px] font-mono text-emerald-700 font-bold whitespace-nowrap shrink-0">Active Projections</span>
                         </div>
                         <div className="h-44 flex flex-col justify-center space-y-3 text-xs">
                             <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-100 flex items-center justify-between">
@@ -542,19 +542,19 @@ export default function PlatformOverview({ metrics, appEnvironment }: Props) {
 
                     {/* Chart 6: Support & Incident Workload */}
                     <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs space-y-3">
-                        <div className="flex items-center justify-between">
-                            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                                <i className="bi bi-headset text-[#122a50]" />
+                        <div className="flex items-center justify-between gap-3">
+                            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2 min-w-0 leading-snug">
+                                <i className="bi bi-headset text-[#122a50] shrink-0" />
                                 <span>Support &amp; Incidents Workload</span>
                             </h3>
-                            <Link href="/app/platform/support" className="text-[11px] font-bold text-[#122a50] hover:underline">
+                            <Link href="/app/platform/support" className="text-[11px] font-bold text-[#122a50] hover:underline whitespace-nowrap shrink-0">
                                 View all
                             </Link>
                         </div>
                         <div className="h-44 grid grid-cols-2 gap-3 items-center">
                             <div className="p-4 rounded-xl bg-slate-50 border border-slate-100 text-center space-y-1">
                                 <div className="text-[11px] font-bold text-slate-600 uppercase">Open Tickets</div>
-                                <div className="text-3xl font-bold font-mono text-slate-900" data-testid="stat-open-tickets">
+                                <div className="text-3xl font-bold tabular-nums text-slate-900" data-testid="stat-open-tickets">
                                     {metrics.support.open_tickets}
                                 </div>
                                 <div className="text-[10px] text-slate-600">Clinic Operator inquiries</div>
@@ -562,7 +562,7 @@ export default function PlatformOverview({ metrics, appEnvironment }: Props) {
 
                             <div className="p-4 rounded-xl bg-slate-50 border border-slate-100 text-center space-y-1">
                                 <div className="text-[11px] font-bold text-slate-600 uppercase">Incidents</div>
-                                <div className="text-3xl font-bold font-mono text-rose-700" data-testid="stat-active-incidents">
+                                <div className="text-3xl font-bold tabular-nums text-rose-700" data-testid="stat-active-incidents">
                                     {metrics.support.unresolved_incidents}
                                 </div>
                                 <div className="text-[10px] text-slate-600">Infrastructure &amp; Security</div>

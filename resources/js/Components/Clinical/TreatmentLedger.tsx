@@ -464,9 +464,45 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
     };
 
     return (
-        <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden" id="cwTreatmentLedgerContainer">
+        <div
+            className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden print-landscape"
+            data-print-orientation="landscape"
+            id="cwTreatmentLedgerContainer"
+        >
+            {/* Print-Only Clinical Index Card Header */}
+            <div className="hidden print:block print-avoid-break border-b-2 border-[#122a50] pb-3 mb-3">
+                <div className="flex items-start justify-between gap-4">
+                    <div>
+                        <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-500">
+                            DENTRA Clinical Record &bull; Patient Dental Index Card
+                        </p>
+                        <h2 className="text-lg font-black text-[#122a50]">
+                            Treatment Ledger &amp; Clinical Procedures
+                        </h2>
+                    </div>
+                    <div className="text-right text-[11px] text-slate-600">
+                        <div>Visit Ref: <strong className="font-mono text-slate-900">#{visitId}</strong></div>
+                        <div>Printed: <strong>{new Date().toLocaleDateString('en-PH', { year: 'numeric', month: 'short', day: '2-digit' })}</strong></div>
+                    </div>
+                </div>
+                <div className="mt-2 pt-2 border-t border-slate-200 grid grid-cols-3 gap-4 text-xs">
+                    <div>
+                        <span className="text-[10px] uppercase font-bold text-slate-500 block">Patient Name</span>
+                        <span className="font-bold text-slate-900">{patientName}</span>
+                    </div>
+                    <div>
+                        <span className="text-[10px] uppercase font-bold text-slate-500 block">Chart Reference</span>
+                        <span className="font-mono font-semibold text-slate-800">{patientReference || '—'}</span>
+                    </div>
+                    <div>
+                        <span className="text-[10px] uppercase font-bold text-slate-500 block">Attending Dentist</span>
+                        <span className="font-semibold text-slate-900">{currentDoctor.name}</span>
+                    </div>
+                </div>
+            </div>
+
             {/* Header bar */}
-            <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between flex-wrap gap-2">
+            <div className="no-print print:hidden px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between flex-wrap gap-2">
                 <div className="flex items-center gap-2">
                     <div className="w-7 h-7 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center">
                         <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -550,9 +586,9 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                         type="button"
                         data-testid="btn-print-index-card"
                         onClick={() => window.print()}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors shadow-2xs"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors shadow-2xs cursor-pointer"
                     >
-                        <span>🖨️</span>
+                        <i className="bi bi-printer text-slate-600" aria-hidden="true" />
                         <span>Print Index Card</span>
                     </button>
 
@@ -583,7 +619,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
 
             {/* Quick Procedure Insertion Bar */}
             {!isReadOnly && (
-                <div className="px-5 py-2.5 bg-slate-50/70 border-b border-slate-100 flex items-center justify-between flex-wrap gap-2">
+                <div className="no-print print:hidden px-5 py-2.5 bg-slate-50/70 border-b border-slate-100 flex items-center justify-between flex-wrap gap-2">
                     <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mr-1">
                             Quick Add:
@@ -628,8 +664,86 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                 </div>
             )}
 
+            {/* Dedicated Read-Only Printable Patient Index Card Table (A4 Landscape, includes history even if collapsed) */}
+            <div className="hidden print:block dentra-print-doc" data-testid="printable-index-card-table">
+                <table className="w-full border-collapse text-[11px]">
+                    <thead>
+                        <tr className="bg-slate-100 text-slate-800 font-bold uppercase text-[10px] tracking-wider">
+                            <th className="py-1.5 px-2 text-left border border-slate-300 w-24">Date</th>
+                            <th className="py-1.5 px-2 text-center border border-slate-300 w-16">Tooth</th>
+                            <th className="py-1.5 px-2 text-left border border-slate-300">Procedure / Finding</th>
+                            <th className="py-1.5 px-2 text-left border border-slate-300">Remarks</th>
+                            <th className="py-1.5 px-2 text-left border border-slate-300 w-28">Dentist</th>
+                            <th className="py-1.5 px-2 text-center border border-slate-300 w-20">Status</th>
+                            <th className="py-1.5 px-2 text-right border border-slate-300 w-20">Fee</th>
+                            <th className="py-1.5 px-2 text-right border border-slate-300 w-20">Disc.</th>
+                            <th className="py-1.5 px-2 text-right border border-slate-300 w-20">Net</th>
+                            <th className="py-1.5 px-2 text-right border border-slate-300 w-20">Paid</th>
+                            <th className="py-1.5 px-2 text-right border border-slate-300 w-20">Balance</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {([...patientHistory, ...rows]).length === 0 ? (
+                            <tr>
+                                <td colSpan={11} className="py-5 text-center text-slate-500 italic border border-slate-300">
+                                    No clinical procedures recorded on this dental index card.
+                                </td>
+                            </tr>
+                        ) : (
+                            [...patientHistory, ...rows].map((row, idx) => {
+                                const fee = Number(row.fee) || 0;
+                                const discount = Number(row.discount_amount) || 0;
+                                const net = Math.max(0, fee - discount);
+                                const paid = Number(row.paid_amount) || 0;
+                                const balance = Math.max(0, net - paid);
+                                return (
+                                    <tr key={`print-row-${row.id ?? idx}`}>
+                                        <td className="py-1.5 px-2 font-mono text-slate-700 border border-slate-300 whitespace-nowrap">
+                                            {row.ledger_date || '—'}
+                                        </td>
+                                        <td className="py-1.5 px-2 text-center font-mono font-semibold text-slate-800 border border-slate-300">
+                                            {row.tooth_number ? `#${row.tooth_number}` : '—'}
+                                        </td>
+                                        <td className="py-1.5 px-2 font-medium text-slate-900 border border-slate-300">
+                                            {row.finding || '—'}
+                                        </td>
+                                        <td className="py-1.5 px-2 text-slate-600 border border-slate-300">
+                                            {row.remarks || '—'}
+                                        </td>
+                                        <td className="py-1.5 px-2 text-slate-700 border border-slate-300">
+                                            {row.signed_by_name || row.doctor_name || currentDoctor.name}
+                                        </td>
+                                        <td className="py-1.5 px-2 text-center uppercase font-bold text-[9.5px] text-slate-700 border border-slate-300">
+                                            {(row.status || 'planned').replace('_', ' ')}
+                                        </td>
+                                        <td className="py-1.5 px-2 text-right font-sans tabular-nums border border-slate-300">
+                                            {formatPeso(fee)}
+                                        </td>
+                                        <td className="py-1.5 px-2 text-right font-sans tabular-nums border border-slate-300">
+                                            {discount > 0 ? `-${formatPeso(discount)}` : '₱0.00'}
+                                        </td>
+                                        <td className="py-1.5 px-2 text-right font-sans tabular-nums font-semibold border border-slate-300">
+                                            {formatPeso(net)}
+                                        </td>
+                                        <td className="py-1.5 px-2 text-right font-sans tabular-nums text-emerald-800 border border-slate-300">
+                                            {formatPeso(paid)}
+                                        </td>
+                                        <td className="py-1.5 px-2 text-right font-sans tabular-nums font-bold text-slate-900 border border-slate-300">
+                                            {formatPeso(balance)}
+                                        </td>
+                                    </tr>
+                                );
+                            })
+                        )}
+                    </tbody>
+                </table>
+                <div className="mt-2 text-[9.5px] font-semibold uppercase tracking-wider text-slate-500 text-right">
+                    CONFIDENTIAL DENTAL RECORD &bull; DENTRA V2 Clinical Index Card
+                </div>
+            </div>
+
             {/* Mobile (< md) Collapsible Procedure Card Accordion View (GAP-07d, Mobile PDF p. 6) */}
-            <div className="md:hidden divide-y divide-slate-200" data-testid="ledger-mobile-cards">
+            <div className="no-print print:hidden md:hidden divide-y divide-slate-200" data-testid="ledger-mobile-cards">
                 {rows.length === 0 ? (
                     <div className="py-8 px-4 text-center text-slate-400 text-xs">
                         No ledger procedures recorded for this visit. Tap <strong>+ Add Custom Row</strong> or select a quick procedure above.
@@ -860,7 +974,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
             </div>
 
             {/* Treatment Ledger Table (Desktop >= md, Google Sheets / Digital Index Card Style) */}
-            <div className="hidden md:block overflow-x-auto">
+            <div className="no-print print:hidden hidden md:block overflow-x-auto">
                 <table className="w-full text-left text-xs border-collapse">
                     <thead>
                         <tr className="bg-slate-50/80 text-slate-600 text-[11px] font-bold uppercase tracking-wider border-b border-slate-200">
@@ -1157,7 +1271,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
 
             {/* Running Patient Financial Summary Bar */}
             {balanceSummary && (
-                <div className="px-5 py-3.5 bg-slate-100/70 border-t border-slate-200 flex items-center justify-between flex-wrap gap-4 text-xs">
+                <div className="print-totals-block print-avoid-break px-5 py-3.5 bg-slate-100/70 border-t border-slate-200 flex items-center justify-between flex-wrap gap-4 text-xs">
                     <div className="flex items-center gap-2">
                         <span className="font-bold text-slate-700">
                             Patient Digital Index Running Balance:
@@ -1198,9 +1312,27 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                 </div>
             )}
 
+            {/* Print-Only Clinical Verification Signature Lines */}
+            <div className="hidden print:grid print-signature-block print-avoid-break grid-cols-2 gap-10 pt-8 pb-2 px-2">
+                <div className="text-center">
+                    <div className="border-b border-slate-800 min-h-[24px]" />
+                    <div className="mt-1 text-xs font-bold text-slate-900">{currentDoctor.name}</div>
+                    <div className="text-[10px] uppercase tracking-wider text-slate-500">
+                        Attending Dentist &bull; License / PTR
+                    </div>
+                </div>
+                <div className="text-center">
+                    <div className="border-b border-slate-800 min-h-[24px]" />
+                    <div className="mt-1 text-xs font-bold text-slate-900">{patientName}</div>
+                    <div className="text-[10px] uppercase tracking-wider text-slate-500">
+                        Patient / Authorized Guardian
+                    </div>
+                </div>
+            </div>
+
             {/* Previous Visits History Collapsible (Digital Index Card) */}
             {showHistory && (
-                <div data-testid="digital-index-card-section" className="p-5 bg-slate-50/70 border-t border-slate-200 space-y-3.5">
+                <div data-testid="digital-index-card-section" className="no-print print:hidden p-5 bg-slate-50/70 border-t border-slate-200 space-y-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
                             <span className="p-1.5 rounded-lg bg-[#122a50] text-[#c5a059] shadow-2xs">

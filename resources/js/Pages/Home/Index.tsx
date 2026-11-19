@@ -181,16 +181,16 @@ function resolveGreetingName(firstName?: string | null, fullName?: string | null
         return trimmedFirst;
     }
 
-    const parts = (fullName ?? '').trim().split(/\s+/).filter(Boolean);
-    if (parts.length === 0) {
+    const [firstPart, secondPart] = (fullName ?? '').trim().split(/\s+/).filter(Boolean);
+    if (!firstPart) {
         return trimmedFirst || 'Clinician';
     }
 
-    if (parts.length >= 2 && HONORIFIC_PREFIXES.has(parts[0].toLowerCase())) {
-        return `${parts[0]} ${parts[1]}`;
+    if (secondPart && HONORIFIC_PREFIXES.has(firstPart.toLowerCase())) {
+        return `${firstPart} ${secondPart}`;
     }
 
-    return parts[0];
+    return firstPart;
 }
 
 export default function HomeIndex({ homeData }: HomePageProps) {
@@ -333,20 +333,11 @@ export default function HomeIndex({ homeData }: HomePageProps) {
 
             <PageTransition>
                 <div data-testid="mobile-home-page" className="space-y-5 sm:space-y-6 pb-10">
-                    {/* Compact Frosted-Glass Greeting & Clinical Context Header */}
+                    {/* Clean Enterprise Greeting & Clinical Context Header */}
                     <section
                         aria-label="Clinic Overview"
-                        className="dentra-glass-surface relative overflow-hidden rounded-2xl border border-slate-200/80 p-4 sm:p-5"
+                        className="relative overflow-hidden rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xs"
                     >
-                        <div
-                            className="pointer-events-none absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-[#122a50] via-[#0d9488] to-[#122a50]"
-                            aria-hidden="true"
-                        />
-                        <div
-                            className="pointer-events-none absolute -right-12 -top-12 h-36 w-36 rounded-full bg-teal-500/[0.06] blur-2xl"
-                            aria-hidden="true"
-                        />
-
                         <div className="relative z-10 space-y-3">
                             {/* Date & Role Context Row */}
                             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -362,10 +353,10 @@ export default function HomeIndex({ homeData }: HomePageProps) {
                             {/* Greeting, Clinic/Branch Context & Primary Workspace CTA */}
                             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                                 <div className="min-w-0">
-                                    <h1 className="text-lg sm:text-2xl font-bold tracking-tight text-[#122a50] leading-snug break-words">
+                                    <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-[#122a50] leading-tight break-words">
                                         {timeGreeting}, {userFirstName}
                                     </h1>
-                                    <p className="text-xs text-slate-600 mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                                    <p className="text-xs sm:text-[13px] text-slate-600 mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                                         <i className="bi bi-buildings text-[#0d9488] text-xs shrink-0" aria-hidden="true" />
                                         <span className="font-semibold text-slate-800">{activeClinicName}</span>
                                         <span className="text-slate-300" aria-hidden="true">•</span>
@@ -386,9 +377,9 @@ export default function HomeIndex({ homeData }: HomePageProps) {
                                 )}
                             </div>
 
-                            {/* Authorized Owner/Admin Subscription Summary (Auto-hidden for non-billing roles) */}
+                            {/* Authorized Owner/Admin Subscription Summary (Mobile only; desktop shows compact pill in top header) */}
                             {subscriptionSummary && (
-                                <div className="pt-3 border-t border-slate-200/70">
+                                <div className="md:hidden pt-3 border-t border-slate-200/70">
                                     <SubscriptionBadge subscription={subscriptionSummary} variant="card" />
                                 </div>
                             )}
@@ -398,13 +389,22 @@ export default function HomeIndex({ homeData }: HomePageProps) {
                     {/* Daily Overview Summary KPI Cards */}
                     <section aria-labelledby="home-summary-title" className="space-y-2.5">
                         <div className="flex items-center justify-between px-0.5">
-                            <h2 id="home-summary-title" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                            <h2 id="home-summary-title" className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
                                 Daily Overview
                             </h2>
-                            <span className="text-[11px] text-slate-400 font-medium">Live branch metrics</span>
+                            <span className="text-[11px] text-slate-500 font-medium">Live branch metrics</span>
                         </div>
 
-                        <div data-testid="home-summary-grid" className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                        <div
+                            data-testid="home-summary-grid"
+                            className={`grid ${
+                                summaryCards.length === 5
+                                    ? 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5'
+                                    : summaryCards.length === 3
+                                      ? 'grid-cols-1 sm:grid-cols-3'
+                                      : 'grid-cols-2 lg:grid-cols-4'
+                            } gap-3 sm:gap-4`}
+                        >
                             {isNavigating ? (
                                 Array.from({ length: Math.max(summaryCards.length, 4) }).map((_, idx) => (
                                     <div

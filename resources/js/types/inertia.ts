@@ -4,7 +4,10 @@ export interface AuthenticatedUser {
     email: string;
     role?: string;
     first_name?: string;
+    middle_name?: string;
     last_name?: string;
+    suffix?: string;
+    phone?: string;
     is_platform_operator?: boolean;
 }
 

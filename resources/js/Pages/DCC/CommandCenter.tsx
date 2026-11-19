@@ -1,8 +1,14 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Head, router, Link, usePage } from '@inertiajs/react';
 import axios from 'axios';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
+import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
+import { RowActionsCell } from '@/Components/ui/RowActionMenu';
 import { AlertBanner } from '@/Components/ui/StateFeedback';
+import { StatusBadge } from '@/Components/ui/StatusBadge';
+import { DEFAULT_PAGE_SIZE_OPTIONS, TablePagination } from '@/Components/ui/TablePagination';
+import { TableToolbar, type TableToolbarFilterBadge } from '@/Components/ui/TableToolbar';
+import { ThermalTicketSlip } from '@/Components/Queue/ThermalTicketSlip';
 import type { SharedInertiaProps } from '@/types/inertia';
 import { useIsMobile } from '@/hooks/useIsMobile';
 
@@ -217,6 +223,11 @@ export default function DoctorCommandCenter({
     const [doctorStatus, setDoctorStatus] = useState<DoctorInfo['queue_status']>(doctor.queue_status || 'available');
 
     const [apptFilter, setApptFilter] = useState<DCCApptFilter>('all');
+    const [apptSearch, setApptSearch] = useState<string>('');
+    const [apptPage, setApptPage] = useState<number>(1);
+    const [apptPageSize, setApptPageSize] = useState<number>(25);
+    const [walkInPage, setWalkInPage] = useState<number>(1);
+    const [walkInPageSize, setWalkInPageSize] = useState<number>(10);
     const [actionMessage, setActionMessage] = useState<string | null>(null);
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
     const [isActionLoading, setIsActionLoading] = useState(false);
@@ -635,15 +646,27 @@ export default function DoctorCommandCenter({
     };
 
     // Filter appointments
-    const filteredAppointments = appointments.filter((appt) => {
-        if (apptFilter === 'all') return true;
-        if (apptFilter === 'walkin') return appt.scheduling_type === 'walk_in';
-        if (apptFilter === 'waiting') return appt.status === 'checked_in' || appt.queue_status === 'waiting';
-        if (apptFilter === 'completed') return appt.status === 'completed' || appt.queue_status === 'done';
-        if (apptFilter === 'scheduled') return appt.status === 'confirmed' && !appt.queue_status;
-        if (apptFilter === 'no_show') return appt.status === 'no_show';
-        return true;
-    });
+    const filteredAppointments = useMemo(() => {
+        const q = apptSearch.trim().toLowerCase();
+        return appointments.filter((appt) => {
+            const matchesTab = (() => {
+                if (apptFilter === 'all') return true;
+                if (apptFilter === 'walkin') return appt.scheduling_type === 'walk_in';
+                if (apptFilter === 'waiting') return appt.status === 'checked_in' || appt.queue_status === 'waiting';
+                if (apptFilter === 'completed') return appt.status === 'completed' || appt.queue_status === 'done';
+                if (apptFilter === 'scheduled') return appt.status === 'confirmed' && !appt.queue_status;
+                if (apptFilter === 'no_show') return appt.status === 'no_show';
+                return true;
+            })();
+            if (!matchesTab) return false;
+            if (!q) return true;
+            return (
+                appt.patient_name.toLowerCase().includes(q) ||
+                (appt.chart_number && appt.chart_number.toLowerCase().includes(q)) ||
+                (appt.queue_code && appt.queue_code.toLowerCase().includes(q))
+            );
+        });
+    }, [appointments, apptFilter, apptSearch]);
 
     const walkinCount = appointments.filter((a) => a.scheduling_type === 'walk_in').length;
     const waitingCount = appointments.filter((a) => a.status === 'checked_in' || a.queue_status === 'waiting').length;
@@ -651,9 +674,350 @@ export default function DoctorCommandCenter({
     const scheduledCount = appointments.filter((a) => a.status === 'confirmed' && !a.queue_status).length;
     const noShowCount = appointments.filter((a) => a.status === 'no_show').length;
 
+    const apptTotalPages = Math.max(1, Math.ceil(filteredAppointments.length / apptPageSize));
+    const safeApptPage = Math.min(apptPage, apptTotalPages);
+    const paginatedAppointments = useMemo(
+        () =>
+            filteredAppointments.slice(
+                (safeApptPage - 1) * apptPageSize,
+                safeApptPage * apptPageSize
+            ),
+        [filteredAppointments, safeApptPage, apptPageSize]
+    );
+
+    const walkInTotalPages = Math.max(1, Math.ceil(availableWalkIns.length / walkInPageSize));
+    const safeWalkInPage = Math.min(walkInPage, walkInTotalPages);
+    const paginatedWalkIns = useMemo(
+        () =>
+            availableWalkIns.slice(
+                (safeWalkInPage - 1) * walkInPageSize,
+                safeWalkInPage * walkInPageSize
+            ),
+        [availableWalkIns, safeWalkInPage, walkInPageSize]
+    );
+
+    useEffect(() => {
+        setApptPage(1);
+    }, [apptFilter, apptSearch, apptPageSize]);
+
+    useEffect(() => {
+        setWalkInPage(1);
+    }, [availableWalkIns.length, walkInPageSize]);
+
+    const renderDccApptStatusBadge = (appt: DCCAppointment) => {
+        if (appt.queue_status === 'current') {
+            return (
+                <StatusBadge tone="info" size="sm" dot>
+                    Serving
+                </StatusBadge>
+            );
+        }
+        if (appt.queue_status === 'waiting') {
+            return (
+                <StatusBadge tone="warning" size="sm" dot>
+                    Waiting
+                </StatusBadge>
+            );
+        }
+        if (appt.status === 'completed' || appt.queue_status === 'done') {
+            return (
+                <StatusBadge tone="success" size="sm">
+                    Done
+                </StatusBadge>
+            );
+        }
+        if (appt.status === 'no_show' || appt.status === 'cancelled') {
+            return (
+                <StatusBadge tone="danger" size="sm">
+                    {appt.status === 'no_show' ? 'No Show' : 'Cancelled'}
+                </StatusBadge>
+            );
+        }
+        return (
+            <StatusBadge tone="brand" size="sm">
+                Scheduled
+            </StatusBadge>
+        );
+    };
+
+    const dccApptFilterBadges = useMemo<TableToolbarFilterBadge[]>(
+        () => [
+            {
+                key: 'all',
+                label: 'All',
+                count: appointments.length,
+                active: apptFilter === 'all',
+                onClick: () => setApptFilter('all'),
+            },
+            {
+                key: 'walkin',
+                label: 'Walk-in',
+                count: walkinCount,
+                tone: 'warning',
+                active: apptFilter === 'walkin',
+                onClick: () => setApptFilter('walkin'),
+            },
+            {
+                key: 'waiting',
+                label: 'Waiting',
+                count: waitingCount,
+                tone: 'warning',
+                active: apptFilter === 'waiting',
+                onClick: () => setApptFilter('waiting'),
+            },
+            {
+                key: 'completed',
+                label: 'Done',
+                count: completedCount,
+                tone: 'success',
+                active: apptFilter === 'completed',
+                onClick: () => setApptFilter('completed'),
+            },
+            {
+                key: 'scheduled',
+                label: 'Scheduled',
+                count: scheduledCount,
+                tone: 'brand',
+                active: apptFilter === 'scheduled',
+                onClick: () => setApptFilter('scheduled'),
+            },
+            {
+                key: 'no_show',
+                label: 'No Show',
+                count: noShowCount,
+                tone: 'danger',
+                active: apptFilter === 'no_show',
+                onClick: () => setApptFilter('no_show'),
+            },
+        ],
+        [appointments.length, walkinCount, waitingCount, completedCount, scheduledCount, noShowCount, apptFilter]
+    );
+
+    const waitingQueueColumns: DataTableColumn<DCCPatient>[] = [
+            {
+                key: 'pos',
+                header: '#',
+                kind: 'number',
+                align: 'left',
+                className: 'w-10',
+                render: (_w, idx) => (
+                    <span className="font-sans tabular-nums font-bold text-slate-400">{idx + 1}</span>
+                ),
+            },
+            {
+                key: 'patient',
+                header: 'Patient',
+                kind: 'text',
+                render: (w) => (
+                    <div className="font-bold text-slate-900 truncate max-w-[160px]" title={w.patient_name}>
+                        {w.patient_name}
+                    </div>
+                ),
+            },
+            {
+                key: 'type',
+                header: 'Type',
+                kind: 'status',
+                render: (w) => (
+                    <StatusBadge
+                        size="sm"
+                        tone={w.is_walk_in ? 'warning' : 'info'}
+                    >
+                        {w.is_walk_in ? 'Walk-in' : w.queue_type === 'open_time' ? 'Open Time' : 'Fixed'}
+                    </StatusBadge>
+                ),
+            },
+            {
+                key: 'time',
+                header: 'Time',
+                kind: 'datetime',
+                render: (w) => w.check_in_time || '—',
+            },
+            {
+                key: 'action',
+                header: 'Action',
+                kind: 'actions',
+                render: (w) => (
+                    <RowActionsCell>
+                        <button
+                            type="button"
+                            disabled={isActionLoading}
+                            onClick={() => handleCallTicket(w.id)}
+                            className="px-3 py-1 bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white font-bold rounded-lg text-[11px] transition-colors border border-blue-200 hover:border-transparent cursor-pointer disabled:opacity-50"
+                        >
+                            Call
+                        </button>
+                    </RowActionsCell>
+                ),
+            },
+    ];
+
+    const dccAppointmentColumns: DataTableColumn<DCCAppointment>[] = [
+            {
+                key: 'patient',
+                header: 'Patient',
+                kind: 'text',
+                sortValue: (appt) => appt.patient_name,
+                render: (appt) => (
+                    <div className="font-bold text-slate-900 leading-tight">{appt.patient_name}</div>
+                ),
+            },
+            {
+                key: 'time',
+                header: 'Time',
+                kind: 'datetime',
+                sortValue: (appt) => appt.time,
+                render: (appt) => (
+                    <span className="font-medium text-slate-900 font-sans tabular-nums">{appt.time}</span>
+                ),
+            },
+            {
+                key: 'type',
+                header: 'Type',
+                kind: 'text',
+                render: (appt) => (
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200 uppercase">
+                        {appt.scheduling_type === 'open_time'
+                            ? 'Open Time'
+                            : appt.scheduling_type === 'walk_in'
+                              ? 'Walk-in'
+                              : 'Fixed'}
+                    </span>
+                ),
+            },
+            {
+                key: 'status',
+                header: 'Status',
+                kind: 'status',
+                render: (appt) => renderDccApptStatusBadge(appt),
+            },
+            {
+                key: 'action',
+                header: 'Action',
+                kind: 'actions',
+                render: (appt) => (
+                    <RowActionsCell>
+                        {appt.queue_status === 'current' && (appt.visit_id || currentPatient?.visit_id) ? (
+                            <Link
+                                href={`/app/clinical/encounters/${appt.visit_id || currentPatient?.visit_id}`}
+                                data-testid={`dcc-appt-workspace-${appt.id}`}
+                                className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-xs transition-colors inline-flex items-center justify-center cursor-pointer"
+                            >
+                                Workspace
+                            </Link>
+                        ) : appt.queue_id && appt.queue_status === 'waiting' ? (
+                            <button
+                                type="button"
+                                disabled={isActionLoading}
+                                data-testid={`dcc-appt-next-${appt.id}`}
+                                onClick={() => handleCallTicket(appt.queue_id!)}
+                                className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-xs transition-colors cursor-pointer"
+                            >
+                                Next Patient
+                            </button>
+                        ) : !appt.queue_id && ['scheduled', 'confirmed'].includes(appt.status) ? (
+                            <button
+                                type="button"
+                                disabled={isActionLoading}
+                                data-testid={`dcc-appt-checkin-${appt.id}`}
+                                onClick={() => handleDoctorCheckInScheduled(appt)}
+                                className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs shadow-xs transition-all inline-flex items-center justify-center hover:shadow-sm cursor-pointer"
+                            >
+                                Check In
+                            </button>
+                        ) : appt.status === 'completed' || appt.queue_status === 'done' ? (
+                            <Link
+                                href={`/app/patients?patient_id=${appt.patient_id}`}
+                                data-testid={`dcc-appt-view-record-${appt.id}`}
+                                className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition-colors inline-flex items-center justify-center cursor-pointer"
+                            >
+                                View Record
+                            </Link>
+                        ) : ['no_show', 'cancelled'].includes(appt.status) ? (
+                            <button
+                                type="button"
+                                data-testid={`dcc-appt-reschedule-${appt.id}`}
+                                onClick={() => openRescheduleModal(appt)}
+                                className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold rounded-xl text-xs transition-colors inline-flex items-center justify-center cursor-pointer"
+                            >
+                                Reschedule
+                            </button>
+                        ) : (
+                            <Link
+                                href={`/app/patients?patient_id=${appt.patient_id}`}
+                                data-testid={`dcc-appt-view-record-${appt.id}`}
+                                className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition-colors inline-flex items-center justify-center cursor-pointer"
+                            >
+                                View Record
+                            </Link>
+                        )}
+                    </RowActionsCell>
+                ),
+            },
+    ];
+
+    const walkInColumns: DataTableColumn<WalkInItem>[] = [
+            {
+                key: 'pos',
+                header: '#',
+                kind: 'number',
+                align: 'left',
+                className: 'w-8',
+                render: (_wi, idx) => (
+                    <span className="font-sans tabular-nums font-bold text-slate-400">
+                        {(safeWalkInPage - 1) * walkInPageSize + idx + 1}
+                    </span>
+                ),
+            },
+            {
+                key: 'patient',
+                header: 'Patient',
+                kind: 'text',
+                sortValue: (wi) => wi.patient_name,
+                render: (wi) => (
+                    <div className="font-bold text-slate-900 truncate max-w-[130px]" title={wi.patient_name}>
+                        {wi.patient_name}
+                    </div>
+                ),
+            },
+            {
+                key: 'doctor',
+                header: 'Doctor',
+                kind: 'text',
+                render: () => <span className="text-slate-500 text-[11px]">Unassigned</span>,
+            },
+            {
+                key: 'check_in',
+                header: 'Check-In',
+                kind: 'datetime',
+                sortValue: (wi) => wi.check_in_time ?? '',
+                render: (wi) => wi.check_in_time || '—',
+            },
+            {
+                key: 'action',
+                header: 'Action',
+                kind: 'actions',
+                render: (wi) => (
+                    <RowActionsCell>
+                        <button
+                            type="button"
+                            disabled={isActionLoading}
+                            data-testid={`btn-dcc-claim-walkin-${wi.id}`}
+                            title="Accept / Claim Walk-in"
+                            onClick={() => handleAcceptWalkIn(wi.id)}
+                            className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-[11px] shadow-xs transition-colors hover:shadow-sm cursor-pointer disabled:opacity-50"
+                        >
+                            Claim
+                        </button>
+                    </RowActionsCell>
+                ),
+            },
+    ];
+
     return (
         <AppShellLayout
             activeSection="dcc"
+            title="Doctor Command Center"
         >
             <Head title="Doctor Command Center (DCC)" />
 
@@ -890,11 +1254,7 @@ export default function DoctorCommandCenter({
                                         </h3>
 
                                         <div className="flex items-center gap-2 mb-3.5">
-                                            <span className="px-2.5 py-1 rounded-md text-xs font-mono font-bold bg-blue-50 text-blue-700 border border-blue-200">
-                                                {currentPatient.queue_code}
-                                            </span>
-                                            <span className="text-slate-300">&bull;</span>
-                                            <span className="text-xs font-semibold text-slate-600 bg-slate-100 px-2 py-0.5 rounded">
+                                            <span className="text-xs font-semibold text-slate-600 bg-slate-100 px-2.5 py-0.5 rounded-md border border-slate-200">
                                                 {currentPatient.is_walk_in ? 'Walk-in Intake' : currentPatient.queue_type === 'open_time' ? 'Open-Time' : 'Fixed Appointment'}
                                             </span>
                                         </div>
@@ -1003,9 +1363,8 @@ export default function DoctorCommandCenter({
                                                     <div>
                                                         <div className="flex items-center gap-2">
                                                             <span className="font-mono text-xs font-bold text-slate-400">#{idx + 1}</span>
-                                                            <span className="text-xs font-mono font-bold text-blue-600">{w.queue_code}</span>
+                                                            <span className="font-bold text-slate-900 text-sm">{w.patient_name}</span>
                                                         </div>
-                                                        <div className="font-bold text-slate-900 text-sm mt-0.5">{w.patient_name}</div>
                                                     </div>
                                                     <div className="text-right">
                                                         <span className="text-[11px] font-medium text-slate-500">
@@ -1031,62 +1390,19 @@ export default function DoctorCommandCenter({
                                     )}
                                 </div>
                             ) : (
-                                <div className="overflow-x-auto flex-grow">
-                                    <table className="w-full text-left text-xs">
-                                        <thead>
-                                            <tr className="border-b border-slate-100 text-slate-400 font-bold uppercase text-[10px]">
-                                                <th className="py-2.5 px-2 w-10">#</th>
-                                                <th className="py-2.5 px-3">PATIENT</th>
-                                                <th className="py-2.5 px-3">TYPE</th>
-                                                <th className="py-2.5 px-3">TIME</th>
-                                                <th className="py-2.5 px-3 text-right">ACTION</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody className="divide-y divide-slate-50 text-slate-700">
-                                            {waitingQueue.length === 0 ? (
-                                                <tr>
-                                                    <td colSpan={5} className="py-8 text-center text-slate-400 text-xs">
-                                                        Queue is empty. New patient arrivals will appear here automatically.
-                                                    </td>
-                                                </tr>
-                                            ) : (
-                                                waitingQueue.slice(0, 5).map((w, idx) => (
-                                                    <tr key={w.id} className="hover:bg-slate-50/70 transition-colors">
-                                                        <td className="py-2.5 px-2 font-mono font-bold text-slate-400">
-                                                            {idx + 1}
-                                                        </td>
-                                                        <td className="py-2.5 px-3">
-                                                            <div className="font-bold text-slate-900 truncate max-w-[140px]">
-                                                                {w.patient_name}
-                                                            </div>
-                                                            <span className="text-[10px] text-blue-600 font-mono font-bold">
-                                                                {w.queue_code}
-                                                            </span>
-                                                        </td>
-                                                        <td className="py-2.5 px-3">
-                                                            <span className="text-[11px] font-medium text-slate-500">
-                                                                {w.is_walk_in ? 'Walk-in' : w.queue_type === 'open_time' ? 'Open Time' : 'Fixed'}
-                                                            </span>
-                                                        </td>
-                                                        <td className="py-2.5 px-3 font-mono text-slate-500 whitespace-nowrap">
-                                                            {w.check_in_time || '—'}
-                                                        </td>
-                                                        <td className="py-2.5 px-3 text-right">
-                                                            <button
-                                                                type="button"
-                                                                disabled={isActionLoading}
-                                                                onClick={() => handleCallTicket(w.id)}
-                                                                className="px-3 py-1 bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white font-bold rounded-lg text-[11px] transition-colors border border-blue-200 hover:border-transparent"
-                                                            >
-                                                                Call
-                                                            </button>
-                                                        </td>
-                                                    </tr>
-                                                ))
-                                            )}
-                                        </tbody>
-                                    </table>
-                                </div>
+                                <DataTable
+                                    caption="Next Patients in Queue"
+                                    columns={waitingQueueColumns}
+                                    data={waitingQueue.slice(0, 5)}
+                                    getRowKey={(w) => String(w.id)}
+                                    density="compact"
+                                    testId="dcc-waiting-queue-table"
+                                    emptyState={{
+                                        icon: 'bi-people',
+                                        title: 'Queue is empty',
+                                        description: 'New patient arrivals will appear here automatically.',
+                                    }}
+                                />
                             )}
                         </div>
                     </div>
@@ -1097,365 +1413,231 @@ export default function DoctorCommandCenter({
                     ═══════════════════════════════════════════════════════════ */}
                 <div className="grid grid-cols-12 gap-6">
                     {/* Left Master Column: Today's Appointments (col-span-12 xl:col-span-8) */}
-                    <div className="col-span-12 xl:col-span-8 flex flex-col">
-                        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs flex flex-col h-full overflow-hidden">
-                            {/* Card Header with Title and Segmented Status Pills */}
-                            <div className="p-3 sm:p-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3 bg-slate-50/40">
-                                <div className="flex items-center gap-2">
-                                    <svg className="w-4 h-4 text-blue-600 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
-                                    </svg>
-                                    <h3 className="text-base font-bold text-slate-900 whitespace-nowrap">
-                                        Appointments
-                                    </h3>
-                                </div>
-
-                                {/* Segmented Filter Pills Rail (Single-line, horizontally scrollable on mobile) */}
-                                <div className="bg-slate-100/90 p-0.5 sm:p-1 rounded-full border border-slate-200/80 inline-flex items-center gap-1 flex-nowrap overflow-x-auto pb-1 sm:pb-0 shrink-0 max-w-full">
-                                    <button
-                                        type="button"
-                                        onClick={() => setApptFilter('all')}
-                                        className={`px-2.5 py-1 rounded-full text-xs transition-all flex items-center gap-1 whitespace-nowrap ${
-                                            apptFilter === 'all'
-                                                ? 'bg-white text-slate-900 shadow-xs font-bold'
-                                                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 font-semibold'
-                                        }`}
-                                    >
-                                        <span>All</span>
-                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'all' ? 'bg-blue-600 text-white' : 'bg-slate-200/80 text-slate-700'}`}>
-                                            {appointments.length}
-                                        </span>
-                                    </button>
-
-                                    <button
-                                        type="button"
-                                        onClick={() => setApptFilter('walkin')}
-                                        className={`px-2.5 py-1 rounded-full text-xs transition-all flex items-center gap-1 whitespace-nowrap ${
-                                            apptFilter === 'walkin'
-                                                ? 'bg-white text-slate-900 shadow-xs font-bold'
-                                                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 font-semibold'
-                                        }`}
-                                    >
-                                        <span>Walk-in</span>
-                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'walkin' ? 'bg-blue-600 text-white' : 'bg-slate-200/80 text-slate-700'}`}>
-                                            {walkinCount}
-                                        </span>
-                                    </button>
-
-                                    <button
-                                        type="button"
-                                        onClick={() => setApptFilter('waiting')}
-                                        className={`px-2.5 py-1 rounded-full text-xs transition-all flex items-center gap-1 whitespace-nowrap ${
-                                            apptFilter === 'waiting'
-                                                ? 'bg-white text-slate-900 shadow-xs font-bold'
-                                                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 font-semibold'
-                                        }`}
-                                    >
-                                        <span>Waiting</span>
-                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'waiting' ? 'bg-blue-600 text-white' : 'bg-slate-200/80 text-slate-700'}`}>
-                                            {waitingCount}
-                                        </span>
-                                    </button>
-
-                                    <button
-                                        type="button"
-                                        onClick={() => setApptFilter('completed')}
-                                        className={`px-2.5 py-1 rounded-full text-xs transition-all flex items-center gap-1 whitespace-nowrap ${
-                                            apptFilter === 'completed'
-                                                ? 'bg-white text-slate-900 shadow-xs font-bold'
-                                                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 font-semibold'
-                                        }`}
-                                    >
-                                        <span>Done</span>
-                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'completed' ? 'bg-blue-600 text-white' : 'bg-slate-200/80 text-slate-700'}`}>
-                                            {completedCount}
-                                        </span>
-                                    </button>
-
-                                    <button
-                                        type="button"
-                                        onClick={() => setApptFilter('scheduled')}
-                                        className={`px-2.5 py-1 rounded-full text-xs transition-all flex items-center gap-1 whitespace-nowrap ${
-                                            apptFilter === 'scheduled'
-                                                ? 'bg-white text-slate-900 shadow-xs font-bold'
-                                                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 font-semibold'
-                                        }`}
-                                    >
-                                        <span>Scheduled</span>
-                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'scheduled' ? 'bg-blue-600 text-white' : 'bg-slate-200/80 text-slate-700'}`}>
-                                            {scheduledCount}
-                                        </span>
-                                    </button>
-
-                                    <button
-                                        type="button"
-                                        onClick={() => setApptFilter('no_show')}
-                                        className={`px-2.5 py-1 rounded-full text-xs transition-all flex items-center gap-1 whitespace-nowrap ${
-                                            apptFilter === 'no_show'
-                                                ? 'bg-white text-slate-900 shadow-xs font-bold'
-                                                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 font-semibold'
-                                        }`}
-                                    >
-                                        <span>No Show</span>
-                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${apptFilter === 'no_show' ? 'bg-blue-600 text-white' : 'bg-slate-200/80 text-slate-700'}`}>
-                                            {noShowCount}
-                                        </span>
-                                    </button>
-                                </div>
-                            </div>
-
-                            {/* Table of Appointments: Desktop view */}
-                            {!isMobile && (
-                            <div className="overflow-x-auto flex-grow">
-                                <table className="w-full text-left text-xs border-collapse">
-                                    <thead className="bg-slate-50/90 text-slate-500 font-bold uppercase tracking-wider text-[11px] border-b border-slate-200/80">
-                                        <tr>
-                                            <th className="py-3 px-3.5">CODE</th>
-                                            <th className="py-3 px-3.5">TIME</th>
-                                            <th className="py-3 px-4">PATIENT</th>
-                                            <th className="py-3 px-3.5">TYPE</th>
-                                            <th className="py-3 px-3.5">STATUS</th>
-                                            <th className="py-3 px-4 text-right">ACTION</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody className="divide-y divide-slate-100 text-slate-700">
-                                        {filteredAppointments.length === 0 ? (
-                                            <tr>
-                                                <td colSpan={6} className="py-14 text-center text-slate-400">
-                                                    <div className="flex flex-col items-center justify-center">
-                                                        <svg className="w-10 h-10 mb-2.5 text-slate-300 stroke-[1.5]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                                            <path strokeLinecap="round" strokeLinejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
-                                                        </svg>
-                                                        <p className="font-semibold text-slate-700 text-sm">No Appointments Scheduled</p>
-                                                        <p className="text-xs text-slate-400 mt-0.5">No appointments scheduled today</p>
-                                                    </div>
-                                                </td>
-                                            </tr>
-                                        ) : (
-                                            filteredAppointments.map((appt) => (
-                                                <tr key={appt.id} className="hover:bg-slate-50/70 transition-colors">
-                                                    <td className="py-3.5 px-3.5 font-mono font-bold text-blue-700">
-                                                        {appt.queue_code || '—'}
-                                                    </td>
-                                                    <td className="py-3.5 px-3.5 font-medium text-slate-900 whitespace-nowrap tabular-nums">
-                                                        {appt.time}
-                                                    </td>
-                                                    <td className="py-3.5 px-4">
-                                                        <div className="font-bold text-slate-900 leading-tight">{appt.patient_name}</div>
-                                                        {appt.chart_number && (
-                                                            <span className="text-[10px] text-slate-400 font-mono font-medium">#{appt.chart_number}</span>
-                                                        )}
-                                                    </td>
-                                                    <td className="py-3.5 px-3.5">
-                                                        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200 uppercase">
-                                                            {appt.scheduling_type === 'open_time' ? 'Open Time' : appt.scheduling_type === 'walk_in' ? 'Walk-in' : 'Fixed'}
-                                                        </span>
-                                                    </td>
-                                                    <td className="py-3.5 px-3.5 whitespace-nowrap">
-                                                        {appt.queue_status === 'current' ? (
-                                                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
-                                                                <span className="h-1.5 w-1.5 rounded-full bg-blue-500 animate-pulse" />
-                                                                <span>Serving</span>
-                                                            </span>
-                                                        ) : appt.queue_status === 'waiting' ? (
-                                                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
-                                                                <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" />
-                                                                <span>Waiting</span>
-                                                            </span>
-                                                        ) : appt.status === 'completed' || appt.queue_status === 'done' ? (
-                                                            <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                                                Done
-                                                            </span>
-                                                        ) : (
-                                                            <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold bg-purple-50 text-purple-700 border border-purple-200">
-                                                                Scheduled
-                                                            </span>
-                                                        )}
-                                                    </td>
-                                                    <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                                                        {appt.queue_status === 'current' && (appt.visit_id || currentPatient?.visit_id) ? (
-                                                            <Link
-                                                                href={`/app/clinical/encounters/${appt.visit_id || currentPatient?.visit_id}`}
-                                                                data-testid={`dcc-appt-workspace-${appt.id}`}
-                                                                className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-xs transition-colors inline-flex items-center justify-center cursor-pointer"
-                                                            >
-                                                                Workspace
-                                                            </Link>
-                                                        ) : appt.queue_id && appt.queue_status === 'waiting' ? (
-                                                            <button
-                                                                type="button"
-                                                                disabled={isActionLoading}
-                                                                data-testid={`dcc-appt-next-${appt.id}`}
-                                                                onClick={() => handleCallTicket(appt.queue_id!)}
-                                                                className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-xs transition-colors cursor-pointer"
-                                                            >
-                                                                Next Patient
-                                                            </button>
-                                                        ) : !appt.queue_id && ['scheduled', 'confirmed'].includes(appt.status) ? (
-                                                            <button
-                                                                type="button"
-                                                                disabled={isActionLoading}
-                                                                data-testid={`dcc-appt-checkin-${appt.id}`}
-                                                                onClick={() => handleDoctorCheckInScheduled(appt)}
-                                                                className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs shadow-xs transition-all inline-flex items-center justify-center hover:shadow-sm cursor-pointer"
-                                                            >
-                                                                Check In
-                                                            </button>
-                                                        ) : appt.status === 'completed' || appt.queue_status === 'done' ? (
-                                                            <Link
-                                                                href={`/app/patients?patient_id=${appt.patient_id}`}
-                                                                data-testid={`dcc-appt-view-record-${appt.id}`}
-                                                                className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition-colors inline-flex items-center justify-center cursor-pointer"
-                                                            >
-                                                                View Record
-                                                            </Link>
-                                                        ) : ['no_show', 'cancelled'].includes(appt.status) ? (
-                                                            <button
-                                                                type="button"
-                                                                data-testid={`dcc-appt-reschedule-${appt.id}`}
-                                                                onClick={() => openRescheduleModal(appt)}
-                                                                className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold rounded-xl text-xs transition-colors inline-flex items-center justify-center cursor-pointer"
-                                                            >
-                                                                Reschedule
-                                                            </button>
-                                                        ) : (
-                                                            <Link
-                                                                href={`/app/patients?patient_id=${appt.patient_id}`}
-                                                                data-testid={`dcc-appt-view-record-${appt.id}`}
-                                                                className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition-colors inline-flex items-center justify-center cursor-pointer"
-                                                            >
-                                                                View Record
-                                                            </Link>
-                                                        )}
-                                                    </td>
-                                                </tr>
-                                            ))
-                                        )}
-                                    </tbody>
-                                </table>
-                            </div>
-                            )}
-
-                            {/* Stacked Mobile Appointments Cards: Mobile view */}
-                            {isMobile && (
-                            <div className="divide-y divide-slate-100 flex-grow">
-                                {filteredAppointments.length === 0 ? (
-                                    <div className="py-12 text-center text-slate-400 p-4">
-                                        <p className="font-semibold text-slate-700 text-sm">No Appointments Scheduled</p>
-                                        <p className="text-xs text-slate-400 mt-0.5">No appointments scheduled today</p>
-                                    </div>
-                                ) : (
-                                    filteredAppointments.map((appt) => (
-                                        <div key={`m-dcc-appt-${appt.id}`} className="p-3.5 space-y-2.5">
-                                            <div className="flex items-start justify-between gap-2">
-                                                <div>
-                                                    <div className="flex items-center gap-2">
-                                                        <span className="font-mono font-bold text-xs text-blue-700">
-                                                            {appt.queue_code || '—'}
-                                                        </span>
-                                                        <span className="text-xs font-semibold text-slate-500 tabular-nums">
-                                                            🕒 {appt.time}
-                                                        </span>
-                                                    </div>
-                                                    <div className="font-bold text-slate-900 text-sm mt-0.5">{appt.patient_name}</div>
-                                                    {appt.chart_number && (
-                                                        <span className="text-[10px] text-slate-400 font-mono font-medium">#{appt.chart_number}</span>
-                                                    )}
-                                                </div>
-                                                <div className="text-right flex flex-col items-end gap-1">
-                                                    <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200 uppercase">
-                                                        {appt.scheduling_type === 'open_time' ? 'Open Time' : appt.scheduling_type === 'walk_in' ? 'Walk-in' : 'Fixed'}
-                                                    </span>
-                                                    {appt.queue_status === 'current' ? (
-                                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
-                                                            <span className="h-1.5 w-1.5 rounded-full bg-blue-500 animate-pulse" />
-                                                            <span>Serving</span>
-                                                        </span>
-                                                    ) : appt.queue_status === 'waiting' ? (
-                                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
-                                                            <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" />
-                                                            <span>Waiting</span>
-                                                        </span>
-                                                    ) : appt.status === 'completed' || appt.queue_status === 'done' ? (
-                                                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                                            Done
-                                                        </span>
-                                                    ) : (
-                                                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-purple-50 text-purple-700 border border-purple-200">
-                                                            Scheduled
-                                                        </span>
-                                                    )}
-                                                </div>
+                    <div className="col-span-12 xl:col-span-8 min-w-0 flex flex-col gap-2">
+                        {!isMobile ? (
+                            <DataTable
+                                caption="Doctor Today's Appointments"
+                                columns={dccAppointmentColumns}
+                                data={paginatedAppointments}
+                                getRowKey={(appt) => String(appt.id)}
+                                density="compact"
+                                testId="dcc-appointments-table"
+                                emptyState={{
+                                    icon: 'bi-calendar2-x',
+                                    title: 'No Appointments Scheduled',
+                                    description: 'No appointments scheduled today matching the active filter.',
+                                    secondaryActionLabel:
+                                        apptFilter !== 'all' || apptSearch !== '' ? 'Reset filters' : undefined,
+                                    onSecondaryAction: () => {
+                                        setApptFilter('all');
+                                        setApptSearch('');
+                                    },
+                                }}
+                                toolbar={
+                                    <>
+                                        <div className="px-4 py-3 sm:px-6 border-b border-slate-100 flex items-center justify-between gap-2 bg-slate-50/40">
+                                            <div className="flex items-center gap-2">
+                                                <i className="bi bi-calendar3 text-blue-600 text-sm shrink-0" aria-hidden="true" />
+                                                <h3 className="text-base font-bold text-slate-900 whitespace-nowrap">
+                                                    Appointments
+                                                </h3>
                                             </div>
-
-                                            <div className="pt-1 flex items-center justify-end gap-2">
-                                                {appt.queue_status === 'current' && (appt.visit_id || currentPatient?.visit_id) ? (
-                                                    <Link
-                                                        href={`/app/clinical/encounters/${appt.visit_id || currentPatient?.visit_id}`}
-                                                        className="w-full sm:w-auto min-h-[44px] px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-xs transition-colors flex items-center justify-center cursor-pointer"
-                                                    >
-                                                        Workspace
-                                                    </Link>
-                                                ) : appt.queue_id && appt.queue_status === 'waiting' ? (
-                                                    <button
-                                                        type="button"
-                                                        disabled={isActionLoading}
-                                                        onClick={() => handleCallTicket(appt.queue_id!)}
-                                                        className="w-full sm:w-auto min-h-[44px] px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-xs transition-colors flex items-center justify-center cursor-pointer"
-                                                    >
-                                                        Next Patient
-                                                    </button>
-                                                ) : !appt.queue_id && ['scheduled', 'confirmed'].includes(appt.status) ? (
-                                                    <button
-                                                        type="button"
-                                                        disabled={isActionLoading}
-                                                        onClick={() => handleDoctorCheckInScheduled(appt)}
-                                                        className="w-full sm:w-auto min-h-[44px] px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs shadow-xs transition-all flex items-center justify-center hover:shadow-sm cursor-pointer"
-                                                    >
-                                                        Check In
-                                                    </button>
-                                                ) : appt.status === 'completed' || appt.queue_status === 'done' ? (
-                                                    <Link
-                                                        href={`/app/patients?patient_id=${appt.patient_id}`}
-                                                        className="w-full sm:w-auto min-h-[44px] px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition-colors flex items-center justify-center cursor-pointer"
-                                                    >
-                                                        View Record
-                                                    </Link>
-                                                ) : ['no_show', 'cancelled'].includes(appt.status) ? (
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => openRescheduleModal(appt)}
-                                                        className="w-full sm:w-auto min-h-[44px] px-4 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold rounded-xl text-xs transition-colors flex items-center justify-center cursor-pointer"
-                                                    >
-                                                        Reschedule
-                                                    </button>
-                                                ) : (
-                                                    <Link
-                                                        href={`/app/patients?patient_id=${appt.patient_id}`}
-                                                        className="w-full sm:w-auto min-h-[44px] px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition-colors flex items-center justify-center cursor-pointer"
-                                                    >
-                                                        View Record
-                                                    </Link>
-                                                )}
+                                            <div className="flex items-center gap-3 text-xs">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setIsTodaysAppointmentsModalOpen(true)}
+                                                    className="text-blue-600 hover:text-blue-800 font-semibold hover:underline inline-flex items-center gap-1 cursor-pointer transition-colors"
+                                                >
+                                                    Full Modal List &rarr;
+                                                </button>
+                                                <span className="text-slate-300">|</span>
+                                                <Link
+                                                    href="/app/calendar"
+                                                    className="text-slate-600 hover:text-blue-600 font-medium hover:underline inline-flex items-center gap-1"
+                                                >
+                                                    Full Schedule Calendar &rarr;
+                                                </Link>
                                             </div>
                                         </div>
-                                    ))
-                                )}
-                            </div>
-                            )}
-
-                            {/* Card Footer (Exact Legacy V1 Parity) */}
-                            <div className="p-3.5 px-5 border-t border-slate-100 text-xs text-slate-500 flex flex-wrap items-center justify-between gap-2 bg-slate-50/50">
-                                <span className="font-medium text-slate-600">Master daily schedule</span>
-                                <div className="flex items-center gap-3">
+                                        <TableToolbar
+                                            embedded
+                                            search={{
+                                                value: apptSearch,
+                                                onChange: setApptSearch,
+                                                placeholder: 'Search patient, chart #, queue code...',
+                                                label: 'Search appointments',
+                                                testId: 'dcc-appointments-search',
+                                            }}
+                                            filterBadges={dccApptFilterBadges}
+                                            hasActiveFilters={apptFilter !== 'all' || apptSearch !== ''}
+                                            onResetFilters={() => {
+                                                setApptFilter('all');
+                                                setApptSearch('');
+                                            }}
+                                        />
+                                    </>
+                                }
+                                pagination={
+                                    <TablePagination
+                                        currentPage={safeApptPage}
+                                        totalPages={apptTotalPages}
+                                        totalItems={filteredAppointments.length}
+                                        pageSize={apptPageSize}
+                                        pageSizeOptions={DEFAULT_PAGE_SIZE_OPTIONS}
+                                        onPageChange={setApptPage}
+                                        onPageSizeChange={(size) => {
+                                            setApptPageSize(size);
+                                            setApptPage(1);
+                                        }}
+                                        itemLabel="appointments"
+                                        embedded
+                                        testId="dcc-appointments-pagination"
+                                    />
+                                }
+                            />
+                        ) : (
+                            <div className="w-full max-w-full min-w-0 bg-white rounded-xl border border-slate-200/80 shadow-xs flex flex-col overflow-hidden">
+                                <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-2 bg-slate-50/40">
+                                    <div className="flex items-center gap-2">
+                                        <i className="bi bi-calendar3 text-blue-600 text-sm shrink-0" aria-hidden="true" />
+                                        <h3 className="text-base font-bold text-slate-900 whitespace-nowrap">
+                                            Appointments
+                                        </h3>
+                                    </div>
                                     <button
                                         type="button"
                                         onClick={() => setIsTodaysAppointmentsModalOpen(true)}
-                                        className="text-blue-600 hover:text-blue-800 font-semibold hover:underline inline-flex items-center gap-1 cursor-pointer transition-colors"
+                                        className="text-blue-600 hover:text-blue-800 text-xs font-semibold hover:underline cursor-pointer"
                                     >
                                         Full Modal List &rarr;
                                     </button>
-                                    <span className="text-slate-300">|</span>
+                                </div>
+                                <TableToolbar
+                                    embedded
+                                    search={{
+                                        value: apptSearch,
+                                        onChange: setApptSearch,
+                                        placeholder: 'Search patient, chart #...',
+                                        label: 'Search appointments',
+                                        testId: 'dcc-appointments-search',
+                                    }}
+                                    filterBadges={dccApptFilterBadges}
+                                    hasActiveFilters={apptFilter !== 'all' || apptSearch !== ''}
+                                    onResetFilters={() => {
+                                        setApptFilter('all');
+                                        setApptSearch('');
+                                    }}
+                                />
+
+                                {/* Stacked Mobile Appointments Cards: Mobile view */}
+                                <div className="divide-y divide-slate-100 flex-grow">
+                                    {paginatedAppointments.length === 0 ? (
+                                        <div className="py-12 text-center text-slate-400 p-4">
+                                            <p className="font-semibold text-slate-700 text-sm">No Appointments Scheduled</p>
+                                            <p className="text-xs text-slate-400 mt-0.5">No appointments scheduled today</p>
+                                        </div>
+                                    ) : (
+                                        paginatedAppointments.map((appt) => (
+                                            <div key={`m-dcc-appt-${appt.id}`} className="p-3.5 space-y-2.5">
+                                                <div className="flex items-start justify-between gap-2">
+                                                    <div>
+                                                        <div className="flex items-center gap-2">
+                                                            <span className="font-mono font-bold text-xs text-blue-700">
+                                                                {appt.queue_code || '—'}
+                                                            </span>
+                                                            <span className="text-xs font-semibold text-slate-500 tabular-nums inline-flex items-center gap-1">
+                                                                <i className="bi bi-clock text-[11px]" aria-hidden="true" />
+                                                                <span>{appt.time}</span>
+                                                            </span>
+                                                        </div>
+                                                        <div className="font-bold text-slate-900 text-sm mt-0.5">{appt.patient_name}</div>
+                                                        {appt.chart_number && (
+                                                            <span className="text-[10px] text-slate-400 font-mono font-medium">#{appt.chart_number}</span>
+                                                        )}
+                                                    </div>
+                                                    <div className="text-right flex flex-col items-end gap-1">
+                                                        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200 uppercase">
+                                                            {appt.scheduling_type === 'open_time' ? 'Open Time' : appt.scheduling_type === 'walk_in' ? 'Walk-in' : 'Fixed'}
+                                                        </span>
+                                                        {renderDccApptStatusBadge(appt)}
+                                                    </div>
+                                                </div>
+
+                                                <div className="pt-1 flex items-center justify-end gap-2">
+                                                    {appt.queue_status === 'current' && (appt.visit_id || currentPatient?.visit_id) ? (
+                                                        <Link
+                                                            href={`/app/clinical/encounters/${appt.visit_id || currentPatient?.visit_id}`}
+                                                            className="w-full sm:w-auto min-h-[44px] px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-xs transition-colors flex items-center justify-center cursor-pointer"
+                                                        >
+                                                            Workspace
+                                                        </Link>
+                                                    ) : appt.queue_id && appt.queue_status === 'waiting' ? (
+                                                        <button
+                                                            type="button"
+                                                            disabled={isActionLoading}
+                                                            onClick={() => handleCallTicket(appt.queue_id!)}
+                                                            className="w-full sm:w-auto min-h-[44px] px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-xs transition-colors flex items-center justify-center cursor-pointer"
+                                                        >
+                                                            Next Patient
+                                                        </button>
+                                                    ) : !appt.queue_id && ['scheduled', 'confirmed'].includes(appt.status) ? (
+                                                        <button
+                                                            type="button"
+                                                            disabled={isActionLoading}
+                                                            onClick={() => handleDoctorCheckInScheduled(appt)}
+                                                            className="w-full sm:w-auto min-h-[44px] px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs shadow-xs transition-all flex items-center justify-center hover:shadow-sm cursor-pointer"
+                                                        >
+                                                            Check In
+                                                        </button>
+                                                    ) : appt.status === 'completed' || appt.queue_status === 'done' ? (
+                                                        <Link
+                                                            href={`/app/patients?patient_id=${appt.patient_id}`}
+                                                            className="w-full sm:w-auto min-h-[44px] px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition-colors flex items-center justify-center cursor-pointer"
+                                                        >
+                                                            View Record
+                                                        </Link>
+                                                    ) : ['no_show', 'cancelled'].includes(appt.status) ? (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => openRescheduleModal(appt)}
+                                                            className="w-full sm:w-auto min-h-[44px] px-4 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold rounded-xl text-xs transition-colors flex items-center justify-center cursor-pointer"
+                                                        >
+                                                            Reschedule
+                                                        </button>
+                                                    ) : (
+                                                        <Link
+                                                            href={`/app/patients?patient_id=${appt.patient_id}`}
+                                                            className="w-full sm:w-auto min-h-[44px] px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition-colors flex items-center justify-center cursor-pointer"
+                                                        >
+                                                            View Record
+                                                        </Link>
+                                                    )}
+                                                </div>
+                                            </div>
+                                        ))
+                                    )}
+                                </div>
+
+                                {filteredAppointments.length > 0 && (
+                                    <TablePagination
+                                        currentPage={safeApptPage}
+                                        totalPages={apptTotalPages}
+                                        totalItems={filteredAppointments.length}
+                                        pageSize={apptPageSize}
+                                        pageSizeOptions={DEFAULT_PAGE_SIZE_OPTIONS}
+                                        onPageChange={setApptPage}
+                                        onPageSizeChange={(size) => {
+                                            setApptPageSize(size);
+                                            setApptPage(1);
+                                        }}
+                                        itemLabel="appointments"
+                                        embedded
+                                        testId="dcc-appointments-pagination"
+                                    />
+                                )}
+
+                                <div className="p-3.5 px-5 border-t border-slate-100 text-xs text-slate-500 flex flex-wrap items-center justify-between gap-2 bg-slate-50/50">
+                                    <span className="font-medium text-slate-600">Master daily schedule</span>
                                     <Link
                                         href="/app/calendar"
                                         className="text-slate-600 hover:text-blue-600 font-medium hover:underline inline-flex items-center gap-1"
@@ -1464,148 +1646,147 @@ export default function DoctorCommandCenter({
                                     </Link>
                                 </div>
                             </div>
-                        </div>
+                        )}
                     </div>
 
                     {/* Right Column: Pending Walk-ins (col-span-12 xl:col-span-4) */}
-                    <div className="col-span-12 xl:col-span-4 flex flex-col">
-                        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs flex flex-col h-full overflow-hidden">
-                            {/* Card Header with Title, Badge, and Add Walk-In Button */}
-                            <div className="p-3.5 sm:p-4 px-4 sm:px-5 border-b border-slate-100 flex items-center justify-between gap-2 bg-slate-50/40">
-                                <div className="flex items-center gap-2">
-                                    <svg className="w-4 h-4 text-blue-600 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
-                                    </svg>
-                                    <h3 className="text-base font-bold text-slate-900">
-                                        Pending Walk-ins
-                                    </h3>
-                                    <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200">
-                                        {availableWalkIns.length}
-                                    </span>
+                    <div className="col-span-12 xl:col-span-4 min-w-0 flex flex-col">
+                        {!isMobile ? (
+                            <DataTable
+                                caption="Pending Unassigned Walk-ins"
+                                columns={walkInColumns}
+                                data={paginatedWalkIns}
+                                getRowKey={(wi) => String(wi.id)}
+                                density="compact"
+                                testId="dcc-walkins-table"
+                                emptyState={{
+                                    icon: 'bi-person-check',
+                                    title: 'No Pending Walk-ins',
+                                    description: 'Walk-in queue is currently clear.',
+                                }}
+                                toolbar={
+                                    <div className="p-3.5 sm:px-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 bg-slate-50/40">
+                                        <div className="flex items-center gap-2 min-w-0">
+                                            <i className="bi bi-person-walking text-blue-600 text-sm shrink-0" aria-hidden="true" />
+                                            <h3 className="text-sm sm:text-base font-bold text-slate-900 whitespace-nowrap">
+                                                Pending Walk-ins
+                                            </h3>
+                                            <span className="px-2 py-0.5 rounded-full text-xs font-bold font-sans tabular-nums bg-rose-50 text-rose-700 border border-rose-200 whitespace-nowrap shrink-0">
+                                                {availableWalkIns.length}
+                                            </span>
+                                        </div>
+
+                                        <button
+                                            type="button"
+                                            data-testid="btn-dcc-add-walkin"
+                                            onClick={() => setIsAddWalkInOpen(true)}
+                                            className="px-3 py-1.5 min-h-[36px] bg-[#122a50] hover:bg-[#1a3a6e] text-white font-bold rounded-lg text-xs shadow-xs transition-all inline-flex items-center justify-center gap-1.5 hover:shadow-sm cursor-pointer whitespace-nowrap shrink-0"
+                                        >
+                                            <span>+ Add Walk-In</span>
+                                        </button>
+                                    </div>
+                                }
+                                pagination={
+                                    <TablePagination
+                                        currentPage={safeWalkInPage}
+                                        totalPages={walkInTotalPages}
+                                        totalItems={availableWalkIns.length}
+                                        pageSize={walkInPageSize}
+                                        pageSizeOptions={DEFAULT_PAGE_SIZE_OPTIONS}
+                                        onPageChange={setWalkInPage}
+                                        onPageSizeChange={(size) => {
+                                            setWalkInPageSize(size);
+                                            setWalkInPage(1);
+                                        }}
+                                        itemLabel="walk-ins"
+                                        embedded
+                                        testId="dcc-walkins-pagination"
+                                    />
+                                }
+                            />
+                        ) : (
+                            <div className="w-full max-w-full min-w-0 bg-white rounded-xl border border-slate-200/80 shadow-xs flex flex-col overflow-hidden">
+                                <div className="p-3.5 sm:p-4 px-4 sm:px-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 bg-slate-50/40">
+                                    <div className="flex items-center gap-2 min-w-0">
+                                        <i className="bi bi-person-walking text-blue-600 text-sm shrink-0" aria-hidden="true" />
+                                        <h3 className="text-sm sm:text-base font-bold text-slate-900 whitespace-nowrap">
+                                            Pending Walk-ins
+                                        </h3>
+                                        <span className="px-2 py-0.5 rounded-full text-xs font-bold font-sans tabular-nums bg-rose-50 text-rose-700 border border-rose-200 whitespace-nowrap shrink-0">
+                                            {availableWalkIns.length}
+                                        </span>
+                                    </div>
+
+                                    <button
+                                        type="button"
+                                        data-testid="btn-dcc-add-walkin"
+                                        onClick={() => setIsAddWalkInOpen(true)}
+                                        className="px-3 py-1.5 min-h-[44px] bg-[#122a50] hover:bg-[#1a3a6e] text-white font-bold rounded-xl text-xs shadow-xs transition-all inline-flex items-center justify-center gap-1.5 hover:shadow-sm cursor-pointer whitespace-nowrap shrink-0"
+                                    >
+                                        <span>+ Add Walk-In</span>
+                                    </button>
                                 </div>
 
-                                <button
-                                    type="button"
-                                    data-testid="btn-dcc-add-walkin"
-                                    onClick={() => setIsAddWalkInOpen(true)}
-                                    className="px-3.5 py-1.5 min-h-[44px] sm:min-h-0 bg-[#122a50] hover:bg-[#1a3a6e] text-white font-bold rounded-xl text-xs shadow-xs transition-all inline-flex items-center justify-center gap-1.5 hover:shadow-sm cursor-pointer"
-                                >
-                                    <span>+ Add Walk-In</span>
-                                </button>
-                            </div>
-
-                            {/* Table of Walk-Ins: Desktop */}
-                            {!isMobile && (
-                            <div className="overflow-x-auto flex-grow">
-                                <table className="w-full text-left text-xs">
-                                    <thead className="bg-slate-50/90 text-slate-500 font-bold uppercase tracking-wider text-[10px] border-b border-slate-200/80">
-                                        <tr>
-                                            <th className="py-2.5 px-3 w-8">#</th>
-                                            <th className="py-2.5 px-3">PATIENT</th>
-                                            <th className="py-2.5 px-3">DOCTOR</th>
-                                            <th className="py-2.5 px-2">CHECK-IN</th>
-                                            <th className="py-2.5 px-3 text-right">ACTION</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody className="divide-y divide-slate-100 text-slate-700">
-                                        {availableWalkIns.length === 0 ? (
-                                            <tr>
-                                                <td colSpan={5} className="py-14 text-center text-slate-400">
-                                                    <div className="flex flex-col items-center justify-center">
-                                                        <svg className="w-10 h-10 mb-2.5 text-slate-300 stroke-[1.5]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                                            <path strokeLinecap="round" strokeLinejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
-                                                        </svg>
-                                                        <p className="font-semibold text-slate-700 text-sm">No Pending Walk-ins</p>
-                                                        <p className="text-xs text-slate-400 mt-0.5">Walk-in queue is currently clear</p>
-                                                    </div>
-                                                </td>
-                                            </tr>
-                                        ) : (
-                                            availableWalkIns.map((wi, idx) => (
-                                                <tr key={wi.id} className="hover:bg-slate-50/70 transition-colors">
-                                                    <td className="py-3 px-3 font-mono font-bold text-slate-400">
-                                                        {idx + 1}
-                                                    </td>
-                                                    <td className="py-3 px-3">
-                                                        <div className="font-bold text-slate-900 truncate max-w-[110px]">
-                                                            {wi.patient_name}
-                                                        </div>
-                                                        <span className="text-[10px] text-blue-600 font-mono font-bold">
-                                                            {wi.queue_code}
-                                                        </span>
-                                                    </td>
-                                                    <td className="py-3 px-3 text-slate-500 text-[11px]">
-                                                        Unassigned
-                                                    </td>
-                                                    <td className="py-3 px-2 text-slate-500 font-mono whitespace-nowrap">
-                                                        {wi.check_in_time || '—'}
-                                                    </td>
-                                                    <td className="py-3 px-3 text-right">
-                                                        <button
-                                                            type="button"
-                                                            disabled={isActionLoading}
-                                                            data-testid={`btn-dcc-claim-walkin-${wi.id}`}
-                                                            title="Accept / Claim Walk-in"
-                                                            onClick={() => handleAcceptWalkIn(wi.id)}
-                                                            className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-[11px] shadow-xs transition-colors hover:shadow-sm"
-                                                        >
-                                                            Claim
-                                                        </button>
-                                                    </td>
-                                                </tr>
-                                            ))
-                                        )}
-                                    </tbody>
-                                </table>
-                            </div>
-                            )}
-
-                            {/* Mobile Walk-Ins Cards: Mobile */}
-                            {isMobile && (
-                            <div className="divide-y divide-slate-100 flex-grow">
-                                {availableWalkIns.length === 0 ? (
-                                    <div className="py-12 text-center text-slate-400 p-4">
-                                        <p className="font-semibold text-slate-700 text-sm">No Pending Walk-ins</p>
-                                        <p className="text-xs text-slate-400 mt-0.5">Walk-in queue is currently clear</p>
-                                    </div>
-                                ) : (
-                                    availableWalkIns.map((wi, idx) => (
-                                        <div key={`m-dcc-wi-${wi.id}`} className="p-3.5 space-y-2.5">
-                                            <div className="flex items-start justify-between gap-2">
-                                                <div>
-                                                    <div className="flex items-center gap-2">
-                                                        <span className="font-mono text-xs font-bold text-slate-400">#{idx + 1}</span>
-                                                        <span className="text-xs font-mono font-bold text-blue-600">{wi.queue_code}</span>
-                                                    </div>
-                                                    <div className="font-bold text-slate-900 text-sm mt-0.5">{wi.patient_name}</div>
-                                                </div>
-                                                <div className="text-right">
-                                                    <span className="text-[11px] font-medium text-slate-500">Unassigned</span>
-                                                    <div className="text-[11px] font-mono text-slate-400 mt-0.5">{wi.check_in_time || '—'}</div>
-                                                </div>
-                                            </div>
-                                            <div className="pt-1 flex justify-end">
-                                                <button
-                                                    type="button"
-                                                    disabled={isActionLoading}
-                                                    title="Accept / Claim Walk-in"
-                                                    onClick={() => handleAcceptWalkIn(wi.id)}
-                                                    className="w-full sm:w-auto min-h-[44px] px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs shadow-xs transition-colors flex items-center justify-center cursor-pointer"
-                                                >
-                                                    Claim
-                                                </button>
-                                            </div>
+                                {/* Mobile Walk-Ins Cards: Mobile */}
+                                <div className="divide-y divide-slate-100 flex-grow">
+                                    {paginatedWalkIns.length === 0 ? (
+                                        <div className="py-12 text-center text-slate-400 p-4">
+                                            <p className="font-semibold text-slate-700 text-sm">No Pending Walk-ins</p>
+                                            <p className="text-xs text-slate-400 mt-0.5">Walk-in queue is currently clear</p>
                                         </div>
-                                    ))
+                                    ) : (
+                                        paginatedWalkIns.map((wi, idx) => (
+                                            <div key={`m-dcc-wi-${wi.id}`} className="p-3.5 space-y-2.5">
+                                                <div className="flex items-start justify-between gap-2">
+                                                    <div>
+                                                        <div className="flex items-center gap-2">
+                                                            <span className="font-sans tabular-nums text-xs font-bold text-slate-400">
+                                                                #{(safeWalkInPage - 1) * walkInPageSize + idx + 1}
+                                                            </span>
+                                                            <span className="text-xs font-mono font-bold text-blue-600">{wi.queue_code}</span>
+                                                        </div>
+                                                        <div className="font-bold text-slate-900 text-sm mt-0.5">{wi.patient_name}</div>
+                                                    </div>
+                                                    <div className="text-right">
+                                                        <span className="text-[11px] font-medium text-slate-500">Unassigned</span>
+                                                        <div className="text-[11px] font-sans tabular-nums text-slate-400 mt-0.5">{wi.check_in_time || '—'}</div>
+                                                    </div>
+                                                </div>
+                                                <div className="pt-1 flex justify-end">
+                                                    <button
+                                                        type="button"
+                                                        disabled={isActionLoading}
+                                                        title="Accept / Claim Walk-in"
+                                                        onClick={() => handleAcceptWalkIn(wi.id)}
+                                                        className="w-full sm:w-auto min-h-[44px] px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs shadow-xs transition-colors flex items-center justify-center cursor-pointer"
+                                                    >
+                                                        Claim
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        ))
+                                    )}
+                                </div>
+
+                                {availableWalkIns.length > 0 && (
+                                    <TablePagination
+                                        currentPage={safeWalkInPage}
+                                        totalPages={walkInTotalPages}
+                                        totalItems={availableWalkIns.length}
+                                        pageSize={walkInPageSize}
+                                        pageSizeOptions={DEFAULT_PAGE_SIZE_OPTIONS}
+                                        onPageChange={setWalkInPage}
+                                        onPageSizeChange={(size) => {
+                                            setWalkInPageSize(size);
+                                            setWalkInPage(1);
+                                        }}
+                                        itemLabel="walk-ins"
+                                        embedded
+                                        testId="dcc-walkins-pagination"
+                                    />
                                 )}
                             </div>
-                            )}
-
-                            {/* Card Footer (Exact Legacy V1 Parity) */}
-                            <div className="p-3.5 px-5 border-t border-slate-100 text-xs text-slate-400 bg-slate-50/50">
-                                <span>Walk-in queue</span>
-                            </div>
-                        </div>
+                        )}
                     </div>
                 </div>
 
@@ -1929,7 +2110,7 @@ export default function DoctorCommandCenter({
                         <div className="flex items-center justify-between pb-4 border-b border-slate-100 flex-shrink-0">
                             <div className="flex items-center gap-2.5">
                                 <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center text-lg font-bold">
-                                    📅
+                                    <i className="bi bi-calendar-check" aria-hidden="true" />
                                 </div>
                                 <div>
                                     <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
@@ -2020,8 +2201,9 @@ export default function DoctorCommandCenter({
                                                         {appt.queue_code || `APT-${appt.id}`}
                                                     </span>
                                                     <span className="text-slate-300">&bull;</span>
-                                                    <span className="text-xs text-slate-500 flex items-center gap-1">
-                                                        🕒 {appt.time}
+                                                    <span className="text-xs text-slate-500 flex items-center gap-1 tabular-nums">
+                                                        <i className="bi bi-clock text-[11px]" aria-hidden="true" />
+                                                        <span>{appt.time}</span>
                                                     </span>
                                                 </div>
                                                 <span
@@ -2076,7 +2258,7 @@ export default function DoctorCommandCenter({
                                                             href={`/app/clinical/encounters/${effectiveVisitId}`}
                                                             className="w-full sm:flex-1 py-2 px-3 min-h-[44px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-colors cursor-pointer"
                                                         >
-                                                            <span>📁</span> Open Workspace
+                                                            <i className="bi bi-folder2-open" aria-hidden="true" /> Open Workspace
                                                         </Link>
                                                     ) : (
                                                         <button
@@ -2087,7 +2269,7 @@ export default function DoctorCommandCenter({
                                                             }}
                                                             className="w-full sm:flex-1 py-2 px-3 min-h-[44px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-colors cursor-pointer"
                                                         >
-                                                            <span>📁</span> View Active Visit
+                                                            <i className="bi bi-folder2-open" aria-hidden="true" /> View Active Visit
                                                         </button>
                                                     )
                                                 ) : isScheduled ? (
@@ -2100,7 +2282,7 @@ export default function DoctorCommandCenter({
                                                         disabled={isActionLoading}
                                                         className="w-full sm:flex-1 py-2 px-3 min-h-[44px] rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-colors disabled:opacity-50 cursor-pointer"
                                                     >
-                                                        <span>📥</span> Check In
+                                                        <i className="bi bi-box-arrow-in-right" aria-hidden="true" /> Check In
                                                     </button>
                                                 ) : null}
 
@@ -2197,9 +2379,7 @@ export default function DoctorCommandCenter({
                                 onClick={() => window.print()}
                                 className="w-full py-3 px-4 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-sm shadow-sm transition-all flex items-center justify-center gap-2 cursor-pointer"
                             >
-                                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
-                                </svg>
+                                <i className="bi bi-printer text-base" aria-hidden="true" />
                                 <span>Print Ticket Slip</span>
                             </button>
 
@@ -2341,60 +2521,18 @@ export default function DoctorCommandCenter({
 
             {/* Hidden Thermal Ticket Slip for 80mm Print */}
             {walkInSuccess && (
-                <div id="thermal-ticket-print" className="hidden print:block font-mono text-black">
-                    <style>{`
-                        @media print {
-                            body * {
-                                visibility: hidden !important;
-                            }
-                            #thermal-ticket-print, #thermal-ticket-print * {
-                                visibility: visible !important;
-                            }
-                            #thermal-ticket-print {
-                                position: fixed !important;
-                                left: 0 !important;
-                                top: 0 !important;
-                                width: 80mm !important;
-                                display: block !important;
-                                padding: 12px !important;
-                                font-family: monospace !important;
-                                color: #000 !important;
-                            }
-                        }
-                    `}</style>
-                    <div style={{ textAlign: 'center', width: '74mm', margin: '0 auto' }}>
-                        <h2 style={{ fontSize: '15px', fontWeight: 'bold', margin: '0 0 2px', textTransform: 'uppercase' }}>
-                            Dominguez Dental Aesthetics
-                        </h2>
-                        <div style={{ fontSize: '11px', color: '#333', marginBottom: '6px' }}>
-                            Doctor Command Center &bull; Queue Slip
-                        </div>
-                        <div style={{ borderTop: '1px dashed #000', borderBottom: '1px dashed #000', padding: '10px 0', margin: '8px 0' }}>
-                            <div style={{ fontSize: '11px', fontWeight: 'bold', letterSpacing: '1px' }}>QUEUE TICKET</div>
-                            <div style={{ fontSize: '36px', fontWeight: '900', letterSpacing: '2px', margin: '4px 0' }}>
-                                {walkInSuccess.queue_code}
-                            </div>
-                            <div style={{ fontSize: '11px' }}>Position #{walkInSuccess.queue_number} in Line</div>
-                        </div>
-                        <table style={{ width: '100%', fontSize: '11px', textAlign: 'left', margin: '8px 0' }}>
-                            <tbody>
-                                <tr>
-                                    <td style={{ color: '#444' }}>Time:</td>
-                                    <td style={{ fontWeight: 'bold', textAlign: 'right' }}>{walkInSuccess.arrival_time}</td>
-                                </tr>
-                                <tr>
-                                    <td style={{ color: '#444' }}>Doctor:</td>
-                                    <td style={{ fontWeight: 'bold', textAlign: 'right' }}>{walkInSuccess.doctor_name}</td>
-                                </tr>
-                            </tbody>
-                        </table>
-                        <div style={{ borderTop: '1px dashed #000', paddingTop: '8px', marginTop: '8px', fontSize: '10px', color: '#333' }}>
-                            Please watch the waiting room screen.<br />
-                            Your ticket number will be called.<br />
-                            Thank you for your patience!
-                        </div>
-                    </div>
-                </div>
+                <ThermalTicketSlip
+                    clinicName={sharedProps?.tenant?.name}
+                    subtitle={
+                        sharedProps?.branch?.name
+                            ? `${sharedProps.branch.name} · Doctor Command Center`
+                            : 'Doctor Command Center · Queue Slip'
+                    }
+                    queueCode={walkInSuccess.queue_code}
+                    queueNumber={walkInSuccess.queue_number}
+                    arrivalTime={walkInSuccess.arrival_time}
+                    doctorName={walkInSuccess.doctor_name}
+                />
             )}
         </AppShellLayout>
     );

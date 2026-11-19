@@ -687,25 +687,25 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                 <div className="grid grid-cols-2 md:grid-cols-4 divide-y md:divide-y-0 md:divide-x divide-slate-100 text-center">
                                     <div className="p-3" data-testid="cw-total-fees">
                                         <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Total Fees</div>
-                                        <div className="text-xl font-bold font-mono text-slate-900" id="cwSummaryTotalFees">
+                                        <div className="text-xl font-bold font-sans tabular-nums tracking-tight text-slate-900" id="cwSummaryTotalFees">
                                             {formatPeso(latestVisitTotals.fee)}
                                         </div>
                                     </div>
                                     <div className="p-3" data-testid="cw-package-discount">
                                         <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Package Discount</div>
-                                        <div className="text-xl font-bold font-mono text-emerald-600" id="cwSummaryPackageDiscount">
+                                        <div className="text-xl font-bold font-sans tabular-nums tracking-tight text-emerald-600" id="cwSummaryPackageDiscount">
                                             {formatPeso(latestVisitTotals.discount)}
                                         </div>
                                     </div>
                                     <div className="p-3" data-testid="cw-total-paid">
                                         <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Total Paid</div>
-                                        <div className="text-xl font-bold font-mono text-blue-600" id="cwSummaryTotalPaid">
+                                        <div className="text-xl font-bold font-sans tabular-nums tracking-tight text-blue-600" id="cwSummaryTotalPaid">
                                             {formatPeso(latestVisitTotals.paid)}
                                         </div>
                                     </div>
                                     <div className="p-3" data-testid="cw-today-charges">
                                         <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Today's Charges</div>
-                                        <div className="text-xl font-bold font-mono text-rose-600" id="cwSummaryTodayCharges">
+                                        <div className="text-xl font-bold font-sans tabular-nums tracking-tight text-rose-600" id="cwSummaryTodayCharges">
                                             {formatPeso(latestVisitTotals.net)}
                                         </div>
                                     </div>
@@ -1210,7 +1210,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                     <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                                         Lifetime Billed
                                     </span>
-                                    <div className="mt-1 text-xl font-bold font-mono text-slate-900">
+                                    <div className="mt-1 text-xl font-bold font-sans tabular-nums tracking-tight text-slate-900">
                                         {formatPeso(currentBalance?.lifetime_net || 0)}
                                     </div>
                                     <span className="text-[11px] text-slate-400">Total net clinical fees</span>
@@ -1220,7 +1220,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                     <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                                         Lifetime Paid
                                     </span>
-                                    <div className="mt-1 text-xl font-bold font-mono text-emerald-700">
+                                    <div className="mt-1 text-xl font-bold font-sans tabular-nums tracking-tight text-emerald-700">
                                         {formatPeso(currentBalance?.lifetime_paid || 0)}
                                     </div>
                                     <span className="text-[11px] text-slate-400">Recorded payments received</span>
@@ -1230,12 +1230,14 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                     <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                                         Outstanding Balance
                                     </span>
-                                    <div className={`mt-1 text-xl font-bold font-mono ${(currentBalance?.running_balance || 0) > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
+                                    <div className={`mt-1 text-xl font-bold font-sans tabular-nums tracking-tight ${(currentBalance?.running_balance || 0) > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
                                         {formatPeso(currentBalance?.running_balance || 0)}
                                     </div>
                                     <span className="text-[11px] text-slate-400">Current account balance</span>
                                 </div>
                             </div>
+
+                            {/* Sticky Action Toolbar uses solid white surface */}
 
                             {/* Treatment Ledger Mirror in Billing Tab */}
                             <TreatmentLedger

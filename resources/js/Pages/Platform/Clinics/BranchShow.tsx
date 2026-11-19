@@ -51,26 +51,31 @@ export default function BranchShow({ branch }: BranchDetailProps) {
                         href={`/app/platform/clinics/${tenant.id}`}
                         className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 hover:text-slate-900 no-underline"
                     >
-                        <i className="bi bi-arrow-left" />
-                        <span>← Back to {tenant.name}</span>
+                        <i className="bi bi-arrow-left" aria-hidden="true" />
+                        <span>Back to {tenant.name}</span>
                     </Link>
                     <span className={`px-2.5 py-1 rounded-full text-xs font-bold uppercase ${b.status === 'active' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>
                         {b.status}
                     </span>
                 </div>
 
-                <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-2xs space-y-3">
-                    <h2 className="text-xl font-bold text-slate-900">{b.name}</h2>
-                    <div className="text-xs text-slate-500 font-mono">
-                        {b.address || 'Address unconfigured'} · Phone: {b.phone || 'N/A'} · Slug: {b.slug}
+                <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-2xs space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-xl font-bold text-slate-900">{b.name}</h2>
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 font-mono text-[10px] font-medium border border-slate-200/80">
+                            {b.slug}
+                        </span>
+                    </div>
+                    <div className="text-xs text-slate-500">
+                        {b.address || 'Address unconfigured'} · Phone: <span className="tabular-nums">{b.phone || 'N/A'}</span>
                     </div>
                 </div>
 
                 {/* Real Operational Telemetry (Zero PHI) */}
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4" data-testid="branch-ops-grid">
                     <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs">
-                        <div className="text-xs font-bold text-slate-500 uppercase">Today's Appointments</div>
-                        <div className="text-2xl font-bold font-mono text-slate-900 mt-1" data-testid="stat-branch-appointments">
+                        <div className="text-xs font-bold text-slate-500 uppercase">Today&apos;s Appointments</div>
+                        <div className="text-2xl font-bold tabular-nums text-slate-900 mt-1" data-testid="stat-branch-appointments">
                             {ops.today_appointments}
                         </div>
                         <div className="text-[11px] text-slate-500 mt-0.5">Scheduled for today</div>
@@ -78,7 +83,7 @@ export default function BranchShow({ branch }: BranchDetailProps) {
 
                     <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs">
                         <div className="text-xs font-bold text-slate-500 uppercase">Live Queue Tickets</div>
-                        <div className="text-2xl font-bold font-mono text-teal-700 mt-1" data-testid="stat-branch-queue">
+                        <div className="text-2xl font-bold tabular-nums text-teal-700 mt-1" data-testid="stat-branch-queue">
                             {ops.active_queue_tickets}
                         </div>
                         <div className="text-[11px] text-slate-500 mt-0.5">Waiting &amp; in-consultation</div>
@@ -86,7 +91,7 @@ export default function BranchShow({ branch }: BranchDetailProps) {
 
                     <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs">
                         <div className="text-xs font-bold text-slate-500 uppercase">Pending Follow-Ups</div>
-                        <div className="text-2xl font-bold font-mono text-slate-900 mt-1">
+                        <div className="text-2xl font-bold tabular-nums text-slate-900 mt-1">
                             {ops.pending_followups}
                         </div>
                         <div className="text-[11px] text-slate-500 mt-0.5">Awaiting patient contact</div>
@@ -94,7 +99,7 @@ export default function BranchShow({ branch }: BranchDetailProps) {
 
                     <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs">
                         <div className="text-xs font-bold text-slate-500 uppercase">Assigned Workforce</div>
-                        <div className="text-2xl font-bold font-mono text-slate-900 mt-1">
+                        <div className="text-2xl font-bold tabular-nums text-slate-900 mt-1">
                             {ops.total_assigned_staff}
                         </div>
                         <div className="text-[11px] text-slate-500 mt-0.5">Staff &amp; Doctors on site</div>
@@ -108,7 +113,8 @@ export default function BranchShow({ branch }: BranchDetailProps) {
                             Branch Assigned Workforce Roster ({staff.length})
                         </span>
                     </div>
-                    <table className="w-full text-left text-xs border-collapse" data-testid="branch-staff-table">
+                    <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs border-collapse min-w-[500px]" data-testid="branch-staff-table">
                         <thead>
                             <tr className="border-b border-slate-200 text-slate-500 font-bold uppercase text-[10px]">
                                 <th className="py-3 px-4">Name</th>
@@ -138,6 +144,7 @@ export default function BranchShow({ branch }: BranchDetailProps) {
                             )}
                         </tbody>
                     </table>
+                    </div>
                 </div>
             </div>
         </AppShellLayout>

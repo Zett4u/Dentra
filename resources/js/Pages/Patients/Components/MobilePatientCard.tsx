@@ -72,28 +72,31 @@ export const MobilePatientCard: React.FC<MobilePatientCardProps> = ({
             className="flex flex-col gap-3 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs transition-all hover:border-slate-300"
         >
             {/* Top Row: Avatar + Full Name + Chart Badge + Status Pill */}
-            <div className="flex items-start justify-between gap-3">
+            <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="flex items-start gap-3 min-w-0 flex-1">
                     <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#122a50] text-[#c5a059] font-bold text-sm shadow-2xs">
                         {name ? name.charAt(0).toUpperCase() : 'P'}
                     </div>
                     <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                            <h3 className="font-bold text-slate-900 text-sm sm:text-base leading-snug break-words">
+                        <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                            <h3 className="min-w-0 max-w-full font-bold text-slate-900 text-sm sm:text-base leading-snug break-words [overflow-wrap:anywhere]">
                                 {name}
                             </h3>
-                            <span className="font-mono text-[11px] text-slate-600 bg-slate-100 border border-slate-200 rounded px-1.5 py-0.5">
+                            <span className="font-mono text-[11px] text-slate-600 bg-slate-100 border border-slate-200 rounded px-1.5 py-0.5 shrink-0">
                                 #{chart}
                             </span>
                             {isPediatric && (
-                                <span className="inline-flex items-center rounded-sm bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-800">
+                                <span className="inline-flex items-center rounded-sm bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-800 shrink-0">
                                     Pediatric
                                 </span>
                             )}
                         </div>
-                        <div className="mt-1 flex items-center gap-1.5 text-xs text-slate-500">
-                            <i className="bi bi-geo-alt text-[11px]" aria-hidden="true" />
-                            <span>{branchName}</span>
+                        <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-500">
+                            <i className="bi bi-geo-alt text-[11px] shrink-0" aria-hidden="true" />
+                            <span className="inline-flex items-center gap-1">
+                                <span>Branch:</span>
+                                <span>{branchName}</span>
+                            </span>
                             <span>&bull;</span>
                             <span>
                                 {visitsCount} {visitsCount === 1 ? 'visit' : 'visits'}

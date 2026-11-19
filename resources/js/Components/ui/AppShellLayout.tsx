@@ -15,6 +15,8 @@ import { MobileBottomNav } from '@/Components/mobile/MobileBottomNav';
 import { formatRoleLabel, formatCapabilityLabel } from '@/lib/roleLabels';
 import { NotificationBell } from '@/Components/ui/NotificationBell';
 import { SubscriptionBadge } from '@/Components/ui/SubscriptionBadge';
+import { Toaster } from '@/Components/ui/Toaster';
+import { SidebarNav, type SidebarNavItem, type SidebarNavSection } from './SidebarNav';
 
 export interface AppShellLayoutProps {
     user?: AuthenticatedUser | null;
@@ -125,12 +127,29 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
         effectiveAccess: resolvedEffectiveAccess,
     });
 
-    const [navDrawerOpen, setNavDrawerOpen] = useState(false);
+    const readSidebarCookie = (): boolean => {
+        if (typeof document === 'undefined') return true;
+        if (document.cookie.split('; ').some((c) => c === 'saas_sidebar_open=false')) {
+            return false;
+        }
+        return true;
+    };
+
+    const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+    // Sidebar defaults to expanded on desktop, persisted via cookie across page transitions.
+    const [desktopSidebarOpen, setDesktopSidebarOpen] = useState<boolean>(readSidebarCookie);
     const [userMenuOpen, setUserMenuOpen] = useState(false);
     const [isLoggingOut, setIsLoggingOut] = useState(false);
     const [isSwitchingContext, setIsSwitchingContext] = useState(false);
+    const logoUrl = resolvedTenant?.logo_url ?? null;
+    const [failedLogoUrl, setFailedLogoUrl] = useState<string | null>(null);
+    const logoLoadError = Boolean(logoUrl && failedLogoUrl === logoUrl);
+    const handleLogoImageRef = (el: HTMLImageElement | null) => {
+        if (el && el.complete && el.naturalWidth === 0 && logoUrl && failedLogoUrl !== logoUrl) {
+            setFailedLogoUrl(logoUrl);
+        }
+    };
 
-    const sidebarNavRef = useRef<HTMLElement | null>(null);
     const navDrawerToggleRef = useRef<HTMLButtonElement | null>(null);
     const userMenuContainerRef = useRef<HTMLDivElement | null>(null);
     const userMenuButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -139,7 +158,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
         if (isLoggingOut) return;
         setIsLoggingOut(true);
         setUserMenuOpen(false);
-        setNavDrawerOpen(false);
+        setMobileSidebarOpen(false);
         router.post('/logout', {}, {
             onFinish: () => setIsLoggingOut(false),
         });
@@ -171,34 +190,40 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
     const availableBranches = resolvedBranch?.available_branches ?? [];
     const availableTenants = resolvedTenant?.available_tenants ?? [];
 
-    // Preserve drawer navigation scroll position across Inertia page transitions
     useEffect(() => {
-        if (typeof window === 'undefined' || !sidebarNavRef.current) return;
-        try {
-            const savedScroll = sessionStorage.getItem('dentra_sidebar_scroll_top');
-            if (savedScroll !== null) {
-                sidebarNavRef.current.scrollTop = Number(savedScroll) || 0;
+        document.cookie = `saas_sidebar_open=${desktopSidebarOpen ? 'true' : 'false'}; path=/; max-age=31536000; SameSite=Lax`;
+    }, [desktopSidebarOpen]);
+
+    // Lock body scroll when mobile slide-in navigation drawer is open
+    useEffect(() => {
+        if (typeof document === 'undefined' || !mobileSidebarOpen) return;
+        const previousOverflow = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
+        return () => {
+            document.body.style.overflow = previousOverflow;
+        };
+    }, [mobileSidebarOpen]);
+
+    // Close mobile drawer automatically if viewport resizes to desktop (>= 1024px)
+    useEffect(() => {
+        if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+        const mql = window.matchMedia('(min-width: 1024px)');
+        const handleChange = (e: MediaQueryListEvent) => {
+            if (e.matches) {
+                setMobileSidebarOpen(false);
             }
-        } catch {
-            // Ignore sessionStorage restrictions
-        }
+        };
+        mql.addEventListener('change', handleChange);
+        return () => mql.removeEventListener('change', handleChange);
     }, []);
 
-    const handleSidebarScroll = (e: React.UIEvent<HTMLElement>) => {
-        try {
-            sessionStorage.setItem('dentra_sidebar_scroll_top', String(e.currentTarget.scrollTop));
-        } catch {
-            // Ignore sessionStorage restrictions
-        }
-    };
-
     useEffect(() => {
-        if (!navDrawerOpen && !userMenuOpen) return;
+        if (!mobileSidebarOpen && !userMenuOpen) return;
         const onKeyDown = (e: KeyboardEvent) => {
             if (e.key === 'Escape') {
                 const wasMenuOpen = userMenuOpen;
-                const wasDrawerOpen = navDrawerOpen;
-                setNavDrawerOpen(false);
+                const wasDrawerOpen = mobileSidebarOpen;
+                setMobileSidebarOpen(false);
                 setUserMenuOpen(false);
                 if (wasMenuOpen) {
                     userMenuButtonRef.current?.focus();
@@ -222,7 +247,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
             window.removeEventListener('keydown', onKeyDown);
             document.removeEventListener('mousedown', onPointerDown);
         };
-    }, [navDrawerOpen, userMenuOpen]);
+    }, [mobileSidebarOpen, userMenuOpen]);
 
     const banner = resolvedNavigation?.banner ?? null;
     // Legacy V1 shows no informational trial banner; only surface warnings/errors.
@@ -237,7 +262,36 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
     }, [brandName]);
 
     const userName = resolvedUser?.name ?? 'Signed-in user';
-    const shortName = userName.split(/\s+/)[0] || userName;
+    const userInitials = useMemo(() => {
+        if (!userName) return 'U';
+        const parts = userName.trim().split(/\s+/).filter(Boolean);
+        const firstWord = parts[0];
+        const lastWord = parts[parts.length - 1];
+        if (parts.length >= 2 && firstWord && lastWord) {
+            const first = firstWord[0] ?? '';
+            const last = lastWord[0] ?? '';
+            return `${first}${last}`.toUpperCase() || 'U';
+        }
+        return userName.slice(0, 2).toUpperCase() || 'U';
+    }, [userName]);
+    const shortName = useMemo(() => {
+        const honorifics = new Set([
+            'dr',
+            'dra',
+            'mr',
+            'mrs',
+            'ms',
+            'prof',
+            'atty',
+            'engr',
+            'rev',
+        ]);
+        const [first, second] = userName.trim().split(/\s+/).filter(Boolean);
+        if (first && second && honorifics.has(first.replace(/\.$/, '').toLowerCase())) {
+            return `${first} ${second}`;
+        }
+        return first || userName;
+    }, [userName]);
     const isPlatformOperator = Boolean(resolvedUser?.is_platform_operator || resolvedUser?.role === 'system');
     const effectiveRole =
         resolvedEffectiveAccess?.role ??
@@ -262,8 +316,6 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
         typeof page.props.unreadNotificationsCount === 'number'
             ? page.props.unreadNotificationsCount
             : 0;
-
-    const homeHref = isPlatformOperator ? '/app/platform' : '/app/home';
 
     const pageTitle =
         title ??
@@ -320,16 +372,6 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                                                           ? 'Platform Settings'
                                                           : 'Dashboard');
 
-    interface NavItem {
-        id: string;
-        label: string;
-        href: string;
-        icon: string;
-        active: boolean;
-        implemented: boolean;
-        badge?: string;
-    }
-
     const userCaps = resolvedCapabilities || {};
     const isAdmin = resolvedEffectiveAccess
         ? resolvedEffectiveAccess.is_admin
@@ -380,7 +422,22 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
 
     const canSeeDashboard = Boolean(resolvedTenant);
 
-    const coreItems: NavItem[] = [
+    const mobileHomeHref = isPlatformOperator ? '/app/platform' : '/app/home';
+    const desktopHomeHref = isPlatformOperator
+        ? '/app/platform'
+        : isAdmin && canSeeAdmin && canSeeDashboard
+          ? '/app/admin'
+          : isDoctor && canSeeDcc
+            ? '/app/dcc'
+            : canSeeReception
+              ? '/app/staff/dashboard'
+              : canSeeDashboard
+                ? '/app/foundation'
+                : canSeeCalendar
+                  ? '/app/calendar'
+                  : '/app/patients';
+
+    const clinicalItems: SidebarNavItem[] = [
         ...(canSeeDashboard
             ? [
                   {
@@ -390,6 +447,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                       icon: 'bi-house-door',
                       active: activeSection === 'home',
                       implemented: true,
+                      mobileOnly: true,
                   },
               ]
             : []),
@@ -402,25 +460,23 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                       icon: 'bi-speedometer2',
                       active: isNonAdminDashboardActive,
                       implemented: true,
+                      mobileOnly: true,
                   },
               ]
             : []),
-        ...(canSeeReception ? [{ id: 'reception', label: 'Reception / Queue', href: '/app/staff/dashboard', icon: 'bi-clipboard2-pulse', active: activeSection === 'reception', implemented: true }] : []),
+        ...(canSeeReception ? [{ id: 'reception', label: 'Reception', href: '/app/staff/dashboard', icon: 'bi-clipboard2-pulse', active: activeSection === 'reception', implemented: true }] : []),
         ...(canSeeDcc ? [{ id: 'dcc', label: 'Doctor Command Center', href: '/app/dcc', icon: 'bi-hospital', active: activeSection === 'dcc', implemented: true }] : []),
         ...(canSeeCalendar ? [{ id: 'calendar', label: 'Calendar', href: '/app/calendar', icon: 'bi-calendar-week', active: activeSection === 'calendar', implemented: true }] : []),
         ...(canSeeFollowUp ? [{ id: 'follow-up', label: 'Follow-Up Center', href: '/app/follow-ups', icon: 'bi-clock-history', active: activeSection === 'follow-up', implemented: true }] : []),
     ];
 
-    const patientItems: NavItem[] = [
+    const patientAndBillingItems: SidebarNavItem[] = [
         ...(canSeePatients ? [{ id: 'patient-records', label: 'Patient Records', href: '/app/patients', icon: 'bi-person-vcard', active: activeSection === 'patients', implemented: true }] : []),
         ...(canSeePackages ? [{ id: 'clinic-packages', label: 'Clinic Packages', href: '/app/billing/packages', icon: 'bi-box-seam', active: activeSection === 'packages', implemented: true }] : []),
-    ];
-
-    const financialItems: NavItem[] = [
         ...(canSeeBilling ? [{ id: 'billing', label: 'Billing', href: '/app/billing', icon: 'bi-cash-coin', active: activeSection === 'billing', implemented: true }] : []),
     ];
 
-    const adminItems: NavItem[] = [
+    const adminItems: SidebarNavItem[] = [
         ...(canSeeAdmin
             ? [
                   ...(canSeeDashboard
@@ -432,6 +488,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                                 icon: 'bi-speedometer2',
                                 active: isAdminDashboardActive,
                                 implemented: true,
+                                mobileOnly: true,
                             },
                         ]
                       : []),
@@ -439,7 +496,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                       id: 'admin-team',
                       label: 'Staff Management',
                       href: '/app/admin/staff',
-                      icon: 'bi-people-fill',
+                      icon: 'bi-people',
                       active:
                           activeSection === 'admin-staff' ||
                           activeSection === 'admin-team' ||
@@ -451,7 +508,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                       id: 'admin-doctors',
                       label: 'Doctors & Verification',
                       href: '/app/admin/doctors',
-                      icon: 'bi-person-badge-fill',
+                      icon: 'bi-person-badge',
                       active: activeSection === 'admin-doctors',
                       implemented: true,
                   },
@@ -459,7 +516,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                       id: 'admin-schedules',
                       label: 'Workforce Schedules',
                       href: '/app/admin/schedules',
-                      icon: 'bi-calendar-week-fill',
+                      icon: 'bi-calendar2-range',
                       active: activeSection === 'admin-schedules',
                       implemented: true,
                   },
@@ -467,7 +524,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                       id: 'admin-branches',
                       label: 'Branch Management',
                       href: '/app/admin/branches',
-                      icon: 'bi-building-fill',
+                      icon: 'bi-building',
                       active: activeSection === 'admin-branches',
                       implemented: true,
                   },
@@ -475,7 +532,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                       id: 'admin-roles',
                       label: 'Roles & Permissions',
                       href: '/app/admin/roles',
-                      icon: 'bi-shield-lock-fill',
+                      icon: 'bi-shield-lock',
                       active: activeSection === 'admin-roles',
                       implemented: true,
                   },
@@ -485,7 +542,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                                 id: 'admin-reports',
                                 label: 'Management Reports',
                                 href: '/app/admin/reports',
-                                icon: 'bi-graph-up-arrow',
+                                icon: 'bi-bar-chart-line',
                                 active: activeSection === 'admin-reports' || activeSection === 'admin-exports',
                                 implemented: true,
                             },
@@ -508,7 +565,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
         ...(canSeeAudit ? [{ id: 'audit-logs', label: 'Audit & Activity Logs', href: '/app/audit-logs', icon: 'bi-shield-check', active: activeSection === 'audit', implemented: true }] : []),
     ];
 
-    const platformItems: NavItem[] = isPlatformOperator
+    const platformItems: SidebarNavItem[] = isPlatformOperator
         ? [
               {
                   id: 'platform-overview',
@@ -553,7 +610,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
           ]
         : [];
 
-    const platformSystemItems: NavItem[] = isPlatformOperator
+    const platformSystemItems: SidebarNavItem[] = isPlatformOperator
         ? [
               {
                   id: 'platform-settings',
@@ -566,15 +623,14 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
           ]
         : [];
 
-    const sections: { label: string; items: NavItem[] }[] = isPlatformOperator
+    const sections: SidebarNavSection[] = isPlatformOperator
         ? [
-              { label: 'PLATFORM', items: platformItems },
-              { label: 'SYSTEM', items: platformSystemItems },
+              { label: 'Platform Operations', items: platformItems },
+              { label: 'System & Settings', items: platformSystemItems },
           ]
         : [
-              ...(coreItems.length > 0 ? [{ label: 'Core Operations', items: coreItems }] : []),
-              ...(patientItems.length > 0 ? [{ label: 'Patients', items: patientItems }] : []),
-              ...(financialItems.length > 0 ? [{ label: 'Financial', items: financialItems }] : []),
+              ...(clinicalItems.length > 0 ? [{ label: 'Clinical Operations', items: clinicalItems }] : []),
+              ...(patientAndBillingItems.length > 0 ? [{ label: 'Patients & Billing', items: patientAndBillingItems }] : []),
               ...(adminItems.length > 0 ? [{ label: 'Administration', items: adminItems }] : []),
           ];
 
@@ -665,10 +721,18 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
         userCaps,
     ]);
 
+    const toggleSidebar = () => {
+        if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+            setMobileSidebarOpen((prev) => !prev);
+        } else {
+            setDesktopSidebarOpen((prev) => !prev);
+        }
+    };
+
     return (
         <MotionProvider>
             <div
-                className={`min-h-screen ${activeSection === 'calendar' ? 'h-screen overflow-hidden' : ''} bg-[#f7fafc] text-[#122a50] flex flex-col font-sans`}
+                className={`min-h-screen max-w-full overflow-x-clip ${activeSection === 'calendar' ? 'h-screen overflow-hidden' : ''} bg-[#f7fafc] text-[#122a50] flex flex-col font-sans`}
             >
                 <a
                     href="#main-clinical-workspace"
@@ -677,216 +741,92 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                     Skip to main clinical workspace
                 </a>
 
-                {/* Unified Frosted-Glass Slide-Over Navigation Drawer Backdrop (All Viewports) */}
-                {navDrawerOpen && (
-                    <div
-                        data-testid="nav-drawer-backdrop"
-                        className="fixed inset-0 z-[1070] bg-slate-950/35 backdrop-blur-[2px] transition-opacity duration-200"
-                        onClick={() => setNavDrawerOpen(false)}
-                        aria-hidden="true"
+                <div className={`flex flex-1 min-w-0 ${activeSection === 'calendar' ? 'h-full min-h-0 overflow-hidden' : 'min-h-screen'}`}>
+                    <SidebarNav
+                        sections={sections}
+                        desktopSidebarOpen={desktopSidebarOpen}
+                        mobileSidebarOpen={mobileSidebarOpen}
+                        onToggleSidebar={toggleSidebar}
+                        onCloseMobileSidebar={() => setMobileSidebarOpen(false)}
+                        isPlatformOperator={isPlatformOperator}
+                        brandName={brandName}
+                        brandInitials={brandInitials}
+                        formattedRole={formattedRole}
+                        logoUrl={logoUrl}
+                        logoLoadError={logoLoadError}
+                        onLogoError={() => {
+                            if (logoUrl) setFailedLogoUrl(logoUrl);
+                        }}
+                        onLogoRef={handleLogoImageRef}
+                        mobileHomeHref={mobileHomeHref}
+                        desktopHomeHref={desktopHomeHref}
+                        branchName={resolvedBranch?.name ?? null}
                     />
-                )}
 
-                {/* Unified Slide-Over Navigation Drawer (Mounted off-canvas when closed, zero permanent desktop width reservation) */}
-                <aside
-                    id="clinic-sidebar-nav"
-                    aria-label="Primary navigation"
-                    data-clinic-sidebar
-                    data-open={navDrawerOpen ? 'true' : 'false'}
-                    aria-hidden={!navDrawerOpen}
-                    inert={!navDrawerOpen}
-                    className={[
-                        'dentra-glass-drawer fixed inset-y-0 left-0 z-[1080] flex h-screen w-[min(18rem,calc(100vw-2rem))] max-w-72 flex-col overflow-hidden border-r border-slate-200/80 bg-white/95 backdrop-blur-xl text-slate-900 select-none shadow-2xl',
-                        'transition-transform duration-200 ease-out',
-                        navDrawerOpen ? 'translate-x-0' : '-translate-x-full pointer-events-none',
-                    ].join(' ')}
-                >
-                    {/* Drawer Brand Header */}
-                    <div className="flex h-16 shrink-0 items-center gap-2.5 border-b border-slate-200/80 bg-slate-50/75 px-3">
-                        <Link
-                            href={homeHref}
-                            onClick={() => setNavDrawerOpen(false)}
-                            className="flex min-w-0 flex-1 items-center gap-2.5 no-underline rounded-lg py-1 focus-visible:outline-2 focus-visible:outline-[#0d9488]"
-                            aria-label={isPlatformOperator ? 'DENTRA Platform Control Center' : `${brandName} home`}
+                    {/* Responsive Main Shell Column */}
+                    <div className={`flex flex-1 min-w-0 flex-col ${activeSection === 'calendar' ? 'h-full min-h-0 overflow-hidden' : ''}`}>
+                        {/* Frosted-Glass Application Header (<= 64px) */}
+                        <header
+                            style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
+                            className="dentra-glass-header sticky top-0 z-[1020] flex h-16 shrink-0 items-center justify-between gap-2 sm:gap-3 border-b border-slate-200/80 bg-white/85 backdrop-blur-md px-2.5 sm:px-5 lg:px-6"
                         >
-                            {isPlatformOperator ? (
-                                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-purple-950 text-purple-200 text-xs font-bold shadow-2xs">
-                                    XOP
-                                </span>
-                            ) : resolvedTenant?.logo_url ? (
-                                <img
-                                    src={resolvedTenant.logo_url}
-                                    alt={brandName}
-                                    className="h-9 w-9 shrink-0 rounded-xl object-contain bg-white border border-slate-200 p-0.5 shadow-2xs"
-                                />
-                            ) : (
-                                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#122a50] text-[#c5a059] text-xs font-bold shadow-2xs">
-                                    {brandInitials}
-                                </span>
-                            )}
-                            <div className="min-w-0 flex-1">
-                                <span className="block truncate text-sm font-bold leading-tight text-[#122a50]">
-                                    {isPlatformOperator ? 'Platform Control' : brandName}
-                                </span>
-                                <span className="block truncate text-[11px] font-medium text-slate-500">
-                                    {formattedRole}
-                                </span>
+                            {/* LEFT: Mobile Drawer Trigger (< lg) + Compact Brand Mark (< lg) + Current Page Title */}
+                            <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2.5 overflow-hidden">
+                                <button
+                                    ref={navDrawerToggleRef}
+                                    type="button"
+                                    data-testid="nav-drawer-toggle"
+                                    onClick={() => {
+                                        setMobileSidebarOpen((prev) => {
+                                            if (!prev) setUserMenuOpen(false);
+                                            return !prev;
+                                        });
+                                    }}
+                                    aria-expanded={mobileSidebarOpen}
+                                    aria-controls="clinic-sidebar-nav"
+                                    aria-label="Toggle navigation menu"
+                                    className="inline-flex min-h-[44px] min-w-[44px] h-11 w-11 shrink-0 items-center justify-center rounded-xl text-[#122a50] hover:bg-slate-900/5 active:bg-slate-900/10 transition-colors cursor-pointer lg:hidden focus-visible:outline-2 focus-visible:outline-[#0d9488]"
+                                >
+                                    <MenuDrawerIcon open={mobileSidebarOpen} />
+                                </button>
+
+                                <Link
+                                    href={mobileHomeHref}
+                                    data-testid="header-brand-link"
+                                    aria-label={isPlatformOperator ? 'DENTRA Platform Control Center' : `${brandName} home`}
+                                    className="inline-flex shrink-0 items-center gap-2 rounded-xl p-1 hover:bg-slate-900/5 transition-colors no-underline lg:hidden focus-visible:outline-2 focus-visible:outline-[#0d9488]"
+                                >
+                                    {isPlatformOperator ? (
+                                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-purple-950 text-purple-200 text-[11px] font-bold tracking-tight shadow-2xs">
+                                            XOP
+                                        </span>
+                                    ) : logoUrl && !logoLoadError ? (
+                                        <img
+                                            ref={handleLogoImageRef}
+                                            src={logoUrl}
+                                            alt={brandName}
+                                            onError={() => setFailedLogoUrl(logoUrl)}
+                                            className="h-8 w-8 shrink-0 rounded-lg object-contain bg-white border border-slate-200/90 p-0.5 shadow-2xs"
+                                        />
+                                    ) : (
+                                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#122a50] text-[#c5a059] text-[11px] font-bold tracking-tight shadow-2xs">
+                                            {brandInitials}
+                                        </span>
+                                    )}
+                                </Link>
+
+                                <span className="hidden sm:block lg:hidden h-5 w-px shrink-0 bg-slate-200/90" aria-hidden="true" />
+
+                                <h1
+                                    className="truncate min-w-0 text-sm sm:text-[0.9375rem] font-semibold tracking-tight text-[#122a50]"
+                                    title={typeof pageTitle === 'string' ? pageTitle : undefined}
+                                >
+                                    {pageTitle}
+                                    {activeSection === 'patients' && (
+                                        <span className="sr-only"> — Patient Registry</span>
+                                    )}
+                                </h1>
                             </div>
-                        </Link>
-                        <button
-                            type="button"
-                            onClick={() => setNavDrawerOpen(false)}
-                            className="inline-flex min-h-[44px] min-w-[44px] h-11 w-11 shrink-0 items-center justify-center rounded-xl text-slate-600 hover:bg-slate-200/70 hover:text-slate-900 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#0d9488]"
-                            aria-label="Close navigation menu"
-                        >
-                            <MenuDrawerIcon open={true} />
-                        </button>
-                    </div>
-
-                    {/* Authorized Module Links */}
-                    <nav
-                        ref={sidebarNavRef}
-                        onScroll={handleSidebarScroll}
-                        className="flex flex-1 flex-col gap-0.5 overflow-y-auto overflow-x-hidden p-2.5 [scrollbar-width:thin]"
-                    >
-                        {sections.map((section, idx) => (
-                            <div key={section.label}>
-                                {idx > 0 && <div className="mx-1.5 my-2 h-px bg-slate-200/80" />}
-                                <div className="px-2.5 pb-1 pt-1.5 text-[0.625rem] font-bold uppercase tracking-[0.14em] text-slate-500">
-                                    {section.label}
-                                </div>
-                                <div className="flex flex-col gap-0.5">
-                                    {section.items.map((item) => {
-                                        const base =
-                                            'relative flex min-h-[40px] items-center gap-3 rounded-xl px-3 py-2 text-sm font-semibold no-underline transition-colors';
-                                        const iconEl = (
-                                            <i
-                                                className={`bi ${item.icon} text-base w-4 text-center leading-none shrink-0 ${
-                                                    item.active ? 'text-[#c5a059]' : 'text-slate-600'
-                                                }`}
-                                                aria-hidden="true"
-                                            />
-                                        );
-                                        if (!item.implemented) {
-                                            return (
-                                                <div
-                                                    key={item.id}
-                                                    title={`${item.label} (Scheduled in ${item.badge ?? 'a subsequent phase'})`}
-                                                    aria-disabled="true"
-                                                    className={`${base} cursor-not-allowed text-slate-500 opacity-60`}
-                                                >
-                                                    {iconEl}
-                                                    <span className="truncate flex-1">{item.label}</span>
-                                                    {item.badge && (
-                                                        <span className="text-[0.5625rem] font-bold uppercase tracking-wide text-slate-500">
-                                                            {item.badge}
-                                                        </span>
-                                                    )}
-                                                </div>
-                                            );
-                                        }
-                                        return (
-                                            <Link
-                                                key={item.id}
-                                                href={item.href}
-                                                data-sidebar-id={item.id}
-                                                title={item.label}
-                                                aria-label={item.label}
-                                                aria-current={item.active ? 'page' : undefined}
-                                                onClick={() => setNavDrawerOpen(false)}
-                                                className={[
-                                                    base,
-                                                    item.active
-                                                        ? 'bg-[#122a50] !text-white font-bold shadow-[0_2px_10px_rgba(18,42,80,0.22)]'
-                                                        : 'text-slate-700 hover:bg-slate-100/90 hover:text-[#122a50]',
-                                                ].join(' ')}
-                                            >
-                                                {iconEl}
-                                                <span className="truncate flex-1">{item.label}</span>
-                                            </Link>
-                                        );
-                                    })}
-                                </div>
-                            </div>
-                        ))}
-                    </nav>
-
-                    {/* Subtle Drawer Context Footer */}
-                    {!isPlatformOperator && resolvedBranch && (
-                        <div className="shrink-0 border-t border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5 text-xs text-slate-600">
-                            <div className="flex items-center gap-1.5 font-semibold text-slate-700">
-                                <i className="bi bi-geo-alt-fill text-amber-600 text-[11px] shrink-0" aria-hidden="true" />
-                                <span className="truncate">{resolvedBranch.name}</span>
-                            </div>
-                        </div>
-                    )}
-                </aside>
-
-                {/* Full-Width Responsive Main Shell Column */}
-                <div className={`flex flex-1 min-w-0 w-full flex-col ${activeSection === 'calendar' ? 'h-full min-h-0 overflow-hidden' : ''}`}>
-                    {/* Frosted-Glass Application Header (<= 64px) */}
-                    <header
-                        style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
-                        className="dentra-glass-header sticky top-0 z-[1020] flex h-16 shrink-0 items-center justify-between gap-2 sm:gap-3 border-b border-slate-200/80 bg-white/85 backdrop-blur-md px-2.5 sm:px-5 lg:px-6"
-                    >
-                        {/* LEFT: Drawer Trigger + Compact Brand Mark + Current Page Title */}
-                        <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2.5 overflow-hidden">
-                            <button
-                                ref={navDrawerToggleRef}
-                                type="button"
-                                data-testid="nav-drawer-toggle"
-                                onClick={() => {
-                                    setNavDrawerOpen((prev) => {
-                                        if (!prev) setUserMenuOpen(false);
-                                        return !prev;
-                                    });
-                                }}
-                                aria-expanded={navDrawerOpen}
-                                aria-controls="clinic-sidebar-nav"
-                                aria-label="Toggle navigation menu"
-                                className="inline-flex min-h-[44px] min-w-[44px] h-11 w-11 shrink-0 items-center justify-center rounded-xl text-[#122a50] hover:bg-slate-900/5 active:bg-slate-900/10 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#0d9488]"
-                            >
-                                <MenuDrawerIcon open={navDrawerOpen} />
-                            </button>
-
-                            <Link
-                                href={homeHref}
-                                data-testid="header-brand-link"
-                                aria-label={isPlatformOperator ? 'DENTRA Platform Control Center' : `${brandName} home`}
-                                className="inline-flex shrink-0 items-center gap-2 rounded-xl p-1 hover:bg-slate-900/5 transition-colors no-underline focus-visible:outline-2 focus-visible:outline-[#0d9488]"
-                            >
-                                {isPlatformOperator ? (
-                                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-purple-950 text-purple-200 text-[11px] font-bold tracking-tight shadow-2xs">
-                                        XOP
-                                    </span>
-                                ) : resolvedTenant?.logo_url ? (
-                                    <img
-                                        src={resolvedTenant.logo_url}
-                                        alt={brandName}
-                                        className="h-8 w-8 shrink-0 rounded-lg object-contain bg-white border border-slate-200/90 p-0.5 shadow-2xs"
-                                    />
-                                ) : (
-                                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#122a50] text-[#c5a059] text-[11px] font-bold tracking-tight shadow-2xs">
-                                        {brandInitials}
-                                    </span>
-                                )}
-                                <span className="hidden lg:inline max-w-[10.5rem] truncate text-xs font-bold tracking-tight text-[#122a50]">
-                                    {isPlatformOperator ? 'DENTRA Platform' : brandName}
-                                </span>
-                            </Link>
-
-                            <span className="hidden sm:block h-5 w-px shrink-0 bg-slate-200/90" aria-hidden="true" />
-
-                            <h1
-                                className="truncate min-w-0 text-sm sm:text-[0.9375rem] font-semibold tracking-tight text-[#122a50]"
-                                title={typeof pageTitle === 'string' ? pageTitle : undefined}
-                            >
-                                {pageTitle}
-                                {activeSection === 'patients' && (
-                                    <span className="sr-only"> — Patient Registry</span>
-                                )}
-                            </h1>
-                        </div>
 
                         {/* RIGHT: Subscription Indicator (Authorized Owners/Admins) + NotificationBell + Account Menu */}
                         <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
@@ -911,7 +851,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                                     data-testid="user-menu-button"
                                     onClick={() => {
                                         setUserMenuOpen((prev) => {
-                                            if (!prev) setNavDrawerOpen(false);
+                                            if (!prev) setMobileSidebarOpen(false);
                                             return !prev;
                                         });
                                     }}
@@ -949,7 +889,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                                     </svg>
                                 </button>
 
-                                {/* Rebuilt Frosted-Glass Account, Clinic/Branch Context & Session Menu */}
+                                {/* Rebuilt Premium Account, Clinic/Branch Context & Session Menu */}
                                 <div
                                     id="user-menu-panel"
                                     role="menu"
@@ -959,39 +899,51 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                                     aria-hidden={!userMenuOpen}
                                     className={
                                         userMenuOpen
-                                            ? 'absolute right-0 top-full z-[1070] mt-2 w-[min(calc(100vw-1.5rem),20rem)] max-h-[calc(100dvh-5.5rem)] overflow-y-auto rounded-2xl border border-slate-200/80 bg-white/96 backdrop-blur-xl p-0 shadow-xl'
+                                            ? 'dentra-scrollbar-hidden absolute right-0 top-full z-[1070] mt-2 w-[min(calc(100vw-1.5rem),22rem)] max-h-[calc(100dvh-5.5rem)] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-0 shadow-2xl'
                                             : 'hidden'
                                     }
                                 >
-                                    {/* 1. User Identity & 2. Human-Readable Role Badge */}
-                                    <div className="border-b border-slate-200/70 bg-slate-50/70 px-4 py-3">
-                                        <div
-                                            className="truncate text-sm font-bold text-[#122a50]"
-                                            data-testid="user-menu-name"
-                                        >
-                                            {userName}
-                                        </div>
-                                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                                            <span
-                                                data-testid="role-context-badge"
-                                                className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${
-                                                    isPlatformOperator
-                                                        ? 'bg-purple-50 text-purple-800 border-purple-200/80'
-                                                        : 'bg-teal-50 text-teal-800 border-teal-200/80'
-                                                }`}
-                                            >
-                                                {formattedRole}
+                                    {/* A. Identity Header: [Avatar] User Name [Role Badge] / email underneath */}
+                                    <div className="border-b border-slate-200/80 bg-slate-50/90 p-4">
+                                        <div className="flex items-center gap-3">
+                                            <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#122a50] text-sm font-bold text-[#c5a059] shadow-2xs">
+                                                {userInitials}
                                             </span>
-                                            {resolvedUser?.email && (
-                                                <span className="truncate text-[11px] text-slate-500 max-w-full">
-                                                    {resolvedUser.email}
-                                                </span>
-                                            )}
+                                            <div className="min-w-0 flex-1">
+                                                <div className="flex items-center justify-between gap-2 flex-wrap sm:flex-nowrap">
+                                                    <span
+                                                        className="text-sm font-bold text-[#122a50] leading-snug break-words"
+                                                        data-testid="user-menu-name"
+                                                        title={userName}
+                                                    >
+                                                        {userName}
+                                                    </span>
+                                                    <span
+                                                        data-testid="role-context-badge"
+                                                        className={`inline-flex shrink-0 items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${
+                                                            isPlatformOperator
+                                                                ? 'bg-purple-50 text-purple-800 border-purple-200/80'
+                                                                : 'bg-teal-50 text-teal-800 border-teal-200/80'
+                                                        }`}
+                                                    >
+                                                        {formattedRole}
+                                                    </span>
+                                                </div>
+                                                {resolvedUser?.email && (
+                                                    <div
+                                                        className="truncate text-xs text-slate-500 mt-0.5"
+                                                        data-testid="user-menu-email"
+                                                        title={resolvedUser.email}
+                                                    >
+                                                        {resolvedUser.email}
+                                                    </div>
+                                                )}
+                                            </div>
                                         </div>
                                     </div>
 
-                                    {/* 3. Clinic / Tenant Context & 4. Preserved Active Branch Context */}
-                                    <div className="flex flex-col gap-2.5 border-b border-slate-200/70 px-4 py-3">
+                                    {/* B. Organization Context & Switchers */}
+                                    <div className="flex flex-col gap-2.5 border-b border-slate-200/80 px-4 py-3 bg-white">
                                         {isPlatformOperator ? (
                                             <div className="space-y-1">
                                                 <span
@@ -1007,14 +959,16 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                                             </div>
                                         ) : (
                                             resolvedTenant && (
-                                                <div className="space-y-1.5">
-                                                    <span
-                                                        data-testid="tenant-context-badge"
-                                                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 max-w-full"
-                                                    >
-                                                        <span className="h-2 w-2 rounded-full bg-emerald-500 shrink-0" aria-hidden="true" />
-                                                        <span className="truncate">Clinic: {resolvedTenant.name}</span>
-                                                    </span>
+                                                <div className="space-y-2">
+                                                    <div className="flex items-center justify-between gap-2">
+                                                        <span
+                                                            data-testid="tenant-context-badge"
+                                                            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 max-w-full"
+                                                        >
+                                                            <span className="h-2 w-2 rounded-full bg-emerald-500 shrink-0" aria-hidden="true" />
+                                                            <span className="truncate">Clinic: {resolvedTenant.name}</span>
+                                                        </span>
+                                                    </div>
                                                     {availableTenants.length > 1 && (
                                                         <div>
                                                             <label
@@ -1029,7 +983,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                                                                 disabled={isSwitchingContext}
                                                                 value={resolvedTenant.id}
                                                                 onChange={(e) => handleSwitchTenant(Number(e.target.value))}
-                                                                className="w-full min-h-[38px] rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:border-[#0d9488] focus:outline-none"
+                                                                className="w-full min-h-[38px] rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:border-[#0d9488] focus:outline-none cursor-pointer"
                                                             >
                                                                 {availableTenants.map((t) => (
                                                                     <option key={t.id} value={t.id}>
@@ -1044,14 +998,16 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                                         )}
 
                                         {resolvedBranch && (
-                                            <div className="space-y-1.5">
-                                                <span
-                                                    data-testid="branch-context-badge"
-                                                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-800 max-w-full"
-                                                >
-                                                    <i className="bi bi-geo-alt-fill text-amber-600 text-[11px] shrink-0" aria-hidden="true" />
-                                                    <span className="truncate">Branch: {resolvedBranch.name}</span>
-                                                </span>
+                                            <div className="space-y-2 pt-1 border-t border-slate-100">
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <span
+                                                        data-testid="branch-context-badge"
+                                                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-900 max-w-full"
+                                                    >
+                                                        <i className="bi bi-geo-alt-fill text-amber-600 text-[11px] shrink-0" aria-hidden="true" />
+                                                        <span className="truncate">Branch: {resolvedBranch.name}</span>
+                                                    </span>
+                                                </div>
                                                 {availableBranches.length > 1 && (
                                                     <div>
                                                         <label
@@ -1066,20 +1022,20 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                                                             disabled={isSwitchingContext}
                                                             value={resolvedBranch.id}
                                                             onChange={(e) => handleSwitchBranch(Number(e.target.value))}
-                                                            className="w-full min-h-[38px] rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:border-[#0d9488] focus:outline-none"
+                                                            className="w-full min-h-[38px] rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:border-[#0d9488] focus:outline-none cursor-pointer"
                                                         >
                                                             {availableBranches.map((b) => (
                                                                 <option key={b.id} value={b.id}>
                                                                     {b.name}
                                                                 </option>
-                                                            ))}
+                            ))}
                                                         </select>
                                                     </div>
                                                 )}
                                             </div>
                                         )}
 
-                                        {/* 5. Compact Subscription Indicator for Mobile Owners/Admins */}
+                                        {/* Compact Subscription Indicator for Mobile Owners/Admins */}
                                         {resolvedSubscriptionSummary && (
                                             <div className="md:hidden pt-1">
                                                 <SubscriptionBadge
@@ -1089,41 +1045,41 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                                                 />
                                             </div>
                                         )}
+                                    </div>
 
-                                        {/* 6. Human-Readable Operational Capabilities */}
-                                        <div className="pt-2 border-t border-slate-100" data-testid="user-menu-capabilities">
-                                            <div className="mb-1.5 flex items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                                                <span>{isPlatformOperator ? 'Platform Authority' : 'Operational Capabilities'}</span>
-                                                <span className="rounded-md bg-teal-50 px-1.5 py-0.5 text-[10px] font-semibold normal-case tracking-normal text-teal-800">
-                                                    {isPlatformOperator
-                                                        ? 'Zero-PHI Operations'
-                                                        : isDoctor && Boolean(userCaps['queue.manage'])
-                                                          ? 'All-in-One Dentist'
-                                                          : formattedRole}
+                                    {/* C. Operational Capabilities */}
+                                    <div className="border-b border-slate-200/80 px-4 py-3 bg-white" data-testid="user-menu-capabilities">
+                                        <div className="mb-2 flex items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                                            <span>{isPlatformOperator ? 'Platform Authority' : 'Operational Capabilities'}</span>
+                                            <span className="rounded-md bg-teal-50 px-1.5 py-0.5 text-[10px] font-semibold normal-case tracking-normal text-teal-800">
+                                                {isPlatformOperator
+                                                    ? 'Zero-PHI Operations'
+                                                    : isDoctor && Boolean(userCaps['queue.manage'])
+                                                      ? 'All-in-One Dentist'
+                                                      : formattedRole}
+                                            </span>
+                                        </div>
+                                        <div className="flex flex-wrap gap-1">
+                                            {capabilityPills.map((cap) => (
+                                                <span
+                                                    key={cap.key}
+                                                    className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-medium ${cap.tone}`}
+                                                >
+                                                    {cap.label}
                                                 </span>
-                                            </div>
-                                            <div className="flex flex-wrap gap-1">
-                                                {capabilityPills.map((cap) => (
-                                                    <span
-                                                        key={cap.key}
-                                                        className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${cap.tone}`}
-                                                    >
-                                                        {cap.label}
-                                                    </span>
-                                                ))}
-                                            </div>
+                                            ))}
                                         </div>
                                     </div>
 
-                                    {/* 7. Administration / Settings Links & 8. Single Secure Logout */}
-                                    <div className="p-2 space-y-1">
+                                    {/* D. Account Actions */}
+                                    <div className="p-2 space-y-1 bg-white">
                                         {isPlatformOperator ? (
                                             <>
                                                 <Link
                                                     href="/app/platform"
                                                     data-testid="menu-platform-control-link"
                                                     onClick={() => setUserMenuOpen(false)}
-                                                    className="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-purple-800 hover:bg-purple-50 transition-colors no-underline"
+                                                    className="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-purple-900 hover:bg-purple-50 transition-colors no-underline"
                                                 >
                                                     <i className="bi bi-shield-lock text-sm text-purple-600" aria-hidden="true" />
                                                     <span>Platform Control Center</span>
@@ -1140,17 +1096,30 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                                             </>
                                         ) : (
                                             <>
+                                                {/* My Profile */}
+                                                <Link
+                                                    href="/app/profile"
+                                                    data-testid="menu-my-profile-link"
+                                                    onClick={() => setUserMenuOpen(false)}
+                                                    className="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 hover:text-[#122a50] transition-colors no-underline"
+                                                >
+                                                    <i className="bi bi-person-circle text-sm text-slate-500" aria-hidden="true" />
+                                                    <span>My Profile</span>
+                                                </Link>
+
+                                                {/* Clinic Administration & Team, when authorized */}
                                                 {canSeeAdmin && (
                                                     <Link
-                                                        href="/app/admin"
+                                                        href="/app/admin/staff"
                                                         data-testid="menu-clinic-admin-link"
                                                         onClick={() => setUserMenuOpen(false)}
-                                                        className="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition-colors no-underline"
+                                                        className="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 hover:text-[#122a50] transition-colors no-underline"
                                                     >
-                                                        <i className="bi bi-speedometer2 text-sm text-slate-500" aria-hidden="true" />
-                                                        <span>Clinic Administration</span>
+                                                        <i className="bi bi-people text-sm text-slate-500" aria-hidden="true" />
+                                                        <span>Clinic Administration &amp; Team</span>
                                                     </Link>
                                                 )}
+
                                                 {canSeeSettings && (
                                                     <Link
                                                         href="/app/admin/settings"
@@ -1165,16 +1134,19 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                                             </>
                                         )}
 
-                                        <button
-                                            type="button"
-                                            data-testid="menu-logout-button"
-                                            disabled={isLoggingOut}
-                                            onClick={handleLogout}
-                                            className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50 transition-colors text-left disabled:opacity-50 cursor-pointer"
-                                        >
-                                            <i className="bi bi-box-arrow-right text-sm text-rose-600" aria-hidden="true" />
-                                            <span>{isLoggingOut ? 'Signing Out...' : 'Sign Out'}</span>
-                                        </button>
+                                        {/* Visually Distinct Destructive Sign Out */}
+                                        <div className="pt-1 mt-1 border-t border-slate-100">
+                                            <button
+                                                type="button"
+                                                data-testid="menu-logout-button"
+                                                disabled={isLoggingOut}
+                                                onClick={handleLogout}
+                                                className="flex min-h-[42px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50 active:bg-rose-100 transition-colors text-left disabled:opacity-50 cursor-pointer"
+                                            >
+                                                <i className="bi bi-box-arrow-right text-sm text-rose-600" aria-hidden="true" />
+                                                <span>{isLoggingOut ? 'Signing Out...' : 'Sign Out'}</span>
+                                            </button>
+                                        </div>
                                     </div>
                                 </div>
                             </div>
@@ -1227,6 +1199,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                     >
                         {children}
                     </main>
+                    </div>
                 </div>
 
                 {!shouldHideBottomNav && (
@@ -1239,6 +1212,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                         activeSection={activeSection}
                     />
                 )}
+                <Toaster />
             </div>
         </MotionProvider>
     );

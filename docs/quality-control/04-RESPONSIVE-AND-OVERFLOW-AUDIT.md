@@ -143,3 +143,40 @@ An automated responsive audit was conducted using headless Chromium across 14 re
 | **1024×768** | 14 | 0 | 0 routes | 16.2% average | **GOOD** |
 | **1280×800** | 14 | 0 | 0 routes | 8.1% average | **EXCELLENT** |
 | **1440×900** | 14 | 0 | 0 routes | 4.3% average | **EXCELLENT** |
+
+---
+
+## 5. Stage 10 (v10) 12-Viewport Responsive Sweep & Overflow Verification
+
+**Executed By:** `v10-qa-visual-perf` (v10 Wave 2)  
+**Audit Date:** 2026-11-19  
+**Harness:** Live Chromium (Playwright) against `http://127.0.0.1:8000` (DevHarness synthetic Org Owner, Verified Doctor, and Platform Super Admin sessions)  
+**Overall Automated Sweep Result:** **12/12 Viewports PASS** (`0` horizontal overflow incidents, `0` sidebar/main overlaps, `0` header control collisions, `0` uncaught `pageerror`)
+
+### 5.1 Complete 12-Viewport Matrix (`/app/home` — Org Owner)
+
+| # | Viewport | Device Class | `scrollWidth` / `innerWidth` | Root Overflow | Desktop `#clinic-sidebar-nav` | Mobile `MobileBottomNav` | Sidebar/Main Overlap | Header Control Overlaps | `pageerror` | Result |
+| :-: | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| 1 | **`320×568`** | Compact Small Phone (iPhone SE) | `320 / 320` | `0 px` | Off-canvas (hidden) | **Visible** | None | `0` | `0` | **PASS** |
+| 2 | **`360×800`** | Compact Android | `360 / 360` | `0 px` | Off-canvas (hidden) | **Visible** | None | `0` | `0` | **PASS** |
+| 3 | **`375×812`** | Standard Compact iOS | `375 / 375` | `0 px` | Off-canvas (hidden) | **Visible** | None | `0` | `0` | **PASS** |
+| 4 | **`390×844`** | Standard iOS (iPhone 14/15) | `390 / 390` | `0 px` | Off-canvas (hidden) | **Visible** | None | `0` | `0` | **PASS** |
+| 5 | **`412×915`** | Standard Android (Pixel/Galaxy) | `412 / 412` | `0 px` | Off-canvas (hidden) | **Visible** | None | `0` | `0` | **PASS** |
+| 6 | **`430×932`** | Large iOS (Pro Max) | `430 / 430` | `0 px` | Off-canvas (hidden) | **Visible** | None | `0` | `0` | **PASS** |
+| 7 | **`768×1024`** | Portrait Tablet (iPad) | `768 / 768` | `0 px` | Off-canvas (hidden) | **Visible** | None | `0` | `0` | **PASS** |
+| 8 | **`1024×768`** | Landscape Tablet / Small Laptop (`lg` breakpoint) | `1024 / 1024` | `0 px` | **Visible (persistent)** | Hidden | None | `0` | `0` | **PASS** |
+| 9 | **`1280×800`** | Standard Laptop | `1280 / 1280` | `0 px` | **Visible (persistent)** | Hidden | None | `0` | `0` | **PASS** |
+| 10 | **`1440×900`** | Desktop Monitor | `1440 / 1440` | `0 px` | **Visible (persistent)** | Hidden | None | `0` | `0` | **PASS** |
+| 11 | **`1920×1080`** | Full HD Wide Desktop | `1920 / 1920` | `0 px` | **Visible (persistent)** | Hidden | None | `0` | `0` | **PASS** |
+| 12 | **`844×390`** | Mobile Landscape | `844 / 844` | `0 px` | Off-canvas (hidden) | **Visible** | None | `0` | `0` | **PASS** |
+
+### 5.2 Multi-Role Priority Route Responsive Verification (19 Captures)
+
+Across all 19 priority module captures in `docs/quality-control/screenshots/v10/` spanning Org Owner (`/app/home`, `/app/calendar`, `/app/staff/dashboard`, `/app/patients`, `/app/follow-ups`, `/app/billing`, `/app/admin`, `/app/admin/branches`, `/app/admin/staff`, `/app/admin/doctors`), Verified Doctor (`/app/dcc`), and Platform Super Admin (`/app/platform/overview`):
+- **HTTP Status:** `200` on `19/19` routes.
+- **Root Horizontal Overflow (`scrollWidth > innerWidth`):** `0/19` (`scrollWidth === innerWidth` on every route at `320px`, `390px`, and `1440px`).
+- **Sidebar / Main Content Overlap (`>= 1024px`):** `0/19`.
+- **Top Header Control Collisions:** `0/19`.
+- **Uncaught Browser Exceptions (`pageerror`):** `0` across all 3 role sessions.
+
+*Note: Independent responsive & visual design scoring remains reserved for the Wave 3 Independent Design Reviewer.*

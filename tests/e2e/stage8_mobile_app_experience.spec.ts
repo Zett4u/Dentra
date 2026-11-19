@@ -121,7 +121,7 @@ test.describe('Stage 8 Mobile App Experience, Navigation & Visual Acceptance Sui
         await expect(wsTab).toHaveAttribute('href', '/app/staff/dashboard');
         await wsTab.click();
         await page.waitForURL('**/app/staff/dashboard**');
-        await expect(page.getByRole('heading', { name: /Reception/i })).toBeVisible();
+        await expect(page.getByRole('heading', { name: /Reception & Queue Operations/i })).toBeVisible();
     });
 
     test('Platform Super Admin 5-Tab Navigation & Zero-PHI Isolation', async ({ page }) => {
@@ -183,13 +183,15 @@ test.describe('Stage 8 Mobile App Experience, Navigation & Visual Acceptance Sui
             await page.waitForLoadState('networkidle');
             await assertNoHorizontalOverflow(page, `Home (${vp.w}px)`);
 
-            // Check desktop drawer toggle vs mobile bottom nav
+            // Check persistent desktop sidebar vs mobile bottom nav & off-canvas drawer toggle
             if (vp.w >= 1024) {
                 await expect(page.getByTestId('mobile-bottom-nav')).not.toBeVisible();
-                await expect(page.getByTestId('nav-drawer-toggle')).toBeVisible();
-                await expect(page.locator('#clinic-sidebar-nav')).toHaveAttribute('data-open', 'false');
+                await expect(page.getByTestId('nav-drawer-toggle')).toBeHidden();
+                await expect(page.locator('#clinic-sidebar-nav')).toBeVisible();
+                await expect(page.locator('#clinic-sidebar-nav')).toHaveAttribute('data-open', 'true');
             } else {
                 await expect(page.getByTestId('mobile-bottom-nav')).toBeVisible();
+                await expect(page.getByTestId('nav-drawer-toggle')).toBeVisible();
             }
 
             await page.screenshot({

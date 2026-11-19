@@ -40,12 +40,36 @@
     --mobile-header-total: calc(var(--mobile-topbar-height) + var(--sat));
     --mobile-bottom-nav-total: calc(var(--mobile-bottom-nav-height) + var(--sab));
 
-    /* Refined Glassmorphism & Enterprise Surface Tokens */
-    --dentra-glass-bg: rgba(255, 255, 255, 0.86);
-    --dentra-glass-bg-strong: rgba(255, 255, 255, 0.94);
-    --dentra-glass-border: rgba(203, 213, 225, 0.72);
-    --dentra-glass-shadow: 0 8px 24px -10px rgba(18, 42, 80, 0.12), 0 2px 6px -2px rgba(15, 23, 42, 0.06);
-    --dentra-glass-shadow-lg: 0 18px 40px -16px rgba(18, 42, 80, 0.2), 0 6px 14px -6px rgba(15, 23, 42, 0.08);
+    /* 8px-Based Spacing Scale with 4px Subdivisions (Material Design 3 / Apple HIG / Atlassian) */
+    --space-1: 4px;
+    --space-2: 8px;
+    --space-3: 12px;
+    --space-4: 16px;
+    --space-5: 20px;
+    --space-6: 24px;
+    --space-7: 28px;
+    --space-8: 32px;
+    --space-10: 40px;
+    --space-12: 48px;
+
+    /* Typography Scale Tokens (WCAG 2.2 AA Contrast Grounded) */
+    --type-page-title: 1.5rem;        /* 24px (28px on lg+) */
+    --type-page-title-lg: 1.75rem;    /* 28px */
+    --type-section-heading: 1.125rem; /* 18px (20px on sm+) */
+    --type-card-heading: 0.9375rem;   /* 15px (14–16px) */
+    --type-body: 0.875rem;            /* 14px (14–16px) */
+    --type-supporting: 0.78125rem;    /* 12.5px (12–13px) */
+    --type-metadata: 0.71875rem;      /* 11.5px (11–12px) */
+
+    /* Restrained Glassmorphism & Solid Enterprise Surface Tokens */
+    --dentra-surface-bg: #ffffff;
+    --dentra-surface-border: rgba(226, 232, 240, 0.95);
+    --dentra-surface-shadow: 0 1px 3px 0 rgba(15, 23, 42, 0.04), 0 1px 2px -1px rgba(15, 23, 42, 0.03);
+    --dentra-glass-bg: rgba(255, 255, 255, 0.92);
+    --dentra-glass-bg-strong: rgba(255, 255, 255, 0.95);
+    --dentra-glass-border: rgba(203, 213, 225, 0.78);
+    --dentra-glass-shadow: 0 1px 3px 0 rgba(15, 23, 42, 0.05);
+    --dentra-glass-shadow-lg: 0 18px 40px -16px rgba(18, 42, 80, 0.18), 0 6px 14px -6px rgba(15, 23, 42, 0.08);
     --dentra-glass-blur: 10px;
 }
 
@@ -117,7 +141,61 @@ html {
     animation: dentraFadeIn 180ms ease-out both;
 }
 
-/* Frosted-Glass Enterprise Surfaces (lightweight blur, crisp borders, graceful fallback) */
+/* DENTRA Unified Typography Scale (Material Design 3 / Apple HIG / Atlassian / WCAG 2.2 AA) */
+.dentra-page-title {
+    font-size: var(--type-page-title);
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    line-height: 1.25;
+    color: #122a50;
+}
+
+@media (min-width: 1024px) {
+    .dentra-page-title {
+        font-size: var(--type-page-title-lg);
+    }
+}
+
+.dentra-section-heading {
+    font-size: var(--type-section-heading);
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    line-height: 1.35;
+    color: #122a50;
+}
+
+.dentra-card-heading {
+    font-size: var(--type-card-heading);
+    font-weight: 600;
+    line-height: 1.4;
+    color: #0f172a;
+}
+
+.dentra-body {
+    font-size: var(--type-body);
+    font-weight: 400;
+    line-height: 1.5;
+    color: #1e293b;
+}
+
+.dentra-supporting {
+    font-size: var(--type-supporting);
+    font-weight: 400;
+    line-height: 1.45;
+    color: #475569; /* text-slate-600 — WCAG 2.2 AA contrast >= 7:1 on white */
+}
+
+.dentra-meta {
+    font-size: var(--type-metadata);
+    font-weight: 500;
+    line-height: 1.35;
+    color: #475569;
+}
+
+/* Restrained Enterprise Surfaces:
+ * - Solid opaque white surfaces for data-heavy cards, tables, forms, and popovers
+ * - Frosted glass strictly reserved for sticky top header and mobile bottom navigation
+ */
 .dentra-glass-header {
     background-color: rgba(255, 255, 255, 0.96);
     border-bottom: 1px solid var(--dentra-glass-border);
@@ -125,31 +203,19 @@ html {
 }
 
 .dentra-glass-surface {
-    background-color: rgba(255, 255, 255, 0.96);
-    border: 1px solid var(--dentra-glass-border);
-    box-shadow: var(--dentra-glass-shadow);
+    background-color: var(--dentra-surface-bg);
+    border: 1px solid var(--dentra-surface-border);
+    box-shadow: var(--dentra-surface-shadow);
 }
 
 .dentra-glass-drawer {
-    background-color: rgba(255, 255, 255, 0.98);
-    border-right: 1px solid var(--dentra-glass-border);
+    background-color: #ffffff;
+    border-right: 1px solid var(--dentra-surface-border);
     box-shadow: var(--dentra-glass-shadow-lg);
 }
 
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
     .dentra-glass-header {
-        background-color: var(--dentra-glass-bg-strong);
-        -webkit-backdrop-filter: blur(var(--dentra-glass-blur));
-        backdrop-filter: blur(var(--dentra-glass-blur));
-    }
-
-    .dentra-glass-surface {
-        background-color: var(--dentra-glass-bg);
-        -webkit-backdrop-filter: blur(var(--dentra-glass-blur));
-        backdrop-filter: blur(var(--dentra-glass-blur));
-    }
-
-    .dentra-glass-drawer {
         background-color: var(--dentra-glass-bg-strong);
         -webkit-backdrop-filter: blur(var(--dentra-glass-blur));
         backdrop-filter: blur(var(--dentra-glass-blur));
@@ -175,4 +241,268 @@ html {
     );
     background-size: 200% 100%;
     animation: dentraSkeletonShimmer 1.4s ease-in-out infinite;
+}
+
+/* Hide native scrollbar chrome while preserving wheel/touch/keyboard scrolling */
+.dentra-scrollbar-hidden,
+#clinic-sidebar-nav,
+#clinic-sidebar-nav *,
+nav[aria-label="Primary navigation"],
+nav[aria-label="Primary navigation"] * {
+    scrollbar-width: none !important;
+    -ms-overflow-style: none !important;
+}
+
+.dentra-scrollbar-hidden::-webkit-scrollbar,
+#clinic-sidebar-nav::-webkit-scrollbar,
+#clinic-sidebar-nav *::-webkit-scrollbar,
+nav[aria-label="Primary navigation"]::-webkit-scrollbar,
+nav[aria-label="Primary navigation"] *::-webkit-scrollbar {
+    display: none !important;
+    width: 0 !important;
+    height: 0 !important;
+    background: transparent !important;
+}
+
+/* ============================================================================
+ * DENTRA V2 Global Print Engine (@page & @media print)
+ * Standardized A4 portrait/landscape & 80mm thermal print system
+ * ============================================================================ */
+
+@page {
+    size: A4 portrait;
+    margin: 12mm;
+}
+
+@page dentra-landscape {
+    size: A4 landscape;
+    margin: 12mm;
+}
+
+@page dentra-thermal {
+    size: 80mm auto;
+    margin: 3mm;
+}
+
+@media print {
+    /* 1. Preserve crisp borders/accents and strip animations/shadows/blur */
+    *,
+    *::before,
+    *::after {
+        box-shadow: none !important;
+        text-shadow: none !important;
+        -webkit-backdrop-filter: none !important;
+        backdrop-filter: none !important;
+        animation: none !important;
+        transition: none !important;
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+    }
+
+    /* 2. Document flow reset: prevent clipped content and trailing blank pages */
+    html,
+    body,
+    #app,
+    #main-clinical-workspace {
+        width: 100% !important;
+        height: auto !important;
+        min-height: 0 !important;
+        max-height: none !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        overflow: visible !important;
+        background: #ffffff !important;
+        color: #0f172a !important;
+    }
+
+    /* Unconstrain shell flex wrappers so main workspace spans full printable page width */
+    #app > div,
+    #app > div > div,
+    #app > div > div > div {
+        display: block !important;
+        width: 100% !important;
+        height: auto !important;
+        min-height: 0 !important;
+        max-height: none !important;
+        overflow: visible !important;
+    }
+
+    /* Strip height clamps & scroll clipping without destroying inner flex/grid display */
+    .overflow-hidden,
+    .overflow-auto,
+    .overflow-x-auto,
+    .overflow-y-auto,
+    .overflow-x-hidden,
+    .overflow-y-hidden,
+    .h-screen,
+    .min-h-screen,
+    [class*="max-h-"] {
+        height: auto !important;
+        min-height: 0 !important;
+        max-height: none !important;
+        overflow: visible !important;
+    }
+
+    /* 3. Cleanly hide all UI chrome, navigation, toolbars, pagination & interactive controls */
+    #app-shell-sidebar,
+    #clinic-sidebar-nav,
+    [data-clinic-sidebar],
+    aside[aria-label="Primary navigation"],
+    #calendarSidebar,
+    [data-testid="admin-breadcrumb"],
+    .mobile-bottom-nav,
+    [data-testid="mobile-bottom-nav"],
+    nav[aria-label="Mobile Bottom Navigation"],
+    .top-navbar,
+    header.dentra-glass-header,
+    [data-testid="nav-drawer-backdrop"],
+    [data-testid="user-menu-panel"],
+    .table-toolbar,
+    [data-table-toolbar],
+    .pagination-container,
+    [data-table-pagination],
+    .no-print,
+    .print-hidden,
+    [data-no-print="true"],
+    [data-print-ignore="true"],
+    [data-sonner-toaster],
+    [data-testid="dentra-toaster"],
+    [data-testid="realtime-subscription-alert"],
+    a[href="#main-clinical-workspace"],
+    button:not(.print-keep),
+    [role="button"]:not(.print-keep),
+    [role="dialog"]:not(.dentra-print-modal),
+    [data-modal-backdrop]:not(.dentra-print-modal) {
+        display: none !important;
+    }
+
+    /* 4. Named page orientations (set at root via :has() so Chromium never emits a blank portrait Page 1) */
+    html:has(.print-landscape),
+    body:has(.print-landscape),
+    html:has([data-print-orientation="landscape"]),
+    body:has([data-print-orientation="landscape"]),
+    .print-landscape,
+    [data-print-orientation="landscape"] {
+        page: dentra-landscape;
+    }
+
+    html:has(#thermal-ticket-print),
+    body:has(#thermal-ticket-print) {
+        page: dentra-thermal;
+    }
+
+    /* 5. Tables: crisp visible borders, repeating headers, no mid-row breaks */
+    table {
+        width: 100% !important;
+        min-width: 0 !important;
+        border-collapse: collapse !important;
+        border-spacing: 0 !important;
+        page-break-inside: auto !important;
+    }
+
+    thead {
+        display: table-header-group !important;
+    }
+
+    tfoot {
+        display: table-footer-group !important;
+    }
+
+    tr,
+    tbody tr {
+        break-inside: avoid !important;
+        page-break-inside: avoid !important;
+    }
+
+    table:not(.print-borderless) th,
+    table:not(.print-borderless) td {
+        border: 1px solid #cbd5e1 !important;
+    }
+
+    table.print-borderless th,
+    table.print-borderless td {
+        border: none !important;
+    }
+
+    /* 6. Orphan & break control for headings, summary cards, totals & signature blocks */
+    h1,
+    h2,
+    h3,
+    h4,
+    .print-keep-with-next {
+        break-after: avoid !important;
+        page-break-after: avoid !important;
+    }
+
+    .print-avoid-break,
+    .print-signature-block,
+    .print-summary-card,
+    .print-totals-block {
+        break-inside: avoid !important;
+        page-break-inside: avoid !important;
+    }
+
+    .print-page-break {
+        break-before: page !important;
+        page-break-before: always !important;
+    }
+
+    p,
+    li {
+        orphans: 3;
+        widows: 3;
+    }
+
+    /* 7. Printable Modal Isolation: print ONLY the receipt/document modal without backdrop or page bleed */
+    #main-clinical-workspace:has(.dentra-print-modal) > *:not(.dentra-print-modal):not(:has(.dentra-print-modal)),
+    #main-clinical-workspace:has(.dentra-print-modal) > *:has(.dentra-print-modal) > *:not(.dentra-print-modal):not(:has(.dentra-print-modal)),
+    #main-clinical-workspace:has(.dentra-print-modal) > *:has(.dentra-print-modal) > *:has(.dentra-print-modal) > *:not(.dentra-print-modal):not(:has(.dentra-print-modal)) {
+        display: none !important;
+    }
+
+    .dentra-print-modal {
+        position: static !important;
+        inset: auto !important;
+        z-index: auto !important;
+        width: 100% !important;
+        max-width: none !important;
+        height: auto !important;
+        max-height: none !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        background: #ffffff !important;
+        display: block !important;
+        overflow: visible !important;
+    }
+
+    .dentra-print-modal > div {
+        width: 100% !important;
+        max-width: none !important;
+        height: auto !important;
+        max-height: none !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        border: none !important;
+        border-radius: 0 !important;
+        overflow: visible !important;
+    }
+
+    /* 8. 80mm Thermal Queue Ticket Slip Isolation (display:none prevents blank pages) */
+    #main-clinical-workspace:has(#thermal-ticket-print) > *:not(#thermal-ticket-print):not(:has(#thermal-ticket-print)),
+    #main-clinical-workspace:has(#thermal-ticket-print) > *:has(#thermal-ticket-print) > *:not(#thermal-ticket-print):not(:has(#thermal-ticket-print)),
+    #main-clinical-workspace:has(#thermal-ticket-print) > *:has(#thermal-ticket-print) > *:has(#thermal-ticket-print) > *:not(#thermal-ticket-print):not(:has(#thermal-ticket-print)) {
+        display: none !important;
+    }
+
+    #thermal-ticket-print {
+        page: dentra-thermal;
+        display: block !important;
+        position: static !important;
+        width: 74mm !important;
+        margin: 0 auto !important;
+        padding: 2mm 0 !important;
+        font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace !important;
+        color: #000000 !important;
+        background: #ffffff !important;
+    }
 }

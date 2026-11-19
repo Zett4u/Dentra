@@ -21,6 +21,7 @@ interface CalendarToolbarProps {
     onSelectDate?: (dateStr: string) => void;
     connectionStatus?: 'live' | 'reconnecting' | 'offline' | 'synchronizing';
     onReconnect?: () => void;
+    onPrint?: () => void;
 }
 
 const VIEWS: { view: CalendarViewType; label: string }[] = [
@@ -52,6 +53,7 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
     onSelectDate,
     connectionStatus,
     onReconnect,
+    onPrint,
 }) => {
     const searchRef = React.useRef<HTMLInputElement>(null);
     const [mobileSearchOpen, setMobileSearchOpen] = React.useState(false);
@@ -366,6 +368,19 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
                         );
                     })}
                 </div>
+
+                {onPrint && (
+                    <button
+                        type="button"
+                        data-testid="btn-print-schedule"
+                        onClick={onPrint}
+                        className={iconBtn}
+                        aria-label="Print appointment schedule"
+                        title="Print Appointment Schedule"
+                    >
+                        <i className="bi bi-printer text-sm" aria-hidden="true" />
+                    </button>
+                )}
             </div>
 
             {/* Google Calendar Mobile Integrated Month Picker Drawer (Legacy V1 & Screenshot 4 Reference) */}

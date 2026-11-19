@@ -192,3 +192,35 @@ Measured via Laravel `DB::enableQueryLog()` on authenticated `org_owner` `GET /a
 | **`tenant_subscriptions` queries per `/app/home`** | `5` | **`1`** | **`-80.0%`** (request-scoped memoization in `DatabaseEntitlementResolver`; automated test asserts `<= 2`) |
 | **`notifications` unread badge query per `/app/home`** | N/A (dead bell) | **`1`** | Lightweight indexed `COUNT(*)` scoped by `(tenant_id, user_id, branch_id\|null)` |
 | **Total SQL queries on `/app/home` (`org_owner`)** | — | **`38`** | Verified HTTP `200`, `Cache-Control: no-store, private` |
+
+---
+
+## 8. Stage 10 (v10) Post-Refinement Vite Bundle Delta & Warm HTTP Latency Verification
+
+**Measured By:** `v10-qa-visual-perf` (v10 Wave 2)  
+**Measurement Date:** November 19, 2026  
+**Independent Review Status:** Pending Wave 3 Independent Design Reviewer
+
+### 8.1 Vite Production Bundle Comparison (Stage 9 Post-Build vs Stage 10 v10 Build)
+
+Build command: `vite build` (Vite v7.3.8, `1,354` modules transformed, built in `9.66s`, exit code `0`). Binary KiB (`bytes / 1024`) and decimal kB (`bytes / 1000`) measured directly from `public/build/manifest.json` and `public/build/assets/*`:
+
+| Asset / Chunk | Stage 9 Post-Build (KiB) | Stage 10 v10 Post-Build (KiB) | Delta (KiB) | Decimal kB / Gzip | Budget / Verdict |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| **`resources/js/app.tsx` (`assets/app-CB_JetuT.js`)** | `376.42 KiB` | **`376.38 KiB`** | **`-0.04 KiB`** | `385.42 kB` / `122.73 kB` gz | **PASS** (`<= 420 KB` ceiling) |
+| **`AppShellLayout` (`assets/AppShellLayout-BVQLi3ay.js`)** | `62.86 KiB` | **`64.10 KiB`** | **`+1.24 KiB`** | `65.64 kB` / `18.20 kB` gz | **PASS** (restored collapsible desktop sidebar + active indicator & icon standardization) |
+| **`Home/Index.tsx` (`assets/Index-YjECkSYh.js`)** | `18.63 KiB` | **`18.77 KiB`** | **`+0.14 KiB`** | `19.22 kB` / `5.00 kB` gz | **PASS** (adaptive 5-col KPI grid + responsive subscription badge) |
+| **Total CSS (`assets/app-e93DAJbS.css`)** | `268.82 KiB` | **`268.25 KiB`** | **`-0.57 KiB`** | `274.69 kB` / `45.35 kB` gz | **PASS** (`<= 270 KiB` ceiling; design tokens & typography scale consolidated) |
+| **Total Built JS (`73` chunks)** | `2,294.65 KiB` | **`2,327.76 KiB`** | **`+33.11 KiB`** | `2,383.63 kB` | **PASS** (zero heavy module contamination into `app.tsx` or `Home/Index`) |
+
+### 8.2 Local HTTP Runtime Latency (Warm Steady-State, 5 Samples Each Post-Warmup)
+
+Measured against `http://127.0.0.1:8000` (authenticated `org_owner` session cookies for `/app/home` and `/app/notifications`; 1 warmup request followed by 5 timed requests):
+
+| Endpoint | HTTP | Req 1 | Req 2 | Req 3 | Req 4 | Req 5 | Median | Mean | Stage 9 Median | Budget (`< 150 ms`) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`GET /health`** | `200` | `20.0 ms` | `15.9 ms` | `14.1 ms` | `16.0 ms` | `14.6 ms` | **`15.9 ms`** | **`16.1 ms`** | `30.5 ms` | **PASS** |
+| **`GET /app/home`** (Auth `org_owner`) | `200` | `29.8 ms` | `33.3 ms` | `34.4 ms` | `33.9 ms` | `34.2 ms` | **`33.9 ms`** | **`33.1 ms`** | `102.3 ms` | **PASS** |
+| **`GET /app/notifications`** (Auth `org_owner`) | `200` | `14.7 ms` | `15.2 ms` | `15.2 ms` | `15.6 ms` | `18.5 ms` | **`15.2 ms`** | **`15.8 ms`** | `34.7 ms` | **PASS** |
+
+*All warm HTTP endpoints respond well below the `150 ms` local staging budget, main entry JS (`376.38 KiB`) decreased by `-0.04 KiB`, and total CSS (`268.25 KiB`) decreased by `-0.57 KiB`.*

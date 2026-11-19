@@ -3,6 +3,7 @@ import { Head, usePage } from '@inertiajs/react';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { PageHeader } from '@/Components/ui/PageHeader';
 import { AlertBanner } from '@/Components/ui/StateFeedback';
+import { BirOfficialReceiptDocument } from '@/Components/Billing/BirOfficialReceiptDocument';
 import type { SharedInertiaProps } from '@/types/inertia';
 import { extractAxiosError } from '@/lib/httpErrors';
 import { formatPeso } from '@/lib/formatPeso';
@@ -10,7 +11,7 @@ import axios from 'axios';
 
 export interface InvoiceItem {
     id: number;
-    item_type: string;
+    item_type?: string;
     description: string;
     tooth_number: string | null;
     quantity: number;
@@ -25,22 +26,33 @@ export interface InvoicePayment {
     amount: number;
     payment_method: string;
     reference_number: string | null;
-    status: string;
+    status?: string;
     payment_date: string | null;
+    recorded_by?: string | null;
 }
 
 export interface InvoiceData {
     id: number;
     invoice_number: string;
     patient_id: number;
+    patient_chart_number?: string | null;
     patient_name: string;
     patient_email: string | null;
     patient_phone: string | null;
+    patient_address?: string | null;
+    patient_tin?: string | null;
+    senior_pwd_id?: string | null;
     doctor_id: number | null;
     doctor_name: string;
     branch_id: number;
     branch_name: string;
+    branch_address?: string | null;
+    branch_phone?: string | null;
+    branch_email?: string | null;
+    clinic_tin?: string | null;
+    tax_status?: 'vat' | 'non_vat' | string | null;
     subtotal: number;
+    discount_amount?: number;
     tax: number;
     total: number;
     total_paid: number;
@@ -49,6 +61,7 @@ export interface InvoiceData {
     invoice_status: string;
     issued_at: string | null;
     due_date: string | null;
+    notes?: string | null;
     items: InvoiceItem[];
     payments: InvoicePayment[];
 }
@@ -91,6 +104,7 @@ export default function InvoiceShow({
     const allowVoidInvoice = !resolvedReadOnly && isAdmin;
 
     const [invoice, setInvoice] = useState<InvoiceData>(initialInvoice);
+    const [showBirPreview, setShowBirPreview] = useState(false);
     const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
     const [isVoidModalOpen, setIsVoidModalOpen] = useState(false);
     const [voidReason, setVoidReason] = useState('');
@@ -105,9 +119,18 @@ export default function InvoiceShow({
     const [actionMessage, setActionMessage] = useState<string | null>(null);
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+    const resolvedTenant = tenant ?? sharedProps.tenant ?? null;
+    const resolvedBranch = branch ?? sharedProps.branch ?? null;
+    const resolvedUser = auth?.user ?? sharedProps.auth?.user ?? null;
+
     const isVoided = ['void', 'voided'].includes((invoice.invoice_status || '').toLowerCase());
     const isFullyPaid = !isVoided && (invoice.payment_status === 'paid' || invoice.balance_due <= 0);
     const isPartiallyPaid = !isVoided && !isFullyPaid && (invoice.payment_status === 'partial' || invoice.payment_status === 'partially_paid');
+    const totalDiscounts =
+        typeof invoice.discount_amount === 'number' && invoice.discount_amount > 0
+            ? invoice.discount_amount
+            : invoice.items.reduce((sum, item) => sum + (Number(item.discount_amount) || 0), 0);
+    const isVatable = (invoice.tax_status || '').toLowerCase() === 'vat' || Number(invoice.tax) > 0;
 
     useEffect(() => {
         if (!isPaymentModalOpen && !isVoidModalOpen) return;
@@ -197,70 +220,128 @@ export default function InvoiceShow({
         >
             <Head title={`Invoice #${invoice.invoice_number}`} />
 
-            <PageHeader
-                eyebrow={`Billing & POS · ${invoice.branch_name}`}
-                title={`Invoice #${invoice.invoice_number}`}
-                subtitle={`Patient: ${invoice.patient_name} · Attending Dentist: ${invoice.doctor_name}`}
-                badge={
-                    <span
-                        data-testid="invoice-status-badge"
-                        className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider ${
-                            isVoided
-                                ? 'bg-slate-200 text-slate-700 border border-slate-300'
-                                : isFullyPaid
-                                ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                                : isPartiallyPaid
-                                ? 'bg-amber-100 text-amber-800 border border-amber-300'
-                                : 'bg-rose-100 text-rose-800 border border-rose-300'
-                        }`}
-                    >
-                        {isVoided ? 'Voided' : isFullyPaid ? 'Paid' : isPartiallyPaid ? 'Partially Paid' : 'Unpaid'}
-                    </span>
-                }
-                actions={
-                    <div className="flex flex-wrap items-center gap-2">
-                        {!isVoided && !isFullyPaid && allowRecordPayment && (
-                            <button
-                                type="button"
-                                data-testid="open-payment-modal-btn"
-                                onClick={() => {
-                                    setAmount(String(invoice.balance_due));
-                                    setIsPaymentModalOpen(true);
-                                }}
-                                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 min-h-[44px] md:min-h-9 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-xs transition"
-                            >
-                                <i className="bi bi-cash-coin" />
-                                <span>Record Payment</span>
-                            </button>
-                        )}
-                        <button
-                            type="button"
-                            onClick={() => window.print()}
-                            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[44px] md:min-h-9 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold rounded-xl transition"
+            <div className="no-print print:hidden">
+                <PageHeader
+                    eyebrow={`Billing & POS · ${invoice.branch_name}`}
+                    title={`Invoice #${invoice.invoice_number}`}
+                    subtitle={`Patient: ${invoice.patient_name} · Attending Dentist: ${invoice.doctor_name}`}
+                    badge={
+                        <span
+                            data-testid="invoice-status-badge"
+                            className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider ${
+                                isVoided
+                                    ? 'bg-slate-200 text-slate-700 border border-slate-300'
+                                    : isFullyPaid
+                                    ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                                    : isPartiallyPaid
+                                    ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                                    : 'bg-rose-100 text-rose-800 border border-rose-300'
+                            }`}
                         >
-                            <i className="bi bi-printer" />
-                            <span>Print Receipt</span>
-                        </button>
-                        {allowVoidInvoice && !isVoided && (
+                            {isVoided ? 'Voided' : isFullyPaid ? 'Paid' : isPartiallyPaid ? 'Partially Paid' : 'Unpaid'}
+                        </span>
+                    }
+                    actions={
+                        <div className="flex flex-wrap items-center gap-2">
+                            {!isVoided && !isFullyPaid && allowRecordPayment && (
+                                <button
+                                    type="button"
+                                    data-testid="open-payment-modal-btn"
+                                    onClick={() => {
+                                        setAmount(String(invoice.balance_due));
+                                        setIsPaymentModalOpen(true);
+                                    }}
+                                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2 min-h-[44px] md:min-h-9 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-xs transition cursor-pointer"
+                                >
+                                    <i className="bi bi-cash-coin" aria-hidden="true" />
+                                    <span>Record Payment</span>
+                                </button>
+                            )}
                             <button
                                 type="button"
-                                data-testid="btn-void-invoice"
-                                onClick={() => {
-                                    setVoidActionType(invoice.total_paid > 0 ? 'refund' : 'void');
-                                    setVoidReason('');
-                                    setIsVoidModalOpen(true);
-                                }}
-                                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[44px] md:min-h-9 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold rounded-xl border border-rose-200 shadow-xs transition"
+                                data-testid="btn-toggle-bir-preview"
+                                onClick={() => setShowBirPreview((prev) => !prev)}
+                                className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[44px] md:min-h-9 border text-xs font-semibold rounded-xl transition cursor-pointer ${
+                                    showBirPreview
+                                        ? 'bg-slate-100 border-slate-300 text-[#122a50]'
+                                        : 'bg-white border-slate-200 hover:bg-slate-50 text-slate-700'
+                                }`}
                             >
-                                <i className="bi bi-x-circle" />
-                                <span>Void Invoice</span>
+                                <i className={`bi ${showBirPreview ? 'bi-card-list' : 'bi-file-earmark-text'}`} aria-hidden="true" />
+                                <span>{showBirPreview ? 'Ledger View' : 'BIR Preview'}</span>
                             </button>
-                        )}
-                    </div>
-                }
-            />
+                            <button
+                                type="button"
+                                data-testid="btn-print-invoice"
+                                onClick={() => window.print()}
+                                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-[44px] md:min-h-9 bg-[#122a50] hover:bg-[#1b3a6b] text-white text-xs font-bold rounded-xl shadow-xs transition cursor-pointer"
+                            >
+                                <i className="bi bi-printer" aria-hidden="true" />
+                                <span>Print Sales Invoice</span>
+                            </button>
+                            {allowVoidInvoice && !isVoided && (
+                                <button
+                                    type="button"
+                                    data-testid="btn-void-invoice"
+                                    onClick={() => {
+                                        setVoidActionType(invoice.total_paid > 0 ? 'refund' : 'void');
+                                        setVoidReason('');
+                                        setIsVoidModalOpen(true);
+                                    }}
+                                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[44px] md:min-h-9 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold rounded-xl border border-rose-200 shadow-xs transition cursor-pointer"
+                                >
+                                    <i className="bi bi-x-circle" aria-hidden="true" />
+                                    <span>Void Invoice</span>
+                                </button>
+                            )}
+                        </div>
+                    }
+                />
+            </div>
 
-            <div className="max-w-6xl mx-auto p-4 sm:p-6 space-y-6">
+            {/* Authoritative BIR Sales Invoice / Official Receipt Document (Print View + Optional On-Screen Preview) */}
+            <div
+                className={
+                    showBirPreview
+                        ? 'max-w-[210mm] mx-auto my-4 sm:my-6 p-6 sm:p-8 bg-white rounded-2xl border border-slate-300 shadow-sm print:m-0 print:p-0 print:border-0 print:rounded-none print:max-w-none print:shadow-none'
+                        : 'hidden print:block'
+                }
+            >
+                <BirOfficialReceiptDocument
+                    clinicName={resolvedTenant?.name}
+                    clinicTin={invoice.clinic_tin}
+                    taxStatus={invoice.tax_status}
+                    branchName={invoice.branch_name || resolvedBranch?.name}
+                    branchAddress={invoice.branch_address}
+                    branchPhone={invoice.branch_phone}
+                    branchEmail={invoice.branch_email}
+                    invoiceNumber={invoice.invoice_number}
+                    issuedAt={invoice.issued_at}
+                    dueDate={invoice.due_date}
+                    invoiceStatus={invoice.invoice_status}
+                    paymentStatus={invoice.payment_status}
+                    patientName={invoice.patient_name}
+                    patientChartNumber={invoice.patient_chart_number}
+                    patientAddress={invoice.patient_address}
+                    patientPhone={invoice.patient_phone}
+                    patientEmail={invoice.patient_email}
+                    patientTin={invoice.patient_tin}
+                    seniorPwdId={invoice.senior_pwd_id}
+                    doctorName={invoice.doctor_name}
+                    cashierName={resolvedUser?.name}
+                    subtotal={invoice.subtotal}
+                    discountAmount={totalDiscounts}
+                    taxAmount={invoice.tax}
+                    total={invoice.total}
+                    totalPaid={invoice.total_paid}
+                    balanceDue={invoice.balance_due}
+                    notes={invoice.notes}
+                    items={invoice.items}
+                    payments={invoice.payments}
+                />
+            </div>
+
+            <div className={`max-w-6xl mx-auto p-4 sm:p-6 space-y-6 no-print print:hidden ${showBirPreview ? 'hidden' : ''}`}>
                 {actionMessage && (
                     <AlertBanner tone="success" title="Payment Recorded">
                         {actionMessage}
@@ -276,14 +357,14 @@ export default function InvoiceShow({
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs">
                         <span className="text-xs uppercase font-bold text-slate-400 block tracking-wider">Total Billed</span>
-                        <span data-testid="invoice-total" className="text-2xl font-black text-slate-900 mt-1 block">
+                        <span data-testid="invoice-total" className="text-2xl font-black font-sans tabular-nums tracking-tight text-slate-900 mt-1 block">
                             {formatPeso(invoice.total)}
                         </span>
                     </div>
 
                     <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs">
                         <span className="text-xs uppercase font-bold text-slate-400 block tracking-wider">Total Paid</span>
-                        <span data-testid="invoice-total-paid" className="text-2xl font-black text-emerald-600 mt-1 block">
+                        <span data-testid="invoice-total-paid" className="text-2xl font-black font-sans tabular-nums tracking-tight text-emerald-600 mt-1 block">
                             {formatPeso(invoice.total_paid)}
                         </span>
                     </div>
@@ -292,13 +373,44 @@ export default function InvoiceShow({
                         <span className="text-xs uppercase font-bold text-slate-400 block tracking-wider">Balance Due</span>
                         <span
                             data-testid="invoice-balance-due"
-                            className={`text-2xl font-black mt-1 block ${
+                            className={`text-2xl font-black font-sans tabular-nums tracking-tight mt-1 block ${
                                 isVoided || isFullyPaid ? 'text-slate-400' : 'text-rose-600'
                             }`}
                         >
                             {formatPeso(invoice.balance_due)}
                         </span>
                     </div>
+                </div>
+
+                {/* BIR Tax Compliance Summary Strip */}
+                <div className="bg-slate-50/80 rounded-2xl border border-slate-200 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
+                        <div>
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Tax Status</span>
+                            <span className="font-bold text-[#122a50]">{isVatable ? 'VAT Registered (12%)' : 'Non-VAT / Exempt (Dental)'}</span>
+                        </div>
+                        <div>
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                                {isVatable ? 'VATable Sales' : 'VAT-Exempt Sales'}
+                            </span>
+                            <span className="font-sans tabular-nums font-bold text-slate-900">
+                                {formatPeso(isVatable ? Math.max(0, invoice.total - invoice.tax) : invoice.total)}
+                            </span>
+                        </div>
+                        <div>
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">12% VAT</span>
+                            <span className="font-sans tabular-nums font-semibold text-slate-700">{formatPeso(invoice.tax)}</span>
+                        </div>
+                        <div>
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Discounts</span>
+                            <span className="font-sans tabular-nums font-semibold text-emerald-700">
+                                {totalDiscounts > 0 ? `-${formatPeso(totalDiscounts)}` : formatPeso(0)}
+                            </span>
+                        </div>
+                    </div>
+                    <span className="text-[11px] font-semibold text-slate-500">
+                        BIR RR 18-2012 &bull; R.A. 11976 Compliant Print Layout
+                    </span>
                 </div>
 
                 {/* Itemized Procedures */}

@@ -13,8 +13,13 @@ import type {
     SyntheticPatientRecord,
 } from '@/types/inertia';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
+import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
 import { InputField, SelectField } from '@/Components/ui/InputField';
+import { RowActionsCell } from '@/Components/ui/RowActionMenu';
 import { AlertBanner } from '@/Components/ui/StateFeedback';
+import { StatusBadge } from '@/Components/ui/StatusBadge';
+import { DEFAULT_PAGE_SIZE_OPTIONS, TablePagination } from '@/Components/ui/TablePagination';
+import { TableToolbar, type TableToolbarFilterBadge, type TableToolbarSelectFilter } from '@/Components/ui/TableToolbar';
 import PatientPackageTab from '@/Components/Clinical/PatientPackageTab';
 import { MobilePatientCard } from '@/Pages/Patients/Components/MobilePatientCard';
 import { useIsMobile } from '@/hooks/useIsMobile';
@@ -130,15 +135,6 @@ function getCsrfHeaders(): Record<string, string> {
     }
     return headers;
 }
-
-const formatPaginationLabel = (rawLabel: string): string =>
-    rawLabel
-        .replace(/&laquo;/gi, '«')
-        .replace(/&raquo;/gi, '»')
-        .replace(/&hellip;/gi, '…')
-        .replace(/&amp;/gi, '&')
-        .replace(/<[^>]*>/g, '')
-        .trim();
 
 export default function RegistryShell({
     auth,
@@ -319,15 +315,17 @@ export default function RegistryShell({
                     search: nextSearch || undefined,
                     assignment: nextAssignment !== 'all' ? nextAssignment : undefined,
                     doctor_id: nextDoctorId ? nextDoctorId : undefined,
+                    per_page: patients?.per_page || undefined,
                 },
                 {
                     preserveState: true,
+                    preserveScroll: true,
                     replace: true,
                     only: ['patients', 'filters', 'tabCounts'],
                 }
             );
         },
-        [isLiveMode]
+        [isLiveMode, patients?.per_page]
     );
 
     // Debounced search for live mode
@@ -804,6 +802,371 @@ export default function RegistryShell({
         return list;
     }, [effectiveRole, tabCounts]);
 
+    const directoryFilterBadges = useMemo<TableToolbarFilterBadge[]>(() => {
+        if (!isLiveMode) return [];
+        return directoryTabs.map((tab) => ({
+            key: tab.id,
+            label: tab.label,
+            count: tab.count,
+            active: assignmentTab === tab.id,
+            testId: `directory-tab-${tab.id}`,
+            onClick: () => {
+                setAssignmentTab(tab.id);
+                if (tab.id === 'unassigned') {
+                    setDoctorFilterId('');
+                }
+            },
+        }));
+    }, [isLiveMode, directoryTabs, assignmentTab]);
+
+    const doctorToolbarFilters = useMemo<TableToolbarSelectFilter[]>(() => {
+        if (!isLiveMode || eligibleDoctors.length === 0) return [];
+        return [
+            {
+                key: 'doctor',
+                label: 'Filter by assigned doctor',
+                value: doctorFilterId,
+                allLabel: 'All Doctors',
+                testId: 'doctor-filter-select',
+                options: eligibleDoctors.map((doc) => ({
+                    value: String(doc.id),
+                    label: doc.name,
+                })),
+                onChange: (val) => {
+                    setDoctorFilterId(val);
+                    if (val && assignmentTab === 'unassigned') {
+                        setAssignmentTab('assigned');
+                    }
+                },
+            },
+        ];
+    }, [isLiveMode, eligibleDoctors, doctorFilterId, assignmentTab]);
+
+    const patientColumns: DataTableColumn<TablePatientRow>[] = [
+            {
+                key: 'name',
+                header: 'Name',
+                kind: 'text',
+                sortValue: (pt) => (pt.__type === 'live' ? pt.full_name_formatted : pt.fullNameFormatted),
+                render: (pt) => {
+                    const name = pt.__type === 'live' ? pt.full_name_formatted : pt.fullNameFormatted;
+                    const chart = pt.__type === 'live' ? pt.chart_number : pt.chartNumber;
+                    const isPediatric = pt.__type === 'live' ? pt.is_pediatric : pt.isPediatric;
+                    const branchName = pt.__type === 'live' ? (pt.branch_code ?? 'MNL-MAIN') : pt.branchCode;
+                    const assignedDocName = pt.__type === 'live' ? (pt.assigned_doctor_name ?? null) : null;
+
+                    return (
+                        <div>
+                            <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-semibold text-slate-900">{name}</span>
+                                <span className="inline-flex items-center rounded-sm bg-slate-100 border border-slate-200 px-1.5 py-0.5 font-mono text-[10px] text-slate-700">
+                                    {chart}
+                                </span>
+                                {isPediatric && (
+                                    <StatusBadge tone="info" size="sm">
+                                        Pediatric
+                                    </StatusBadge>
+                                )}
+                            </div>
+                            <div className="text-xs text-slate-500 sm:hidden mt-1 space-y-0.5">
+                                <div>
+                                    <i className="bi bi-geo-alt me-1" aria-hidden="true" />
+                                    {branchName} &middot; {assignedDocName ?? 'Unassigned'}
+                                </div>
+                            </div>
+                        </div>
+                    );
+                },
+            },
+            {
+                key: 'assignment',
+                header: 'Assigned Doctor / Branch',
+                kind: 'status',
+                align: 'center',
+                className: 'hidden md:table-cell',
+                render: (pt) => {
+                    const branchName = pt.__type === 'live' ? (pt.branch_code ?? 'MNL-MAIN') : pt.branchCode;
+                    const assignedDocName = pt.__type === 'live' ? (pt.assigned_doctor_name ?? null) : null;
+
+                    return (
+                        <div className="inline-flex flex-col items-center gap-1">
+                            {pt.__type === 'live' ? (
+                                assignedDocName ? (
+                                    <StatusBadge
+                                        tone="success"
+                                        size="sm"
+                                        icon="bi-person-check-fill"
+                                        data-testid={`assigned-doctor-badge-${pt.id}`}
+                                    >
+                                        {assignedDocName}
+                                    </StatusBadge>
+                                ) : (
+                                    <StatusBadge
+                                        tone="warning"
+                                        size="sm"
+                                        icon="bi-person-dash"
+                                        data-testid={`unassigned-doctor-badge-${pt.id}`}
+                                    >
+                                        Unassigned
+                                    </StatusBadge>
+                                )
+                            ) : (
+                                <StatusBadge tone="neutral" size="sm" icon="bi-person-badge">
+                                    Dr. Assigned ({branchName})
+                                </StatusBadge>
+                            )}
+                            <span className="text-[11px] text-slate-500 inline-flex items-center gap-1">
+                                <span>Branch:</span>
+                                <span className="font-medium text-slate-600">{branchName}</span>
+                            </span>
+                        </div>
+                    );
+                },
+            },
+            {
+                key: 'contact',
+                header: 'Contact & Visits',
+                kind: 'text',
+                className: 'hidden sm:table-cell',
+                render: (pt) => {
+                    const phone = pt.__type === 'live' ? pt.masked_phone : pt.maskedMobile;
+                    const email = pt.__type === 'live' ? pt.masked_email : pt.maskedEmail;
+                    const visitsCount = pt.__type === 'live' ? (pt.visits_count ?? 0) : 1;
+                    const lastVisitDisplay =
+                        pt.__type === 'live'
+                            ? pt.last_visit_at
+                                ? new Date(pt.last_visit_at).toLocaleDateString('en-US', {
+                                      month: 'short',
+                                      day: 'numeric',
+                                      year: 'numeric',
+                                  })
+                                : 'No visits yet'
+                            : pt.lastVisitDate;
+
+                    return (
+                        <div className="space-y-0.5 text-xs text-slate-600">
+                            <div className="flex items-center gap-1 font-sans tabular-nums">
+                                <i className="bi bi-telephone text-slate-400" aria-hidden="true" />
+                                <span>{phone}</span>
+                            </div>
+                            <div className="flex items-center gap-1 truncate max-w-[200px]">
+                                <i className="bi bi-envelope text-slate-400" aria-hidden="true" />
+                                <span className="truncate">{email}</span>
+                            </div>
+                            <div className="text-[11px] text-slate-400 font-sans tabular-nums">
+                                {visitsCount} {visitsCount === 1 ? 'visit' : 'visits'} &middot; {lastVisitDisplay}
+                            </div>
+                        </div>
+                    );
+                },
+            },
+            {
+                key: 'actions',
+                header: 'Actions',
+                kind: 'actions',
+                render: (pt) => {
+                    const id = pt.id;
+                    const name = pt.__type === 'live' ? pt.full_name_formatted : pt.fullNameFormatted;
+                    const chart = pt.__type === 'live' ? pt.chart_number : pt.chartNumber;
+                    const assignedDocId = pt.__type === 'live' ? (pt.assigned_doctor_id ?? null) : null;
+                    const assignedDocName = pt.__type === 'live' ? (pt.assigned_doctor_name ?? null) : null;
+                    const isOwnPatient = assignedDocId !== null && assignedDocId === currentUserId;
+                    const canAssignThisRow =
+                        canModifyAssignments &&
+                        assignedDocId === null &&
+                        (effectiveRole !== 'doctor' || eligibleDoctors.some((d) => d.id === currentUserId));
+                    const canTransferOrReleaseThisRow =
+                        canModifyAssignments &&
+                        assignedDocId !== null &&
+                        (effectiveRole !== 'doctor' || isOwnPatient);
+
+                    return (
+                        <RowActionsCell>
+                            {/* 1. Open Record */}
+                            <button
+                                type="button"
+                                aria-label="Open Drawer"
+                                title="Patient Record"
+                                data-testid={`patient-record-btn-${id}`}
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    void handleOpenProfile(pt);
+                                }}
+                                className="rounded-lg font-medium shadow-2xs inline-flex items-center justify-center gap-1 text-xs px-2.5 py-1.5 border border-slate-300 text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition cursor-pointer whitespace-nowrap"
+                            >
+                                <i className="bi bi-person-lines-fill" aria-hidden="true" />
+                                <span>Open Record</span>
+                            </button>
+
+                            {/* 2. Workspace */}
+                            <button
+                                type="button"
+                                disabled={!isLiveMode}
+                                title={
+                                    isLiveMode
+                                        ? pt.__type === 'live' && pt.latest_visit_id
+                                            ? `Open Clinical Encounter #${pt.latest_visit_id}`
+                                            : 'Open Treatment Ledger & Chart'
+                                        : 'Workspace inactive in synthetic preview'
+                                }
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (!isLiveMode) return;
+                                    if (pt.__type === 'live' && pt.latest_visit_id) {
+                                        window.location.href = `/app/clinical/encounters/${pt.latest_visit_id}`;
+                                    } else {
+                                        void handleOpenProfile(pt, 'clinical');
+                                    }
+                                }}
+                                className={[
+                                    'rounded-lg font-medium shadow-2xs inline-flex items-center justify-center gap-1 text-xs px-2.5 py-1.5 border border-cyan-300 text-cyan-700 whitespace-nowrap',
+                                    isLiveMode
+                                        ? 'hover:bg-cyan-50 hover:text-cyan-900 transition cursor-pointer'
+                                        : 'opacity-55 cursor-not-allowed',
+                                ].join(' ')}
+                            >
+                                <i className="bi bi-journal-medical" aria-hidden="true" />
+                                <span>Workspace</span>
+                            </button>
+
+                            {/* 3. Appt. */}
+                            <button
+                                type="button"
+                                disabled={!isLiveMode || isReadOnly}
+                                title={
+                                    isReadOnly
+                                        ? 'Scheduling disabled in Read-Only mode'
+                                        : isLiveMode
+                                          ? 'Schedule an appointment for this patient'
+                                          : 'Appointments inactive in synthetic preview'
+                                }
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (!isLiveMode || isReadOnly) return;
+                                    window.location.href = `/app/calendar?patient_id=${pt.id}`;
+                                }}
+                                className={[
+                                    'rounded-lg font-medium shadow-2xs inline-flex items-center justify-center gap-1 text-xs px-2.5 py-1.5 border border-[#354a78] text-[#354a78] whitespace-nowrap',
+                                    isLiveMode && !isReadOnly
+                                        ? 'hover:bg-[#354a78]/10 transition cursor-pointer'
+                                        : 'opacity-55 cursor-not-allowed',
+                                ].join(' ')}
+                            >
+                                <i className="bi bi-calendar-plus" aria-hidden="true" />
+                                <span>Appt.</span>
+                            </button>
+
+                            {/* 4. Assign */}
+                            {pt.__type === 'live' && canAssignThisRow && (
+                                <button
+                                    type="button"
+                                    data-testid={`assign-patient-btn-${pt.id}`}
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        openDoctorActionModal('assign', {
+                                            id: pt.id,
+                                            name,
+                                            chart_number: chart,
+                                            assigned_doctor_id: null,
+                                            assigned_doctor_name: null,
+                                        });
+                                    }}
+                                    className="rounded-lg font-medium shadow-2xs inline-flex items-center justify-center gap-1 text-xs px-2.5 py-1.5 bg-emerald-600 text-white hover:bg-emerald-700 transition cursor-pointer whitespace-nowrap"
+                                >
+                                    <i className="bi bi-person-plus" aria-hidden="true" />
+                                    <span>{effectiveRole === 'doctor' ? 'Assign to Me' : 'Assign'}</span>
+                                </button>
+                            )}
+
+                            {/* 5. Transfer & Release */}
+                            {pt.__type === 'live' && canTransferOrReleaseThisRow && (
+                                <>
+                                    <button
+                                        type="button"
+                                        data-testid={`transfer-patient-btn-${pt.id}`}
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            openDoctorActionModal('transfer', {
+                                                id: pt.id,
+                                                name,
+                                                chart_number: chart,
+                                                assigned_doctor_id: assignedDocId,
+                                                assigned_doctor_name: assignedDocName,
+                                            });
+                                        }}
+                                        className="rounded-lg font-medium shadow-2xs inline-flex items-center justify-center gap-1 text-xs px-2.5 py-1.5 border border-[#354a78] text-[#354a78] hover:bg-[#354a78]/10 transition cursor-pointer whitespace-nowrap"
+                                    >
+                                        <i className="bi bi-arrow-left-right" aria-hidden="true" />
+                                        <span>Transfer</span>
+                                    </button>
+
+                                    <button
+                                        type="button"
+                                        data-testid={`release-patient-btn-${pt.id}`}
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            openDoctorActionModal('release', {
+                                                id: pt.id,
+                                                name,
+                                                chart_number: chart,
+                                                assigned_doctor_id: assignedDocId,
+                                                assigned_doctor_name: assignedDocName,
+                                            });
+                                        }}
+                                        className="rounded-lg font-medium shadow-2xs inline-flex items-center justify-center gap-1 text-xs px-2.5 py-1.5 border border-red-300 text-red-700 hover:bg-red-50 transition cursor-pointer whitespace-nowrap"
+                                    >
+                                        <i className="bi bi-person-dash" aria-hidden="true" />
+                                        <span>Release</span>
+                                    </button>
+                                </>
+                            )}
+                        </RowActionsCell>
+                    );
+                },
+            },
+    ];
+
+    const directoryPaginationMeta = useMemo(
+        () =>
+            isLiveMode && patients
+                ? {
+                      current_page: patients.current_page,
+                      last_page: patients.last_page,
+                      per_page: patients.per_page,
+                      total: patients.total,
+                      from: patients.from,
+                      to: patients.to,
+                  }
+                : {
+                      current_page: 1,
+                      last_page: 1,
+                      per_page: Math.max(10, tableData.length),
+                      total: tableData.length,
+                      from: tableData.length > 0 ? 1 : 0,
+                      to: tableData.length,
+                  },
+        [isLiveMode, patients, tableData.length]
+    );
+
+    const directoryPaginationInertia = useMemo(
+        () =>
+            isLiveMode
+                ? {
+                      url: '/app/patients',
+                      params: {
+                          search: searchQuery || undefined,
+                          assignment: assignmentTab !== 'all' ? assignmentTab : undefined,
+                          doctor_id: doctorFilterId || undefined,
+                      },
+                      only: ['patients', 'filters', 'tabCounts'],
+                      preserveState: true,
+                      preserveScroll: true,
+                      replace: true,
+                  }
+                : undefined,
+        [isLiveMode, searchQuery, assignmentTab, doctorFilterId]
+    );
+
     return (
         <AppShellLayout
             user={auth?.user ?? null}
@@ -916,8 +1279,8 @@ export default function RegistryShell({
 
                 {/* Legacy V1 White Surface Card */}
                 <div className="rounded-2xl border border-[#dfe6e8] bg-white p-4 sm:p-6 shadow-sm">
-                    {/* Header Toolbar — Legacy Mirror */}
-                    <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 mb-4 pb-4 border-b border-slate-100">
+                    {/* Top Row: Page Heading on Left + Primary Actions on Right */}
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4 pb-4 border-b border-slate-100">
                         <div>
                             <h2 className="text-xl font-bold text-[#122a50] mb-0.5 tracking-tight">
                                 Patient Directory & Assignment Center
@@ -927,154 +1290,37 @@ export default function RegistryShell({
                             </p>
                         </div>
 
-                        {/* Search Input & Actions Toolbar (Stacks cleanly on 360px mobile with >= 44px touch targets) */}
-                        <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2 w-full sm:w-auto">
-                            <div className="relative flex items-center w-full sm:w-64 md:w-72">
-                                <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-slate-400">
-                                    <i className="bi bi-search text-sm" />
-                                </span>
-                                <input
-                                    type="search"
-                                    role="searchbox"
-                                    aria-label="Search patient directory"
-                                    data-testid="patient-search-input"
-                                    value={searchQuery}
-                                    onChange={(e) => setSearchQuery(e.target.value)}
-                                    placeholder="Search name, chart #, phone..."
-                                    className="block w-full rounded-full border border-[#dfe6e8] bg-white py-2 pl-9 pr-3 text-base sm:text-sm min-h-[44px] sm:min-h-9 text-[#122a50] placeholder:text-slate-400 focus:border-[#2897b3] focus:outline-none focus:ring-2 focus:ring-[#2897b3]/30 transition"
-                                />
-                            </div>
-
-                            {isLiveMode && eligibleDoctors.length > 0 && (
-                                <select
-                                    aria-label="Filter by assigned doctor"
-                                    data-testid="doctor-filter-select"
-                                    value={doctorFilterId}
-                                    onChange={(e) => {
-                                        const val = e.target.value;
-                                        setDoctorFilterId(val);
-                                        if (val && assignmentTab === 'unassigned') {
-                                            setAssignmentTab('assigned');
-                                        }
-                                    }}
-                                    className="w-full sm:w-auto rounded-full border border-[#dfe6e8] bg-white py-2 px-3 text-base sm:text-sm min-h-[44px] sm:min-h-9 text-[#122a50] focus:border-[#2897b3] focus:outline-none"
+                        <div className="flex items-center gap-2 flex-wrap shrink-0">
+                            {isLiveMode && (
+                                <button
+                                    type="button"
+                                    data-testid="open-master-activity-feed-button"
+                                    onClick={() => setIsActivityModalOpen(true)}
+                                    className="inline-flex min-h-[44px] sm:min-h-9 items-center gap-1.5 rounded-full border border-[#354a78] bg-white px-3.5 py-1.5 text-xs font-bold text-[#354a78] hover:bg-slate-50 transition shadow-2xs cursor-pointer whitespace-nowrap"
                                 >
-                                    <option value="">All Doctors</option>
-                                    {eligibleDoctors.map((doc) => (
-                                        <option key={doc.id} value={String(doc.id)}>
-                                            {doc.name}
-                                        </option>
-                                    ))}
-                                </select>
+                                    <i className="bi bi-clock-history" />
+                                    <span>All Activity Logs</span>
+                                </button>
                             )}
 
-                            <div className="flex items-center gap-2 flex-wrap">
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        if (isLiveMode) {
-                                            navigateDirectoryFilters(searchQuery, assignmentTab, doctorFilterId);
-                                        }
-                                    }}
-                                    className="inline-flex min-h-[44px] sm:min-h-9 items-center justify-center rounded-full bg-[#354a78] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#122a50] transition shadow-xs cursor-pointer"
-                                >
-                                    Filter
-                                </button>
-
-                                {(searchQuery !== '' || doctorFilterId !== '' || assignmentTab !== 'all') && (
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setSearchQuery('');
-                                            setDoctorFilterId('');
-                                            setAssignmentTab('all');
-                                            if (isLiveMode) {
-                                                navigateDirectoryFilters('', 'all', '');
-                                            }
-                                        }}
-                                        className="inline-flex min-h-[44px] sm:min-h-9 items-center justify-center rounded-full border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
-                                    >
-                                        Clear
-                                    </button>
-                                )}
-
-                                {isLiveMode && (
-                                    <button
-                                        type="button"
-                                        data-testid="open-master-activity-feed-button"
-                                        onClick={() => setIsActivityModalOpen(true)}
-                                        className="inline-flex min-h-[44px] sm:min-h-9 items-center gap-1.5 rounded-full border border-[#354a78] bg-white px-3.5 py-1.5 text-xs font-bold text-[#354a78] hover:bg-slate-50 transition shadow-2xs cursor-pointer"
-                                    >
-                                        <i className="bi bi-clock-history" />
-                                        <span>All Activity Logs</span>
-                                    </button>
-                                )}
-
-                                {/* + Patient Registration Button (Legacy Pill Button Mirror) */}
-                                <button
-                                    type="button"
-                                    disabled={!canCreatePatient}
-                                    title="Add Patient"
-                                    onClick={() => {
-                                        clearErrors();
-                                        setRegistrationModalOpen(true);
-                                    }}
-                                    data-testid="add-patient-button"
-                                    className="inline-flex min-h-[44px] sm:min-h-9 items-center gap-1.5 rounded-full bg-[#354a78] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#122a50] transition shadow-xs disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-                                >
-                                    <span data-testid="btn-register-patient" className="sr-only">Register Patient</span>
-                                    <i className="bi bi-person-plus-fill" />
-                                    <span>Patient Registration</span>
-                                </button>
-                            </div>
+                            {/* + Patient Registration Button (Legacy Pill Button Mirror) */}
+                            <button
+                                type="button"
+                                disabled={!canCreatePatient}
+                                title="Add Patient"
+                                onClick={() => {
+                                    clearErrors();
+                                    setRegistrationModalOpen(true);
+                                }}
+                                data-testid="add-patient-button"
+                                className="inline-flex min-h-[44px] sm:min-h-9 items-center gap-1.5 rounded-full bg-[#354a78] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#122a50] transition shadow-xs disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
+                            >
+                                <span data-testid="btn-register-patient" className="sr-only">Register Patient</span>
+                                <i className="bi bi-person-plus-fill" />
+                                <span>Patient Registration</span>
+                            </button>
                         </div>
                     </div>
-
-                    {/* Legacy Directory Tabs (All | My Patients | Assigned | Unassigned) */}
-                    {isLiveMode && (
-                        <div
-                            role="tablist"
-                            aria-label="Patient assignment status filter"
-                            className="flex flex-wrap items-center gap-2 mb-4"
-                        >
-                            {directoryTabs.map((tab) => {
-                                const active = assignmentTab === tab.id;
-                                return (
-                                    <button
-                                        key={tab.id}
-                                        type="button"
-                                        role="tab"
-                                        aria-selected={active}
-                                        data-testid={`directory-tab-${tab.id}`}
-                                        onClick={() => {
-                                            setAssignmentTab(tab.id);
-                                            if (tab.id === 'unassigned') {
-                                                setDoctorFilterId('');
-                                            }
-                                        }}
-                                        className={[
-                                            'inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold transition cursor-pointer border',
-                                            active
-                                                ? 'bg-[#122a50] text-white border-[#122a50] shadow-xs'
-                                                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100',
-                                        ].join(' ')}
-                                    >
-                                        <span>{tab.label}</span>
-                                        {typeof tab.count === 'number' && (
-                                            <span
-                                                className={[
-                                                    'rounded-full px-1.5 py-0.2 text-[10px] font-mono',
-                                                    active ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700',
-                                                ].join(' ')}
-                                            >
-                                                {tab.count}
-                                            </span>
-                                        )}
-                                    </button>
-                                );
-                            })}
-                        </div>
-                    )}
 
                     {/* Synthetic Testing UI State Controls (Rendered when isSyntheticShell is active) */}
                     {shellMetadata.isSyntheticShell && (
@@ -1103,119 +1349,83 @@ export default function RegistryShell({
                         </div>
                     )}
 
-                    {/* Simulated Error State for Vitest */}
-                    {viewMode === 'error' && (
-                        <div className="rounded-xl border border-red-200 bg-red-50 p-6 text-red-950 mb-4" role="alert">
-                            <div className="flex items-center justify-between">
-                                <h3 className="text-sm font-bold">ERR_REGISTRY_FETCH_TIMEOUT: Unable to load Patient Registry records</h3>
-                                <button
-                                    type="button"
-                                    onClick={() => setViewMode('normal')}
-                                    className="rounded-full border border-red-300 bg-white px-3 py-1 text-xs font-semibold text-red-700 hover:bg-red-50"
-                                >
-                                    Retry Request
-                                </button>
-                            </div>
-                        </div>
-                    )}
-
                     {/* Mobile Stacked Patient Cards (< 768px) - QC-VIS-02, QC-RESP-02 */}
-                    {viewMode !== 'error' && isMobile && (
-                        <div
-                            data-testid="mobile-patient-cards-list"
-                            className="flex flex-col gap-3"
-                        >
-                            {tableData.length === 0 ? (
-                                <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center shadow-2xs">
-                                    <div className="flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-slate-400 mb-2">
-                                        <i className="bi bi-person-x text-2xl" aria-hidden="true" />
+                    {isMobile ? (
+                        <div className="space-y-4">
+                            <TableToolbar
+                                search={{
+                                    value: searchQuery,
+                                    onChange: setSearchQuery,
+                                    onSubmit: (val) => {
+                                        if (isLiveMode) {
+                                            navigateDirectoryFilters(val, assignmentTab, doctorFilterId);
+                                        }
+                                    },
+                                    placeholder: 'Search name, chart #, phone...',
+                                    label: 'Search patient directory',
+                                    testId: 'patient-search-input',
+                                }}
+                                filters={doctorToolbarFilters}
+                                filterBadges={directoryFilterBadges}
+                                hasActiveFilters={
+                                    searchQuery !== '' || doctorFilterId !== '' || assignmentTab !== 'all'
+                                }
+                                onResetFilters={() => {
+                                    setSearchQuery('');
+                                    setDoctorFilterId('');
+                                    setAssignmentTab('all');
+                                    if (isLiveMode) {
+                                        navigateDirectoryFilters('', 'all', '');
+                                    }
+                                }}
+                                resetLabel="Clear"
+                                actions={
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            if (isLiveMode) {
+                                                navigateDirectoryFilters(searchQuery, assignmentTab, doctorFilterId);
+                                            }
+                                        }}
+                                        className="inline-flex min-h-[40px] sm:min-h-9 items-center justify-center rounded-lg bg-[#354a78] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#122a50] transition shadow-xs cursor-pointer"
+                                    >
+                                        Filter
+                                    </button>
+                                }
+                            />
+
+                            {viewMode === 'error' ? (
+                                <div className="rounded-xl border border-red-200 bg-red-50 p-6 text-red-950" role="alert">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <h3 className="text-sm font-bold">
+                                            ERR_REGISTRY_FETCH_TIMEOUT: Unable to load Patient Registry records
+                                        </h3>
+                                        <button
+                                            type="button"
+                                            onClick={() => setViewMode('normal')}
+                                            className="rounded-full border border-red-300 bg-white px-3 py-1 text-xs font-semibold text-red-700 hover:bg-red-50 cursor-pointer"
+                                        >
+                                            Retry Request
+                                        </button>
                                     </div>
-                                    <p className="text-sm font-bold text-slate-700">
-                                        No patient records found matching the active filter.
-                                    </p>
                                 </div>
                             ) : (
-                                tableData.map((pt) => {
-                                    const assignedDocId = pt.__type === 'live' ? (pt.assigned_doctor_id ?? null) : null;
-                                    const isOwnPatient = assignedDocId !== null && assignedDocId === currentUserId;
-                                    const canAssignThisRow =
-                                        canModifyAssignments &&
-                                        assignedDocId === null &&
-                                        (effectiveRole !== 'doctor' || eligibleDoctors.some((d) => d.id === currentUserId));
-                                    const canTransferOrReleaseThisRow =
-                                        canModifyAssignments &&
-                                        assignedDocId !== null &&
-                                        (effectiveRole !== 'doctor' || isOwnPatient);
-
-                                    return (
-                                        <MobilePatientCard
-                                            key={pt.id}
-                                            patient={pt}
-                                            onOpenProfile={handleOpenProfile}
-                                            isLiveMode={isLiveMode}
-                                            isReadOnly={isReadOnly}
-                                            canModifyAssignments={canModifyAssignments}
-                                            canAssignThisRow={canAssignThisRow}
-                                            canTransferOrReleaseThisRow={canTransferOrReleaseThisRow}
-                                            effectiveRole={effectiveRole}
-                                            onOpenDoctorActionModal={openDoctorActionModal}
-                                        />
-                                    );
-                                })
-                            )}
-                        </div>
-                    )}
-
-                    {/* Desktop Patient Directory Table (>= 768px) - 100% Intact */}
-                    {viewMode !== 'error' && !isMobile && (
-                        <div className="overflow-x-auto rounded-xl border border-[#dfe6e8]">
-                            <table className="min-w-full divide-y divide-[#dfe6e8] text-left text-sm" id="assignedPatientsTable">
-                                <thead className="bg-[#f8fafc] text-xs font-bold uppercase tracking-wider text-slate-600">
-                                    <tr>
-                                        <th scope="col" className="px-4 py-3.5 whitespace-nowrap">
-                                            Name
-                                        </th>
-                                        <th scope="col" className="hidden md:table-cell px-4 py-3.5 whitespace-nowrap">
-                                            Assigned Doctor / Branch
-                                        </th>
-                                        <th scope="col" className="hidden sm:table-cell px-4 py-3.5 whitespace-nowrap">
-                                            Contact & Visits
-                                        </th>
-                                        <th scope="col" className="text-end px-4 py-3.5 whitespace-nowrap">
-                                            Actions
-                                        </th>
-                                    </tr>
-                                </thead>
-                                <tbody className="divide-y divide-[#dfe6e8] bg-white text-[#122a50]">
+                                <div
+                                    data-testid="mobile-patient-cards-list"
+                                    className="flex flex-col gap-3"
+                                >
                                     {tableData.length === 0 ? (
-                                        <tr>
-                                            <td colSpan={4} className="text-center text-slate-400 py-8 text-sm">
+                                        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center shadow-2xs">
+                                            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-slate-400 mb-2">
+                                                <i className="bi bi-person-x text-2xl" aria-hidden="true" />
+                                            </div>
+                                            <p className="text-sm font-bold text-slate-700">
                                                 No patient records found matching the active filter.
-                                            </td>
-                                        </tr>
+                                            </p>
+                                        </div>
                                     ) : (
                                         tableData.map((pt) => {
-                                            const id = pt.id;
-                                            const name = pt.__type === 'live' ? pt.full_name_formatted : pt.fullNameFormatted;
-                                            const chart = pt.__type === 'live' ? pt.chart_number : pt.chartNumber;
-                                            const isPediatric = pt.__type === 'live' ? pt.is_pediatric : pt.isPediatric;
-                                            const branchName = pt.__type === 'live' ? (pt.branch_code ?? 'MNL-MAIN') : pt.branchCode;
-                                            const phone = pt.__type === 'live' ? pt.masked_phone : pt.maskedMobile;
-                                            const email = pt.__type === 'live' ? pt.masked_email : pt.maskedEmail;
                                             const assignedDocId = pt.__type === 'live' ? (pt.assigned_doctor_id ?? null) : null;
-                                            const assignedDocName = pt.__type === 'live' ? (pt.assigned_doctor_name ?? null) : null;
-                                            const visitsCount = pt.__type === 'live' ? (pt.visits_count ?? 0) : 1;
-                                            const lastVisitDisplay =
-                                                pt.__type === 'live'
-                                                    ? pt.last_visit_at
-                                                        ? new Date(pt.last_visit_at).toLocaleDateString('en-US', {
-                                                              month: 'short',
-                                                              day: 'numeric',
-                                                              year: 'numeric',
-                                                          })
-                                                        : 'No visits yet'
-                                                    : pt.lastVisitDate;
-
                                             const isOwnPatient = assignedDocId !== null && assignedDocId === currentUserId;
                                             const canAssignThisRow =
                                                 canModifyAssignments &&
@@ -1227,274 +1437,135 @@ export default function RegistryShell({
                                                 (effectiveRole !== 'doctor' || isOwnPatient);
 
                                             return (
-                                                <tr key={id} className="hover:bg-slate-50/70 transition-colors">
-                                                    {/* Name Column */}
-                                                    <td className="px-4 py-3.5 align-middle">
-                                                        <div className="flex items-center gap-2 flex-wrap">
-                                                            <span className="font-semibold text-slate-900">{name}</span>
-                                                            <span className="inline-flex items-center rounded-sm bg-slate-100 border border-slate-200 px-1.5 py-0.5 font-mono text-[10px] text-slate-700">
-                                                                {chart}
-                                                            </span>
-                                                            {isPediatric && (
-                                                                <span className="inline-flex items-center rounded-sm bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-800">
-                                                                    Pediatric
-                                                                </span>
-                                                            )}
-                                                        </div>
-                                                        <div className="text-xs text-slate-500 sm:hidden mt-1 space-y-0.5">
-                                                            <div>
-                                                                <i className="bi bi-geo-alt me-1" />
-                                                                {branchName} &middot; {assignedDocName ?? 'Unassigned'}
-                                                            </div>
-                                                        </div>
-                                                    </td>
-
-                                                    {/* Assigned Doctor / Branch Column */}
-                                                    <td className="hidden md:table-cell px-4 py-3.5 align-middle text-xs">
-                                                        <div className="flex flex-col items-start gap-1">
-                                                            {pt.__type === 'live' ? (
-                                                                assignedDocName ? (
-                                                                    <span
-                                                                        data-testid={`assigned-doctor-badge-${pt.id}`}
-                                                                        className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-xs font-semibold text-emerald-900"
-                                                                    >
-                                                                        <i className="bi bi-person-check-fill text-emerald-600" />
-                                                                        <span>{assignedDocName}</span>
-                                                                    </span>
-                                                                ) : (
-                                                                    <span
-                                                                        data-testid={`unassigned-doctor-badge-${pt.id}`}
-                                                                        className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-xs font-semibold text-amber-800"
-                                                                    >
-                                                                        <i className="bi bi-person-dash text-amber-600" />
-                                                                        <span>Unassigned</span>
-                                                                    </span>
-                                                                )
-                                                            ) : (
-                                                                <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 border border-slate-200 px-2.5 py-0.5 text-xs text-slate-700">
-                                                                    <i className="bi bi-person-badge text-slate-500" />
-                                                                    <span>Dr. Assigned ({branchName})</span>
-                                                                </span>
-                                                            )}
-                                                            <span className="text-[11px] text-slate-400 font-mono inline-flex items-center gap-1">
-                                                                <span>Branch:</span>
-                                                                <span className="font-semibold text-slate-500">{branchName}</span>
-                                                            </span>
-                                                        </div>
-                                                    </td>
-
-                                                    {/* Contact Info & Visit History Column */}
-                                                    <td className="hidden sm:table-cell px-4 py-3.5 align-middle text-xs text-slate-600">
-                                                        <div className="space-y-0.5">
-                                                            <div className="flex items-center gap-1 font-mono">
-                                                                <i className="bi bi-telephone text-slate-400" />
-                                                                <span>{phone}</span>
-                                                            </div>
-                                                            <div className="flex items-center gap-1 truncate max-w-[200px]">
-                                                                <i className="bi bi-envelope text-slate-400" />
-                                                                <span>{email}</span>
-                                                            </div>
-                                                            <div className="text-[11px] text-slate-400">
-                                                                {visitsCount} {visitsCount === 1 ? 'visit' : 'visits'} &middot; {lastVisitDisplay}
-                                                            </div>
-                                                        </div>
-                                                    </td>
-
-                                                    {/* Actions Column */}
-                                                    <td className="text-end px-4 py-3.5 align-middle whitespace-nowrap">
-                                                        <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
-                                                            {/* 1. Open Record */}
-                                                            <button
-                                                                type="button"
-                                                                aria-label="Open Drawer"
-                                                                title="Patient Record"
-                                                                data-testid={`patient-record-btn-${id}`}
-                                                                onClick={(e) => {
-                                                                    e.stopPropagation();
-                                                                    handleOpenProfile(pt);
-                                                                }}
-                                                                className="rounded-full font-semibold shadow-2xs inline-flex items-center justify-center gap-1 text-xs px-3 py-1.5 border border-slate-300 text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition cursor-pointer"
-                                                            >
-                                                                <i className="bi bi-person-lines-fill" />
-                                                                <span>Open Record</span>
-                                                            </button>
-
-                                                            {/* 2. Workspace */}
-                                                            <button
-                                                                type="button"
-                                                                disabled={!isLiveMode}
-                                                                title={
-                                                                    isLiveMode
-                                                                        ? pt.__type === 'live' && pt.latest_visit_id
-                                                                            ? `Open Clinical Encounter #${pt.latest_visit_id}`
-                                                                            : 'Open Treatment Ledger & Chart'
-                                                                        : 'Workspace inactive in synthetic preview'
-                                                                }
-                                                                onClick={(e) => {
-                                                                    e.stopPropagation();
-                                                                    if (!isLiveMode) return;
-                                                                    if (pt.__type === 'live' && pt.latest_visit_id) {
-                                                                        window.location.href = `/app/clinical/encounters/${pt.latest_visit_id}`;
-                                                                    } else {
-                                                                        handleOpenProfile(pt, 'clinical');
-                                                                    }
-                                                                }}
-                                                                className={[
-                                                                    'rounded-full font-semibold shadow-2xs inline-flex items-center justify-center gap-1 text-xs px-2.5 py-1.5 border border-cyan-300 text-cyan-700',
-                                                                    isLiveMode
-                                                                        ? 'hover:bg-cyan-50 hover:text-cyan-900 transition cursor-pointer'
-                                                                        : 'opacity-55 cursor-not-allowed',
-                                                                ].join(' ')}
-                                                            >
-                                                                <i className="bi bi-journal-medical" />
-                                                                <span>Workspace</span>
-                                                            </button>
-
-                                                            {/* 3. Appt. */}
-                                                            <button
-                                                                type="button"
-                                                                disabled={!isLiveMode || isReadOnly}
-                                                                title={
-                                                                    isReadOnly
-                                                                        ? 'Scheduling disabled in Read-Only mode'
-                                                                        : isLiveMode
-                                                                        ? 'Schedule an appointment for this patient'
-                                                                        : 'Appointments inactive in synthetic preview'
-                                                                }
-                                                                onClick={(e) => {
-                                                                    e.stopPropagation();
-                                                                    if (!isLiveMode || isReadOnly) return;
-                                                                    window.location.href = `/app/calendar?patient_id=${pt.id}`;
-                                                                }}
-                                                                className={[
-                                                                    'rounded-full font-semibold shadow-2xs inline-flex items-center justify-center gap-1 text-xs px-2.5 py-1.5 border border-[#354a78] text-[#354a78]',
-                                                                    isLiveMode && !isReadOnly
-                                                                        ? 'hover:bg-[#354a78]/10 transition cursor-pointer'
-                                                                        : 'opacity-55 cursor-not-allowed',
-                                                                ].join(' ')}
-                                                            >
-                                                                <i className="bi bi-calendar-plus" />
-                                                                <span>Appt.</span>
-                                                            </button>
-
-                                                            {/* 4. Assign (when unassigned and authorized in operational mode) */}
-                                                            {pt.__type === 'live' && canAssignThisRow && (
-                                                                <button
-                                                                    type="button"
-                                                                    data-testid={`assign-patient-btn-${pt.id}`}
-                                                                    onClick={(e) => {
-                                                                        e.stopPropagation();
-                                                                        openDoctorActionModal('assign', {
-                                                                            id: pt.id,
-                                                                            name,
-                                                                            chart_number: chart,
-                                                                            assigned_doctor_id: null,
-                                                                            assigned_doctor_name: null,
-                                                                        });
-                                                                    }}
-                                                                    className="rounded-full font-semibold shadow-2xs inline-flex items-center justify-center gap-1 text-xs px-2.5 py-1.5 bg-emerald-600 text-white hover:bg-emerald-700 transition cursor-pointer"
-                                                                >
-                                                                    <i className="bi bi-person-plus" />
-                                                                    <span>{effectiveRole === 'doctor' ? 'Assign to Me' : 'Assign'}</span>
-                                                                </button>
-                                                            )}
-
-                                                            {/* 5. Transfer & Release (when assigned and authorized in operational mode) */}
-                                                            {pt.__type === 'live' && canTransferOrReleaseThisRow && (
-                                                                <>
-                                                                    <button
-                                                                        type="button"
-                                                                        data-testid={`transfer-patient-btn-${pt.id}`}
-                                                                        onClick={(e) => {
-                                                                            e.stopPropagation();
-                                                                            openDoctorActionModal('transfer', {
-                                                                                id: pt.id,
-                                                                                name,
-                                                                                chart_number: chart,
-                                                                                assigned_doctor_id: assignedDocId,
-                                                                                assigned_doctor_name: assignedDocName,
-                                                                            });
-                                                                        }}
-                                                                        className="rounded-full font-semibold shadow-2xs inline-flex items-center justify-center gap-1 text-xs px-2.5 py-1.5 border border-[#354a78] text-[#354a78] hover:bg-[#354a78]/10 transition cursor-pointer"
-                                                                    >
-                                                                        <i className="bi bi-arrow-left-right" />
-                                                                        <span>Transfer</span>
-                                                                    </button>
-
-                                                                    <button
-                                                                        type="button"
-                                                                        data-testid={`release-patient-btn-${pt.id}`}
-                                                                        onClick={(e) => {
-                                                                            e.stopPropagation();
-                                                                            openDoctorActionModal('release', {
-                                                                                id: pt.id,
-                                                                                name,
-                                                                                chart_number: chart,
-                                                                                assigned_doctor_id: assignedDocId,
-                                                                                assigned_doctor_name: assignedDocName,
-                                                                            });
-                                                                        }}
-                                                                        className="rounded-full font-semibold shadow-2xs inline-flex items-center justify-center gap-1 text-xs px-2.5 py-1.5 border border-red-300 text-red-700 hover:bg-red-50 transition cursor-pointer"
-                                                                    >
-                                                                        <i className="bi bi-person-dash" />
-                                                                        <span>Release</span>
-                                                                    </button>
-                                                                </>
-                                                            )}
-                                                        </div>
-                                                    </td>
-                                                </tr>
+                                                <MobilePatientCard
+                                                    key={pt.id}
+                                                    patient={pt}
+                                                    onOpenProfile={handleOpenProfile}
+                                                    isLiveMode={isLiveMode}
+                                                    isReadOnly={isReadOnly}
+                                                    canModifyAssignments={canModifyAssignments}
+                                                    canAssignThisRow={canAssignThisRow}
+                                                    canTransferOrReleaseThisRow={canTransferOrReleaseThisRow}
+                                                    effectiveRole={effectiveRole}
+                                                    onOpenDoctorActionModal={openDoctorActionModal}
+                                                />
                                             );
                                         })
                                     )}
-                                </tbody>
-                            </table>
+                                </div>
+                            )}
+
+                            {viewMode !== 'error' && (
+                                <TablePagination
+                                    meta={directoryPaginationMeta}
+                                    pageSizeOptions={DEFAULT_PAGE_SIZE_OPTIONS}
+                                    inertia={directoryPaginationInertia}
+                                    itemLabel="patients"
+                                    embedded={false}
+                                    testId="patients-registry-pagination"
+                                />
+                            )}
+                        </div>
+                    ) : (
+                        /* Desktop Patient Directory Table (>= 768px) */
+                        <div id="assignedPatientsTable">
+                            <DataTable
+                                caption="Patient Directory and Assignment Center"
+                                columns={patientColumns}
+                                data={tableData}
+                                getRowKey={(pt) => String(pt.id)}
+                                isLoading={viewMode === 'loading'}
+                                error={
+                                    viewMode === 'error'
+                                        ? {
+                                              title: 'Unable to load Patient Registry records',
+                                              code: 'ERR_REGISTRY_FETCH_TIMEOUT',
+                                              message:
+                                                  'The Patient Registry directory request did not complete. Retry to reload records.',
+                                              retryLabel: 'Retry Request',
+                                              onRetry: () => setViewMode('normal'),
+                                          }
+                                        : null
+                                }
+                                emptyState={{
+                                    icon: 'bi-person-x',
+                                    title: 'No patient records found',
+                                    description: 'No patient records found matching the active filter.',
+                                    secondaryActionLabel:
+                                        searchQuery !== '' || doctorFilterId !== '' || assignmentTab !== 'all'
+                                            ? 'Clear filters'
+                                            : undefined,
+                                    onSecondaryAction: () => {
+                                        setSearchQuery('');
+                                        setDoctorFilterId('');
+                                        setAssignmentTab('all');
+                                        if (isLiveMode) {
+                                            navigateDirectoryFilters('', 'all', '');
+                                        }
+                                    },
+                                }}
+                                testId="patients-registry-table"
+                                toolbar={
+                                    <TableToolbar
+                                        embedded
+                                        search={{
+                                            value: searchQuery,
+                                            onChange: setSearchQuery,
+                                            onSubmit: (val) => {
+                                                if (isLiveMode) {
+                                                    navigateDirectoryFilters(val, assignmentTab, doctorFilterId);
+                                                }
+                                            },
+                                            placeholder: 'Search name, chart #, phone...',
+                                            label: 'Search patient directory',
+                                            testId: 'patient-search-input',
+                                        }}
+                                        filters={doctorToolbarFilters}
+                                        filterBadges={directoryFilterBadges}
+                                        hasActiveFilters={
+                                            searchQuery !== '' || doctorFilterId !== '' || assignmentTab !== 'all'
+                                        }
+                                        onResetFilters={() => {
+                                            setSearchQuery('');
+                                            setDoctorFilterId('');
+                                            setAssignmentTab('all');
+                                            if (isLiveMode) {
+                                                navigateDirectoryFilters('', 'all', '');
+                                            }
+                                        }}
+                                        resetLabel="Clear"
+                                        actions={
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    if (isLiveMode) {
+                                                        navigateDirectoryFilters(
+                                                            searchQuery,
+                                                            assignmentTab,
+                                                            doctorFilterId
+                                                        );
+                                                    }
+                                                }}
+                                                className="inline-flex h-9 items-center justify-center rounded-lg bg-[#354a78] px-4 text-xs font-semibold text-white hover:bg-[#122a50] transition shadow-xs cursor-pointer"
+                                            >
+                                                Filter
+                                            </button>
+                                        }
+                                    />
+                                }
+                                pagination={
+                                    <TablePagination
+                                        meta={directoryPaginationMeta}
+                                        pageSizeOptions={DEFAULT_PAGE_SIZE_OPTIONS}
+                                        inertia={directoryPaginationInertia}
+                                        itemLabel="patients"
+                                        embedded
+                                        testId="patients-registry-pagination"
+                                    />
+                                }
+                            />
                         </div>
                     )}
-
-                    {/* Pagination Footer */}
-                    <div className="flex flex-wrap justify-between items-center mt-4 pt-3 border-t border-slate-100 text-xs text-slate-500 gap-2">
-                        <span>
-                            Showing {tableData.length} records{' '}
-                            {isLiveMode && patients ? `of ${patients.total} records · Page ${patients.current_page}` : '· Page 1'}
-                        </span>
-
-                        {isLiveMode && patients && patients.links && patients.links.length > 3 && (
-                            <nav aria-label="Page navigation">
-                                <ul className="flex items-center gap-1 mb-0 list-none p-0">
-                                    {patients.links.map((link, index) => {
-                                        const labelText = formatPaginationLabel(link.label);
-                                        if (!link.url) {
-                                            return (
-                                                <li key={index} className="opacity-50">
-                                                    <span className="px-2.5 py-1 rounded-md border border-slate-200 bg-slate-50 text-slate-400 text-xs">
-                                                        {labelText}
-                                                    </span>
-                                                </li>
-                                            );
-                                        }
-
-                                        return (
-                                            <li key={index}>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => router.get(link.url!, {}, { preserveState: true, replace: true })}
-                                                    className={[
-                                                        'px-2.5 py-1 rounded-md text-xs font-semibold transition cursor-pointer',
-                                                        link.active
-                                                            ? 'bg-[#354a78] text-white shadow-xs'
-                                                            : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50',
-                                                    ].join(' ')}
-                                                >
-                                                    {labelText}
-                                                </button>
-                                            </li>
-                                        );
-                                    })}
-                                </ul>
-                            </nav>
-                        )}
-                    </div>
                 </div>
             </div>
 
@@ -2330,32 +2401,46 @@ export default function RegistryShell({
                                             </div>
 
                                             {selectedLiveProfile?.appointments && selectedLiveProfile.appointments.length > 0 ? (
-                                                <div className="overflow-x-auto rounded-xl border border-slate-200">
-                                                    <table className="w-full text-left border-collapse text-xs">
-                                                        <thead className="bg-slate-50 text-slate-600 uppercase text-[10px]">
-                                                            <tr>
-                                                                <th className="p-2.5">Date</th>
-                                                                <th className="p-2.5">Schedule</th>
-                                                                <th className="p-2.5">Doctor</th>
-                                                                <th className="p-2.5">Status</th>
-                                                            </tr>
-                                                        </thead>
-                                                        <tbody className="divide-y divide-slate-100">
-                                                            {selectedLiveProfile.appointments.map((appt) => (
-                                                                <tr key={appt.id}>
-                                                                    <td className="p-2.5 font-semibold text-slate-800">{appt.appointment_day}</td>
-                                                                    <td className="p-2.5 text-slate-600">{appt.time_label}</td>
-                                                                    <td className="p-2.5 text-slate-700">{appt.dentist_name}</td>
-                                                                    <td className="p-2.5">
-                                                                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold uppercase text-slate-700">
-                                                                            {appt.status}
-                                                                        </span>
-                                                                    </td>
-                                                                </tr>
-                                                            ))}
-                                                        </tbody>
-                                                    </table>
-                                                </div>
+                                                <DataTable
+                                                    caption="Patient Appointments"
+                                                    density="compact"
+                                                    data={selectedLiveProfile.appointments}
+                                                    getRowKey={(appt) => String(appt.id)}
+                                                    columns={[
+                                                        {
+                                                            key: 'date',
+                                                            header: 'Date',
+                                                            kind: 'date',
+                                                            render: (appt) => (
+                                                                <span className="font-semibold text-slate-800">
+                                                                    {appt.appointment_day}
+                                                                </span>
+                                                            ),
+                                                        },
+                                                        {
+                                                            key: 'schedule',
+                                                            header: 'Schedule',
+                                                            kind: 'datetime',
+                                                            render: (appt) => appt.time_label,
+                                                        },
+                                                        {
+                                                            key: 'doctor',
+                                                            header: 'Doctor',
+                                                            kind: 'text',
+                                                            render: (appt) => (
+                                                                <span className="text-slate-700">{appt.dentist_name}</span>
+                                                            ),
+                                                        },
+                                                        {
+                                                            key: 'status',
+                                                            header: 'Status',
+                                                            kind: 'status',
+                                                            render: (appt) => (
+                                                                <StatusBadge status={appt.status} size="sm" />
+                                                            ),
+                                                        },
+                                                    ]}
+                                                />
                                             ) : (
                                                 <div className="p-6 text-center rounded-xl border border-dashed border-slate-200 text-slate-500">
                                                     No appointments recorded yet for this patient in this clinic.
@@ -2470,34 +2555,76 @@ export default function RegistryShell({
                                                     Digital Index Card (Treatment Ledger)
                                                 </h5>
                                                 {selectedLiveProfile?.index_card && selectedLiveProfile.index_card.length > 0 ? (
-                                                    <div className="overflow-x-auto rounded-xl border border-slate-200">
-                                                        <table className="w-full text-left border-collapse text-[11px]" data-testid="profile-index-card-table">
-                                                            <thead className="bg-slate-50 text-slate-600 uppercase text-[10px]">
-                                                                <tr>
-                                                                    <th className="p-2">Date</th>
-                                                                    <th className="p-2">Tooth</th>
-                                                                    <th className="p-2">Procedure / Remarks</th>
-                                                                    <th className="p-2">Clinician</th>
-                                                                    <th className="p-2 text-right">Net Fee</th>
-                                                                    <th className="p-2 text-right">Paid</th>
-                                                                    <th className="p-2 text-right">Balance</th>
-                                                                </tr>
-                                                            </thead>
-                                                            <tbody className="divide-y divide-slate-100">
-                                                                {selectedLiveProfile.index_card.map((row) => (
-                                                                    <tr key={row.id}>
-                                                                        <td className="p-2 whitespace-nowrap">{row.ledger_date}</td>
-                                                                        <td className="p-2 font-mono font-bold">{row.tooth_number}</td>
-                                                                        <td className="p-2 font-medium text-slate-800">{row.finding}</td>
-                                                                        <td className="p-2 text-slate-600">{row.doctor_name}</td>
-                                                                        <td className="p-2 text-right font-mono">{formatPeso(row.net_fee)}</td>
-                                                                        <td className="p-2 text-right font-mono text-emerald-700">{formatPeso(row.paid_amount)}</td>
-                                                                        <td className="p-2 text-right font-mono font-bold text-rose-700">{formatPeso(row.balance)}</td>
-                                                                    </tr>
-                                                                ))}
-                                                            </tbody>
-                                                        </table>
-                                                    </div>
+                                                    <DataTable
+                                                        caption="Digital Index Card Treatment Ledger"
+                                                        density="compact"
+                                                        testId="profile-index-card-table"
+                                                        data={selectedLiveProfile.index_card}
+                                                        getRowKey={(row) => String(row.id)}
+                                                        columns={[
+                                                            {
+                                                                key: 'date',
+                                                                header: 'Date',
+                                                                kind: 'date',
+                                                                render: (row) => row.ledger_date,
+                                                            },
+                                                            {
+                                                                key: 'tooth',
+                                                                header: 'Tooth',
+                                                                kind: 'text',
+                                                                nowrap: true,
+                                                                render: (row) => (
+                                                                    <span className="font-mono font-bold text-slate-800">
+                                                                        {row.tooth_number}
+                                                                    </span>
+                                                                ),
+                                                            },
+                                                            {
+                                                                key: 'finding',
+                                                                header: 'Procedure / Remarks',
+                                                                kind: 'text',
+                                                                render: (row) => (
+                                                                    <span className="font-medium text-slate-800">
+                                                                        {row.finding}
+                                                                    </span>
+                                                                ),
+                                                            },
+                                                            {
+                                                                key: 'clinician',
+                                                                header: 'Clinician',
+                                                                kind: 'text',
+                                                                render: (row) => (
+                                                                    <span className="text-slate-600">{row.doctor_name}</span>
+                                                                ),
+                                                            },
+                                                            {
+                                                                key: 'net_fee',
+                                                                header: 'Net Fee',
+                                                                kind: 'currency',
+                                                                render: (row) => formatPeso(row.net_fee),
+                                                            },
+                                                            {
+                                                                key: 'paid',
+                                                                header: 'Paid',
+                                                                kind: 'currency',
+                                                                render: (row) => (
+                                                                    <span className="text-emerald-700">
+                                                                        {formatPeso(row.paid_amount)}
+                                                                    </span>
+                                                                ),
+                                                            },
+                                                            {
+                                                                key: 'balance',
+                                                                header: 'Balance',
+                                                                kind: 'currency',
+                                                                render: (row) => (
+                                                                    <span className="font-bold text-rose-700">
+                                                                        {formatPeso(row.balance)}
+                                                                    </span>
+                                                                ),
+                                                            },
+                                                        ]}
+                                                    />
                                                 ) : (
                                                     <div className="p-4 text-center rounded-xl border border-dashed border-slate-200 text-slate-500">
                                                         No Digital Index Card entries recorded yet.
@@ -2538,48 +2665,83 @@ export default function RegistryShell({
                                             </div>
 
                                             {selectedLiveProfile?.billing && selectedLiveProfile.billing.length > 0 ? (
-                                                <div className="overflow-x-auto rounded-xl border border-slate-200">
-                                                    <table className="w-full text-left border-collapse text-xs">
-                                                        <thead className="bg-slate-50 text-slate-600 uppercase text-[10px]">
-                                                            <tr>
-                                                                <th className="p-2.5">Invoice #</th>
-                                                                <th className="p-2.5">Status</th>
-                                                                <th className="p-2.5 text-right">Total</th>
-                                                                <th className="p-2.5 text-right">Paid</th>
-                                                                <th className="p-2.5 text-right">Balance</th>
-                                                                <th className="p-2.5 text-right">Action</th>
-                                                            </tr>
-                                                        </thead>
-                                                        <tbody className="divide-y divide-slate-100">
-                                                            {selectedLiveProfile.billing.map((inv) => (
-                                                                <tr key={inv.id}>
-                                                                    <td className="p-2.5 font-mono font-bold text-[#122a50]">{inv.invoice_number}</td>
-                                                                    <td className="p-2.5 uppercase text-[10px] font-bold">{inv.payment_status}</td>
-                                                                    <td className="p-2.5 text-right font-mono">{formatPeso(inv.total_amount)}</td>
-                                                                    <td className="p-2.5 text-right font-mono text-emerald-700">{formatPeso(inv.amount_paid)}</td>
-                                                                    <td className="p-2.5 text-right font-mono font-bold text-rose-700">{formatPeso(inv.balance_due)}</td>
-                                                                    <td className="p-2.5 text-right">
-                                                                        {canAccessBilling ? (
-                                                                            <a
-                                                                                href={inv.invoice_url}
-                                                                                className="rounded-full border border-[#354a78] px-2.5 py-0.5 text-[10px] font-bold text-[#354a78] hover:bg-slate-100"
-                                                                            >
-                                                                                {isReadOnly ? 'View Receipt' : 'View / Pay'}
-                                                                            </a>
-                                                                        ) : (
-                                                                            <span
-                                                                                data-testid={`invoice-restricted-badge-${inv.id}`}
-                                                                                className="inline-flex rounded-full bg-slate-100 border border-slate-200 px-2.5 py-0.5 text-[10px] font-semibold text-slate-500"
-                                                                            >
-                                                                                Billing Access Required
-                                                                            </span>
-                                                                        )}
-                                                                    </td>
-                                                                </tr>
-                                                            ))}
-                                                        </tbody>
-                                                    </table>
-                                                </div>
+                                                <DataTable
+                                                    caption="Patient Invoices"
+                                                    density="compact"
+                                                    data={selectedLiveProfile.billing}
+                                                    getRowKey={(inv) => String(inv.id)}
+                                                    columns={[
+                                                        {
+                                                            key: 'invoice_number',
+                                                            header: 'Invoice #',
+                                                            kind: 'text',
+                                                            nowrap: true,
+                                                            render: (inv) => (
+                                                                <span className="font-mono font-bold text-[#122a50]">
+                                                                    {inv.invoice_number}
+                                                                </span>
+                                                            ),
+                                                        },
+                                                        {
+                                                            key: 'status',
+                                                            header: 'Status',
+                                                            kind: 'status',
+                                                            render: (inv) => (
+                                                                <StatusBadge status={inv.payment_status} size="sm" />
+                                                            ),
+                                                        },
+                                                        {
+                                                            key: 'total',
+                                                            header: 'Total',
+                                                            kind: 'currency',
+                                                            render: (inv) => formatPeso(inv.total_amount),
+                                                        },
+                                                        {
+                                                            key: 'paid',
+                                                            header: 'Paid',
+                                                            kind: 'currency',
+                                                            render: (inv) => (
+                                                                <span className="text-emerald-700">
+                                                                    {formatPeso(inv.amount_paid)}
+                                                                </span>
+                                                            ),
+                                                        },
+                                                        {
+                                                            key: 'balance',
+                                                            header: 'Balance',
+                                                            kind: 'currency',
+                                                            render: (inv) => (
+                                                                <span className="font-bold text-rose-700">
+                                                                    {formatPeso(inv.balance_due)}
+                                                                </span>
+                                                            ),
+                                                        },
+                                                        {
+                                                            key: 'action',
+                                                            header: 'Action',
+                                                            kind: 'actions',
+                                                            render: (inv) => (
+                                                                <RowActionsCell>
+                                                                    {canAccessBilling ? (
+                                                                        <a
+                                                                            href={inv.invoice_url}
+                                                                            className="rounded-full border border-[#354a78] px-2.5 py-0.5 text-[10px] font-bold text-[#354a78] hover:bg-slate-100"
+                                                                        >
+                                                                            {isReadOnly ? 'View Receipt' : 'View / Pay'}
+                                                                        </a>
+                                                                    ) : (
+                                                                        <span
+                                                                            data-testid={`invoice-restricted-badge-${inv.id}`}
+                                                                            className="inline-flex rounded-full bg-slate-100 border border-slate-200 px-2.5 py-0.5 text-[10px] font-semibold text-slate-500"
+                                                                        >
+                                                                            Billing Access Required
+                                                                        </span>
+                                                                    )}
+                                                                </RowActionsCell>
+                                                            ),
+                                                        },
+                                                    ]}
+                                                />
                                             ) : (
                                                 <div className="p-6 text-center rounded-xl border border-dashed border-slate-200 text-slate-500">
                                                     No finalized invoices recorded yet for this patient.

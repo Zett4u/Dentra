@@ -192,7 +192,13 @@ class DoctorCommandCenterController extends Controller
         // 1. Doctor's queue tickets for today
         $doctorTickets = QueueTicket::where('tenant_id', $tenantId)
             ->where('branch_id', $branchId)
-            ->where('dentist_user_id', $dentistUserId)
+            ->where(function ($q) use ($dentistUserId) {
+                $q->where('dentist_user_id', $dentistUserId)
+                    ->orWhere(function ($sub) use ($dentistUserId) {
+                        $sub->whereNull('dentist_user_id')
+                            ->where('scheduled_dentist_user_id', $dentistUserId);
+                    });
+            })
             ->where('queue_date', $today)
             ->with(['patient', 'appointment'])
             ->orderBy('queue_number', 'asc')
@@ -262,7 +268,7 @@ class DoctorCommandCenterController extends Controller
                 return $currentTicket;
             });
         }
-        $waitingTickets = $doctorTickets->where('status', 'waiting')->values();
+        $waitingTickets = $doctorTickets->whereIn('status', ['waiting', 'pending'])->values();
         $completedTickets = $doctorTickets->where('status', 'done')->values();
 
         // 2. Unassigned walk-ins available for claim

@@ -43,7 +43,7 @@ test.describe('Stage 9 UI Shell Refinement, Notifications, Subscription & 10-Vie
         fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
     });
 
-    test('Desktop (1440x900) Universal Drawer, Real Notification Bell, Subscription Indicator, Account Menu & Full-Width Layout', async ({
+    test('Desktop (1440x900) Persistent Collapsible Sidebar, Real Notification Bell, Subscription Indicator & Account Menu', async ({
         page,
     }) => {
         const pageErrors: string[] = [];
@@ -57,24 +57,25 @@ test.describe('Stage 9 UI Shell Refinement, Notifications, Subscription & 10-Vie
         await page.goto('/app/home');
         await page.waitForLoadState('networkidle');
 
-        // 1. No persistent desktop sidebar reserving width: drawer starts closed off-canvas
+        // 1. Persistent desktop left sidebar is visible & expanded by default on >= 1024px
         const sidebar = page.locator('#clinic-sidebar-nav');
-        await expect(sidebar).toHaveAttribute('data-open', 'false');
-        const mainWidth = await page.evaluate(() => {
-            const main = document.querySelector('#main-clinical-workspace');
-            return main ? main.getBoundingClientRect().width : 0;
-        });
-        expect(mainWidth).toBeGreaterThanOrEqual(1400);
+        await expect(sidebar).toBeVisible();
+        await expect(sidebar).toHaveAttribute('data-open', 'true');
+        await expect(page.getByTestId('nav-drawer-toggle')).toBeHidden();
+        const expandedBox = await sidebar.boundingBox();
+        expect(expandedBox?.width ?? 0).toBeGreaterThanOrEqual(240);
 
         // 2. Zero header-active-branch-pill; real NotificationBell present
         await expect(page.getByTestId('header-active-branch-pill')).toHaveCount(0);
         await expect(page.getByTestId('notification-bell-button')).toBeVisible();
 
-        // 3. Subscription indicator visible for Org Owner with real plan/status/seats
+        // 3. Subscription indicator visible in top header on desktop (no duplicate in-page card on >= 768px)
+        const compactIndicator = page.locator('header [data-testid="subscription-indicator"][data-variant="compact"]').first();
+        await expect(compactIndicator).toBeVisible();
+        await expect(compactIndicator).toContainText(/Plan/i);
+        await expect(compactIndicator).toContainText(/seats?/i);
         const cardIndicator = page.locator('[data-testid="subscription-indicator"][data-variant="card"]');
-        await expect(cardIndicator).toBeVisible();
-        await expect(cardIndicator).toContainText(/Plan/i);
-        await expect(cardIndicator).toContainText(/seats?/i);
+        await expect(cardIndicator).toBeHidden();
 
         // 4. Home KPI grid, full readable Quick Actions & Upcoming Appointments
         await expect(page.getByTestId('home-summary-grid')).toBeVisible();
@@ -89,18 +90,22 @@ test.describe('Stage 9 UI Shell Refinement, Notifications, Subscription & 10-Vie
         await expect(quickActions).toContainText('Practice Reports');
         await expect(page.getByTestId('home-upcoming-appointments')).toBeVisible();
 
-        // 5. Open universal Navigation Drawer via nav-drawer-toggle, capture screenshot, close with Escape
-        await page.getByTestId('nav-drawer-toggle').click();
-        await expect(sidebar).toHaveAttribute('data-open', 'true');
-        await expect(sidebar).toBeVisible();
+        // 5. Collapse desktop sidebar to icon rail, capture screenshot, then re-expand
+        const collapseBtn = page.getByTestId('sidebar-collapse-toggle');
+        await expect(collapseBtn).toBeVisible();
+        await collapseBtn.click();
+        await expect(sidebar).toHaveAttribute('data-open', 'false');
         await page.waitForTimeout(250);
+        const collapsedBox = await sidebar.boundingBox();
+        expect(collapsedBox?.width ?? 999).toBeLessThan(80);
         await page.screenshot({
             path: path.join(SCREENSHOT_DIR, 's9-nav-drawer-1440.png'),
             fullPage: false,
         });
 
-        await page.keyboard.press('Escape');
-        await expect(sidebar).toHaveAttribute('data-open', 'false');
+        await collapseBtn.click();
+        await expect(sidebar).toHaveAttribute('data-open', 'true');
+        await page.waitForTimeout(250);
 
         // 6. Account Menu (1440x900): human-readable role, preserved active branch + switcher, readable capabilities
         await page.getByTestId('user-menu-button').click();
@@ -134,11 +139,18 @@ test.describe('Stage 9 UI Shell Refinement, Notifications, Subscription & 10-Vie
         await page.keyboard.press('Escape');
         await expect(menuPanel).toBeHidden();
 
-        // 7. Mobile (390x844): Notification Panel backed by HTTP 200 /app/notifications + Account Menu screenshot
+        // 7. Mobile (390x844): Off-canvas drawer toggle + Notification Panel backed by HTTP 200 /app/notifications + Account Menu screenshot
         await page.setViewportSize({ width: 390, height: 844 });
         await page.goto('/app/home');
         await page.waitForLoadState('networkidle');
         await assertNoHorizontalOverflow(page, 'Home 390px');
+
+        await expect(page.getByTestId('nav-drawer-toggle')).toBeVisible();
+        await expect(sidebar).toHaveAttribute('data-mobile-open', 'false');
+        await page.getByTestId('nav-drawer-toggle').click();
+        await expect(sidebar).toHaveAttribute('data-mobile-open', 'true');
+        await page.keyboard.press('Escape');
+        await expect(sidebar).toHaveAttribute('data-mobile-open', 'false');
 
         const notifResponsePromise = page.waitForResponse(
             (res) => res.url().includes('/app/notifications') && res.request().method() === 'GET'
@@ -219,16 +231,20 @@ test.describe('Stage 9 UI Shell Refinement, Notifications, Subscription & 10-Vie
 
             await assertNoHorizontalOverflow(page, `Stage9 Home ${vp.name} (${vp.width}x${vp.height})`);
 
-            // Nav expectations: 5-tab mobile bottom nav below 1024px, hidden at >= 1024px
+            // Nav expectations:
+            // < 1024px: 5-tab mobile bottom nav + hamburger drawer toggle + off-canvas sidebar
+            // >= 1024px: persistent collapsible desktop sidebar + hidden bottom nav & hamburger toggle
             if (vp.width < 1024) {
                 await expect(page.getByTestId('mobile-bottom-nav')).toBeVisible();
+                await expect(page.getByTestId('nav-drawer-toggle')).toBeVisible();
+                await expect(page.locator('#clinic-sidebar-nav')).toHaveAttribute('data-mobile-open', 'false');
             } else {
                 await expect(page.getByTestId('mobile-bottom-nav')).not.toBeVisible();
+                await expect(page.getByTestId('nav-drawer-toggle')).toBeHidden();
+                await expect(page.locator('#clinic-sidebar-nav')).toBeVisible();
+                await expect(page.locator('#clinic-sidebar-nav')).toHaveAttribute('data-open', 'true');
             }
 
-            // Drawer always starts closed; universal trigger always visible
-            await expect(page.getByTestId('nav-drawer-toggle')).toBeVisible();
-            await expect(page.locator('#clinic-sidebar-nav')).toHaveAttribute('data-open', 'false');
             await expect(page.getByTestId('header-active-branch-pill')).toHaveCount(0);
 
             if (vp.screenshot) {

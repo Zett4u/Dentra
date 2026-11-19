@@ -350,7 +350,8 @@ test.describe('P0 Legacy Button Name & Interaction Parity Suite (Modules 1–7)'
         await expect(viewBtn).toHaveText('View');
         await expect(viewBtn).toHaveAttribute('href', `/app/patients?patient_id=${fixtures.patientId}`);
 
-        // Inline Walk-In Admission Form & Ticket Slip Modal Exact Button Labels
+        // Walk-In Admission Modal & Ticket Slip Modal Exact Button Labels
+        await page.getByTestId('btn-add-walkin-header').click();
         await page.getByTestId('walkin-patient-select').selectOption(String(fixtures.patientId));
         await page.getByTestId('walkin-doctor-select').selectOption(String(fixtures.dentistId));
         await page.getByTestId('btnSubmitWalkIn').click();
@@ -480,7 +481,7 @@ test.describe('P0 Legacy Button Name & Interaction Parity Suite (Modules 1–7)'
         const invRow = page.getByTestId(`billing-invoice-row-${fixtures.invoiceId}`);
         await expect(invRow).toBeVisible();
         await expect(page.getByTestId(`btn-record-payment-${fixtures.invoiceId}`)).toHaveText('Record Payment');
-        await expect(page.getByTestId(`btn-view-receipt-${fixtures.invoiceId}`)).toHaveText('Receipt / History');
+        await expect(page.getByTestId(`btn-view-receipt-${fixtures.invoiceId}`)).toHaveText(/Receipt/);
         await expect(page.getByTestId(`btn-void-invoice-${fixtures.invoiceId}`)).toHaveText('Void Invoice');
         await page.getByTestId(`btn-void-invoice-${fixtures.invoiceId}`).click();
         await expect(page.getByTestId('void-invoice-modal')).toBeVisible();

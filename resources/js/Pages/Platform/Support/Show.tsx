@@ -126,12 +126,10 @@ export default function SupportShow({ ticket }: SupportShowProps) {
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <Link
                         href="/app/platform/support"
-                        className="inline-flex items-center gap-2 min-h-[44px] md:min-h-8 text-xs font-semibold text-[#122a50] hover:text-[#0f766e] transition-colors no-underline"
+                        className="inline-flex items-center gap-1.5 min-h-[44px] md:min-h-8 text-xs font-semibold text-[#122a50] hover:text-[#0f766e] transition-colors no-underline"
                     >
-                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" />
-                        </svg>
-                        Back to All Support Tickets
+                        <i className="bi bi-arrow-left" aria-hidden="true" />
+                        <span>Back to All Support Tickets</span>
                     </Link>
 
                     {/* Status Dropdown */}

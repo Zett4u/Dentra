@@ -184,6 +184,50 @@ export default function CalendarPage({
     );
     const [feedErrorBanner, setFeedErrorBanner] = useState<string | null>(null);
     const [walkInsCount, setWalkInsCount] = useState<number>(walkInsTodayCount ?? 0);
+    const [isPrintMode, setIsPrintMode] = useState<boolean>(() => {
+        if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+            return false;
+        }
+        return window.matchMedia('print').matches;
+    });
+
+    useEffect(() => {
+        if (typeof window === 'undefined') return;
+        const mql = typeof window.matchMedia === 'function' ? window.matchMedia('print') : null;
+        const onMediaChange = (e: MediaQueryListEvent) => setIsPrintMode(e.matches);
+        const onBeforePrint = () => setIsPrintMode(true);
+        const onAfterPrint = () => setIsPrintMode(Boolean(mql?.matches));
+
+        if (mql) {
+            if (typeof mql.addEventListener === 'function') {
+                mql.addEventListener('change', onMediaChange);
+            } else if (typeof mql.addListener === 'function') {
+                mql.addListener(onMediaChange);
+            }
+        }
+        window.addEventListener('beforeprint', onBeforePrint);
+        window.addEventListener('afterprint', onAfterPrint);
+
+        return () => {
+            if (mql) {
+                if (typeof mql.removeEventListener === 'function') {
+                    mql.removeEventListener('change', onMediaChange);
+                } else if (typeof mql.removeListener === 'function') {
+                    mql.removeListener(onMediaChange);
+                }
+            }
+            window.removeEventListener('beforeprint', onBeforePrint);
+            window.removeEventListener('afterprint', onAfterPrint);
+        };
+    }, []);
+
+    const handlePrintSchedule = () => {
+        setIsPrintMode(true);
+        if (typeof window === 'undefined') return;
+        window.requestAnimationFrame(() => {
+            window.print();
+        });
+    };
 
     useEffect(() => {
         if (typeof walkInsTodayCount === 'number') {
@@ -902,11 +946,113 @@ export default function CalendarPage({
         new Set(calendarAppointments.map((a) => a.appointment_day).filter(Boolean))
     );
 
+    const printableAppointments = [...visibleAppointments].sort((a, b) => {
+        const dayCmp = (a.appointment_day || '').localeCompare(b.appointment_day || '');
+        if (dayCmp !== 0) return dayCmp;
+        return (a.scheduled_start_at || a.time_label || '').localeCompare(
+            b.scheduled_start_at || b.time_label || ''
+        );
+    });
+
     return (
         <AppShellLayout activeSection="calendar">
             <Head title={`Clinic Calendar - ${branch.name} | ${tenant.name}`} />
 
-            <div className="flex min-h-0 flex-1 flex-col bg-white">
+            {/* Dedicated A4 Printable Appointment Schedule Roster (mounted only in print media / print action so screen DOM stays lean) */}
+            {isPrintMode && (
+            <article
+                data-testid="printable-calendar-schedule"
+                className="hidden print:block dentra-print-doc bg-white text-slate-900 font-sans text-xs"
+            >
+                <header className="print-avoid-break border-b-2 border-[#122a50] pb-3 mb-4 flex items-start justify-between gap-4">
+                    <div>
+                        <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-500">
+                            {tenant.name} &bull; {branch.name}
+                        </p>
+                        <h1 className="text-xl font-black text-[#122a50] tracking-tight">
+                            Clinic Appointment Schedule — {title}
+                        </h1>
+                        <p className="text-[11px] text-slate-600 mt-0.5">
+                            Timezone: {branch.timezone} &bull; Showing {printableAppointments.length} appointment{printableAppointments.length === 1 ? '' : 's'}
+                        </p>
+                    </div>
+                    <div className="text-right text-[11px] text-slate-600 shrink-0">
+                        <div>
+                            Printed:{' '}
+                            <strong className="text-slate-900">
+                                {new Date().toLocaleString('en-PH', {
+                                    year: 'numeric',
+                                    month: 'short',
+                                    day: '2-digit',
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                })}
+                            </strong>
+                        </div>
+                        {sharedProps.auth?.user?.name && (
+                            <div>Prepared by: <strong>{sharedProps.auth.user.name}</strong></div>
+                        )}
+                    </div>
+                </header>
+
+                <table className="w-full border-collapse text-xs">
+                    <thead>
+                        <tr className="bg-slate-100 text-slate-800 font-bold uppercase text-[10px] tracking-wider">
+                            <th className="py-2 px-2.5 text-left border border-slate-300 w-24">Date</th>
+                            <th className="py-2 px-2.5 text-left border border-slate-300 w-24">Time</th>
+                            <th className="py-2 px-2.5 text-left border border-slate-300">Patient</th>
+                            <th className="py-2 px-2.5 text-left border border-slate-300">Attending Dentist</th>
+                            <th className="py-2 px-2.5 text-left border border-slate-300">Procedure / Notes</th>
+                            <th className="py-2 px-2.5 text-center border border-slate-300 w-24">Status</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {printableAppointments.length === 0 ? (
+                            <tr>
+                                <td colSpan={6} className="py-6 text-center text-slate-500 italic border border-slate-300">
+                                    No appointments match the current schedule filters.
+                                </td>
+                            </tr>
+                        ) : (
+                            printableAppointments.map((appt) => (
+                                <tr key={appt.id}>
+                                    <td className="py-1.5 px-2.5 font-mono text-slate-700 border border-slate-300 whitespace-nowrap">
+                                        {appt.appointment_day || '—'}
+                                    </td>
+                                    <td className="py-1.5 px-2.5 font-mono font-semibold text-slate-800 border border-slate-300 whitespace-nowrap">
+                                        {appt.time_label || 'Open Time'}
+                                    </td>
+                                    <td className="py-1.5 px-2.5 border border-slate-300">
+                                        <div className="font-bold text-slate-900">{appt.patient_name}</div>
+                                        {appt.patient_chart_number && (
+                                            <div className="text-[10px] font-mono text-slate-500">
+                                                Chart #{appt.patient_chart_number}
+                                            </div>
+                                        )}
+                                    </td>
+                                    <td className="py-1.5 px-2.5 text-slate-800 border border-slate-300">
+                                        {appt.dentist_name || 'Unassigned'}
+                                    </td>
+                                    <td className="py-1.5 px-2.5 text-slate-700 border border-slate-300">
+                                        {appt.purpose || appt.notes || 'General Consultation'}
+                                    </td>
+                                    <td className="py-1.5 px-2.5 text-center font-bold uppercase text-[10px] text-slate-800 border border-slate-300">
+                                        {(appt.status || 'scheduled').replace(/_/g, ' ')}
+                                    </td>
+                                </tr>
+                            ))
+                        )}
+                    </tbody>
+                </table>
+
+                <footer className="print-avoid-break mt-4 pt-2 border-t border-slate-300 flex items-center justify-between text-[10px] text-slate-500">
+                    <span>DENTRA V2 Clinical Scheduling &bull; Confidential Patient Schedule</span>
+                    <span>Total Listed: {printableAppointments.length}</span>
+                </footer>
+            </article>
+            )}
+
+            <div className="no-print print:hidden flex min-h-0 flex-1 flex-col bg-white">
                 {/* Read-Only Subscription Warning Banner */}
                 {effectiveReadOnly && (
                     <div
@@ -992,6 +1138,7 @@ export default function CalendarPage({
                         onSelectDate={handleJumpToDate}
                         connectionStatus={connectionStatus}
                         onReconnect={reconnect}
+                        onPrint={handlePrintSchedule}
                     />
 
                     <div className="relative flex min-h-0 flex-1 overflow-hidden">
@@ -1069,28 +1216,6 @@ export default function CalendarPage({
                             )}
                         </div>
                     </div>
-
-                    {/* Mobile floating create button (Legacy V1 navy + gold FAB) */}
-                    {isMobile && effectiveCanCreate && !isCreateModalOpen && selectedAppointment === null && (
-                        <button
-                            type="button"
-                            data-testid="btnNewAppointmentFab"
-                            aria-label="Quick add"
-                            onClick={() => {
-                                setReschedulingAppointment(null);
-                                setDuplicatingAppointment(null);
-                                setModalDefaultSlot('');
-                                setIsCreateModalOpen(true);
-                            }}
-                            style={{
-                                bottom: 'calc(1.25rem + env(safe-area-inset-bottom, 0px))',
-                                right: 'calc(1.25rem + env(safe-area-inset-right, 0px))',
-                            }}
-                            className="fixed z-40 flex h-13.5 w-13.5 cursor-pointer items-center justify-center rounded-full bg-[#122a50] text-[#c5a059] shadow-[0_6px_18px_rgba(18,42,80,0.35)] transition-transform active:scale-95"
-                        >
-                            <i className="bi bi-plus-lg text-2xl font-bold" aria-hidden="true" />
-                        </button>
-                    )}
                 </div>
 
                 {/* Right-Hand Appointment Details Slide-Over Drawer */}

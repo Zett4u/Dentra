@@ -196,9 +196,11 @@ export const MobileAgendaView: React.FC<MobileAgendaViewProps> = ({
                             <i className="bi bi-clock text-[11px] text-[#0d9488]" aria-hidden="true" />
                             <span>{isOpenTime ? 'Open Time' : (appt.time_label || 'Scheduled')}</span>
                         </span>
-                        <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold text-slate-600 uppercase tracking-tight">
-                            {isWalkIn ? 'Walk-In' : isOpenTime ? 'Open Time' : 'Fixed 1h'}
-                        </span>
+                        {!isOpenTime && (appt.time_label || '').trim().toLowerCase() !== 'open time' && (
+                            <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold text-slate-600 uppercase tracking-tight">
+                                {isWalkIn ? 'Walk-In' : 'Fixed 1h'}
+                            </span>
+                        )}
                     </div>
 
                     <span
@@ -249,15 +251,15 @@ export const MobileAgendaView: React.FC<MobileAgendaViewProps> = ({
         >
             {/* Top Compact Date Bar */}
             <div className="sticky top-0 z-20 flex shrink-0 flex-col border-b border-slate-200 bg-white/95 backdrop-blur-xs shadow-2xs">
-                <div className="flex items-center justify-between gap-1.5 px-3 py-2">
+                <div className="flex flex-wrap items-center justify-between gap-1.5 px-3 py-2">
                     {/* Previous / Today / Next Date Navigation Controls */}
-                    <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-1 shrink-0">
                         <button
                             type="button"
                             onClick={onPrevDay}
                             aria-label="Previous day"
                             title="Previous Day"
-                            className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 active:scale-95 transition-all shadow-2xs"
+                            className="inline-flex min-h-[44px] min-w-[34px] sm:min-w-[44px] cursor-pointer items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 active:scale-95 transition-all shadow-2xs"
                         >
                             <i className="bi bi-chevron-left text-base" aria-hidden="true" />
                         </button>
@@ -266,7 +268,7 @@ export const MobileAgendaView: React.FC<MobileAgendaViewProps> = ({
                             onClick={onToday}
                             aria-label="Jump to today"
                             title="Today"
-                            className="inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-[#122a50] hover:bg-slate-50 active:scale-95 transition-all shadow-2xs"
+                            className="inline-flex min-h-[44px] whitespace-nowrap cursor-pointer items-center justify-center rounded-xl border border-slate-200 bg-white px-2.5 sm:px-3 text-xs font-bold text-[#122a50] hover:bg-slate-50 active:scale-95 transition-all shadow-2xs"
                         >
                             Today
                         </button>
@@ -275,19 +277,19 @@ export const MobileAgendaView: React.FC<MobileAgendaViewProps> = ({
                             onClick={onNextDay}
                             aria-label="Next day"
                             title="Next Day"
-                            className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 active:scale-95 transition-all shadow-2xs"
+                            className="inline-flex min-h-[44px] min-w-[34px] sm:min-w-[44px] cursor-pointer items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 active:scale-95 transition-all shadow-2xs"
                         >
                             <i className="bi bi-chevron-right text-base" aria-hidden="true" />
                         </button>
                     </div>
 
                     {/* View switcher pill (Agenda | Week List) */}
-                    <div className="flex items-center rounded-xl bg-slate-100 p-1 border border-slate-200">
+                    <div className="flex items-center shrink-0 rounded-xl bg-slate-100 p-0.5 sm:p-1 border border-slate-200">
                         <button
                             type="button"
                             onClick={() => setViewMode('agenda')}
                             className={[
-                                'min-h-[34px] px-2.5 rounded-lg text-xs font-bold transition-all cursor-pointer',
+                                'min-h-[34px] px-2 sm:px-2.5 rounded-lg text-xs font-bold whitespace-nowrap transition-all cursor-pointer',
                                 viewMode === 'agenda'
                                     ? 'bg-white text-[#122a50] shadow-2xs'
                                     : 'text-slate-600 hover:text-slate-900',
@@ -299,27 +301,27 @@ export const MobileAgendaView: React.FC<MobileAgendaViewProps> = ({
                             type="button"
                             onClick={() => setViewMode('week_list')}
                             className={[
-                                'min-h-[34px] px-2.5 rounded-lg text-xs font-bold transition-all cursor-pointer',
+                                'min-h-[34px] px-2 sm:px-2.5 rounded-lg text-xs font-bold whitespace-nowrap transition-all cursor-pointer',
                                 viewMode === 'week_list'
                                     ? 'bg-white text-[#122a50] shadow-2xs'
                                     : 'text-slate-600 hover:text-slate-900',
                             ].join(' ')}
                         >
-                            Week List
+                            Week<span className="hidden sm:inline"> List</span>
                         </button>
                     </div>
 
-                    {/* + Book CTA */}
+                    {/* Book CTA (Single plus icon + Book text, never clipped) */}
                     {effectiveCanCreate && !effectiveReadOnly && (
                         <button
                             type="button"
                             data-testid="mobile-agenda-book-btn"
                             onClick={() => onNewAppointment(`${activeDate}T09:00:00`)}
-                            className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-xl bg-[#122a50] px-3.5 text-xs font-bold text-[#c5a059] shadow-xs hover:bg-[#0e2238] active:scale-95 transition-all shrink-0"
+                            className="inline-flex min-h-[44px] shrink-0 whitespace-nowrap cursor-pointer items-center gap-1 rounded-xl bg-[#122a50] px-2.5 sm:px-3 text-xs font-bold text-[#c5a059] shadow-xs hover:bg-[#0e2238] active:scale-95 transition-all"
                             aria-label="Book new appointment"
                         >
-                            <i className="bi bi-plus-lg text-sm" aria-hidden="true" />
-                            <span>+ Book</span>
+                            <i className="bi bi-plus-lg text-xs" aria-hidden="true" />
+                            <span>Book</span>
                         </button>
                     )}
                 </div>
@@ -380,7 +382,7 @@ export const MobileAgendaView: React.FC<MobileAgendaViewProps> = ({
             </div>
 
             {/* Content Area */}
-            <div className="flex flex-col gap-3 p-3">
+            <div className="flex flex-col gap-3 p-3 pb-24">
                 {viewMode === 'agenda' ? (
                     <>
                         {/* Day Header & Appointment Count Subheader */}

@@ -222,3 +222,47 @@ All 10 required crisp PNG screenshots captured and inspected:
 
 Signed off (Stage 9 Wave 3): `s9-qa-acceptance`  
 Date: 2026-11-19 *(Independent Verification: Pending Wave 4 Verifier)*
+
+---
+
+## 6. Stage 10 (v10) Design System & Native UI Quality — Full Sequential Regression Verification (Wave 2)
+
+**Executed By:** `v10-qa-visual-perf` (v10 Wave 2 — Responsive QA, Visual Capture, Performance & Regression Engineer)  
+**Execution Date:** 2026-11-19  
+**Overall Automated Verdict:** **100% PASSED — 935 Executed Tests, 0 Failures, 0 Skips**  
+**Independent Design Review Status:** **Pending Wave 3 Independent Design Reviewer**
+
+### 6.1 Stage 10 (v10) Master Sequential Verification Matrix
+
+All tiers were executed strictly sequentially in Linux WSL using local Node v22 binaries and `docker exec dentra-web`:
+
+| Step | Test Layer | Harness / Framework | Executed Tests | Assertions | Failed | Skipped | Status | Execution Time |
+| :-: | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| 1 | **Type Hygiene** | TypeScript (`./node_modules/.bin/tsc --noEmit`) | Entire TS project | — | 0 | 0 | **PASS** | exit `0` |
+| 2 | **Frontend Unit/Component** | Vitest v5.1.0 (`--pool=forks`) | **101 tests (14 files)** | — | 0 | 0 | **PASS** | `16.21s` |
+| 3 | **Production Build** | Vite v7.3.8 (`./node_modules/.bin/vite build`) | `1,354` modules (`73` JS chunks) | — | 0 | 0 | **PASS** | `9.66s` |
+| 4 | **Backend Integration** | PHPUnit (`docker exec dentra-web php artisan test`) | **802 tests** | **5,720** | 0 | 0 | **PASS** | `142.91s` |
+| 5 | **E2E Browser Suites** | Playwright (Chromium, 6 specs sequential) | **32 tests (6 specs)** | — | 0 | 0 | **PASS** | `124.2s` |
+| — | **Stage 10 (v10) Total** | **Sequential Multi-Tier Pipeline** | **935 Tests** | **5,720+ PHPUnit** | **0** | **0** | **100% PASS** | **~293s** |
+
+### 6.2 Stage 10 (v10) Playwright E2E Breakdown (All 6 Specs Sequential)
+
+Pre-seeded before E2E and post-seeded after visual capture with `DevHarnessSeeder --force` + `ProcedureTemplateSeeder --force`:
+
+| Spec Suite File | Tests | Status | Duration | Notes |
+| :--- | :---: | :---: | :---: | :--- |
+| **`tests/e2e/stage9_ui_refinement_acceptance.spec.ts`** | 3 | **PASS** | `16.2s` | Updated L72–77 (`#184`) to assert desktop header `compact` subscription badge visible & in-page `card` badge hidden on `1440×900`. |
+| **`tests/e2e/stage8_mobile_app_experience.spec.ts`** | 5 | **PASS** | `66.0s` (`1.1m`) | Tightened L124 heading locator to `/Reception & Queue Operations/i` after `Staff/Dashboard` added matching `Reception & Queue` topbar `<h1>`. |
+| **`tests/e2e/stage7_public_website_acceptance.spec.ts`** | 17 | **PASS** | `14.5s` | Zero regressions across public endpoints, login, reset-password, and confirmation across 5 viewports. |
+| **`tests/e2e/root-redirect-and-auth.spec.ts`** | 5 | **PASS** | `14.7s` | SSO gateway, error banners, role redirects, and POST logout verified. |
+| **`tests/e2e/integrated_patient_journey.spec.ts`** | 1 | **PASS** | `3.3s` | Full clinical journey, public confirmation, mobile `390px`, and expired read-only guard verified. |
+| **`tests/e2e/legacy_button_interaction_parity.spec.ts`** | 1 | **PASS** | `9.5s` | All legacy button labels (including `Bulk Resend Confirmation Emails`), modals, dirty guards, and DB mutations verified. |
+| **Total Playwright Execution** | **32** | **100% PASS** | **`124.2s`** | **0 Failures, 0 Skips** |
+
+### 6.3 12-Viewport Sweep & 19 Priority-Page Capture Summary
+
+- **12-Viewport Responsive Sweep (`/app/home`):** `12/12` viewports (`320×568`, `360×800`, `375×812`, `390×844`, `412×915`, `430×932`, `768×1024`, `1024×768`, `1280×800`, `1440×900`, `1920×1080`, `844×390` landscape) passed with `scrollWidth === innerWidth`, persistent desktop `#clinic-sidebar-nav` visible on `>= 1024px`, `MobileBottomNav` visible on `< 1024px`, `0` sidebar/main overlaps, `0` header control collisions, and `0` `pageerror`.
+- **Priority-Page Captures (`docs/quality-control/screenshots/v10/`):** All 19 PNGs (`v10-home-{1440,390,320}`, `v10-calendar-{1440,390}`, `v10-staff-{1440,390}`, `v10-patients-{1440,390}`, `v10-followup-{1440,390}`, `v10-billing-{1440,390}`, `v10-dcc-1440`, `v10-admin-dashboard-1440`, `v10-admin-branches-390`, `v10-admin-staff-390`, `v10-admin-doctors-1440`, `v10-platform-overview-1440`) captured cleanly with HTTP `200`, `0` overflow, and `0` `pageerror`. Temporary script `/tmp/v10_capture.mjs` deleted immediately after execution.
+
+Signed off (Stage 10 v10 Wave 2): `v10-qa-visual-perf`  
+Date: 2026-11-19 *(Independent Design Review & Final Acceptance Verdict: Pending Wave 3 Reviewer)*

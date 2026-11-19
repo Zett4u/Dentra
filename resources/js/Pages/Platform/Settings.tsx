@@ -380,7 +380,7 @@ export default function PlatformSettings({
                             aria-label="Dismiss notification"
                             className="text-slate-600 hover:text-slate-900 font-bold ml-2 cursor-pointer"
                         >
-                            ✕
+                            <i className="bi bi-x-lg" aria-hidden="true" />
                         </button>
                     </div>
                 )}
@@ -535,9 +535,10 @@ export default function PlatformSettings({
                                     <button
                                         type="button"
                                         onClick={() => setShowPairingBridge(!showPairingBridge)}
-                                        className="text-xs text-[#122a50] font-bold hover:underline"
+                                        className="inline-flex items-center gap-1 text-xs text-[#122a50] font-bold hover:underline cursor-pointer"
                                     >
-                                        {showPairingBridge ? 'Collapse Setup ▲' : 'Expand Setup ▼'}
+                                        <span>{showPairingBridge ? 'Collapse Setup' : 'Expand Setup'}</span>
+                                        <i className={`bi ${showPairingBridge ? 'bi-chevron-up' : 'bi-chevron-down'}`} aria-hidden="true" />
                                     </button>
                                     <button
                                         type="button"

@@ -1,7 +1,6 @@
 import { useMemo } from 'react';
 import { Head, Link, router } from '@inertiajs/react';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
-import { PageHeader } from '@/Components/ui/PageHeader';
 import { AdminModuleNav } from '@/Components/Admin/AdminModuleNav';
 import { ClinicOnboardingWizard } from '@/Components/Admin/ClinicOnboardingWizard';
 import {
@@ -9,6 +8,7 @@ import {
     type AdminBaseProps,
     type DashboardOverviewData,
 } from '@/Components/Admin/types';
+import { formatRoleLabel } from '@/lib/roleLabels';
 
 interface AdminDashboardPageProps extends AdminBaseProps {
     dashboard?: DashboardOverviewData | null;
@@ -80,78 +80,81 @@ export default function AdminDashboard({
                 {permittedCapabilityList.join(', ')}
             </div>
 
-            <PageHeader
-                eyebrow={`Clinic Administration · ${tenant?.name || 'Dental Practice'}`}
-                title="Clinic Admin Dashboard"
-                subtitle="Scoped operational overview across today's appointments, live queue, clinician readiness, collections, recalls, and alerts."
-                badge={
-                    <div className="flex flex-wrap items-center gap-2">
-                        <span
-                            data-testid="foundation-badge"
-                            className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-emerald-100 text-emerald-800 border border-emerald-300"
-                        >
-                            {seatGovernance?.plan_code
-                                ? seatGovernance.plan_code.replace('dentra_', 'DENTRA ').toUpperCase()
-                                : 'Active Clinic'}
-                        </span>
-                        {seatGovernance && (
-                            <span
-                                data-testid="dashboard-subscription-meta"
-                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200 font-mono"
-                            >
-                                <span>
-                                    Seats {seatGovernance.reserved_seats}/{seatGovernance.max_users}
+            <div className="space-y-5" data-testid="admin-dashboard-overview">
+                <header className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-2xs">
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                                <h1 className="text-lg font-bold tracking-tight text-[#122a50] sm:text-xl">
+                                    Clinic Admin Dashboard
+                                </h1>
+                                <span
+                                    data-testid="foundation-badge"
+                                    className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-emerald-100 text-emerald-800 border border-emerald-300"
+                                >
+                                    {seatGovernance?.plan_code
+                                        ? seatGovernance.plan_code.replace('dentra_', 'DENTRA ').toUpperCase()
+                                        : 'Active Clinic'}
                                 </span>
-                                {seatGovernance.subscription_version ? (
-                                    <span>· v{seatGovernance.subscription_version}</span>
-                                ) : null}
-                                {seatGovernance.expires_at ? (
-                                    <span>
-                                        · Exp{' '}
-                                        {new Date(seatGovernance.expires_at).toLocaleDateString('en-US', {
-                                            month: 'short',
-                                            day: 'numeric',
-                                            year: 'numeric',
-                                        })}
+                                {seatGovernance && (
+                                    <span
+                                        data-testid="dashboard-subscription-meta"
+                                        className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200 tabular-nums"
+                                    >
+                                        <span>
+                                            Seats {seatGovernance.reserved_seats}/{seatGovernance.max_users}
+                                        </span>
+                                        {seatGovernance.subscription_version ? (
+                                            <span>· v{seatGovernance.subscription_version}</span>
+                                        ) : null}
+                                        {seatGovernance.expires_at ? (
+                                            <span>
+                                                · Exp{' '}
+                                                {new Date(seatGovernance.expires_at).toLocaleDateString('en-US', {
+                                                    month: 'short',
+                                                    day: 'numeric',
+                                                    year: 'numeric',
+                                                })}
+                                            </span>
+                                        ) : null}
                                     </span>
-                                ) : null}
-                            </span>
-                        )}
-                    </div>
-                }
-                actions={
-                    <div className="flex flex-wrap items-center gap-2">
-                        <Link
-                            href="/app/admin/staff"
-                            data-testid="btn-open-staff-module"
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#122a50] hover:bg-slate-800 text-white font-bold text-xs rounded-xl shadow-xs transition no-underline"
-                        >
-                            <i className="bi bi-people-fill" aria-hidden="true" />
-                            <span>Staff Management</span>
-                        </Link>
-                        <Link
-                            href="/app/admin/doctors"
-                            data-testid="btn-open-doctors-module"
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 font-bold text-xs rounded-xl shadow-2xs transition no-underline"
-                        >
-                            <i className="bi bi-person-badge-fill text-indigo-600" aria-hidden="true" />
-                            <span>Doctors</span>
-                        </Link>
-                        {(adminPermissions?.can_view_reports ?? true) && (
+                                )}
+                            </div>
+                            <p className="mt-0.5 text-xs text-slate-500 max-w-2xl">
+                                Live operational overview of appointments, queue, collections, recalls, and workforce readiness.
+                            </p>
+                        </div>
+                        <div className="flex shrink-0 flex-wrap items-center gap-2 w-full sm:w-auto">
                             <Link
-                                href="/app/admin/reports"
-                                data-testid="btn-open-reports-module"
-                                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-xs transition no-underline"
+                                href="/app/admin/staff"
+                                data-testid="btn-open-staff-module"
+                                className="inline-flex flex-1 sm:flex-initial items-center justify-center gap-1.5 px-3.5 py-2 min-h-[44px] md:min-h-9 bg-[#122a50] hover:bg-[#1a3a6c] text-white font-bold text-xs rounded-xl shadow-xs transition no-underline"
                             >
-                                <i className="bi bi-graph-up-arrow" aria-hidden="true" />
-                                <span>Reports</span>
+                                <i className="bi bi-people-fill" aria-hidden="true" />
+                                <span>Staff Management</span>
                             </Link>
-                        )}
+                            <Link
+                                href="/app/admin/doctors"
+                                data-testid="btn-open-doctors-module"
+                                className="inline-flex flex-1 sm:flex-initial items-center justify-center gap-1.5 px-3.5 py-2 min-h-[44px] md:min-h-9 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-bold text-xs rounded-xl shadow-2xs transition no-underline"
+                            >
+                                <i className="bi bi-person-badge-fill text-[#122a50]" aria-hidden="true" />
+                                <span>Doctors</span>
+                            </Link>
+                            {(adminPermissions?.can_view_reports ?? true) && (
+                                <Link
+                                    href="/app/admin/reports"
+                                    data-testid="btn-open-reports-module"
+                                    className="inline-flex flex-1 sm:flex-initial items-center justify-center gap-1.5 px-3.5 py-2 min-h-[44px] md:min-h-9 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-bold text-xs rounded-xl shadow-2xs transition no-underline"
+                                >
+                                    <i className="bi bi-graph-up-arrow text-[#0d9488]" aria-hidden="true" />
+                                    <span>Reports</span>
+                                </Link>
+                            )}
+                        </div>
                     </div>
-                }
-            />
+                </header>
 
-            <div className="space-y-6 mt-4" data-testid="admin-dashboard-overview">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex flex-wrap items-center gap-2 text-xs">
                         <span data-testid="dashboard-scope-tenant-pill" className="px-2.5 py-1 rounded-full bg-white border border-slate-200 font-semibold text-slate-700">
@@ -161,7 +164,7 @@ export default function AdminDashboard({
                             Scope: {scope?.branch_name ?? branch?.name ?? 'Main Branch'}
                         </span>
                         <span data-testid="dashboard-scope-role-pill" className="px-2.5 py-1 rounded-full bg-white border border-slate-200 font-semibold text-slate-700">
-                            Role: {resolvedRole}
+                            Role: {formatRoleLabel(resolvedRole)}
                         </span>
                     </div>
 
@@ -173,7 +176,7 @@ export default function AdminDashboard({
                                         type="button"
                                         data-testid="scope-btn-branch"
                                         onClick={() => handleScopeChange('branch', scope.branch_id ?? branch?.id ?? branches[0]?.id)}
-                                        className={`px-3 py-1.5 rounded-lg font-bold transition ${
+                                        className={`px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${
                                             scope.mode === 'branch'
                                                 ? 'bg-[#122a50] text-white'
                                                 : 'text-slate-600 hover:bg-slate-50'
@@ -185,7 +188,7 @@ export default function AdminDashboard({
                                         type="button"
                                         data-testid="scope-btn-tenant"
                                         onClick={() => handleScopeChange('tenant')}
-                                        className={`px-3 py-1.5 rounded-lg font-bold transition ${
+                                        className={`px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${
                                             scope.mode === 'tenant'
                                                 ? 'bg-[#122a50] text-white'
                                                 : 'text-slate-600 hover:bg-slate-50'
@@ -222,13 +225,15 @@ export default function AdminDashboard({
                     )}
                 </div>
 
-                <AdminModuleNav
-                    activeModule="dashboard"
-                    seatGovernance={seatGovernance}
-                    showSeatGovernance={false}
-                    adminPermissions={adminPermissions}
-                    isReadOnly={isReadOnly}
-                />
+                {isReadOnly && (
+                    <AdminModuleNav
+                        activeModule="dashboard"
+                        seatGovernance={seatGovernance}
+                        showSeatGovernance={false}
+                        adminPermissions={adminPermissions}
+                        isReadOnly={isReadOnly}
+                    />
+                )}
 
                 {dashboard?.onboarding && (
                     <ClinicOnboardingWizard
@@ -331,7 +336,7 @@ export default function AdminDashboard({
                                         <i className="bi bi-calendar2-check text-indigo-600 text-lg" aria-hidden="true" />
                                     </div>
                                     <div className="mt-2 flex items-baseline gap-2">
-                                        <span className="text-3xl font-extrabold text-slate-900 font-mono">
+                                        <span className="text-3xl font-extrabold text-slate-900 tabular-nums">
                                             {appts?.today_total ?? 0}
                                         </span>
                                         <span className="text-xs text-slate-500">scheduled today</span>
@@ -383,7 +388,7 @@ export default function AdminDashboard({
                                     ) : (
                                         <>
                                             <div className="mt-2 flex items-baseline gap-2">
-                                                <span className="text-3xl font-extrabold text-slate-900 font-mono">
+                                                <span className="text-3xl font-extrabold text-slate-900 tabular-nums">
                                                     {queue?.active_tickets ?? 0}
                                                 </span>
                                                 <span className="text-xs text-slate-500">active patients</span>
@@ -439,7 +444,7 @@ export default function AdminDashboard({
                                     ) : (
                                         <>
                                             <div className="mt-2">
-                                                <div className="text-2xl font-extrabold text-emerald-700 font-mono">
+                                                <div className="text-2xl font-extrabold text-emerald-700 tabular-nums">
                                                     {formatMoney(collections?.today_collected ?? 0, currency)}
                                                 </div>
                                                 <div className="text-[11px] text-slate-500">
@@ -449,7 +454,7 @@ export default function AdminDashboard({
                                             <div className="mt-3 space-y-1.5 text-[11px]">
                                                 <div className="flex items-center justify-between rounded-lg bg-slate-50 px-2.5 py-1.5">
                                                     <span className="text-slate-600">Month-to-Date</span>
-                                                    <span className="font-mono font-bold text-slate-900">
+                                                    <span className="tabular-nums font-bold text-slate-900">
                                                         {formatMoney(collections?.month_collected ?? 0, currency)}
                                                     </span>
                                                 </div>
@@ -457,7 +462,7 @@ export default function AdminDashboard({
                                                     <span className="text-amber-900">
                                                         Open Balances ({collections?.open_invoices_count ?? 0})
                                                     </span>
-                                                    <span className="font-mono font-bold text-amber-900">
+                                                    <span className="tabular-nums font-bold text-amber-900">
                                                         {formatMoney(collections?.outstanding_balance ?? 0, currency)}
                                                     </span>
                                                 </div>
@@ -489,7 +494,7 @@ export default function AdminDashboard({
                                         <i className="bi bi-arrow-repeat text-teal-600 text-lg" aria-hidden="true" />
                                     </div>
                                     <div className="mt-2 flex items-baseline gap-2">
-                                        <span className="text-3xl font-extrabold text-slate-900 font-mono">
+                                        <span className="text-3xl font-extrabold text-slate-900 tabular-nums">
                                             {followUps?.pending_total ?? 0}
                                         </span>
                                         <span className="text-xs text-slate-500">open recalls</span>
@@ -554,19 +559,19 @@ export default function AdminDashboard({
 
                                     <div className="grid grid-cols-3 gap-2 my-3 text-center text-[11px]">
                                         <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-2">
-                                            <div className="text-lg font-extrabold text-emerald-800 font-mono">
+                                            <div className="text-lg font-extrabold text-emerald-800 tabular-nums">
                                                 {staff?.available_doctors_now ?? 0}
                                             </div>
                                             <div className="font-semibold text-emerald-700">Available</div>
                                         </div>
                                         <div className="rounded-xl bg-amber-50 border border-amber-200 p-2">
-                                            <div className="text-lg font-extrabold text-amber-800 font-mono">
+                                            <div className="text-lg font-extrabold text-amber-800 tabular-nums">
                                                 {(staff?.busy_or_on_break_doctors ?? 0) + (staff?.on_leave_today_doctors ?? 0)}
                                             </div>
                                             <div className="font-semibold text-amber-700">Busy / Leave</div>
                                         </div>
                                         <div className="rounded-xl bg-slate-50 border border-slate-200 p-2">
-                                            <div className="text-lg font-extrabold text-slate-800 font-mono">
+                                            <div className="text-lg font-extrabold text-slate-800 tabular-nums">
                                                 {staff?.unverified_doctors ?? 0}
                                             </div>
                                             <div className="font-semibold text-slate-600">Unverified PRC</div>
@@ -640,7 +645,7 @@ export default function AdminDashboard({
                                                 Actionable governance, credentialing, delivery, and capacity notices.
                                             </p>
                                         </div>
-                                        <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-mono text-xs font-bold">
+                                        <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 tabular-nums text-xs font-bold">
                                             {alerts.length}
                                         </span>
                                     </div>

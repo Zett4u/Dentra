@@ -269,7 +269,12 @@ class CalendarStreamController extends Controller
             return response()->json(['error' => 'CONTEXT_REQUIRED'], 403)->header('Cache-Control', 'no-store, private');
         }
 
-        if (! $this->capabilityResolver->can($user, 'appointments.view', $tenantContext, $branchContext)) {
+        $canSubscribe = $this->capabilityResolver->can($user, 'appointments.view', $tenantContext, $branchContext)
+            || $this->capabilityResolver->can($user, 'queue.view', $tenantContext, $branchContext)
+            || $this->capabilityResolver->can($user, 'queue.manage', $tenantContext, $branchContext)
+            || $this->capabilityResolver->can($user, 'visits.open', $tenantContext, $branchContext);
+
+        if (! $canSubscribe) {
             return response()->json(['error' => 'UNAUTHORIZED_CAPABILITY'], 403)->header('Cache-Control', 'no-store, private');
         }
 

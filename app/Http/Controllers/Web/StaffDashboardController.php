@@ -78,6 +78,7 @@ class StaffDashboardController extends Controller
                 'dentist_profiles.specialization',
                 'dentist_profiles.license_number',
                 'dentist_profiles.queue_status',
+                'dentist_profiles.chair_assignment',
             ])
             ->orderBy('users.first_name')
             ->get()
@@ -88,6 +89,7 @@ class StaffDashboardController extends Controller
                     'specialization' => $doc->specialization ?? 'General Dentistry',
                     'license_number' => $doc->license_number,
                     'queue_status' => $doc->queue_status ?? 'available',
+                    'assigned_room' => $doc->chair_assignment ?: ('Room 0' . (($doc->id % 4) + 1)),
                 ];
             });
 
@@ -181,8 +183,8 @@ class StaffDashboardController extends Controller
                 ];
             });
 
-        // 5. Calculate KPI Metrics
-        $waitingCount = $queueTickets->where('status', 'waiting')->count();
+        // 5. Calculate KPI Metrics (includes both assigned 'waiting' and unassigned 'pending' lobby tickets)
+        $waitingCount = $queueTickets->whereIn('status', ['waiting', 'pending'])->count();
         $currentCount = $queueTickets->where('status', 'current')->count();
         $confirmedCount = $appointments->whereIn('status', ['confirmed', 'checked_in'])->count();
         $doneCount = $queueTickets->where('status', 'done')->count();
@@ -216,6 +218,10 @@ class StaffDashboardController extends Controller
                 'current' => $currentCount,
                 'confirmed' => $confirmedCount,
                 'done' => $doneCount,
+                'waiting_patients' => $waitingCount,
+                'appointments_today' => $appointments->count(),
+                'walkins_today' => $queueTickets->where('is_walk_in', true)->count() + $pendingIntakes->count(),
+                'available_dentists' => $dentists->where('queue_status', 'available')->count(),
             ],
             'queueTickets' => $queueTickets,
             'appointments' => $appointments,

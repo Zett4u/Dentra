@@ -121,6 +121,7 @@ describe('Stage 9 UI Shell Refinement, Role Labels, Notifications & Subscription
 
     beforeEach(() => {
         vi.clearAllMocks();
+        document.cookie = 'saas_sidebar_open=true; path=/';
         mockPageProps = {
             __url: '/app/home',
             auth: {
@@ -416,29 +417,42 @@ describe('Stage 9 UI Shell Refinement, Role Labels, Notifications & Subscription
     // =========================================================================
     // 4. AppShellLayout.tsx
     // =========================================================================
-    describe('AppShellLayout.tsx universal drawer, header refinement & account context', () => {
-        it('starts drawer closed, toggles open/Escape, removes header branch pill, shows bell & human-readable role, preserves branch switcher inside user-menu-panel', () => {
+    describe('AppShellLayout.tsx persistent desktop sidebar, mobile drawer, header refinement & account context', () => {
+        it('renders persistent collapsible desktop sidebar, mobile off-canvas drawer with Escape close, removes header branch pill, shows bell & human-readable role, preserves branch switcher inside user-menu-panel', () => {
             const { container } = render(
                 <AppShellLayout activeSection="home" title="Home">
                     <div>Workspace Content</div>
                 </AppShellLayout>
             );
 
-            // Universal nav drawer starts off-canvas
-            const drawer = container.querySelector('#clinic-sidebar-nav') as HTMLElement;
-            expect(drawer).not.toBeNull();
-            expect(drawer).toHaveAttribute('data-open', 'false');
-            expect(drawer).toHaveAttribute('aria-hidden', 'true');
+            // Persistent desktop sidebar defaults to expanded (data-open="true")
+            const sidebar = container.querySelector('#clinic-sidebar-nav') as HTMLElement;
+            expect(sidebar).not.toBeNull();
+            expect(sidebar).toHaveAttribute('data-open', 'true');
+            expect(sidebar).toHaveAttribute('data-mobile-open', 'false');
 
-            // Clicking universal nav-drawer-toggle opens drawer
-            const toggle = screen.getByTestId('nav-drawer-toggle');
-            fireEvent.click(toggle);
-            expect(drawer).toHaveAttribute('data-open', 'true');
-            expect(drawer).toHaveAttribute('aria-hidden', 'false');
+            // Home link in sidebar is hidden on desktop (>= lg) and visible only on mobile (< lg)
+            const homeLink = container.querySelector('a[data-sidebar-id="home"]') as HTMLElement;
+            expect(homeLink).not.toBeNull();
+            expect(homeLink.className).toContain('lg:hidden');
 
-            // Escape closes drawer
+            // Header mobile brand link points to /app/home; desktop sidebar brand link points to /app/admin
+            expect(screen.getByTestId('header-brand-link')).toHaveAttribute('href', '/app/home');
+            expect(sidebar.querySelector('a')).toHaveAttribute('href', '/app/admin');
+
+            // Desktop collapse/expand toggle shrinks and re-expands sidebar
+            const collapseToggle = screen.getByTestId('sidebar-collapse-toggle');
+            fireEvent.click(collapseToggle);
+            expect(sidebar).toHaveAttribute('data-open', 'false');
+            fireEvent.click(collapseToggle);
+            expect(sidebar).toHaveAttribute('data-open', 'true');
+
+            // Mobile hamburger toggle opens off-canvas drawer; Escape closes it
+            const mobileToggle = screen.getByTestId('nav-drawer-toggle');
+            fireEvent.click(mobileToggle);
+            expect(sidebar).toHaveAttribute('data-mobile-open', 'true');
             fireEvent.keyDown(window, { key: 'Escape' });
-            expect(drawer).toHaveAttribute('data-open', 'false');
+            expect(sidebar).toHaveAttribute('data-mobile-open', 'false');
 
             // Zero header-active-branch-pill; real NotificationBell present
             expect(screen.queryByTestId('header-active-branch-pill')).not.toBeInTheDocument();

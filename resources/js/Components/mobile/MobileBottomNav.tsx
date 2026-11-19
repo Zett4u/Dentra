@@ -148,16 +148,16 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                                     />
                                 )}
                                 <i
-                                    className={`bi ${iconClass} text-[1.0625rem] sm:text-lg leading-none transition-transform duration-100 ease-out active:scale-90 ${
-                                        isActive ? 'text-[#0d9488]' : 'text-slate-500'
+                                    className={`bi ${iconClass} flex h-5 w-5 items-center justify-center text-[1.0625rem] sm:text-lg leading-none transition-transform duration-100 ease-out active:scale-90 ${
+                                        isActive ? 'text-[#0d9488]' : 'text-slate-600'
                                     }`}
                                     aria-hidden="true"
                                 />
                                 <span
-                                    className={`mt-1 text-[10px] tracking-tight leading-tight truncate max-w-full px-0.5 ${
+                                    className={`mt-1 text-[10.5px] sm:text-[11px] tracking-tight leading-tight truncate max-w-full px-0.5 ${
                                         isActive
                                             ? 'font-bold text-[#122a50]'
-                                            : 'font-medium text-slate-500'
+                                            : 'font-medium text-slate-600'
                                     }`}
                                 >
                                     {tab.label}

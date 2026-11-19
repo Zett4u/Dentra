@@ -166,8 +166,33 @@ class PublicQueueDisplayController extends Controller
     }
 
     /**
+     * Format patient name strictly for public display: LAST NAME, FIRST INITIAL
+     * Example: SANTOS, J. / DELA CRUZ, M.
+     * Prevents any full first names, ticket identifiers as names, or PHI leakage.
+     */
+    public static function formatPublicName(?string $lastName, ?string $firstName): string
+    {
+        $last = trim((string) $lastName);
+        $first = trim((string) $firstName);
+
+        if ($last === '' && $first === '') {
+            return 'PATIENT';
+        }
+        if ($first === '') {
+            return strtoupper($last);
+        }
+        if ($last === '') {
+            return strtoupper($first);
+        }
+
+        $initial = mb_substr($first, 0, 1, 'UTF-8');
+        return strtoupper($last) . ', ' . strtoupper($initial) . '.';
+    }
+
+    /**
      * Construct sanitized, zero-PHI public queue state.
-     * ZERO PHI INVARIANT: No patient names, phone numbers, emails, chart numbers, or diagnoses.
+     * ZERO PHI INVARIANT: No full patient names, phone numbers, emails, chart numbers, or diagnoses.
+     * Only LAST NAME, FIRST INITIAL is broadcast.
      */
     private function buildQueueState(int $tenantId, int $branchId, ?string $clinicName, ?string $branchName): array
     {
@@ -175,23 +200,32 @@ class PublicQueueDisplayController extends Controller
         $timezone = $branch?->getTimezone() ?? 'Asia/Manila';
         $today = CarbonImmutable::now($timezone)->format('Y-m-d');
 
-        // 1. Serving Tickets (Now Serving in Consultation Chairs)
+        // 1. Serving Tickets (Now Calling / In Consultation Chairs - Multi-Doctor Capable)
         $servingTickets = QueueTicket::where('tenant_id', $tenantId)
             ->where('branch_id', $branchId)
             ->where('queue_date', $today)
             ->where('status', 'current')
-            ->with(['dentist'])
+            ->with(['dentist.dentistProfiles', 'patient'])
             ->orderBy('started_at', 'desc')
             ->get()
-            ->map(function (QueueTicket $t) {
+            ->map(function (QueueTicket $t) use ($tenantId) {
                 $docName = User::formatDoctorName($t->dentist, 'Attending Dentist');
+                $patientPublicName = $t->patient
+                    ? self::formatPublicName($t->patient->last_name, $t->patient->first_name)
+                    : 'PATIENT';
+                $chairOrRoom = $t->dentist?->dentistProfiles?->firstWhere('tenant_id', $tenantId)?->chair_assignment;
+                $roomName = $chairOrRoom ?: ('Room 0' . (($t->dentist_user_id % 4) + 1));
 
                 return [
                     'id' => (int) $t->id,
                     'queue_code' => $t->queue_code,
                     'queue_number' => (int) $t->queue_number,
                     'status' => 'current',
+                    'patient_name' => $patientPublicName,
+                    'patient_public_name' => $patientPublicName,
                     'dentist_name' => $docName,
+                    'room_name' => 'Consultation Room',
+                    'instruction' => 'PROCEED TO ROOM',
                     'is_walk_in' => (bool) $t->is_walk_in,
                     'started_at' => $t->started_at ? $t->started_at->format('g:i A') : null,
                 ];
@@ -199,16 +233,31 @@ class PublicQueueDisplayController extends Controller
             ->values()
             ->toArray();
 
-        // 2. Waiting Tickets (In Order of Queue Sequence)
-        $waitingTickets = QueueTicket::where('tenant_id', $tenantId)
+        // 2. Waiting Tickets (Strict Priority: Checked-in Appointments > Walk-Ins FIFO; includes assigned 'waiting' & unassigned 'pending')
+        $allWaiting = QueueTicket::where('tenant_id', $tenantId)
             ->where('branch_id', $branchId)
             ->where('queue_date', $today)
-            ->where('status', 'waiting')
-            ->with(['dentist'])
+            ->whereIn('status', ['waiting', 'pending'])
+            ->with(['dentist.dentistProfiles', 'scheduledDentist.dentistProfiles', 'patient', 'appointment'])
+            ->orderByRaw('CASE WHEN is_walk_in = false THEN 0 ELSE 1 END ASC')
+            ->orderByRaw("
+                CASE 
+                    WHEN scheduled_start_at IS NOT NULL AND queue_type != 'open_time' THEN scheduled_start_at 
+                    ELSE check_in_time 
+                END ASC
+            ")
+            ->orderBy('check_in_time', 'asc')
             ->orderBy('queue_number', 'asc')
-            ->get()
+            ->get();
+
+        // Format generic waiting tickets (backwards-compatible)
+        $waitingTickets = $allWaiting
             ->map(function (QueueTicket $t, int $index) {
-                $docName = User::formatDoctorName($t->dentist, 'Any Available Doctor');
+                $assignedDoc = $t->scheduledDentist ?: $t->dentist;
+                $docName = $assignedDoc ? User::formatDoctorName($assignedDoc) : 'Any Available Doctor';
+                $patientPublicName = $t->patient
+                    ? self::formatPublicName($t->patient->last_name, $t->patient->first_name)
+                    : 'PATIENT';
 
                 return [
                     'id' => (int) $t->id,
@@ -216,12 +265,69 @@ class PublicQueueDisplayController extends Controller
                     'queue_number' => (int) $t->queue_number,
                     'position' => $index + 1,
                     'status' => 'waiting',
+                    'patient_name' => $patientPublicName,
+                    'patient_public_name' => $patientPublicName,
                     'dentist_name' => $docName,
                     'is_walk_in' => (bool) $t->is_walk_in,
+                    'appointment_time' => $t->appointment?->scheduled_start_at ? $t->appointment->scheduled_start_at->format('g:i A') : ($t->scheduled_start_at ? $t->scheduled_start_at->format('g:i A') : null),
                     'check_in_time' => $t->check_in_time ? $t->check_in_time->format('g:i A') : null,
                 ];
             })
             ->values()
+            ->toArray();
+
+        // Separate Column 1: Appointed Tickets
+        $appointedTickets = $allWaiting
+            ->filter(fn (QueueTicket $t) => ! $t->is_walk_in)
+            ->values()
+            ->map(function (QueueTicket $t, int $index) {
+                $assignedDoc = $t->scheduledDentist ?: $t->dentist;
+                $docName = $assignedDoc ? User::formatDoctorName($assignedDoc) : 'Any Available Doctor';
+                $patientPublicName = $t->patient
+                    ? self::formatPublicName($t->patient->last_name, $t->patient->first_name)
+                    : 'PATIENT';
+
+                return [
+                    'id' => (int) $t->id,
+                    'queue_code' => $t->queue_code,
+                    'queue_number' => (int) $t->queue_number,
+                    'position' => $index + 1,
+                    'status' => 'waiting',
+                    'patient_name' => $patientPublicName,
+                    'patient_public_name' => $patientPublicName,
+                    'dentist_name' => $docName,
+                    'is_walk_in' => false,
+                    'appointment_time' => $t->appointment?->scheduled_start_at ? $t->appointment->scheduled_start_at->format('g:i A') : ($t->scheduled_start_at ? $t->scheduled_start_at->format('g:i A') : null),
+                    'check_in_time' => $t->check_in_time ? $t->check_in_time->format('g:i A') : null,
+                ];
+            })
+            ->toArray();
+
+        // Separate Column 2: Walk-In Tickets (FIFO)
+        $walkInTickets = $allWaiting
+            ->filter(fn (QueueTicket $t) => (bool) $t->is_walk_in)
+            ->values()
+            ->map(function (QueueTicket $t, int $index) {
+                $assignedDoc = $t->dentist ?: $t->scheduledDentist;
+                $docName = $assignedDoc ? User::formatDoctorName($assignedDoc) : 'First Available Doctor';
+                $patientPublicName = $t->patient
+                    ? self::formatPublicName($t->patient->last_name, $t->patient->first_name)
+                    : 'PATIENT';
+
+                return [
+                    'id' => (int) $t->id,
+                    'queue_code' => $t->queue_code,
+                    'queue_number' => (int) $t->queue_number,
+                    'position' => $index + 1,
+                    'status' => 'waiting',
+                    'patient_name' => $patientPublicName,
+                    'patient_public_name' => $patientPublicName,
+                    'dentist_name' => $docName,
+                    'is_walk_in' => true,
+                    'appointment_time' => null,
+                    'check_in_time' => $t->check_in_time ? $t->check_in_time->format('g:i A') : null,
+                ];
+            })
             ->toArray();
 
         $completedCount = QueueTicket::where('tenant_id', $tenantId)
@@ -235,11 +341,16 @@ class PublicQueueDisplayController extends Controller
             'branchName' => $branchName ?? 'Main Branch',
             'branchTimezone' => $timezone,
             'todayDate' => CarbonImmutable::now($timezone)->format('l, F j, Y'),
+            'todayDateFormatted' => strtoupper(CarbonImmutable::now($timezone)->format('l, F j, Y')),
             'servingTickets' => $servingTickets,
             'waitingTickets' => $waitingTickets,
+            'appointedTickets' => $appointedTickets,
+            'walkInTickets' => $walkInTickets,
             'stats' => [
                 'serving_count' => count($servingTickets),
                 'waiting_count' => count($waitingTickets),
+                'appointed_count' => count($appointedTickets),
+                'walkin_count' => count($walkInTickets),
                 'completed_count' => $completedCount,
             ],
         ];

@@ -346,7 +346,7 @@ export function NotificationBell({ initialUnreadCount = 0, className = '' }: Not
                     data-testid="notification-panel"
                     role="region"
                     aria-label="Notifications"
-                    className="animate-fade-in fixed top-[calc(var(--mobile-header-total,56px)+0.5rem)] right-3 z-[1060] w-[min(calc(100vw-1.5rem),22rem)] overflow-hidden rounded-2xl border border-slate-200/80 bg-white/96 backdrop-blur-xl shadow-xl sm:absolute sm:top-full sm:right-0 sm:mt-2"
+                    className="animate-fade-in fixed top-[calc(var(--mobile-header-total,56px)+0.5rem)] right-3 z-[1060] w-[min(calc(100vw-1.5rem),22rem)] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl sm:absolute sm:top-full sm:right-0 sm:mt-2"
                 >
                     {/* Header */}
                     <div className="flex items-center justify-between gap-2 border-b border-slate-200/80 px-4 py-3">

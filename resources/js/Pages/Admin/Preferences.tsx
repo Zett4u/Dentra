@@ -1,10 +1,13 @@
-import React, { useState } from 'react';
-import { Head, router } from '@inertiajs/react';
+import React, { useMemo, useState } from 'react';
+import { Head, Link, router } from '@inertiajs/react';
 import axios from 'axios';
 import { AdminModuleNav } from '@/Components/Admin/AdminModuleNav';
 import type { AdminBaseProps, ClinicSettings, FoundationProcedureTemplate } from '@/Components/Admin/types';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
-import { PageHeader } from '@/Components/ui/PageHeader';
+import { ConfirmDialog } from '@/Components/ui/ConfirmDialog';
+import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
+import { StatusBadge } from '@/Components/ui/StatusBadge';
+import { TableToolbar } from '@/Components/ui/TableToolbar';
 import { extractAxiosError } from '@/lib/httpErrors';
 
 interface AdminPreferencesProps extends AdminBaseProps {
@@ -42,9 +45,11 @@ export default function AdminPreferences({
     const [logoPreviewUrl, setLogoPreviewUrl] = useState<string | null>(null);
     const [isUploadingLogo, setIsUploadingLogo] = useState(false);
     const [isRemovingLogo, setIsRemovingLogo] = useState(false);
+    const [showRemoveLogoConfirm, setShowRemoveLogoConfirm] = useState(false);
     const [tplKeyword, setTplKeyword] = useState('');
     const [tplFinding, setTplFinding] = useState('');
     const [tplFee, setTplFee] = useState('');
+    const [tplSearch, setTplSearch] = useState('');
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [actionMessage, setActionMessage] = useState<string | null>(null);
     const [actionError, setActionError] = useState<string | null>(null);
@@ -98,11 +103,13 @@ export default function AdminPreferences({
             if (res.data?.success) {
                 setSelectedLogoFile(null);
                 setLogoPreviewUrl(null);
+                setShowRemoveLogoConfirm(false);
                 setActionMessage(res.data.message || 'Clinic branding logo removed.');
                 router.reload();
             }
         } catch (err: unknown) {
             setActionError(extractAxiosError(err, 'Failed to remove clinic branding logo.'));
+            setShowRemoveLogoConfirm(false);
         } finally {
             setIsRemovingLogo(false);
         }
@@ -160,6 +167,48 @@ export default function AdminPreferences({
         }
     };
 
+    const filteredTemplates = useMemo(() => {
+        const needle = tplSearch.trim().toLowerCase();
+        if (!needle) return procedureTemplates;
+        return procedureTemplates.filter(
+            (pt) =>
+                pt.trigger_keyword.toLowerCase().includes(needle) ||
+                pt.finding_text.toLowerCase().includes(needle)
+        );
+    }, [procedureTemplates, tplSearch]);
+
+    const procedureColumns = useMemo<DataTableColumn<FoundationProcedureTemplate>[]>(
+        () => [
+            {
+                key: 'trigger_keyword',
+                header: 'Keyword',
+                kind: 'text',
+                sortValue: (pt) => pt.trigger_keyword,
+                render: (pt) => (
+                    <code className="inline-flex rounded-md bg-indigo-50 px-2 py-0.5 font-mono text-xs font-semibold text-indigo-700">
+                        {pt.trigger_keyword}
+                    </code>
+                ),
+            },
+            {
+                key: 'finding_text',
+                header: 'Procedure / Service Name',
+                kind: 'text',
+                sortValue: (pt) => pt.finding_text,
+                render: (pt) => <span className="font-medium text-slate-900">{pt.finding_text}</span>,
+            },
+            {
+                key: 'default_fee',
+                header: 'Default Fee',
+                kind: 'currency',
+                sortValue: (pt) => Number(pt.default_fee),
+                render: (pt) =>
+                    `₱${Number(pt.default_fee).toLocaleString('en-PH', { minimumFractionDigits: 2 })}`,
+            },
+        ],
+        []
+    );
+
     return (
         <AppShellLayout
             user={auth?.user ?? null}
@@ -173,21 +222,72 @@ export default function AdminPreferences({
         >
             <Head title="Clinic Settings & Fee Catalog · Clinic Admin · DENTRA" />
 
-            <PageHeader
-                eyebrow={`Clinic Administration · ${tenant?.name || 'Dental Practice'}`}
-                title="Clinic Settings, Clinical Preferences &amp; Fee Catalog"
-                subtitle="Configure workflow structure (Solo / Team / Hybrid), default encounter charting view, reply-to routing, and clinic service fees."
-            />
+            <div className="space-y-5 min-w-0 max-w-full">
+                <header className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-2xs">
+                    <nav
+                        aria-label="Clinic Administration Breadcrumb"
+                        data-testid="admin-breadcrumb"
+                        className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-100 text-xs"
+                    >
+                        <div className="flex items-center gap-1.5 text-slate-500 min-w-0">
+                            <Link
+                                href="/app/admin"
+                                data-testid="breadcrumb-admin-home"
+                                className="inline-flex items-center gap-1.5 font-semibold text-[#122a50] hover:underline no-underline shrink-0"
+                            >
+                                <i className="bi bi-speedometer2" aria-hidden="true" />
+                                <span>Admin Dashboard</span>
+                            </Link>
+                            <span className="text-slate-300" aria-hidden="true">/</span>
+                            <span className="font-bold text-slate-800 truncate">Clinic Settings</span>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                            {seatGovernance && (
+                                <span
+                                    data-testid="admin-nav-plan-summary"
+                                    className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-600 tabular-nums"
+                                >
+                                    <span>Plan: {seatGovernance.plan_code.replace('dentra_', '').replace('clinic-', '').toUpperCase()}</span>
+                                    <span>•</span>
+                                    <span>Seats: {seatGovernance.reserved_seats}/{seatGovernance.max_users}</span>
+                                    {seatGovernance.subscription_version ? (
+                                        <>
+                                            <span>•</span>
+                                            <span>v{seatGovernance.subscription_version}</span>
+                                        </>
+                                    ) : null}
+                                </span>
+                            )}
+                            <Link
+                                href="/app/admin"
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 transition no-underline"
+                            >
+                                <i className="bi bi-arrow-left" aria-hidden="true" />
+                                <span>Back to Overview</span>
+                            </Link>
+                        </div>
+                    </nav>
 
-            <div className="space-y-6 mt-4">
-                <AdminModuleNav
-                    activeModule="settings"
-                    seatGovernance={seatGovernance}
-                    adminPermissions={adminPermissions}
-                    actionMessage={actionMessage}
-                    actionError={actionError}
-                    isReadOnly={isReadOnly}
-                />
+                    <div className="min-w-0 flex-1">
+                        <h1 className="text-lg font-bold tracking-tight text-[#122a50] sm:text-xl">
+                            Clinic Settings, Clinical Preferences &amp; Fee Catalog
+                        </h1>
+                        <p className="mt-0.5 text-xs text-slate-500 max-w-2xl">
+                            Configure clinic branding, workflow mode, default charting layout, and standard service fees.
+                        </p>
+                    </div>
+                </header>
+
+                {(isReadOnly || actionMessage || actionError) && (
+                    <AdminModuleNav
+                        activeModule="dashboard"
+                        seatGovernance={seatGovernance}
+                        adminPermissions={adminPermissions}
+                        actionMessage={actionMessage}
+                        actionError={actionError}
+                        isReadOnly={isReadOnly}
+                    />
+                )}
 
                 <div className="space-y-6" data-testid="clinical-preferences-panel">
                     {/* Clinic Branding & Identity Card */}
@@ -203,10 +303,9 @@ export default function AdminPreferences({
                                 </p>
                             </div>
                             {tenant?.logo_url && (
-                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-bold">
-                                    <i className="bi bi-check-circle-fill text-xs" />
-                                    <span>Branding Active</span>
-                                </span>
+                                <StatusBadge tone="success" icon="bi-check-circle-fill">
+                                    Branding Active
+                                </StatusBadge>
                             )}
                         </div>
 
@@ -237,7 +336,7 @@ export default function AdminPreferences({
                                 )}
                             </div>
 
-                            <div className="flex-1 space-y-3">
+                            <div className="flex-1 min-w-0 space-y-3">
                                 <div>
                                     <label className="block text-xs font-bold text-slate-700 mb-1">
                                         Select Image File (PNG, JPG, WebP · Max 2MB · SVG disallowed)
@@ -285,7 +384,7 @@ export default function AdminPreferences({
                                     {tenant?.logo_url && !isReadOnly && (
                                         <button
                                             type="button"
-                                            onClick={handleRemoveLogo}
+                                            onClick={() => setShowRemoveLogoConfirm(true)}
                                             disabled={isRemovingLogo || isUploadingLogo}
                                             data-testid="btn-remove-logo"
                                             className="inline-flex items-center justify-center min-h-[44px] md:min-h-9 gap-1.5 px-3 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold transition-colors disabled:opacity-50 cursor-pointer w-full sm:w-auto"
@@ -528,7 +627,7 @@ export default function AdminPreferences({
                                         type="submit"
                                         data-testid="btn-save-clinical-preferences"
                                         disabled={isSubmitting}
-                                        className="inline-flex items-center justify-center min-h-[44px] md:min-h-9 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs disabled:opacity-50 w-full sm:w-auto"
+                                        className="inline-flex items-center justify-center min-h-[44px] md:min-h-9 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs disabled:opacity-50 w-full sm:w-auto cursor-pointer"
                                     >
                                         {isSubmitting ? 'Saving...' : 'Save Clinical Preferences'}
                                     </button>
@@ -537,113 +636,135 @@ export default function AdminPreferences({
                         </form>
                     </div>
 
-                    <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs">
-                        <div className="px-5 py-4 border-b border-slate-100">
-                            <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
-                                Clinic Service &amp; Procedure Fee Catalog ({procedureTemplates.length})
-                            </h3>
-                        </div>
+                    <DataTable<FoundationProcedureTemplate>
+                        caption="Clinic Service and Procedure Fee Catalog"
+                        columns={procedureColumns}
+                        data={filteredTemplates}
+                        getRowKey={(pt) => String(pt.id)}
+                        density="compact"
+                        testId="procedure-templates-table"
+                        className="rounded-2xl"
+                        clientPagination={{
+                            initialPageSize: 10,
+                            pageSizeOptions: [10, 25, 50, 100],
+                            itemLabel: 'procedures',
+                        }}
+                        toolbar={
+                            <div>
+                                <div className="px-4 py-4 sm:px-6 border-b border-slate-100">
+                                    <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
+                                        Clinic Service &amp; Procedure Fee Catalog ({procedureTemplates.length})
+                                    </h3>
+                                </div>
 
-                        {!isReadOnly && (
-                            <form
-                                onSubmit={handleSaveProcedureTemplate}
-                                className="p-4 bg-slate-50 border-b border-slate-200 grid grid-cols-1 sm:grid-cols-5 gap-3 items-end"
-                            >
-                                <div>
-                                    <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
-                                        Trigger Keyword *
-                                    </label>
-                                    <input
-                                        type="text"
-                                        required
-                                        data-testid="input-tpl-keyword"
-                                        value={tplKeyword}
-                                        onChange={(e) => setTplKeyword(e.target.value)}
-                                        placeholder="e.g. prophy"
-                                        className="w-full px-3 py-2 min-h-[44px] md:min-h-9 rounded-lg border border-slate-300 text-base sm:text-xs font-mono"
-                                    />
-                                </div>
-                                <div className="sm:col-span-2">
-                                    <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
-                                        Procedure / Finding Name *
-                                    </label>
-                                    <input
-                                        type="text"
-                                        required
-                                        data-testid="input-tpl-finding"
-                                        value={tplFinding}
-                                        onChange={(e) => setTplFinding(e.target.value)}
-                                        placeholder="e.g. Oral Prophylaxis (Scaling & Polishing)"
-                                        className="w-full px-3 py-2 min-h-[44px] md:min-h-9 rounded-lg border border-slate-300 text-base sm:text-xs"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
-                                        Default Fee (PHP) *
-                                    </label>
-                                    <input
-                                        type="number"
-                                        step="0.01"
-                                        min="0"
-                                        required
-                                        data-testid="input-tpl-fee"
-                                        value={tplFee}
-                                        onChange={(e) => setTplFee(e.target.value)}
-                                        placeholder="1500.00"
-                                        className="w-full px-3 py-2 min-h-[44px] md:min-h-9 rounded-lg border border-slate-300 text-base sm:text-xs font-mono"
-                                    />
-                                </div>
-                                <div>
-                                    <button
-                                        type="submit"
-                                        data-testid="btn-save-procedure-template"
-                                        disabled={isSubmitting}
-                                        className="w-full inline-flex items-center justify-center min-h-[44px] md:min-h-9 px-3 py-2 rounded-lg bg-[#122a50] text-white text-xs font-bold hover:bg-slate-800 transition"
+                                {!isReadOnly && (
+                                    <form
+                                        onSubmit={handleSaveProcedureTemplate}
+                                        className="p-4 sm:px-6 bg-slate-50/80 border-b border-slate-200 grid grid-cols-1 sm:grid-cols-5 gap-3 items-end"
                                     >
-                                        + Save Service
-                                    </button>
-                                </div>
-                            </form>
-                        )}
+                                        <div>
+                                            <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                                                Trigger Keyword *
+                                            </label>
+                                            <input
+                                                type="text"
+                                                required
+                                                data-testid="input-tpl-keyword"
+                                                value={tplKeyword}
+                                                onChange={(e) => setTplKeyword(e.target.value)}
+                                                placeholder="e.g. prophy"
+                                                className="w-full px-3 py-2 min-h-[44px] md:min-h-9 rounded-lg border border-slate-300 bg-white text-base sm:text-xs font-mono"
+                                            />
+                                        </div>
+                                        <div className="sm:col-span-2">
+                                            <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                                                Procedure / Finding Name *
+                                            </label>
+                                            <input
+                                                type="text"
+                                                required
+                                                data-testid="input-tpl-finding"
+                                                value={tplFinding}
+                                                onChange={(e) => setTplFinding(e.target.value)}
+                                                placeholder="e.g. Oral Prophylaxis (Scaling & Polishing)"
+                                                className="w-full px-3 py-2 min-h-[44px] md:min-h-9 rounded-lg border border-slate-300 bg-white text-base sm:text-xs"
+                                            />
+                                        </div>
+                                        <div>
+                                            <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                                                Default Fee (PHP) *
+                                            </label>
+                                            <input
+                                                type="number"
+                                                step="0.01"
+                                                min="0"
+                                                required
+                                                data-testid="input-tpl-fee"
+                                                value={tplFee}
+                                                onChange={(e) => setTplFee(e.target.value)}
+                                                placeholder="1500.00"
+                                                className="w-full px-3 py-2 min-h-[44px] md:min-h-9 rounded-lg border border-slate-300 bg-white text-base sm:text-xs font-mono"
+                                            />
+                                        </div>
+                                        <div>
+                                            <button
+                                                type="submit"
+                                                data-testid="btn-save-procedure-template"
+                                                disabled={isSubmitting}
+                                                className="w-full inline-flex items-center justify-center min-h-[44px] md:min-h-9 px-3 py-2 rounded-lg bg-[#122a50] text-white text-xs font-bold hover:bg-slate-800 transition cursor-pointer disabled:opacity-50"
+                                            >
+                                                + Save Service
+                                            </button>
+                                        </div>
+                                    </form>
+                                )}
 
-                        <div className="overflow-x-auto -mx-3 px-3 sm:mx-0 sm:px-0">
-                            <table className="w-full text-left text-xs border-collapse min-w-[500px]">
-                                <thead>
-                                    <tr className="bg-slate-50 text-slate-600 font-bold uppercase tracking-wider border-b border-slate-200 text-[11px]">
-                                        <th className="py-2.5 px-4">Keyword</th>
-                                        <th className="py-2.5 px-4">Procedure / Service Name</th>
-                                        <th className="py-2.5 px-4 text-right">Default Fee</th>
-                                    </tr>
-                                </thead>
-                                <tbody className="divide-y divide-slate-100">
-                                    {procedureTemplates.length === 0 ? (
-                                        <tr>
-                                            <td colSpan={3} className="py-6 text-center text-slate-400 italic">
-                                                No custom procedure templates added yet.
-                                            </td>
-                                        </tr>
-                                    ) : (
-                                        procedureTemplates.map((pt) => (
-                                            <tr key={pt.id}>
-                                                <td className="py-2.5 px-4 font-mono font-bold text-indigo-700">
-                                                    {pt.trigger_keyword}
-                                                </td>
-                                                <td className="py-2.5 px-4 font-semibold text-slate-800">
-                                                    {pt.finding_text}
-                                                </td>
-                                                <td className="py-2.5 px-4 text-right font-mono font-bold text-slate-900">
-                                                    ₱{Number(pt.default_fee).toLocaleString('en-PH', { minimumFractionDigits: 2 })}
-                                                </td>
-                                            </tr>
-                                        ))
-                                    )}
-                                </tbody>
-                            </table>
-                        </div>
-                    </div>
+                                <TableToolbar
+                                    embedded
+                                    testId="procedure-templates-toolbar"
+                                    search={{
+                                        value: tplSearch,
+                                        onChange: setTplSearch,
+                                        placeholder: 'Search procedures by trigger keyword or service name...',
+                                        label: 'Search procedure templates',
+                                    }}
+                                    hasActiveFilters={Boolean(tplSearch.trim())}
+                                    onResetFilters={() => setTplSearch('')}
+                                />
+                            </div>
+                        }
+                        emptyState={
+                            tplSearch.trim()
+                                ? {
+                                      icon: 'bi-search',
+                                      title: 'No matching procedure templates',
+                                      description: 'Clear your search query to view all configured services.',
+                                      secondaryActionLabel: 'Clear search',
+                                      onSecondaryAction: () => setTplSearch(''),
+                                  }
+                                : {
+                                      icon: 'bi-card-checklist',
+                                      title: 'No custom procedure templates added yet',
+                                      description:
+                                          'Add a trigger keyword, service description, and default fee above to speed up charting and billing.',
+                                  }
+                        }
+                    />
                 </div>
             </div>
+
+            <ConfirmDialog
+                open={showRemoveLogoConfirm}
+                onOpenChange={setShowRemoveLogoConfirm}
+                destructive
+                busy={isRemovingLogo}
+                busyLabel="Removing…"
+                title="Remove clinic branding logo?"
+                description="Your clinic logo will be removed from patient printouts, prescription headers, invoices, and navigation until a new logo is uploaded."
+                confirmLabel="Remove Logo"
+                onConfirm={handleRemoveLogo}
+                testId="confirm-remove-logo"
+            />
         </AppShellLayout>
     );
 }
-

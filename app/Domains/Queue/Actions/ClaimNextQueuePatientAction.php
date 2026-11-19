@@ -138,6 +138,7 @@ class ClaimNextQueuePatientAction
                         ->orWhere('queue_type', 'open_time')
                         ->orWhere('scheduled_start_at', '<=', $dueWindow);
                 })
+                ->orderByRaw("CASE WHEN is_walk_in = false THEN 0 ELSE 1 END ASC")
                 ->orderByRaw("
                     CASE 
                         WHEN scheduled_start_at IS NOT NULL AND queue_type != 'open_time' THEN scheduled_start_at 
@@ -154,7 +155,7 @@ class ClaimNextQueuePatientAction
                 $candidate = QueueTicket::where('tenant_id', $tenantId)
                     ->where('branch_id', $branchId)
                     ->where('queue_date', $today)
-                    ->where('status', 'waiting')
+                    ->whereIn('status', ['waiting', 'pending'])
                     ->where(function ($q) use ($dentistUserId) {
                         $q->whereNull('dentist_user_id')
                             ->orWhere('dentist_user_id', '!=', $dentistUserId);
@@ -165,6 +166,7 @@ class ClaimNextQueuePatientAction
                             ->orWhere('is_walk_in', true)
                             ->orWhere('scheduled_start_at', '<=', $dueWindow);
                     })
+                    ->orderByRaw("CASE WHEN is_walk_in = false THEN 0 ELSE 1 END ASC")
                     ->orderByRaw("
                         CASE 
                             WHEN scheduled_start_at IS NOT NULL AND queue_type != 'open_time' THEN scheduled_start_at 
@@ -182,11 +184,12 @@ class ClaimNextQueuePatientAction
                 $candidate = QueueTicket::where('tenant_id', $tenantId)
                     ->where('branch_id', $branchId)
                     ->where('queue_date', $today)
-                    ->where('status', 'waiting')
+                    ->whereIn('status', ['waiting', 'pending'])
                     ->orderByRaw(
                         'CASE WHEN dentist_user_id = ? OR scheduled_dentist_user_id = ? THEN 1 ELSE 2 END ASC',
                         [$dentistUserId, $dentistUserId]
                     )
+                    ->orderByRaw('CASE WHEN is_walk_in = false THEN 0 ELSE 1 END ASC')
                     ->orderBy('check_in_time', 'asc')
                     ->orderBy('queue_number', 'asc')
                     ->lockForUpdate()
