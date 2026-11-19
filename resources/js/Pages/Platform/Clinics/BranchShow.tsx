@@ -1,5 +1,6 @@
 import { Head, Link } from '@inertiajs/react';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
+import { formatRoleLabel } from '@/lib/roleLabels';
 
 interface BranchDetailProps {
     branch: {
@@ -122,7 +123,7 @@ export default function BranchShow({ branch }: BranchDetailProps) {
                                     <tr key={s.user_id} className="hover:bg-slate-50/50">
                                         <td className="py-3 px-4 font-bold text-slate-900">{s.name}</td>
                                         <td className="py-3 px-4 font-mono text-slate-600">{s.email}</td>
-                                        <td className="py-3 px-4 capitalize font-semibold text-slate-700">{s.role.replace('_', ' ')}</td>
+                                        <td className="py-3 px-4 font-semibold text-slate-700">{formatRoleLabel(s.role)}</td>
                                         <td className="py-3 px-4 text-center">
                                             <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${s.status === 'active' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>
                                                 {s.status}

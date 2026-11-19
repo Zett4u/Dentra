@@ -197,6 +197,7 @@ describe('Stage 6 Hardening Frontend Regression Suite (FE-S6-01..12 & REQ-MODA-1
         );
 
         expect(screen.getByText('Shell Content')).toBeInTheDocument();
+        fireEvent.click(screen.getByTestId('nav-drawer-toggle'));
         const dashboardLinks = screen.getAllByRole('link', { name: /Dashboard/i });
         expect(dashboardLinks.length).toBeGreaterThan(0);
     });

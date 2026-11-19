@@ -14,6 +14,7 @@ use App\Models\ClinicalFollowUp;
 use App\Models\PatientVisit;
 use App\Models\PaymentTransaction;
 use App\Models\QueueTicket;
+use App\Models\TenantMembership;
 use App\Models\User;
 use App\Models\WalkInIntake;
 use App\Models\WorkforceInvitation;
@@ -56,9 +57,11 @@ class MobileHomeController extends Controller
 
         $tenantId = (int) $tenantContext->getTenantId();
         $branchId = $branchContext ? (int) $branchContext->getBranchId() : 0;
-        $membership = $user->getActiveTenantMembership($tenantId);
+        $membership = $this->resolveActiveTenantMembership($request, $user, $tenantId);
         $role = $membership?->role ?? $tenantContext->getRole();
         $effectiveAccess = $this->entitlementResolver->resolveForTenant($tenantId);
+        $capabilities = $this->resolveRequestCapabilities($request, $user, $tenantContext, $branchContext);
+        $can = static fn (string $cap): bool => ! empty($capabilities[$cap]);
 
         $branch = $branchContext?->getBranch() ?: Branch::where('tenant_id', $tenantId)->find($branchId);
         $branchTz = $branch?->getTimezone() ?? ($tenantContext->getTimezone() ?: 'Asia/Manila');
@@ -69,8 +72,8 @@ class MobileHomeController extends Controller
         $todayEndUtc = $nowLocal->endOfDay()->utc();
 
         $isDentalAssistant = ($role === 'staff' && ($membership?->staff_category ?? '') === 'dental_assistant');
-        $isVerifiedDoctor = $user->isVerifiedDentist($tenantId);
         $isAdmin = $tenantContext->isAdmin() || in_array($role, ['org_owner', 'admin', 'branch_admin'], true);
+        $isVerifiedDoctor = ($role === 'doctor' || $isAdmin) && $user->isVerifiedDentist($tenantId);
         $displayRole = $isDentalAssistant ? 'dental_assistant' : $role;
 
         // Determine role-aware primary workspace destination
@@ -210,8 +213,7 @@ class MobileHomeController extends Controller
                 ->where('arrival_day', $today)
                 ->count();
 
-            $canViewAppointments = $this->capabilityResolver->can($user, 'appointments.view', $tenantContext, $branchContext)
-                || $this->capabilityResolver->can($user, 'reminders.view', $tenantContext, $branchContext);
+            $canViewAppointments = $can('appointments.view') || $can('reminders.view');
 
             $pendingConfirmCount = $canViewAppointments
                 ? Appointment::where('tenant_id', $tenantId)
@@ -289,7 +291,7 @@ class MobileHomeController extends Controller
                 ->count();
 
             $canViewBilling = ($effectiveAccess->hasFeature('clinic_billing') || $effectiveAccess->hasFeature('billing'))
-                && $this->capabilityResolver->can($user, 'billing.view', $tenantContext, $branchContext);
+                && $can('billing.view');
 
             $todayCollected = 0.0;
             if ($canViewBilling) {
@@ -361,7 +363,7 @@ class MobileHomeController extends Controller
         // ---------------------------------------------------------------------
         // Upcoming Appointments (Max 5, zero clinical notes, zero PHI diagnosis)
         // ---------------------------------------------------------------------
-        $canViewAppointments = $this->capabilityResolver->can($user, 'appointments.view', $tenantContext, $branchContext);
+        $canViewAppointments = $can('appointments.view');
         $upcomingAppointments = [];
 
         if ($canViewAppointments) {
@@ -429,7 +431,7 @@ class MobileHomeController extends Controller
         $reminders = [];
 
         // 1. Unconfirmed appointments reminder
-        if ($pendingConfirmCount > 0 && ($canViewAppointments || $this->capabilityResolver->can($user, 'reminders.view', $tenantContext, $branchContext))) {
+        if ($pendingConfirmCount > 0 && ($canViewAppointments || $can('reminders.view'))) {
             $reminders[] = [
                 'id' => 'unconfirmed_appointments',
                 'title' => "{$pendingConfirmCount} Pending Confirmation".($pendingConfirmCount > 1 ? 's' : ''),
@@ -459,7 +461,7 @@ class MobileHomeController extends Controller
         }
 
         // 3. Pending workforce invitations (admin/owner only)
-        if ($isAdmin && $this->capabilityResolver->can($user, 'users.manage', $tenantContext, $branchContext)) {
+        if ($isAdmin && $can('users.manage')) {
             $pendingInvitesCount = WorkforceInvitation::where('tenant_id', $tenantId)
                 ->whereNull('accepted_at')
                 ->whereNull('revoked_at')
@@ -607,15 +609,16 @@ class MobileHomeController extends Controller
 
         $tenantId = (int) $tenantContext->getTenantId();
         $branchId = $branchContext ? (int) $branchContext->getBranchId() : 0;
-        $membership = $user->getActiveTenantMembership($tenantId);
+        $membership = $this->resolveActiveTenantMembership($request, $user, $tenantId);
         $role = $membership?->role ?? $tenantContext->getRole();
         $isAdmin = $tenantContext->isAdmin() || in_array($role, ['org_owner', 'admin', 'branch_admin'], true);
         $effectiveAccess = $this->entitlementResolver->resolveForTenant($tenantId);
+        $capabilities = $this->resolveRequestCapabilities($request, $user, $tenantContext, $branchContext);
+        $can = static fn (string $cap): bool => ! empty($capabilities[$cap]);
 
         // 1. Pending Follow-Ups count (if authorized)
         $canFollowUp = $effectiveAccess->hasFeature('follow_up')
-            && ($this->capabilityResolver->can($user, 'reminders.view', $tenantContext, $branchContext)
-                || $this->capabilityResolver->can($user, 'reminders.manage', $tenantContext, $branchContext));
+            && ($can('reminders.view') || $can('reminders.manage'));
 
         $pendingFollowUpsCount = 0;
         if ($canFollowUp) {
@@ -632,7 +635,7 @@ class MobileHomeController extends Controller
 
         // 2. Pending Invitations count (if admin/owner with users.manage)
         $pendingInvitationsCount = 0;
-        if ($isAdmin && $this->capabilityResolver->can($user, 'users.manage', $tenantContext, $branchContext)) {
+        if ($isAdmin && $can('users.manage')) {
             $pendingInvitationsCount = WorkforceInvitation::where('tenant_id', $tenantId)
                 ->whereNull('accepted_at')
                 ->whereNull('revoked_at')
@@ -657,7 +660,7 @@ class MobileHomeController extends Controller
         }
 
         $canBilling = ($effectiveAccess->hasFeature('clinic_billing') || $effectiveAccess->hasFeature('billing'))
-            && $this->capabilityResolver->can($user, 'billing.view', $tenantContext, $branchContext);
+            && $can('billing.view');
 
         if ($canBilling) {
             $practiceItems[] = [
@@ -679,7 +682,7 @@ class MobileHomeController extends Controller
             ];
         }
 
-        if ($isAdmin || $this->capabilityResolver->can($user, 'reports.view', $tenantContext, $branchContext)) {
+        if ($isAdmin || $can('reports.view')) {
             $practiceItems[] = [
                 'id' => 'audit-logs',
                 'label' => 'Security & Audit Logs',
@@ -791,5 +794,54 @@ class MobileHomeController extends Controller
         return Inertia::render('More/Index', [
             'moreSummary' => $moreSummary,
         ]);
+    }
+
+    /**
+     * Resolve active tenant membership once per GET/HEAD request and share via request attributes.
+     */
+    private function resolveActiveTenantMembership(Request $request, User $user, int $tenantId): ?TenantMembership
+    {
+        $cacheKey = ((int) $user->id).':'.$tenantId;
+        if ($request->route() !== null && $request->isMethodSafe()) {
+            $memo = $request->attributes->get('_dentra_tenant_membership');
+            if (is_array($memo) && array_key_exists($cacheKey, $memo)) {
+                return $memo[$cacheKey] instanceof TenantMembership ? $memo[$cacheKey] : null;
+            }
+        }
+
+        $membership = $user->getActiveTenantMembership($tenantId);
+
+        if ($request->route() !== null && $request->isMethodSafe()) {
+            $memo = $request->attributes->get('_dentra_tenant_membership');
+            if (! is_array($memo)) {
+                $memo = [];
+            }
+            $memo[$cacheKey] = $membership;
+            $request->attributes->set('_dentra_tenant_membership', $memo);
+        }
+
+        return $membership;
+    }
+
+    /**
+     * Resolve capability map once per request and share with HandleInertiaRequests.
+     *
+     * @return array<string, bool>
+     */
+    private function resolveRequestCapabilities(
+        Request $request,
+        User $user,
+        TenantContext $tenantContext,
+        ?BranchContext $branchContext
+    ): array {
+        $cached = $request->attributes->get('_inertia_resolved_capabilities');
+        if (is_array($cached)) {
+            return $cached;
+        }
+
+        $capabilities = $this->capabilityResolver->resolveCapabilities($user, $tenantContext, $branchContext);
+        $request->attributes->set('_inertia_resolved_capabilities', $capabilities);
+
+        return $capabilities;
     }
 }

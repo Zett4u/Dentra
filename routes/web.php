@@ -18,6 +18,7 @@ use App\Http\Controllers\Web\DentistStatusController;
 use App\Http\Controllers\Web\DoctorCommandCenterController;
 use App\Http\Controllers\Web\FollowUpCenterController;
 use App\Http\Controllers\Web\FrontendFoundationController;
+use App\Http\Controllers\Web\InAppNotificationController;
 use App\Http\Controllers\Web\MobileHomeController;
 use App\Http\Controllers\Web\PatientAppointmentConfirmationController;
 use App\Http\Controllers\Web\PatientDirectoryController;
@@ -83,6 +84,11 @@ Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.acce
     // Active Branch & Clinic Organization Switching (Non-Logout Context Switchers)
     Route::post('/context/switch-branch', [FrontendFoundationController::class, 'switchBranch'])->name('app.context.switch-branch');
     Route::post('/context/switch-tenant', [FrontendFoundationController::class, 'switchTenant'])->name('app.context.switch-tenant');
+
+    // Persisted In-App Notifications (Strictly tenant-, user-, and branch-scoped)
+    Route::get('/notifications', [InAppNotificationController::class, 'index'])->name('app.notifications.index');
+    Route::post('/notifications/read-all', [InAppNotificationController::class, 'markAllRead'])->name('app.notifications.read-all');
+    Route::post('/notifications/{notification}/read', [InAppNotificationController::class, 'markRead'])->name('app.notifications.read');
 
     // Clinic Administration, Team & Workforce Management
     Route::get('/foundation', [ClinicAdminController::class, 'dashboard'])->name('app.foundation');

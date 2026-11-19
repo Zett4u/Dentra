@@ -9,6 +9,7 @@ import { MemberDetailDrawer } from '@/Components/Admin/MemberDetailDrawer';
 import type { AdminBaseProps, FoundationInvitation, FoundationMember } from '@/Components/Admin/types';
 import { Pagination } from '@/Components/ui/Pagination';
 import { extractAxiosError } from '@/lib/httpErrors';
+import { formatRoleLabel } from '@/lib/roleLabels';
 
 type StaffViewMode = 'directory' | 'invitations' | 'matrix';
 
@@ -328,12 +329,12 @@ export default function AdminStaff({
                                                     {m.workforce_code || `WF-${m.user_id}`}
                                                 </td>
                                                 <td className="py-3.5 px-4">
-                                                    <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-indigo-50 text-indigo-800 border border-indigo-200">
-                                                        {m.tenant_role.replace('_', ' ')}
+                                                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-800 border border-indigo-200/80">
+                                                        {formatRoleLabel(m.tenant_role, m.staff_category)}
                                                     </span>
-                                                    {m.staff_category && (
-                                                        <div className="text-[11px] text-slate-500 mt-0.5 capitalize">
-                                                            {m.staff_category.replace(/_/g, ' ')}
+                                                    {m.staff_category && formatRoleLabel(m.tenant_role, m.staff_category) !== formatRoleLabel(m.tenant_role) && (
+                                                        <div className="text-[11px] text-slate-500 mt-0.5">
+                                                            {formatRoleLabel(m.tenant_role)}
                                                         </div>
                                                     )}
                                                 </td>
@@ -436,8 +437,8 @@ export default function AdminStaff({
                                             </div>
                                             <div className="bg-slate-50 p-2 rounded-lg">
                                                 <div className="text-[10px] uppercase font-bold text-slate-400">Role</div>
-                                                <div className="font-semibold text-indigo-700 uppercase text-[11px] truncate">
-                                                    {m.tenant_role.replace('_', ' ')}
+                                                <div className="font-semibold text-indigo-700 text-xs leading-snug break-words">
+                                                    {formatRoleLabel(m.tenant_role, m.staff_category)}
                                                 </div>
                                             </div>
                                         </div>
@@ -549,9 +550,11 @@ export default function AdminStaff({
                                                     <div>{inv.full_name}</div>
                                                     <div className="text-[11px] text-slate-400 font-mono font-normal">{inv.email}</div>
                                                 </td>
-                                                <td className="py-3.5 px-4 uppercase text-[11px] font-bold text-indigo-800">
-                                                    {inv.role.replace('_', ' ')}
-                                                    {inv.staff_category ? ` · ${inv.staff_category.replace(/_/g, ' ')}` : ''}
+                                                <td className="py-3.5 px-4 text-xs font-semibold text-indigo-800">
+                                                    {formatRoleLabel(inv.role, inv.staff_category)}
+                                                    {inv.staff_category && formatRoleLabel(inv.role, inv.staff_category) !== formatRoleLabel(inv.role)
+                                                        ? ` · ${formatRoleLabel(inv.role)}`
+                                                        : ''}
                                                 </td>
                                                 <td className="py-3.5 px-4 text-slate-600">
                                                     {inv.primary_branch_name || 'Main Clinic'}
@@ -634,8 +637,8 @@ export default function AdminStaff({
                                         <div className="grid grid-cols-2 gap-2 text-xs">
                                             <div className="bg-slate-50 p-2 rounded-lg">
                                                 <div className="text-[10px] uppercase font-bold text-slate-400">Role</div>
-                                                <div className="font-semibold text-indigo-700 uppercase text-[11px] truncate">
-                                                    {inv.role.replace('_', ' ')}
+                                                <div className="font-semibold text-indigo-700 text-xs leading-snug break-words">
+                                                    {formatRoleLabel(inv.role, inv.staff_category)}
                                                 </div>
                                             </div>
                                             <div className="bg-slate-50 p-2 rounded-lg">
@@ -705,8 +708,8 @@ export default function AdminStaff({
                                     {members.map((m) => (
                                         <tr key={m.user_id} className="hover:bg-slate-50/50">
                                             <td className="py-3 px-4 font-bold text-slate-900">{m.name}</td>
-                                            <td className="py-3 px-4 text-[11px] uppercase font-semibold text-indigo-800">
-                                                {m.tenant_role.replace('_', ' ')}
+                                            <td className="py-3 px-4 text-xs font-semibold text-indigo-800">
+                                                {formatRoleLabel(m.tenant_role, m.staff_category)}
                                             </td>
                                             {branches.map((b) => {
                                                 const assigned = m.assigned_branch_ids.includes(b.id);

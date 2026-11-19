@@ -7,6 +7,7 @@ import type { AdminBaseProps, FoundationInvitation } from '@/Components/Admin/ty
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { PageHeader } from '@/Components/ui/PageHeader';
 import { extractAxiosError } from '@/lib/httpErrors';
+import { formatRoleLabel } from '@/lib/roleLabels';
 
 interface AdminInvitationsProps extends AdminBaseProps {
     invitations?: FoundationInvitation[];
@@ -156,12 +157,12 @@ export default function AdminInvitations({
                                                 <div className="text-[11px] font-mono text-slate-500 font-normal">{inv.email}</div>
                                             </td>
                                             <td className="py-3.5 px-4">
-                                                <span className="inline-flex px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-indigo-50 text-indigo-800">
-                                                    {inv.role}
+                                                <span className="inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-800 border border-indigo-200/70">
+                                                    {formatRoleLabel(inv.role, inv.staff_category)}
                                                 </span>
-                                                {inv.staff_category && (
-                                                    <span className="ml-1.5 text-[11px] text-slate-500 capitalize">
-                                                        ({inv.staff_category.replace(/_/g, ' ')})
+                                                {inv.staff_category && formatRoleLabel(inv.role, inv.staff_category) !== formatRoleLabel(inv.role) && (
+                                                    <span className="ml-1.5 text-[11px] text-slate-500">
+                                                        ({formatRoleLabel(inv.role)})
                                                     </span>
                                                 )}
                                             </td>
@@ -246,9 +247,11 @@ export default function AdminInvitations({
                                     <div className="grid grid-cols-2 gap-2 text-xs">
                                         <div className="bg-slate-50 p-2.5 rounded-xl">
                                             <div className="text-[10px] uppercase font-bold text-slate-400">Role / Category</div>
-                                            <div className="font-bold text-indigo-800 uppercase text-[11px] truncate">{inv.role}</div>
-                                            {inv.staff_category && (
-                                                <div className="text-[10px] text-slate-500 capitalize">{inv.staff_category.replace(/_/g, ' ')}</div>
+                                            <div className="font-semibold text-indigo-800 text-xs leading-snug break-words">
+                                                {formatRoleLabel(inv.role, inv.staff_category)}
+                                            </div>
+                                            {inv.staff_category && formatRoleLabel(inv.role, inv.staff_category) !== formatRoleLabel(inv.role) && (
+                                                <div className="text-[10px] text-slate-500">{formatRoleLabel(inv.role)}</div>
                                             )}
                                         </div>
                                         <div className="bg-slate-50 p-2.5 rounded-xl">

@@ -14,6 +14,7 @@ export interface TenantSharedContext {
     name: string;
     status: string;
     role: string;
+    staff_category?: string | null;
     timezone: string;
     currency: string;
     logo_url?: string | null;
@@ -47,6 +48,41 @@ export interface NavigationItem {
     can_write?: boolean;
 }
 
+export interface SubscriptionSummary {
+    plan_code: string;
+    plan_label: string;
+    status:
+        | 'active'
+        | 'trial'
+        | 'expiring'
+        | 'grace_period'
+        | 'past_due'
+        | 'expired'
+        | 'suspended'
+        | 'cancelled'
+        | string;
+    days_remaining: number | null;
+    expires_at: string | null;
+    renewal_date_label: string | null;
+    used_seats: number;
+    reserved_seats: number;
+    max_seats: number | null;
+    can_renew: boolean;
+    upgrade_route: string;
+}
+
+export interface InAppNotificationItem {
+    id: number;
+    type: string;
+    title: string;
+    body: string;
+    severity?: 'info' | 'success' | 'warning' | 'urgent';
+    category?: string | null;
+    action_url?: string | null;
+    read_at: string | null;
+    created_at: string;
+}
+
 export interface EffectiveAccessProjection {
     subscription_state: string;
     plan_code: string;
@@ -54,6 +90,7 @@ export interface EffectiveAccessProjection {
     entitlements: string[];
     role: string;
     branch_role: string;
+    staff_category?: string | null;
     is_workforce: boolean;
     is_admin: boolean;
     is_verified_dentist: boolean;
@@ -158,6 +195,8 @@ export interface SharedInertiaProps {
     capabilities: Record<string, boolean>;
     navigation: NavigationModel | null;
     effectiveAccess?: EffectiveAccessProjection | null;
+    subscriptionSummary?: SubscriptionSummary | null;
+    unreadNotificationsCount?: number;
     flash?: {
         success?: string | null;
         error?: string | null;

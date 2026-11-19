@@ -7,6 +7,7 @@ import { Pagination } from '@/Components/ui/Pagination';
 import { ConfirmModal, Modal } from '@/Components/ui/Modal';
 import { AlertBanner } from '@/Components/ui/StateFeedback';
 import { extractAxiosError } from '@/lib/httpErrors';
+import { formatRoleLabel } from '@/lib/roleLabels';
 
 interface AccountUser {
     id: number;
@@ -332,7 +333,7 @@ export default function PlatformAccounts({ accounts, currentFilter: _currentFilt
                                             </td>
                                             <td className="py-3 px-4">
                                                 <div className="flex items-center gap-1.5">
-                                                    <span className="capitalize font-semibold text-slate-700">{u.role}</span>
+                                                    <span className="font-semibold text-slate-700">{formatRoleLabel(u.role)}</span>
                                                     {u.is_platform_operator && (
                                                         <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-purple-50 text-purple-700 border border-purple-200">
                                                             OPERATOR
@@ -353,7 +354,7 @@ export default function PlatformAccounts({ accounts, currentFilter: _currentFilt
                                                                 key={t.tenant_id}
                                                                 className="px-2 py-0.5 rounded text-[10px] bg-slate-100 text-slate-700 border border-slate-200"
                                                             >
-                                                                {t.tenant_name} ({t.role})
+                                                                {t.tenant_name} ({formatRoleLabel(t.role)})
                                                             </span>
                                                         ))}
                                                     </div>

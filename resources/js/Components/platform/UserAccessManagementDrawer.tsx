@@ -3,6 +3,7 @@ import axios from 'axios';
 import { Drawer } from '@/Components/ui/Drawer';
 import { ConfirmModal } from '@/Components/ui/Modal';
 import { extractAxiosError } from '@/lib/httpErrors';
+import { formatRoleLabel } from '@/lib/roleLabels';
 
 export interface UserAccessData {
     id: number;
@@ -391,8 +392,8 @@ export const UserAccessManagementDrawer: React.FC<Props> = ({
                             >
                                 {user.status}
                             </span>
-                            <span className="px-2 py-1 rounded-full text-[10px] font-bold capitalize bg-slate-200 text-slate-700">
-                                {user.role.replace('_', ' ')}
+                            <span className="px-2 py-1 rounded-full text-[10px] font-bold bg-slate-200 text-slate-700">
+                                {formatRoleLabel(user.role, user.memberships?.[0]?.staff_category)}
                             </span>
                         </div>
                     </div>

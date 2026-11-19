@@ -16,6 +16,7 @@ import {
     type MobileTabItem,
 } from '@/lib/mobileNav';
 import { BottomSheet } from './BottomSheet';
+import { formatRoleLabel } from '@/lib/roleLabels';
 
 export interface MobileBottomNavProps {
     user?: AuthenticatedUser | null;
@@ -130,30 +131,30 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                 role="navigation"
                 aria-label="Mobile Bottom Navigation"
                 data-testid="mobile-bottom-nav"
-                className="fixed bottom-0 inset-x-0 z-[1030] lg:hidden border-t border-slate-200/90 bg-white/95 backdrop-blur-md shadow-[0_-4px_16px_rgba(0,0,0,0.06)] pb-safe select-none"
+                className="fixed bottom-0 inset-x-0 z-[1030] lg:hidden border-t border-slate-200/80 bg-white/92 backdrop-blur-md shadow-[0_-4px_20px_rgba(15,23,42,0.06)] pb-safe select-none"
             >
-                <div className="grid grid-cols-5 h-16 max-w-lg mx-auto sm:max-w-xl">
+                <div className="grid grid-cols-5 h-16 w-full max-w-lg mx-auto sm:max-w-xl overflow-hidden">
                     {tabs.map((tab) => {
                         const isActive = isMobileTabActive(tab, currentUrl, activeSection);
                         const iconClass = isActive && tab.activeIcon ? tab.activeIcon : tab.icon;
 
                         const content = (
-                            <div className="relative flex flex-col items-center justify-center w-full h-full min-h-[44px] min-w-[44px] px-1 py-1 cursor-pointer">
+                            <div className="relative flex flex-col items-center justify-center w-full h-full min-h-[44px] min-w-0 px-0.5 sm:px-1 py-1 cursor-pointer overflow-hidden">
                                 {isActive && (
                                     <m.span
                                         layoutId="dentra-bottom-nav-indicator"
-                                        className="absolute inset-x-1.5 inset-y-1.5 rounded-xl bg-teal-50/90 border border-teal-100/60 -z-10"
+                                        className="absolute inset-x-1 sm:inset-x-1.5 inset-y-1.5 rounded-xl bg-teal-50/90 border border-teal-200/60 -z-10"
                                         transition={{ type: 'spring', stiffness: 450, damping: 35 }}
                                     />
                                 )}
                                 <i
-                                    className={`bi ${iconClass} text-lg leading-none transition-transform duration-100 ease-out active:scale-90 ${
+                                    className={`bi ${iconClass} text-[1.0625rem] sm:text-lg leading-none transition-transform duration-100 ease-out active:scale-90 ${
                                         isActive ? 'text-[#0d9488]' : 'text-slate-500'
                                     }`}
                                     aria-hidden="true"
                                 />
                                 <span
-                                    className={`mt-1 text-[10px] tracking-tight leading-none truncate max-w-full ${
+                                    className={`mt-1 text-[10px] tracking-tight leading-tight truncate max-w-full px-0.5 ${
                                         isActive
                                             ? 'font-bold text-[#122a50]'
                                             : 'font-medium text-slate-500'
@@ -173,7 +174,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                                     onClick={() => setIsMoreSheetOpen(true)}
                                     aria-expanded={isMoreSheetOpen}
                                     aria-label={`Open ${tab.label} menu`}
-                                    className="w-full h-full flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488] focus-visible:ring-inset"
+                                    className="w-full h-full min-w-0 overflow-hidden flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488] focus-visible:ring-inset"
                                 >
                                     {content}
                                 </button>
@@ -186,7 +187,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                                 href={tab.href}
                                 data-testid={`mobile-tab-${tab.id}`}
                                 aria-current={isActive ? 'page' : undefined}
-                                className="w-full h-full flex items-center justify-center no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488] focus-visible:ring-inset"
+                                className="w-full h-full min-w-0 overflow-hidden flex items-center justify-center no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488] focus-visible:ring-inset"
                             >
                                 {content}
                             </Link>
@@ -233,7 +234,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                                     >
                                         {availableTenants.map((t) => (
                                             <option key={t.id} value={t.id}>
-                                                {t.name} ({t.role})
+                                                {t.name} ({formatRoleLabel(t.role)})
                                             </option>
                                         ))}
                                     </select>

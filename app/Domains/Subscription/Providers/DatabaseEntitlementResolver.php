@@ -10,13 +10,83 @@ use App\Domains\Subscription\Enums\SubscriptionState;
 use App\Domains\Subscription\Models\TenantEffectiveAccess;
 use App\Models\Tenant;
 use App\Models\TenantSubscription;
+use Illuminate\Http\Request;
 
 class DatabaseEntitlementResolver implements EntitlementResolver
 {
+    private const REQUEST_CACHE_ATTR = '_dentra_entitlement_memo';
+
+    /**
+     * Clear any request-scoped entitlement memoization (all tenants or a single tenant).
+     */
+    public static function clearCache(?int $tenantId = null): void
+    {
+        if (! app()->bound('request')) {
+            return;
+        }
+
+        $request = app('request');
+        if (! $request instanceof Request) {
+            return;
+        }
+
+        if ($tenantId === null) {
+            $request->attributes->remove(self::REQUEST_CACHE_ATTR);
+
+            return;
+        }
+
+        $memo = $request->attributes->get(self::REQUEST_CACHE_ATTR);
+        if (is_array($memo) && array_key_exists($tenantId, $memo)) {
+            unset($memo[$tenantId]);
+            $request->attributes->set(self::REQUEST_CACHE_ATTR, $memo);
+        }
+    }
+
+    /**
+     * Alias for forgetting one tenant's request-scoped entitlement memo.
+     */
+    public static function forgetTenant(int $tenantId): void
+    {
+        self::clearCache($tenantId);
+    }
+
     /**
      * Resolve effective access for a tenant based on authenticated database records.
+     *
+     * Safely memoizes within a single routed read-only HTTP request (GET/HEAD) via
+     * Request attributes so repeated resolver lookups across middleware, controllers,
+     * and Inertia shared props execute at most one query per tenant without leaking
+     * across requests, Octane workers, write requests, or test mutations.
      */
     public function resolveForTenant(int $tenantId): EffectiveAccess
+    {
+        $cacheableRequest = $this->getCacheableRequest();
+        if ($cacheableRequest !== null) {
+            $memo = $cacheableRequest->attributes->get(self::REQUEST_CACHE_ATTR);
+            if (is_array($memo) && isset($memo[$tenantId]) && $memo[$tenantId] instanceof EffectiveAccess) {
+                return $memo[$tenantId];
+            }
+        }
+
+        $resolved = $this->resolveFromDatabase($tenantId);
+
+        if ($cacheableRequest !== null) {
+            $memo = $cacheableRequest->attributes->get(self::REQUEST_CACHE_ATTR);
+            if (! is_array($memo)) {
+                $memo = [];
+            }
+            $memo[$tenantId] = $resolved;
+            $cacheableRequest->attributes->set(self::REQUEST_CACHE_ATTR, $memo);
+        }
+
+        return $resolved;
+    }
+
+    /**
+     * Resolve authoritative entitlement state directly from persisted database records.
+     */
+    private function resolveFromDatabase(int $tenantId): EffectiveAccess
     {
         $subscription = TenantSubscription::where('tenant_id', $tenantId)->first();
 
@@ -95,6 +165,26 @@ class DatabaseEntitlementResolver implements EntitlementResolver
             gracePeriodEndsAt: $subscription->grace_period_ends_at,
             version: $subscription->subscription_version ? (int) $subscription->subscription_version : null
         );
+    }
+
+    private function getCacheableRequest(): ?Request
+    {
+        if (! app()->bound('request')) {
+            return null;
+        }
+
+        $request = app('request');
+        if (! $request instanceof Request) {
+            return null;
+        }
+
+        // Only memoize routed read-only HTTP requests (GET/HEAD) so state-changing
+        // requests and direct service/unit test calls never observe stale subscription data.
+        if ($request->route() === null || ! $request->isMethodSafe()) {
+            return null;
+        }
+
+        return $request;
     }
 
     public function resolveState(Tenant $tenant): EffectiveAccess

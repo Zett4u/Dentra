@@ -6,8 +6,15 @@ use App\Context\BranchContext;
 use App\Context\TenantContext;
 use App\Domains\Navigation\Services\NavigationCapabilityModel;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
+use App\Domains\Subscription\Contracts\EntitlementResolver;
+use App\Domains\Subscription\Enums\SubscriptionState;
+use App\Models\Notification;
+use App\Models\TenantMembership;
+use App\Models\WorkforceInvitation;
+use Carbon\CarbonImmutable;
 use Closure;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 use Inertia\Middleware;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -23,6 +30,7 @@ class HandleInertiaRequests extends Middleware
     public function __construct(
         private readonly CapabilityResolver $capabilityResolver,
         private readonly NavigationCapabilityModel $navigationCapabilityModel,
+        private readonly EntitlementResolver $entitlementResolver,
     ) {}
 
     /**
@@ -69,31 +77,45 @@ class HandleInertiaRequests extends Middleware
                 }
                 $tenantContext = TenantContext::current();
                 $user = $request->user();
+                $tenantId = $tenantContext->getTenantId();
 
-                $availableTenants = $user
+                $activeMemberships = $user
                     ? $user->tenantMemberships()
                         ->where('status', 'active')
                         ->with('tenant:id,name,slug,status')
                         ->get()
-                        ->filter(fn ($m) => $m->tenant && $m->tenant->status !== 'closed')
-                        ->map(fn ($m) => [
-                            'id' => (int) $m->tenant->id,
-                            'name' => (string) $m->tenant->name,
-                            'slug' => (string) $m->tenant->slug,
-                            'role' => (string) $m->role,
-                        ])
-                        ->values()
-                        ->all()
-                    : [];
+                    : collect();
 
-                $tenantModel = $tenantContext->getTenant() ?? \App\Models\Tenant::find($tenantContext->getTenantId());
+                $currentMembership = $activeMemberships->firstWhere('tenant_id', $tenantId);
+                if ($user && $request->route() !== null && $request->isMethodSafe()) {
+                    $memo = $request->attributes->get('_dentra_tenant_membership');
+                    if (! is_array($memo)) {
+                        $memo = [];
+                    }
+                    $memo[((int) $user->id).':'.$tenantId] = $currentMembership;
+                    $request->attributes->set('_dentra_tenant_membership', $memo);
+                }
+
+                $availableTenants = $activeMemberships
+                    ->filter(fn ($m) => $m->tenant && $m->tenant->status !== 'closed')
+                    ->map(fn ($m) => [
+                        'id' => (int) $m->tenant->id,
+                        'name' => (string) $m->tenant->name,
+                        'slug' => (string) $m->tenant->slug,
+                        'role' => (string) $m->role,
+                    ])
+                    ->values()
+                    ->all();
+
+                $tenantModel = $tenantContext->getTenant() ?? \App\Models\Tenant::find($tenantId);
 
                 return [
-                    'id' => $tenantContext->getTenantId(),
+                    'id' => $tenantId,
                     'slug' => $tenantContext->getTenantSlug(),
                     'name' => $tenantContext->getTenantName(),
                     'status' => $tenantContext->getStatus(),
                     'role' => $tenantContext->getRole(),
+                    'staff_category' => $currentMembership?->staff_category ?: null,
                     'timezone' => $tenantContext->getTimezone(),
                     'currency' => $tenantContext->getCurrency(),
                     'logo_url' => $tenantModel?->logo_url,
@@ -195,6 +217,20 @@ class HandleInertiaRequests extends Middleware
 
                 return $this->resolveRequestEffectiveAccess($request);
             },
+            'subscriptionSummary' => function () use ($request) {
+                if (! $this->resolveAuthenticatedTenantSession($request)) {
+                    return null;
+                }
+
+                return $this->resolveSubscriptionSummary($request);
+            },
+            'unreadNotificationsCount' => function () use ($request) {
+                if (! $this->resolveAuthenticatedTenantSession($request)) {
+                    return 0;
+                }
+
+                return $this->resolveUnreadNotificationsCount($request);
+            },
             'flash' => fn () => [
                 'success' => $request->session()->get('success'),
                 'error' => $request->session()->get('error'),
@@ -272,5 +308,164 @@ class HandleInertiaRequests extends Middleware
             && $tenantContext !== null
             && $tenantContext->getUserId() > 0
             && $tenantContext->getRole() !== 'guest';
+    }
+
+    /**
+     * Authoritative subscription & seat projection strictly gated to org_owner / admin.
+     * Never exposed to staff, dental_assistant, doctor, branch_admin, patient, or platform operators.
+     *
+     * @return ?array{
+     *     plan_code: string,
+     *     plan_label: string,
+     *     status: string,
+     *     days_remaining: ?int,
+     *     expires_at: ?string,
+     *     renewal_date_label: ?string,
+     *     used_seats: int,
+     *     reserved_seats: int,
+     *     max_seats: ?int,
+     *     can_renew: bool,
+     *     upgrade_route: string
+     * }
+     */
+    private function resolveSubscriptionSummary(Request $request): ?array
+    {
+        $user = $request->user();
+        $tenantContext = TenantContext::current();
+
+        if (! $user || ! $tenantContext) {
+            return null;
+        }
+
+        // Strict isolation: platform operators must not receive tenant billing projections
+        if ($user->isPlatformOperator() || (string) ($user->role ?? '') === 'system') {
+            return null;
+        }
+
+        $tenantId = (int) $tenantContext->getTenantId();
+        $effectiveAccessProjection = $this->resolveRequestEffectiveAccess($request);
+        $tenantRole = (string) ($effectiveAccessProjection['role'] ?? $tenantContext->getRole());
+
+        // Strict RBAC: billing/subscription summary ONLY for org_owner and admin
+        if (! in_array($tenantRole, ['org_owner', 'admin'], true)) {
+            return null;
+        }
+
+        $effectiveAccess = $this->entitlementResolver->resolveForTenant($tenantId);
+        $subState = $effectiveAccess->getSubscriptionState();
+        $planCode = $effectiveAccess->getPlanCode();
+        $entitlements = $effectiveAccess->getEntitlements();
+
+        $branch = BranchContext::current()?->getBranch();
+        $timezone = $branch?->getTimezone() ?? ($tenantContext->getTimezone() ?: 'Asia/Manila');
+
+        $expiresAt = $effectiveAccess->getExpiresAt();
+        $gracePeriodEndsAt = $effectiveAccess->getGracePeriodEndsAt();
+
+        $targetDate = null;
+        if ($subState === SubscriptionState::GRACE_PERIOD && $gracePeriodEndsAt !== null) {
+            $targetDate = CarbonImmutable::instance($gracePeriodEndsAt)->setTimezone($timezone);
+        } elseif ($expiresAt !== null) {
+            $targetDate = CarbonImmutable::instance($expiresAt)->setTimezone($timezone);
+        }
+
+        $daysRemaining = null;
+        $renewalDateLabel = null;
+        if ($targetDate !== null) {
+            $nowLocal = CarbonImmutable::now($timezone);
+            $diffDays = (int) $nowLocal->startOfDay()->diffInDays($targetDate->startOfDay(), false);
+            $daysRemaining = max(0, $diffDays);
+            $renewalDateLabel = $targetDate->format('M j, Y');
+        }
+
+        $usedSeats = (int) TenantMembership::where('tenant_id', $tenantId)
+            ->where('status', 'active')
+            ->count();
+
+        $pendingInvitations = (int) WorkforceInvitation::where('tenant_id', $tenantId)
+            ->where('status', 'pending')
+            ->whereNull('accepted_at')
+            ->whereNull('revoked_at')
+            ->where('expires_at', '>', now())
+            ->count();
+
+        $rawMaxUsers = $entitlements['max_users'] ?? data_get($entitlements, 'users.limit');
+        $normalizedPlan = strtolower($planCode);
+        $isProOrHigher = str_contains($normalizedPlan, 'pro') || str_contains($normalizedPlan, 'enterprise');
+        $maxSeats = is_numeric($rawMaxUsers) ? (int) $rawMaxUsers : ($isProOrHigher ? 25 : 5);
+
+        return [
+            'plan_code' => $planCode,
+            'plan_label' => $this->formatPlanLabel($planCode),
+            'status' => $subState->value,
+            'days_remaining' => $daysRemaining,
+            'expires_at' => $expiresAt !== null ? CarbonImmutable::instance($expiresAt)->toIso8601String() : null,
+            'renewal_date_label' => $renewalDateLabel,
+            'used_seats' => $usedSeats,
+            'reserved_seats' => $usedSeats + $pendingInvitations,
+            'max_seats' => $maxSeats,
+            'can_renew' => true,
+            'upgrade_route' => '/app/admin/preferences',
+        ];
+    }
+
+    /**
+     * Lightweight indexed unread in-app notification count scoped to active tenant, user, and branch.
+     */
+    private function resolveUnreadNotificationsCount(Request $request): int
+    {
+        $user = $request->user();
+        $tenantContext = TenantContext::current();
+
+        if (! $user || ! $tenantContext) {
+            return 0;
+        }
+
+        if ($user->isPlatformOperator() || (string) ($user->role ?? '') === 'system') {
+            return 0;
+        }
+
+        $tenantId = (int) $tenantContext->getTenantId();
+        $branchId = BranchContext::current()?->getBranchId();
+
+        $query = Notification::query()
+            ->where('tenant_id', $tenantId)
+            ->where('user_id', (int) $user->id)
+            ->whereNull('read_at');
+
+        if ($branchId !== null && $branchId > 0) {
+            $query->where(function ($q) use ($branchId): void {
+                $q->whereNull('data->branch_id')
+                    ->orWhere('data->branch_id', $branchId)
+                    ->orWhere('data->branch_id', (string) $branchId);
+            });
+        }
+
+        return (int) $query->count();
+    }
+
+    private function formatPlanLabel(string $planCode): string
+    {
+        $normalized = strtolower(trim($planCode));
+
+        if (str_contains($normalized, 'enterprise')) {
+            return 'Enterprise Plan';
+        }
+
+        if (str_contains($normalized, 'pro')) {
+            return 'Pro Plan';
+        }
+
+        if (str_contains($normalized, 'starter') || str_contains($normalized, 'basic')) {
+            return 'Starter Plan';
+        }
+
+        if ($normalized === 'trial' || $normalized === 'trial_expired') {
+            return 'Trial Plan';
+        }
+
+        $headline = Str::headline(str_replace(['_', '-'], ' ', $planCode));
+
+        return str_ends_with(strtolower($headline), 'plan') ? $headline : $headline.' Plan';
     }
 }

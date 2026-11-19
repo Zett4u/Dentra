@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Head, Link, router } from '@inertiajs/react';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { UserAccessManagementDrawer } from '@/Components/platform/UserAccessManagementDrawer';
+import { formatRoleLabel } from '@/lib/roleLabels';
 
 interface ClinicDetail {
     id: number;
@@ -269,11 +270,11 @@ export default function ClinicShow({ clinic }: Props) {
                                         <tr key={m.id} className="hover:bg-slate-50/50">
                                             <td className="py-3 px-4 font-bold text-slate-900">{m.name}</td>
                                             <td className="py-3 px-4 font-mono text-slate-600">{m.email}</td>
-                                            <td className="py-3 px-4 capitalize font-semibold text-slate-700">
-                                                {m.role.replace('_', ' ')}
-                                                {m.staff_category && (
-                                                    <span className="block text-[10px] font-normal text-slate-500 capitalize">
-                                                        {m.staff_category.replace('_', ' ')}
+                                            <td className="py-3 px-4 font-semibold text-slate-700">
+                                                {formatRoleLabel(m.role, m.staff_category)}
+                                                {m.staff_category && formatRoleLabel(m.role, m.staff_category) !== formatRoleLabel(m.role) && (
+                                                    <span className="block text-[10px] font-normal text-slate-500">
+                                                        {formatRoleLabel(m.role)}
                                                     </span>
                                                 )}
                                             </td>

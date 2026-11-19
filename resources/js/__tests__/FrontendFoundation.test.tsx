@@ -181,13 +181,15 @@ describe('S1-05 Frontend Foundation PoC Page', () => {
         );
 
         expect(screen.getByTestId('tenant-context-badge')).toHaveTextContent(
-            'Tenant: Dentra Manila Dental Center'
+            'Clinic: Dentra Manila Dental Center'
         );
         expect(screen.getByTestId('branch-context-badge')).toHaveTextContent(
             'Branch: Makati Flagship Branch'
         );
-        expect(screen.getByTestId('role-context-badge')).toHaveTextContent('Role: dentist');
-        expect(screen.getByTestId('permitted-capabilities-list')).toHaveTextContent('patients.view');
+        expect(screen.getByTestId('role-context-badge')).toHaveTextContent('Dentist');
+        expect(screen.getByTestId('permitted-capabilities-list')).toHaveTextContent(
+            'Patient Directory'
+        );
     });
 });
 

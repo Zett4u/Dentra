@@ -1,0 +1,50 @@
+# 03 — Legacy V1 to DENTRA V2 Module, Script & Table Mapping
+
+**Purpose:** Document how every module, PHP file, JS controller, and MySQL table from Legacy (`/home/zendrick/projects/ProjectClinic - Copy/`) maps into existing DENTRA V2 (`/home/zendrick/projects/Clinic`) architecture—and explicitly catalog legitimate DENTRA V2 enterprise modules that must be preserved untouched.
+
+---
+
+## 1. Legacy Functional Module -> Existing DENTRA V2 Equivalence Map
+
+| Legacy Functional Area | Legacy PHP / JS Files (`ProjectClinic - Copy`) | Canonical DENTRA V2 Module | DENTRA V2 Backend & Frontend Components | Consolidation Rule |
+| :--- | :--- | :--- | :--- | :--- |
+| **Module A: Staff Reception & Walk-In Queue** | `staff_dashboard.php`, `walk_in_intake.php`, `create_queue_ticket.php`, `cancel_queue_ticket.php`, `public_queue.php`, `assets/js/staff-dashboard.js`, `assets/js/staff-operations.js` | **Reception / Queue & Public TV** (`/app/staff/dashboard`, `/app/reception`, `/display/{tenant}/{branch}`) | `StaffDashboardController.php`, `QueueTicketController.php`, `WalkInIntakeController.php`, `PublicQueueDisplayController.php`, `Pages/Staff/Dashboard.tsx`, `Pages/Queue/PublicDisplay.tsx`, `ThermalTicketSlip.tsx` | **1-to-1 Mapped.** Preserve unified Staff Dashboard & zero-PHI public TV board. Do not add a separate walk-in route. |
+| **Module B: Calendar & Scheduling** | `calendar.php`, `create_appointments.php`, `confirm_appointment.php`, `confirm_appointment_action.php`, `cancel_appointment.php`, `admin_create_appointment.php`, `admin_fetch_appointments_calendar.php` | **Appointment Calendar** (`/app/calendar`, `/confirm-appointment`) | `AppointmentCalendarController.php`, `AppointmentLifecycleController.php`, `PatientAppointmentConfirmationController.php`, `CalendarStreamController.php`, `Pages/Appointments/Calendar.tsx`, `CreateAppointmentModal.tsx`, `AppointmentQuickView.tsx` | **1-to-1 Mapped (Upgraded).** FullCalendar v7 + SSE push + optimistic concurrency revision lock. |
+| **Module C: Follow-Up Center** | `admin_pending_confirmations.php`, `admin_fetch_pending_confirmations.php`, `admin_bulk_resend_pending_confirmations.php`, `includes/pending_confirmation_toolbar.php`, `assets/js/appointment-followup.js` | **Follow-Up Center** (`/app/follow-ups`) | `FollowUpCenterController.php`, `Pages/FollowUp/Index.tsx`, `SendAppointmentConfirmationEmailJob.php`, `TransactionalEmailService.php` | **1-to-1 Mapped.** Combines legacy 6-tab queue, clinical recall tracking, and email delivery retry history in one module. |
+| **Module D: Patient Records & Doctor Assignments** | `patient_records_list.php`, `patient_registration.php`, `staff_edit_patient.php`, `ajax_get_patient_record.php`, `staff_assign_patient.php`, `doctor_release_patient.php`, `get_global_activity_logs.php` | **Patient Directory & 7-Tab Profile** (`/app/patients`) | `PatientDirectoryController.php`, `PatientRegistrationController.php`, `AuditTrailController.php`, `PatientDoctorAssignmentService.php`, `PatientProfileService.php`, `Pages/Patients/RegistryShell.tsx` | **1-to-1 Mapped.** Never build a second patient registry; enhance Tab 4 (`Treatment Ledger`) cleanly inside `RegistryShell.tsx`. |
+| **Module E: Doctor Command Center (DCC)** | `doctor_dashboard.php`, `doctor_call_patient.php`, `doctor_claim_patient.php`, `doctor_command_center_ajax.php`, `assets/js/doctor-command-center.js` | **Doctor Command Center** (`/app/dcc`) | `DoctorCommandCenterController.php`, `QueueTicketController.php`, `DentistStatusController.php`, `ClaimNextQueuePatientAction.php`, `Pages/DCC/CommandCenter.tsx` | **1-to-1 Mapped.** Preserves verified-clinician security gate (`WS1-019`) & 3-tier queue logic. |
+| **Module F & G: Clinical Workspace & Treatment Ledger** | `ajax_treatment_card.php`, `save_ledger_rows.php`, `amend_visit_note.php`, `upload_visit_attachment.php`, `delete_visit_attachment.php`, `resources/views/doctor/workspace.php`, `sticky_toolbar.php`, `includes/components/digital_index_card.php` | **Clinical Encounter Workspace** (`/app/clinical/encounters/{visit}`) | `ClinicalWorkspaceController.php`, `ClinicalLedgerController.php`, `ClinicalOdontogramController.php`, `ClinicalAttachmentController.php`, `ProcedureTemplateController.php`, `Pages/Clinical/Workspace.tsx`, `TreatmentLedger.tsx`, `SoapNotesEditor.tsx`, `OdontogramChart.tsx`, `VisitAttachments.tsx`, `CompleteVisitModal.tsx` | **1-to-1 Mapped.** All clinical authoring lives here; `Treatment Audit History` modal belongs inside `TreatmentLedger.tsx`. |
+| **Module H: Notes, Documents & Activity** | `create_medical_record.php`, `treatment_history`, `visit_attachments`, `audit_logs` | **Profile Tabs 4, 6, 7 & Workspace Timeline** | `AuditTrailController.php`, `ClinicalAttachmentController.php`, `Workspace.tsx` (`timeline` tab), `RegistryShell.tsx` | **1-to-1 Mapped.** Encrypted clinical text + private local storage disk streaming. |
+| **Module I: Clinic Packages & Installments** | `packages_list.php`, `packages.php`, `enroll_package.php`, `api/packages/*`, `resources/views/components/patient/package_modals.php` | **Clinic Packages & Patient Package Tab** (`/app/billing/packages`, `/app/patients/{id}/packages`) | `ClinicPackageController.php`, `PatientPackageController.php`, `Pages/Billing/Packages.tsx`, `Components/Clinical/PatientPackageTab.tsx` | **Mapped.** Catalog & per-patient installment modules are complete; clinic-wide enrolled packages summary belongs on `/app/billing`. |
+| **Module J: Billing, Invoices & POS** | `staff_billing_transactions.php`, `staff_void_invoice.php`, `invoices`, `payment_transactions` | **Billing Hub & Invoice Detail** (`/app/billing`, `/app/billing/invoices/{id}`) | `BillingInvoiceController.php`, `Pages/Billing/Index.tsx`, `Pages/Billing/InvoiceShow.tsx`, `VisitReceiptModal.tsx` | **1-to-1 Mapped.** Preserves sequential `INV-*`/`PAY-*` numbering & package void reconciliation. |
+| **Historical SQL Migration** | Raw `database/clinic_db.sql` (65 tables) | **Slice 7 Crosswalk Migrator** (`dentra:migrate-legacy`) | `MigrateLegacyClinicDataCommand.php`, `LegacySqlDumpParser.php`, `LegacyMigrationService.php`, `LegacyIdCrosswalk.php` | **Implemented (`LEGACY-MIG-01`).** |
+
+---
+
+## 2. Database Table Crosswalk Summary (65 Legacy Tables -> V2 Schema)
+
+Full 65-table per-table proof lives in `/home/zendrick/projects/Clinic/docs/legacy-migration/02-LEGACY-V2-DATA-CROSSWALK.md` & `09-HISTORICAL-DATA-EXCEPTION-REGISTER.md`:
+- **7 Full-Fidelity Financial Tables -> Direct V2 Equivalents:** `clinic_packages`, `patient_packages`, `package_payments`, `invoices`, `invoice_items`, `payment_transactions`, `ledger_edit_log` -> `ledger_edit_logs`.
+- **13 Core Operational Tables -> Normalized Multi-Tenant Encrypted V2:** `users` (`role=patient`) -> `patients` (`AES-256-GCM` PII + HMAC); `users` (workforce) -> `users` + `tenant_memberships` + `branch_memberships` + `dentist_profiles`; `patient_assignments` -> `patient_doctor_assignments`; `patient_release_logs`; `appointments` + `appointment_status_histories`; `queue_tickets`; `patient_visits`; `medical_records` -> `patient_visits` + `clinical_notes`; `visit_treatment_ledger` + `visit_services` + `treatment_sessions` + `treatment_session_items` -> `visit_treatment_ledgers` + `patient_tooth_records`; `visit_attachments` -> `visit_attachments`; `patient_availability_invitations` -> `clinical_follow_ups`.
+- **4 Historical Reference Only:** `treatment_cards`, `treatment_findings`, `treatment_plan_items`, `treatment_history`.
+- **29 Excluded / Obsolete & Empty:** Legacy SMS/notification/session/auth logs replaced by V2 runtime tables (`appointments_archive`, `mock_accounts`, `login_history`, etc.).
+- **7 Quarantined Pending Review:** `prescriptions` (`10` orphan Rx -> `med_records 143..152`), `user_suspensions`, `sms_*` (`5` tables — replaced by approved Meta/Email architecture spec in `07-MESSENGER-FIRST-ARCHITECTURE-SPEC.md`).
+- **5 Onboarding / Resolved Request Archives:** `doctor_availability_settings`, `doctor_weekly_schedules`, `procedure_templates`, `patient_assignment_requests` (0 pending), `patient_transfer_requests` (0 pending).
+
+---
+
+## 3. Existing DENTRA V2 Enterprise Capabilities (Must Be Preserved Untouched)
+
+The following modules/capabilities go beyond the legacy PHP app to satisfy multi-tenant SaaS security, clinic operations governance, and modern clinical UX. **Do NOT remove or replace them:**
+
+1. **Multi-Tenant Organization, Branch & Modular Clinic Admin Suite (`WS1-019`):**
+   - `Pages/Admin/Dashboard.tsx`, `Branches.tsx`, `Team.tsx`, `Invitations.tsx`, `Doctors.tsx`, `Schedules.tsx`, `StaffMatrix.tsx`, `Roles.tsx`, `Reports.tsx`, `Preferences.tsx`, `Exports.tsx`, `AuditLogs.tsx` (`ClinicAdminController.php`, `ClinicAdminWorkspaceService.php`) + Onboarding Wizard & Clinic Branding.
+2. **Restricted Platform Operations Plane (`WS1-017` / Central Satellite Pairing):**
+   - `Pages/Platform/Overview.tsx`, `Clinics/*`, `Monitoring.tsx`, `Accounts.tsx`, `Support/*`, `Settings.tsx`, `Integrations/XoftwareConnection.tsx` under `platform.operator` middleware (zero-PHI plane).
+3. **Interactive FDI 32-Tooth & Pediatric 20-Tooth Odontogram:**
+   - `OdontogramChart.tsx` + `ClinicalOdontogramController.php` + bi-directional Treatment Ledger "Add Row for Selected Tooth" sync.
+4. **Procedure Catalog & `:keyword` Autocomplete (`Feature F3`):**
+   - `ProcedureTemplateController.php` + `TreatmentLedger.tsx` catalog modal & inline `:keyword` macro hints.
+5. **Cryptographic Data Protection & Fail-Closed Multi-Tenancy:**
+   - `AES-256-GCM` PII/PHI encryption (`PatientCryptoService`, encrypted alerts & notes), HMAC blind-index searching (`email_lookup_hmac`, `phone_lookup_hmac`), `TenantContext::require()` / `BranchContext`, `CapabilityResolverService` flexible presets (`all_in_one`, `doctor_only`, `reception_only`, `custom`), `SecurityAuditService` immutable logs, and subscription entitlement webhooks + SSE (`SseStreamController`).
+6. **Public Zero-PHI Waiting Display (`/display/{tenantSlug}/{branchSlug}`)** and **HMAC-Signed Patient Confirmation Tokens (`/confirm-appointment`)**.

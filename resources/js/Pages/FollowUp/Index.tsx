@@ -4,6 +4,7 @@ import { AppShellLayout } from '../../Components/ui/AppShellLayout';
 import { extractAxiosError, safeJson } from '@/lib/httpErrors';
 import { getCsrfToken } from '@/lib/csrf';
 import { formatPeso } from '@/lib/formatPeso';
+import { formatRoleLabel } from '@/lib/roleLabels';
 import { useIsMobile } from '@/hooks/useIsMobile';
 
 const makeIcon = (biClass: string) => ({ className = 'w-4 h-4' }: { className?: string }) => (
@@ -1706,7 +1707,7 @@ export default function FollowUpCenterIndex({
                     >
                       {workforceUsers.map((u) => (
                         <option key={u.id} value={u.id}>
-                          {u.name} ({u.role})
+                          {u.name} ({formatRoleLabel(u.role)})
                         </option>
                       ))}
                     </select>

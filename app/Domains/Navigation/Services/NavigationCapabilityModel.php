@@ -7,7 +7,9 @@ use App\Context\TenantContext;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Domains\Subscription\Enums\SubscriptionState;
+use App\Models\TenantMembership;
 use App\Models\User;
+use Illuminate\Http\Request;
 
 class NavigationCapabilityModel
 {
@@ -221,10 +223,11 @@ class NavigationCapabilityModel
         $isOperational = $subState->allowsOperationalWrites();
         $canExport = $subState->allowsDataExport();
 
-        $membership = $user->getActiveTenantMembership($tenantId);
+        $membership = $this->resolveActiveTenantMembership($user, $tenantId);
         $tenantRole = $membership?->role ?? $tenantContext->getRole();
         $branchRole = $branchContext?->getRole() ?? $tenantRole;
         $effectiveRole = $tenantRole ?: ($branchRole ?: 'staff');
+        $staffCategory = $membership?->staff_category ?: null;
 
         $isWorkforce = in_array($effectiveRole, ['org_owner', 'admin', 'branch_admin', 'doctor', 'staff'], true);
         $isAdminRole = in_array($effectiveRole, ['org_owner', 'admin', 'branch_admin'], true);
@@ -272,6 +275,7 @@ class NavigationCapabilityModel
             'entitlements' => $normalizedEntitlements,
             'role' => $effectiveRole,
             'branch_role' => $branchRole,
+            'staff_category' => $staffCategory,
             'is_workforce' => $isWorkforce,
             'is_admin' => $isAdminRole,
             'is_verified_dentist' => $isVerifiedDentist,
@@ -346,5 +350,38 @@ class NavigationCapabilityModel
                 'audit' => $canReadAudit,
             ],
         ];
+    }
+
+    /**
+     * Resolve active tenant membership with safe request-scoped memoization on GET/HEAD requests.
+     */
+    private function resolveActiveTenantMembership(User $user, int $tenantId): ?TenantMembership
+    {
+        $cacheableRequest = null;
+        $cacheKey = ((int) $user->id).':'.$tenantId;
+
+        if (app()->bound('request')) {
+            $request = app('request');
+            if ($request instanceof Request && $request->route() !== null && $request->isMethodSafe()) {
+                $cacheableRequest = $request;
+                $memo = $request->attributes->get('_dentra_tenant_membership');
+                if (is_array($memo) && array_key_exists($cacheKey, $memo)) {
+                    return $memo[$cacheKey] instanceof TenantMembership ? $memo[$cacheKey] : null;
+                }
+            }
+        }
+
+        $membership = $user->getActiveTenantMembership($tenantId);
+
+        if ($cacheableRequest !== null) {
+            $memo = $cacheableRequest->attributes->get('_dentra_tenant_membership');
+            if (! is_array($memo)) {
+                $memo = [];
+            }
+            $memo[$cacheKey] = $membership;
+            $cacheableRequest->attributes->set('_dentra_tenant_membership', $memo);
+        }
+
+        return $membership;
     }
 }

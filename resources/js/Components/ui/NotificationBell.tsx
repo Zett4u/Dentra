@@ -1,0 +1,499 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { router } from '@inertiajs/react';
+import { getCsrfToken } from '@/lib/csrf';
+import { safeJson } from '@/lib/httpErrors';
+import type { InAppNotificationItem } from '@/types/inertia';
+
+export interface NotificationBellProps {
+    initialUnreadCount?: number;
+    className?: string;
+}
+
+interface NotificationsIndexResponse {
+    unread_count?: number;
+    items?: InAppNotificationItem[];
+    has_more?: boolean;
+}
+
+interface NotificationReadResponse {
+    id?: number;
+    read_at?: string | null;
+    unread_count?: number;
+}
+
+interface NotificationReadAllResponse {
+    unread_count?: number;
+    updated?: number;
+}
+
+function isSafeInternalAppUrl(url?: string | null): url is string {
+    if (!url || typeof url !== 'string') {
+        return false;
+    }
+    const trimmed = url.trim();
+    return trimmed.startsWith('/app/') && !trimmed.startsWith('//');
+}
+
+function formatNotificationTimestamp(iso?: string | null): string {
+    if (!iso) {
+        return '';
+    }
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) {
+        return '';
+    }
+
+    const diffMs = Date.now() - date.getTime();
+    if (diffMs < 60_000) {
+        return 'Just now';
+    }
+    const diffMins = Math.floor(diffMs / 60_000);
+    if (diffMins < 60) {
+        return `${diffMins}m ago`;
+    }
+    const diffHours = Math.floor(diffMins / 60);
+    if (diffHours < 24) {
+        return `${diffHours}h ago`;
+    }
+    const diffDays = Math.floor(diffHours / 24);
+    if (diffDays < 7) {
+        return `${diffDays}d ago`;
+    }
+
+    return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+function getSeverityDotClass(severity?: InAppNotificationItem['severity']): string {
+    switch (severity) {
+        case 'urgent':
+            return 'bg-rose-500';
+        case 'warning':
+            return 'bg-amber-500';
+        case 'success':
+            return 'bg-emerald-500';
+        case 'info':
+        default:
+            return 'bg-teal-600';
+    }
+}
+
+function formatCategoryLabel(category?: string | null): string | null {
+    if (!category) {
+        return null;
+    }
+    const cleaned = category
+        .trim()
+        .replace(/[._-]+/g, ' ')
+        .replace(/\s+/g, ' ');
+    if (!cleaned) {
+        return null;
+    }
+    return cleaned
+        .split(' ')
+        .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+        .join(' ');
+}
+
+export function NotificationBell({ initialUnreadCount = 0, className = '' }: NotificationBellProps) {
+    const [open, setOpen] = useState(false);
+    const [unreadCount, setUnreadCount] = useState<number>(() => Math.max(0, initialUnreadCount));
+    const [items, setItems] = useState<InAppNotificationItem[]>([]);
+    const [loading, setLoading] = useState(false);
+    const [errorMessage, setErrorMessage] = useState<string | null>(null);
+    const [markingAll, setMarkingAll] = useState(false);
+
+    const containerRef = useRef<HTMLDivElement | null>(null);
+    const abortControllerRef = useRef<AbortController | null>(null);
+
+    useEffect(() => {
+        setUnreadCount(Math.max(0, initialUnreadCount));
+    }, [initialUnreadCount]);
+
+    const fetchNotifications = useCallback(async () => {
+        if (abortControllerRef.current) {
+            abortControllerRef.current.abort();
+        }
+        const controller = new AbortController();
+        abortControllerRef.current = controller;
+
+        setLoading(true);
+        setErrorMessage(null);
+
+        try {
+            const response = await fetch('/app/notifications', {
+                method: 'GET',
+                credentials: 'same-origin',
+                headers: {
+                    Accept: 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
+                signal: controller.signal,
+            });
+
+            const parsed = await safeJson<NotificationsIndexResponse>(response);
+
+            if (controller.signal.aborted) {
+                return;
+            }
+
+            if (!parsed.ok) {
+                setErrorMessage(parsed.errorMessage ?? 'Unable to load notifications.');
+                return;
+            }
+
+            const payload = parsed.data;
+            const nextItems = Array.isArray(payload?.items) ? payload.items : [];
+            setItems(nextItems);
+
+            if (typeof payload?.unread_count === 'number' && Number.isFinite(payload.unread_count)) {
+                setUnreadCount(Math.max(0, payload.unread_count));
+            }
+        } catch (err) {
+            if (err instanceof DOMException && err.name === 'AbortError') {
+                return;
+            }
+            setErrorMessage('Unable to load notifications. Please try again.');
+        } finally {
+            if (!controller.signal.aborted) {
+                setLoading(false);
+            }
+        }
+    }, []);
+
+    useEffect(() => {
+        if (!open) {
+            if (abortControllerRef.current) {
+                abortControllerRef.current.abort();
+                abortControllerRef.current = null;
+            }
+            return;
+        }
+
+        void fetchNotifications();
+
+        const handleKeyDown = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') {
+                setOpen(false);
+            }
+        };
+
+        const handlePointerDown = (event: MouseEvent | TouchEvent) => {
+            const target = event.target as Node | null;
+            if (containerRef.current && target && !containerRef.current.contains(target)) {
+                setOpen(false);
+            }
+        };
+
+        document.addEventListener('keydown', handleKeyDown);
+        document.addEventListener('mousedown', handlePointerDown);
+        document.addEventListener('touchstart', handlePointerDown, { passive: true });
+
+        return () => {
+            document.removeEventListener('keydown', handleKeyDown);
+            document.removeEventListener('mousedown', handlePointerDown);
+            document.removeEventListener('touchstart', handlePointerDown);
+        };
+    }, [open, fetchNotifications]);
+
+    useEffect(() => {
+        return () => {
+            if (abortControllerRef.current) {
+                abortControllerRef.current.abort();
+            }
+        };
+    }, []);
+
+    const handleMarkAllRead = async () => {
+        if (markingAll || unreadCount <= 0) {
+            return;
+        }
+
+        setMarkingAll(true);
+        const nowIso = new Date().toISOString();
+        const previousItems = items;
+        const previousCount = unreadCount;
+
+        // Optimistic update
+        setUnreadCount(0);
+        setItems((current) =>
+            current.map((item) => (item.read_at ? item : { ...item, read_at: nowIso }))
+        );
+
+        try {
+            const response = await fetch('/app/notifications/read-all', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {
+                    Accept: 'application/json',
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': getCsrfToken(),
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
+            });
+
+            const parsed = await safeJson<NotificationReadAllResponse>(response);
+            if (!parsed.ok) {
+                setItems(previousItems);
+                setUnreadCount(previousCount);
+                setErrorMessage(parsed.errorMessage ?? 'Could not mark notifications as read.');
+                return;
+            }
+
+            if (typeof parsed.data?.unread_count === 'number') {
+                setUnreadCount(Math.max(0, parsed.data.unread_count));
+            }
+        } catch {
+            setItems(previousItems);
+            setUnreadCount(previousCount);
+            setErrorMessage('Could not mark notifications as read.');
+        } finally {
+            setMarkingAll(false);
+        }
+    };
+
+    const handleNotificationClick = async (item: InAppNotificationItem) => {
+        const wasUnread = !item.read_at;
+        const targetUrl = isSafeInternalAppUrl(item.action_url) ? item.action_url.trim() : null;
+
+        if (wasUnread) {
+            const optimisticReadAt = new Date().toISOString();
+            setItems((current) =>
+                current.map((existing) =>
+                    existing.id === item.id ? { ...existing, read_at: optimisticReadAt } : existing
+                )
+            );
+            setUnreadCount((count) => Math.max(0, count - 1));
+
+            try {
+                const response = await fetch(`/app/notifications/${item.id}/read`, {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    keepalive: Boolean(targetUrl),
+                    headers: {
+                        Accept: 'application/json',
+                        'Content-Type': 'application/json',
+                        'X-CSRF-TOKEN': getCsrfToken(),
+                        'X-Requested-With': 'XMLHttpRequest',
+                    },
+                });
+
+                const parsed = await safeJson<NotificationReadResponse>(response);
+                if (parsed.ok && parsed.data) {
+                    const serverReadAt = parsed.data.read_at ?? optimisticReadAt;
+                    setItems((current) =>
+                        current.map((existing) =>
+                            existing.id === item.id
+                                ? { ...existing, read_at: serverReadAt }
+                                : existing
+                        )
+                    );
+                    if (typeof parsed.data.unread_count === 'number') {
+                        setUnreadCount(Math.max(0, parsed.data.unread_count));
+                    }
+                }
+            } catch {
+                // Keep optimistic read state silently if navigation proceeds or network blips
+            }
+        }
+
+        if (targetUrl) {
+            setOpen(false);
+            router.visit(targetUrl);
+        }
+    };
+
+    const badgeText = unreadCount > 99 ? '99+' : String(unreadCount);
+
+    return (
+        <div ref={containerRef} className={`relative inline-flex items-center ${className}`.trim()}>
+            <button
+                type="button"
+                data-testid="notification-bell-button"
+                aria-label="Notifications"
+                aria-expanded={open}
+                aria-controls="notification-panel"
+                onClick={() => setOpen((prev) => !prev)}
+                className="relative inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-slate-200/80 bg-white/80 text-slate-700 shadow-xs backdrop-blur-sm transition-colors hover:border-slate-300 hover:bg-white hover:text-[#122a50] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0d9488]"
+            >
+                <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={1.85}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    className="h-5 w-5"
+                    aria-hidden="true"
+                >
+                    <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+                    <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+                </svg>
+
+                {unreadCount > 0 && (
+                    <span
+                        data-testid="notification-unread-badge"
+                        className="pointer-events-none absolute -top-1 -right-1 inline-flex min-h-[18px] min-w-[18px] items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] leading-none font-bold text-white tabular-nums ring-2 ring-white"
+                    >
+                        {badgeText}
+                    </span>
+                )}
+            </button>
+
+            {open && (
+                <div
+                    id="notification-panel"
+                    data-testid="notification-panel"
+                    role="region"
+                    aria-label="Notifications"
+                    className="animate-fade-in fixed top-[calc(var(--mobile-header-total,56px)+0.5rem)] right-3 z-[1060] w-[min(calc(100vw-1.5rem),22rem)] overflow-hidden rounded-2xl border border-slate-200/80 bg-white/96 backdrop-blur-xl shadow-xl sm:absolute sm:top-full sm:right-0 sm:mt-2"
+                >
+                    {/* Header */}
+                    <div className="flex items-center justify-between gap-2 border-b border-slate-200/80 px-4 py-3">
+                        <div className="flex items-center gap-2 min-w-0">
+                            <h2 className="text-sm font-semibold text-[#122a50]">Notifications</h2>
+                            {unreadCount > 0 && (
+                                <span className="inline-flex items-center rounded-full bg-teal-50 px-2 py-0.5 text-[11px] font-semibold text-teal-700 tabular-nums border border-teal-200/70">
+                                    {badgeText} unread
+                                </span>
+                            )}
+                        </div>
+
+                        {unreadCount > 0 && (
+                            <button
+                                type="button"
+                                onClick={handleMarkAllRead}
+                                disabled={markingAll}
+                                className="shrink-0 rounded-lg px-2 py-1 text-xs font-medium text-[#0d9488] transition-colors hover:bg-teal-50 hover:text-[#0f766e] disabled:opacity-50"
+                            >
+                                {markingAll ? 'Updating...' : 'Mark all read'}
+                            </button>
+                        )}
+                    </div>
+
+                    {/* Body */}
+                    <div className="max-h-[min(65vh,24rem)] overflow-y-auto">
+                        {loading && items.length === 0 ? (
+                            <div
+                                data-testid="notification-loading-skeleton"
+                                className="space-y-3 p-4"
+                                aria-busy="true"
+                                aria-label="Loading notifications"
+                            >
+                                {[0, 1, 2].map((index) => (
+                                    <div key={index} className="flex items-start gap-3">
+                                        <div className="dentra-skeleton mt-1 h-2.5 w-2.5 shrink-0 rounded-full" />
+                                        <div className="flex-1 space-y-2">
+                                            <div className="dentra-skeleton h-3.5 w-3/4 rounded-md" />
+                                            <div className="dentra-skeleton h-3 w-full rounded-md" />
+                                            <div className="dentra-skeleton h-2.5 w-1/3 rounded-md" />
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        ) : errorMessage ? (
+                            <div className="px-4 py-6 text-center">
+                                <p className="text-sm font-medium text-slate-800">{errorMessage}</p>
+                                <button
+                                    type="button"
+                                    onClick={() => void fetchNotifications()}
+                                    className="mt-3 inline-flex min-h-[36px] items-center justify-center rounded-lg border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-[#122a50] shadow-xs transition-colors hover:bg-slate-50"
+                                >
+                                    Retry
+                                </button>
+                            </div>
+                        ) : items.length === 0 ? (
+                            <div
+                                data-testid="notification-empty-state"
+                                className="flex flex-col items-center justify-center px-5 py-8 text-center"
+                            >
+                                <div className="mb-2.5 flex h-10 w-10 items-center justify-center rounded-full bg-slate-100 text-slate-400">
+                                    <svg
+                                        xmlns="http://www.w3.org/2000/svg"
+                                        viewBox="0 0 24 24"
+                                        fill="none"
+                                        stroke="currentColor"
+                                        strokeWidth={1.75}
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                        className="h-5 w-5"
+                                        aria-hidden="true"
+                                    >
+                                        <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+                                        <polyline points="22 4 12 14.01 9 11.01" />
+                                    </svg>
+                                </div>
+                                <p className="text-sm font-semibold text-[#122a50]">
+                                    You&apos;re all caught up
+                                </p>
+                                <p className="mt-1 text-xs leading-relaxed text-slate-500">
+                                    Operational updates and alerts will appear here.
+                                </p>
+                            </div>
+                        ) : (
+                            <ul className="divide-y divide-slate-200/70">
+                                {items.map((item) => {
+                                    const isUnread = !item.read_at;
+                                    const categoryLabel = formatCategoryLabel(item.category);
+                                    const timeLabel = formatNotificationTimestamp(item.created_at);
+
+                                    return (
+                                        <li key={item.id}>
+                                            <button
+                                                type="button"
+                                                data-testid={`notification-item-${item.id}`}
+                                                onClick={() => void handleNotificationClick(item)}
+                                                className={`flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-slate-50/90 focus-visible:bg-slate-50 focus-visible:outline-none ${
+                                                    isUnread ? 'bg-teal-50/35' : 'bg-transparent'
+                                                }`}
+                                            >
+                                                <span
+                                                    aria-hidden="true"
+                                                    className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
+                                                        isUnread
+                                                            ? getSeverityDotClass(item.severity)
+                                                            : 'bg-slate-300'
+                                                    }`}
+                                                />
+                                                <div className="min-w-0 flex-1">
+                                                    <div className="flex items-start justify-between gap-2">
+                                                        <p
+                                                            className={`text-xs leading-snug break-words ${
+                                                                isUnread
+                                                                    ? 'font-semibold text-[#122a50]'
+                                                                    : 'font-medium text-slate-700'
+                                                            }`}
+                                                        >
+                                                            {item.title}
+                                                        </p>
+                                                        {timeLabel && (
+                                                            <span className="shrink-0 text-[11px] text-slate-400 tabular-nums">
+                                                                {timeLabel}
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                    {item.body && (
+                                                        <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-slate-600 break-words">
+                                                            {item.body}
+                                                        </p>
+                                                    )}
+                                                    {categoryLabel && (
+                                                        <span className="mt-1.5 inline-flex items-center rounded-md bg-slate-100/90 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                                                            {categoryLabel}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            </button>
+                                        </li>
+                                    );
+                                })}
+                            </ul>
+                        )}
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+}
+
+export default NotificationBell;

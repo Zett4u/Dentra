@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Head, router } from '@inertiajs/react';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { Modal } from '@/Components/ui/Modal';
+import { formatRoleLabel } from '@/lib/roleLabels';
 
 interface AuditEventRow {
   id: string;
@@ -119,7 +120,7 @@ export default function AuditLogs({
                 <option value={0}>All Workforce Users</option>
                 {workforceUsers.map((u) => (
                   <option key={u.id} value={u.id}>
-                    {u.name} ({u.role})
+                    {u.name} ({formatRoleLabel(u.role)})
                   </option>
                 ))}
               </select>

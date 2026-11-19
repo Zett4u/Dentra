@@ -4,6 +4,7 @@ import AdminDashboard from '@/Pages/Admin/Dashboard';
 import { type AdminBaseProps, type DashboardOverviewData } from '@/Components/Admin/types';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { PageHeader } from '@/Components/ui/PageHeader';
+import { formatCapabilityLabel, formatRoleLabel } from '@/lib/roleLabels';
 
 export interface FoundationPageProps extends AdminBaseProps {
     dashboard?: DashboardOverviewData | null;
@@ -103,19 +104,20 @@ export default function FoundationIndex(props: FoundationPageProps) {
                     </div>
                     <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs">
                         <div className="text-[11px] font-bold uppercase text-slate-500">Your Standing</div>
-                        <div className="text-lg font-bold text-slate-900 mt-1 capitalize">
-                            {resolvedRole.replace('_', ' ')}
+                        <div className="text-lg font-bold text-slate-900 mt-1">
+                            {formatRoleLabel(resolvedRole, effectiveAccess?.staff_category)}
                         </div>
                         <div className="text-xs text-slate-500 mt-0.5">
                             Permissions: {permittedCapabilityList.length} enabled capability(ies)
                         </div>
-                        <div className="mt-2 flex flex-wrap gap-1" data-testid="permitted-capabilities-list">
+                        <div className="mt-2 flex flex-wrap gap-1.5" data-testid="permitted-capabilities-list">
                             {permittedCapabilityList.slice(0, 6).map((cap) => (
                                 <span
                                     key={cap}
-                                    className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-mono text-[10px]"
+                                    data-capability={cap}
+                                    className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-medium text-[11px]"
                                 >
-                                    {cap}
+                                    {formatCapabilityLabel(cap)}
                                 </span>
                             ))}
                         </div>

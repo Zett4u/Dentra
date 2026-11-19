@@ -183,10 +183,11 @@ test.describe('Stage 8 Mobile App Experience, Navigation & Visual Acceptance Sui
             await page.waitForLoadState('networkidle');
             await assertNoHorizontalOverflow(page, `Home (${vp.w}px)`);
 
-            // Check desktop sidebar vs mobile bottom nav
+            // Check desktop drawer toggle vs mobile bottom nav
             if (vp.w >= 1024) {
                 await expect(page.getByTestId('mobile-bottom-nav')).not.toBeVisible();
-                await expect(page.locator('#clinic-sidebar-nav')).toBeVisible();
+                await expect(page.getByTestId('nav-drawer-toggle')).toBeVisible();
+                await expect(page.locator('#clinic-sidebar-nav')).toHaveAttribute('data-open', 'false');
             } else {
                 await expect(page.getByTestId('mobile-bottom-nav')).toBeVisible();
             }
