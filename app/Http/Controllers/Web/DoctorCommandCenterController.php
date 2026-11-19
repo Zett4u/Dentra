@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Web;
 
 use App\Context\BranchContext;
 use App\Context\TenantContext;
+use App\Domains\Clinical\Support\ClinicalPlanGate;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Http\Controllers\Controller;
@@ -22,6 +23,7 @@ use App\Models\VisitTreatmentLedger;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -89,10 +91,7 @@ class DoctorCommandCenterController extends Controller
         }
 
         $effectiveAccess = app(EntitlementResolver::class)->resolveForTenant($tenantId);
-        $entitlements = $effectiveAccess->getEntitlements();
-        if ($effectiveAccess->getPlanCode() === 'clinic-starter' || (is_array($entitlements) && isset($entitlements[0]) && ! in_array('emr', $entitlements, true))) {
-            abort(403, 'PLAN_UPGRADE_REQUIRED: Doctor Command Center and clinical EMR require a Pro subscription.');
-        }
+        ClinicalPlanGate::assertAllowed($effectiveAccess, false);
 
         $actorRole = $tenantContext->getRole() ?: $user->role;
         $capabilityResolver = app(CapabilityResolver::class);
@@ -194,7 +193,7 @@ class DoctorCommandCenterController extends Controller
         $doctorTickets = QueueTicket::where('tenant_id', $tenantId)
             ->where('branch_id', $branchId)
             ->where('dentist_user_id', $dentistUserId)
-            ->whereDate('queue_date', $today)
+            ->where('queue_date', $today)
             ->with(['patient', 'appointment'])
             ->orderBy('queue_number', 'asc')
             ->get();
@@ -202,37 +201,66 @@ class DoctorCommandCenterController extends Controller
         $currentTicket = $doctorTickets->where('status', 'current')->first();
         if ($currentTicket && ! $currentTicket->visit_id) {
             $effectiveAccess = app(\App\Domains\Subscription\Contracts\EntitlementResolver::class)->resolveForTenant($tenantId);
-            $openVisit = PatientVisit::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->where('branch_id', $branchId)
-                ->where('patient_id', $currentTicket->patient_id)
-                ->whereIn('status', ['open', 'checked_in', 'in_progress'])
-                ->latest('id')
-                ->first();
+            $currentTicket = DB::transaction(function () use ($tenantId, $branchId, $dentistUserId, $currentTicket, $effectiveAccess) {
+                $lockedTicket = QueueTicket::where('tenant_id', $tenantId)
+                    ->where('branch_id', $branchId)
+                    ->where('id', $currentTicket->id)
+                    ->lockForUpdate()
+                    ->first();
 
-            if (! $openVisit && ! $effectiveAccess->isReadOnly()) {
-                $resolvedDocId = $dentistUserId ?: $currentTicket->dentist_user_id;
-                $openVisit = PatientVisit::create([
-                    'tenant_id' => $tenantId,
-                    'branch_id' => $branchId,
-                    'patient_id' => $currentTicket->patient_id,
-                    'doctor_id' => $resolvedDocId,
-                    'treating_doctor_id' => $resolvedDocId,
-                    'appointment_id' => $currentTicket->appointment_id,
-                    'queue_ticket_id' => $currentTicket->id,
-                    'status' => 'open',
-                    'visit_type' => $currentTicket->is_walk_in ? 'walk_in' : 'consultation',
-                    'started_at' => now(),
-                    'chief_complaint' => $currentTicket->notes,
-                ]);
-            }
-
-            if ($openVisit) {
-                $currentTicket->visit_id = $openVisit->id;
-                if (! $effectiveAccess->isReadOnly()) {
-                    $currentTicket->save();
+                if (! $lockedTicket) {
+                    return $currentTicket;
                 }
-            }
+
+                if ($lockedTicket->visit_id) {
+                    $currentTicket->visit_id = $lockedTicket->visit_id;
+
+                    return $currentTicket;
+                }
+
+                $openVisit = PatientVisit::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('branch_id', $branchId)
+                    ->where('patient_id', $lockedTicket->patient_id)
+                    ->whereIn('status', ['open', 'checked_in', 'in_progress'])
+                    ->where(function ($q) use ($lockedTicket) {
+                        $q->where('queue_ticket_id', $lockedTicket->id);
+                        if ($lockedTicket->appointment_id) {
+                            $q->orWhere('appointment_id', $lockedTicket->appointment_id);
+                        }
+                        $q->orWhereNull('queue_ticket_id');
+                    })
+                    ->latest('id')
+                    ->lockForUpdate()
+                    ->first();
+
+                if (! $openVisit && ! $effectiveAccess->isReadOnly()) {
+                    $resolvedDocId = $dentistUserId ?: $lockedTicket->dentist_user_id;
+                    $openVisit = PatientVisit::create([
+                        'tenant_id' => $tenantId,
+                        'branch_id' => $branchId,
+                        'patient_id' => $lockedTicket->patient_id,
+                        'doctor_id' => $resolvedDocId,
+                        'treating_doctor_id' => $resolvedDocId,
+                        'appointment_id' => $lockedTicket->appointment_id,
+                        'queue_ticket_id' => $lockedTicket->id,
+                        'status' => 'open',
+                        'visit_type' => $lockedTicket->is_walk_in ? 'walk_in' : 'consultation',
+                        'started_at' => now(),
+                        'chief_complaint' => $lockedTicket->notes,
+                    ]);
+                }
+
+                if ($openVisit) {
+                    $currentTicket->visit_id = $openVisit->id;
+                    if (! $effectiveAccess->isReadOnly()) {
+                        $lockedTicket->visit_id = $openVisit->id;
+                        $lockedTicket->save();
+                    }
+                }
+
+                return $currentTicket;
+            });
         }
         $waitingTickets = $doctorTickets->where('status', 'waiting')->values();
         $completedTickets = $doctorTickets->where('status', 'done')->values();
@@ -241,7 +269,7 @@ class DoctorCommandCenterController extends Controller
         $availableWalkIns = QueueTicket::where('tenant_id', $tenantId)
             ->where('branch_id', $branchId)
             ->whereNull('dentist_user_id')
-            ->whereDate('queue_date', $today)
+            ->where('queue_date', $today)
             ->whereIn('status', ['pending', 'waiting'])
             ->with('patient')
             ->orderBy('queue_number', 'asc')
@@ -252,7 +280,7 @@ class DoctorCommandCenterController extends Controller
                     'queue_code' => $ticket->queue_code,
                     'patient_id' => (int) $ticket->patient_id,
                     'patient_name' => $ticket->patient ? trim("{$ticket->patient->first_name} {$ticket->patient->last_name}") : 'Walk-in Patient',
-                    'patient_phone' => $ticket->patient?->phone_number,
+                    'patient_phone' => $ticket->patient?->phone,
                     'check_in_time' => $ticket->check_in_time ? $ticket->check_in_time->format('h:i A') : null,
                     'notes' => $ticket->notes,
                 ];
@@ -262,7 +290,7 @@ class DoctorCommandCenterController extends Controller
         $appointments = Appointment::where('tenant_id', $tenantId)
             ->where('branch_id', $branchId)
             ->where('dentist_user_id', $dentistUserId)
-            ->whereDate('appointment_day', $today)
+            ->where('appointment_day', $today)
             ->with(['patient', 'queueTickets'])
             ->orderBy('scheduled_start_at', 'asc')
             ->get()
@@ -280,7 +308,7 @@ class DoctorCommandCenterController extends Controller
                     'time' => $timeStr,
                     'patient_id' => (int) $appt->patient_id,
                     'patient_name' => $appt->patient ? trim("{$appt->patient->first_name} {$appt->patient->last_name}") : 'Patient',
-                    'patient_phone' => $appt->patient?->phone_number,
+                    'patient_phone' => $appt->patient?->phone,
                     'chart_number' => $appt->patient?->chart_number,
                     'status' => $appt->status,
                     'scheduling_type' => $appt->scheduling_type,
@@ -304,7 +332,7 @@ class DoctorCommandCenterController extends Controller
                 'queue_type' => $ticket->queue_type,
                 'patient_id' => (int) $ticket->patient_id,
                 'patient_name' => $ticket->patient ? trim("{$ticket->patient->first_name} {$ticket->patient->last_name}") : 'Patient',
-                'patient_phone' => $ticket->patient?->phone_number,
+                'patient_phone' => $ticket->patient?->phone,
                 'chart_number' => $ticket->patient?->chart_number,
                 'check_in_time' => $ticket->check_in_time ? $ticket->check_in_time->format('h:i A') : null,
                 'started_at' => $ticket->started_at ? $ticket->started_at->format('h:i A') : null,

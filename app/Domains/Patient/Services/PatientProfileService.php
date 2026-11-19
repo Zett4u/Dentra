@@ -247,7 +247,7 @@ class PatientProfileService
             $pd = round((float) $inv->amount_paid, 2);
             $bal = round((float) $inv->balance_due, 2);
 
-            if ($inv->invoice_status !== 'voided') {
+            if (! in_array($inv->invoice_status, ['void', 'voided'], true)) {
                 $billingSubtotal += $sub;
                 $billingDiscount += $disc;
                 $billingTotal += $tot;
@@ -380,7 +380,7 @@ class PatientProfileService
         $visitInvoiceBalances = [];
         $standaloneInvoiceBalance = 0.0;
         foreach ($invoices as $inv) {
-            if ($inv->invoice_status === 'voided') {
+            if (in_array($inv->invoice_status, ['void', 'voided'], true)) {
                 continue;
             }
             $bal = round((float) $inv->balance_due, 2);

@@ -1,12 +1,16 @@
-import { useState, useCallback, useRef } from 'react';
+import { useState, useCallback, useRef, useEffect } from 'react';
 import { Head, usePage, router } from '@inertiajs/react';
 import axios from 'axios';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
+import { ConfirmModal } from '@/Components/ui/Modal';
+import { AlertBanner } from '@/Components/ui/StateFeedback';
 import type { SharedInertiaProps } from '@/types/inertia';
+import { extractAxiosError } from '@/lib/httpErrors';
+import { formatPeso } from '@/lib/formatPeso';
 import { WorkspaceHeader, EncounterPatient, EncounterVisit } from '@/Components/Clinical/WorkspaceHeader';
-import { SoapNotesEditor, ClinicalNoteData } from '@/Components/Clinical/SoapNotesEditor';
+import { SoapNotesEditor, ClinicalNoteData, SoapNotesEditorHandle } from '@/Components/Clinical/SoapNotesEditor';
 import { VisitAttachments, EncounterAttachment } from '@/Components/Clinical/VisitAttachments';
-import { TreatmentLedger, TreatmentLedgerRow, LedgerTotals, PatientBalanceSummary, TreatmentLedgerHandle } from '@/Components/Clinical/TreatmentLedger';
+import { TreatmentLedger, TreatmentLedgerRow, LedgerTotals, PatientBalanceSummary, TreatmentLedgerHandle, LedgerEditLogItem } from '@/Components/Clinical/TreatmentLedger';
 import { OdontogramChart, OdontogramPayload } from '@/Components/Clinical/Odontogram/OdontogramChart';
 import { CompleteVisitModal } from '@/Components/Clinical/CompleteVisitModal';
 import { VisitReceiptModal } from '@/Components/Clinical/VisitReceiptModal';
@@ -109,6 +113,7 @@ interface EncounterPayload {
         visit_totals: LedgerTotals;
         patient_history: TreatmentLedgerRow[];
         patient_balance_summary: PatientBalanceSummary;
+        edit_logs?: LedgerEditLogItem[];
     };
     odontogram?: OdontogramPayload;
     patient_history?: PatientHistoryPayload;
@@ -140,15 +145,63 @@ export default function Workspace({ encounter }: WorkspaceProps) {
     const [allergiesInput, setAllergiesInput] = useState<string>(patient.allergies_text || (patient.allergies || []).join(', '));
     const [medicalAlertsInput, setMedicalAlertsInput] = useState<string>(patient.medical_alerts_text || (patient.medical_alerts || []).join(', '));
     const [isSavingAlerts, setIsSavingAlerts] = useState<boolean>(false);
-    const [alertsFeedback, setAlertsFeedback] = useState<string | null>(null);
+    const [alertsFeedback, setAlertsFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+    const [workspaceActionError, setWorkspaceActionError] = useState<string | null>(null);
     const [isCompleteModalOpen, setIsCompleteModalOpen] = useState(false);
     const [isReceiptModalOpen, setIsReceiptModalOpen] = useState(false);
     const [latestLedgerRows, setLatestLedgerRows] = useState<TreatmentLedgerRow[]>(ledger?.rows || []);
     const [latestVisitTotals, setLatestVisitTotals] = useState<LedgerTotals>(ledger?.visit_totals || { fee: 0, discount: 0, net: 0, paid: 0, balance: 0 });
+    const [latestEditLogs, setLatestEditLogs] = useState<LedgerEditLogItem[]>(ledger?.edit_logs || []);
     const [completedReceipt, setCompletedReceipt] = useState<any>(null);
     const [followUpInfo, setFollowUpInfo] = useState<any>(null);
-    const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+    const [isSoapDirty, setIsSoapDirty] = useState(false);
+    const [isLedgerDirty, setIsLedgerDirty] = useState(false);
+    const hasUnsavedChanges = isSoapDirty || isLedgerDirty;
+    const [clinicalNoteDraft, setClinicalNoteDraft] = useState<ClinicalNoteData>(clinical_note);
+    const [pendingConfirmAction, setPendingConfirmAction] = useState<'revert' | 'no_show' | null>(null);
+    const [isExecutingConfirmAction, setIsExecutingConfirmAction] = useState(false);
+    const [pendingAddRowTooth, setPendingAddRowTooth] = useState<string | null>(null);
     const ledgerRef = useRef<TreatmentLedgerHandle>(null);
+    const soapNotesRef = useRef<SoapNotesEditorHandle>(null);
+    const hasUnsavedChangesRef = useRef<boolean>(false);
+    const bypassNavGuardRef = useRef<boolean>(false);
+    const clinicalNoteDraftRef = useRef<ClinicalNoteData>(clinicalNoteDraft);
+    const latestLedgerRowsRef = useRef<TreatmentLedgerRow[]>(latestLedgerRows);
+
+    hasUnsavedChangesRef.current = hasUnsavedChanges;
+    clinicalNoteDraftRef.current = clinicalNoteDraft;
+    latestLedgerRowsRef.current = latestLedgerRows;
+
+    useEffect(() => {
+        if (!hasUnsavedChanges) return;
+        const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+            e.preventDefault();
+            e.returnValue = '';
+        };
+        window.addEventListener('beforeunload', handleBeforeUnload);
+        return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+    }, [hasUnsavedChanges]);
+
+    useEffect(() => {
+        if (typeof router?.on !== 'function') return;
+        const removeListener = router.on('before', (event) => {
+            if (event.detail?.visit?.prefetch) {
+                return;
+            }
+            if (bypassNavGuardRef.current || !hasUnsavedChangesRef.current) {
+                return;
+            }
+            if (!window.confirm('You have unsaved clinical changes. Are you sure you want to leave without saving?')) {
+                event.preventDefault();
+                return false;
+            }
+        });
+        return () => {
+            if (typeof removeListener === 'function') {
+                removeListener();
+            }
+        };
+    }, []);
 
     const handleCompleteSuccess = useCallback((result: any) => {
         setCurrentVisit(prev => ({
@@ -157,6 +210,8 @@ export default function Workspace({ encounter }: WorkspaceProps) {
             completed_at: new Date().toISOString(),
         }));
         setNoteLockedState(true);
+        setIsSoapDirty(false);
+        setIsLedgerDirty(false);
         if (result.receipt) {
             setCompletedReceipt(result.receipt);
         }
@@ -175,7 +230,35 @@ export default function Workspace({ encounter }: WorkspaceProps) {
             sharedProps.navigation?.is_read_only ??
             false
     );
-    const isEncounterLocked = isReadOnly || noteLockedState || currentVisit.status === 'completed';
+    const canUsePackagesModule = sharedProps.effectiveAccess?.modules?.packages ?? true;
+    const isEncounterLocked = noteLockedState || currentVisit.status === 'completed';
+
+    const handleLedgerUpdated = useCallback((rows: TreatmentLedgerRow[], totals: LedgerTotals) => {
+        setLatestLedgerRows(rows);
+        setLatestVisitTotals(totals);
+    }, []);
+
+    const requestAddLedgerRow = useCallback((toothStr = '') => {
+        if (isReadOnly || isEncounterLocked) return;
+        setIsLedgerDirty(true);
+        if (activeTab === 'clinical' && workspaceViewMode !== 'odontogram' && ledgerRef.current) {
+            ledgerRef.current.addRowWithTooth(toothStr);
+            return;
+        }
+        setActiveTab('clinical');
+        if (workspaceViewMode === 'odontogram') {
+            setWorkspaceViewMode('both');
+        }
+        setPendingAddRowTooth(toothStr);
+    }, [activeTab, workspaceViewMode, isReadOnly, isEncounterLocked]);
+
+    useEffect(() => {
+        if (pendingAddRowTooth === null) return;
+        if (activeTab === 'clinical' && workspaceViewMode !== 'odontogram' && ledgerRef.current) {
+            ledgerRef.current.addRowWithTooth(pendingAddRowTooth);
+            setPendingAddRowTooth(null);
+        }
+    }, [pendingAddRowTooth, activeTab, workspaceViewMode]);
 
     const splitAlertTokens = (raw: string) =>
         raw
@@ -203,67 +286,185 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                     medical_alerts: splitAlertTokens(medicalAlertsInput),
                     medical_alerts_updated_at: new Date().toISOString(),
                 }));
-                setAlertsFeedback('Clinical safety alerts updated.');
+                setAlertsFeedback({ type: 'success', text: 'Clinical safety alerts updated.' });
             } else {
-                setAlertsFeedback(response.data?.message || 'Unable to update medical alerts.');
+                setAlertsFeedback({
+                    type: 'error',
+                    text: response.data?.message || 'Unable to update medical alerts.',
+                });
             }
-        } catch (err: any) {
-            setAlertsFeedback(err.response?.data?.message || err.message || 'Network error saving medical alerts.');
+        } catch (err: unknown) {
+            setAlertsFeedback({
+                type: 'error',
+                text: extractAxiosError(err, 'Network error saving medical alerts.'),
+            });
         } finally {
             setIsSavingAlerts(false);
         }
     };
 
-    const handleRevert = async () => {
+    const handleRevert = () => {
+        setWorkspaceActionError(null);
         if (!queue_ticket?.id) {
-            alert('No active queue ticket found for this consultation.');
+            setWorkspaceActionError('No active queue ticket found for this consultation.');
             return;
         }
-        if (!confirm('Return this patient to waiting queue? Their visit status will be reverted.')) {
-            return;
-        }
-        try {
-            const res = await axios.post(`/app/queue/tickets/${queue_ticket.id}/revert`, {
-                reason: 'Returned to waiting queue from workspace',
-            });
-            if (res.data?.success) {
-                router.visit('/app/dcc');
-            } else {
-                alert(res.data?.error || 'Failed to revert queue ticket.');
-            }
-        } catch (err: any) {
-            const msg = err.response?.data?.error || err.response?.data?.message || err.message || 'Error reverting queue ticket.';
-            alert(msg);
-        }
+        setPendingConfirmAction('revert');
     };
 
-    const handleNoShow = async () => {
+    const handleNoShow = () => {
+        setWorkspaceActionError(null);
         if (!queue_ticket?.id) {
-            alert('No active queue ticket found for this consultation.');
+            setWorkspaceActionError('No active queue ticket found for this consultation.');
             return;
         }
-        if (!confirm('Mark this patient appointment as No Show?')) {
-            return;
-        }
+        setPendingConfirmAction('no_show');
+    };
+
+    const executeConfirmedWorkspaceAction = async () => {
+        if (!pendingConfirmAction || !queue_ticket?.id) return;
+        const action = pendingConfirmAction;
+        setIsExecutingConfirmAction(true);
+        setWorkspaceActionError(null);
+
         try {
-            const res = await axios.post(`/app/queue/tickets/${queue_ticket.id}/no-show`, {
-                reason: 'Marked no show from workspace',
-            });
-            if (res.data?.success) {
-                router.visit('/app/dcc');
+            if (action === 'revert') {
+                const res = await axios.post(`/app/queue/tickets/${queue_ticket.id}/revert`, {
+                    reason: 'Returned to waiting queue from workspace',
+                });
+                if (res.data?.success) {
+                    setPendingConfirmAction(null);
+                    bypassNavGuardRef.current = true;
+                    router.visit('/app/dcc', {
+                        onFinish: () => {
+                            bypassNavGuardRef.current = false;
+                        },
+                    });
+                } else {
+                    setWorkspaceActionError(res.data?.error || res.data?.message || 'Failed to revert queue ticket.');
+                    setPendingConfirmAction(null);
+                }
             } else {
-                alert(res.data?.error || 'Failed to mark as no-show.');
+                const res = await axios.post(`/app/queue/tickets/${queue_ticket.id}/no-show`, {
+                    reason: 'Marked no show from workspace',
+                });
+                if (res.data?.success) {
+                    setPendingConfirmAction(null);
+                    bypassNavGuardRef.current = true;
+                    router.visit('/app/dcc', {
+                        onFinish: () => {
+                            bypassNavGuardRef.current = false;
+                        },
+                    });
+                } else {
+                    setWorkspaceActionError(res.data?.error || res.data?.message || 'Failed to mark as no-show.');
+                    setPendingConfirmAction(null);
+                }
             }
-        } catch (err: any) {
-            const msg = err.response?.data?.error || err.response?.data?.message || err.message || 'Error marking no-show.';
-            alert(msg);
+        } catch (err: unknown) {
+            setWorkspaceActionError(
+                extractAxiosError(
+                    err,
+                    action === 'revert' ? 'Error reverting queue ticket.' : 'Error marking no-show.'
+                )
+            );
+            setPendingConfirmAction(null);
+        } finally {
+            setIsExecutingConfirmAction(false);
         }
     };
 
     const handleSaveWorkspace = async () => {
         if (isReadOnly) return;
-        await ledgerRef.current?.saveLedger();
-        setHasUnsavedChanges(false);
+        setWorkspaceActionError(null);
+
+        const hasSoapMounted = Boolean(soapNotesRef.current);
+        const hasLedgerMounted = Boolean(ledgerRef.current);
+
+        let soapSaved = true;
+        if (hasSoapMounted) {
+            soapSaved = await soapNotesRef.current!.saveDraft();
+        } else if (isSoapDirty && !isEncounterLocked) {
+            try {
+                const draft = clinicalNoteDraftRef.current;
+                const response = await axios.post(`/app/clinical/encounters/${currentVisit.id}/notes`, {
+                    subjective: draft.subjective,
+                    objective: draft.objective,
+                    assessment: draft.assessment,
+                    plan: draft.plan,
+                    version: draft.version,
+                    sign: false,
+                });
+                if (response.data?.success === true) {
+                    if (response.data.version) {
+                        setClinicalNoteDraft(prev => ({ ...prev, version: response.data.version }));
+                    }
+                    setIsSoapDirty(false);
+                } else {
+                    soapSaved = false;
+                }
+            } catch {
+                soapSaved = false;
+            }
+        }
+
+        let ledgerSaved = true;
+        if (hasLedgerMounted) {
+            ledgerSaved = await ledgerRef.current!.saveLedger();
+        } else if (isLedgerDirty) {
+            if (isEncounterLocked) {
+                setActiveTab('clinical');
+                setWorkspaceActionError(
+                    'This encounter is locked. Please enter an audit reason in the Treatment Ledger before saving.'
+                );
+                return;
+            }
+            try {
+                const currentRows = latestLedgerRowsRef.current;
+                const payload = {
+                    rows: currentRows.map((r, i) => ({
+                        id: r.id,
+                        ledger_date: r.ledger_date || new Date().toISOString().split('T')[0],
+                        tdy: Boolean(r.tdy),
+                        tooth_number: r.tooth_number ? String(r.tooth_number).trim() : null,
+                        finding: r.finding ? String(r.finding).trim() : 'Dental Procedure',
+                        remarks: r.remarks ? String(r.remarks).trim() : null,
+                        status: r.status || 'in_progress',
+                        fee: Number(r.fee) || 0,
+                        discount_amount: Number(r.discount_amount) || 0,
+                        paid_amount: Number(r.paid_amount) || 0,
+                        doctor_id: r.doctor_id || treating_doctor.id,
+                        sort_order: i,
+                    })),
+                };
+                const response = await axios.post(`/app/clinical/encounters/${currentVisit.id}/ledger`, payload);
+                if (response.data?.success === true) {
+                    if (Array.isArray(response.data.rows)) {
+                        setLatestLedgerRows(response.data.rows);
+                    }
+                    if (response.data.patient_balance_summary) {
+                        setCurrentBalance(response.data.patient_balance_summary);
+                    }
+                    if (Array.isArray(response.data.edit_logs)) {
+                        setLatestEditLogs(response.data.edit_logs);
+                    }
+                    setIsLedgerDirty(false);
+                } else {
+                    ledgerSaved = false;
+                }
+            } catch {
+                ledgerSaved = false;
+            }
+        }
+
+        if (soapSaved && ledgerSaved) {
+            if (hasSoapMounted) setIsSoapDirty(false);
+            if (hasLedgerMounted) setIsLedgerDirty(false);
+        } else {
+            setWorkspaceActionError(
+                'One or more clinical sections failed to save. Your unsaved changes have been retained—please check the error banner and try again.'
+            );
+        }
     };
 
     const handleCloseWorkspace = () => {
@@ -273,14 +474,22 @@ export default function Workspace({ encounter }: WorkspaceProps) {
         ) {
             return;
         }
-        router.visit('/app/dcc');
+        bypassNavGuardRef.current = true;
+        router.visit('/app/dcc', {
+            onFinish: () => {
+                bypassNavGuardRef.current = false;
+            },
+        });
     };
 
     const handleScrollToDocs = () => {
-        const el = document.getElementById('cwAttachmentsContainer');
-        if (el) {
-            el.scrollIntoView({ behavior: 'smooth' });
-        }
+        setActiveTab('clinical');
+        setTimeout(() => {
+            const el = document.getElementById('cwAttachmentsContainer');
+            if (el) {
+                el.scrollIntoView({ behavior: 'smooth' });
+            }
+        }, 50);
     };
 
     const handleOpenNotesHistory = () => {
@@ -288,7 +497,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
     };
 
     return (
-        <AppShellLayout activeSection="dcc">
+        <AppShellLayout activeSection="dcc" hideBottomNav={true}>
             <Head title={`Clinical Workspace - ${patient.name}`} />
 
             <div className="min-h-screen bg-slate-50 flex flex-col min-w-0 overflow-x-hidden">
@@ -362,14 +571,14 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                 {/* 2. Workspace Navigation Tabs (Mirrors Legacy V1 Tabs) */}
                 <div className="bg-white border-b border-slate-200">
                     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-                        <nav className="flex space-x-6 overflow-x-auto" aria-label="Tabs">
+                        <nav className="flex space-x-4 sm:space-x-6 overflow-x-auto pb-1 sm:pb-0" aria-label="Tabs">
                             <button
                                 type="button"
                                 data-testid="cw-tab-clinical"
                                 onClick={() => setActiveTab('clinical')}
-                                className={`py-3 px-1 border-b-2 font-bold text-xs inline-flex items-center gap-2 whitespace-nowrap transition-colors ${
+                                className={`py-3 px-1 border-b-2 font-bold text-xs inline-flex items-center gap-2 shrink-0 whitespace-nowrap min-h-[44px] transition-colors cursor-pointer ${
                                     activeTab === 'clinical'
-                                        ? 'border-blue-600 text-blue-700'
+                                        ? 'border-[#0d9488] text-[#122a50]'
                                         : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300'
                                 }`}
                             >
@@ -383,9 +592,9 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                 type="button"
                                 data-testid="cw-tab-overview"
                                 onClick={() => setActiveTab('overview')}
-                                className={`py-3 px-1 border-b-2 font-bold text-xs inline-flex items-center gap-2 whitespace-nowrap transition-colors ${
+                                className={`py-3 px-1 border-b-2 font-bold text-xs inline-flex items-center gap-2 shrink-0 whitespace-nowrap min-h-[44px] transition-colors cursor-pointer ${
                                     activeTab === 'overview'
-                                        ? 'border-blue-600 text-blue-700'
+                                        ? 'border-[#0d9488] text-[#122a50]'
                                         : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300'
                                 }`}
                             >
@@ -399,9 +608,9 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                 type="button"
                                 data-testid="cw-tab-timeline"
                                 onClick={() => setActiveTab('timeline')}
-                                className={`py-3 px-1 border-b-2 font-bold text-xs inline-flex items-center gap-2 whitespace-nowrap transition-colors ${
+                                className={`py-3 px-1 border-b-2 font-bold text-xs inline-flex items-center gap-2 shrink-0 whitespace-nowrap min-h-[44px] transition-colors cursor-pointer ${
                                     activeTab === 'timeline'
-                                        ? 'border-blue-600 text-blue-700'
+                                        ? 'border-[#0d9488] text-[#122a50]'
                                         : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300'
                                 }`}
                             >
@@ -415,9 +624,9 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                 type="button"
                                 data-testid="cw-tab-billing"
                                 onClick={() => setActiveTab('billing')}
-                                className={`py-3 px-1 border-b-2 font-bold text-xs inline-flex items-center gap-2 whitespace-nowrap transition-colors ${
+                                className={`py-3 px-1 border-b-2 font-bold text-xs inline-flex items-center gap-2 shrink-0 whitespace-nowrap min-h-[44px] transition-colors cursor-pointer ${
                                     activeTab === 'billing'
-                                        ? 'border-blue-600 text-blue-700'
+                                        ? 'border-[#0d9488] text-[#122a50]'
                                         : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300'
                                 }`}
                             >
@@ -427,27 +636,49 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                 <span>Invoices & Billing</span>
                             </button>
 
-                            <button
-                                type="button"
-                                data-testid="cw-tab-packages"
-                                onClick={() => setActiveTab('packages')}
-                                className={`py-3 px-1 border-b-2 font-bold text-xs inline-flex items-center gap-2 whitespace-nowrap transition-colors ${
-                                    activeTab === 'packages'
-                                        ? 'border-blue-600 text-blue-700'
-                                        : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300'
-                                }`}
-                            >
-                                <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
-                                </svg>
-                                <span>Packages & Installments</span>
-                            </button>
+                            {canUsePackagesModule && (
+                                <button
+                                    type="button"
+                                    data-testid="cw-tab-packages"
+                                    onClick={() => setActiveTab('packages')}
+                                    className={`py-3 px-1 border-b-2 font-bold text-xs inline-flex items-center gap-2 shrink-0 whitespace-nowrap min-h-[44px] transition-colors cursor-pointer ${
+                                        activeTab === 'packages'
+                                            ? 'border-[#0d9488] text-[#122a50]'
+                                            : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300'
+                                    }`}
+                                >
+                                    <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
+                                    </svg>
+                                    <span>Packages & Installments</span>
+                                </button>
+                            )}
                         </nav>
                     </div>
                 </div>
 
                 {/* 3. Main Body */}
-                <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 w-full flex-1 min-w-0">
+                <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 w-full flex-1 min-w-0">
+                    {workspaceActionError && (
+                        <div className="mb-4" data-testid="cw-action-error-banner">
+                            <AlertBanner
+                                tone="danger"
+                                title="Workspace Action Error"
+                                action={
+                                    <button
+                                        type="button"
+                                        onClick={() => setWorkspaceActionError(null)}
+                                        className="text-xs font-semibold underline hover:opacity-80 cursor-pointer"
+                                    >
+                                        Dismiss
+                                    </button>
+                                }
+                            >
+                                {workspaceActionError}
+                            </AlertBanner>
+                        </div>
+                    )}
+
                     {/* TAB 1: Clinical Workspace */}
                     {activeTab === 'clinical' && (
                         <div className="space-y-6">
@@ -457,25 +688,25 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                     <div className="p-3" data-testid="cw-total-fees">
                                         <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Total Fees</div>
                                         <div className="text-xl font-bold font-mono text-slate-900" id="cwSummaryTotalFees">
-                                            ₱{latestVisitTotals.fee.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                            {formatPeso(latestVisitTotals.fee)}
                                         </div>
                                     </div>
                                     <div className="p-3" data-testid="cw-package-discount">
                                         <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Package Discount</div>
                                         <div className="text-xl font-bold font-mono text-emerald-600" id="cwSummaryPackageDiscount">
-                                            ₱{latestVisitTotals.discount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                            {formatPeso(latestVisitTotals.discount)}
                                         </div>
                                     </div>
                                     <div className="p-3" data-testid="cw-total-paid">
                                         <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Total Paid</div>
                                         <div className="text-xl font-bold font-mono text-blue-600" id="cwSummaryTotalPaid">
-                                            ₱{latestVisitTotals.paid.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                            {formatPeso(latestVisitTotals.paid)}
                                         </div>
                                     </div>
                                     <div className="p-3" data-testid="cw-today-charges">
                                         <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Today's Charges</div>
                                         <div className="text-xl font-bold font-mono text-rose-600" id="cwSummaryTodayCharges">
-                                            ₱{latestVisitTotals.net.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                            {formatPeso(latestVisitTotals.net)}
                                         </div>
                                     </div>
                                 </div>
@@ -524,7 +755,11 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                         Clinical Note
                                     </div>
                                     <div className="mt-1 text-base font-bold text-emerald-700">
-                                        {isEncounterLocked ? 'Finalized / Locked' : 'Draft / Editing'}
+                                        {isReadOnly && !isEncounterLocked
+                                            ? 'Read-Only Mode'
+                                            : isEncounterLocked
+                                              ? 'Finalized / Locked'
+                                              : 'Draft / Editing'}
                                     </div>
                                     <div className="mt-0.5 text-[11px] text-slate-400">
                                         v{clinical_note.version} · {clinical_note.amendments.length} amendments
@@ -534,16 +769,25 @@ export default function Workspace({ encounter }: WorkspaceProps) {
 
                             {/* SOAP Notes Component (S1-09.1 & S1-09.2 Quick Tags) */}
                             <SoapNotesEditor
+                                ref={soapNotesRef}
                                 visitId={currentVisit.id}
-                                initialNote={clinical_note}
+                                initialNote={clinicalNoteDraft}
                                 isLocked={isEncounterLocked}
-                                onNoteSigned={() => setNoteLockedState(true)}
+                                isReadOnly={isReadOnly}
+                                hasUnsavedDraft={isSoapDirty}
+                                onNoteSaved={(version) => setClinicalNoteDraft(prev => ({ ...prev, version }))}
+                                onNoteSigned={() => {
+                                    setNoteLockedState(true);
+                                    setClinicalNoteDraft(prev => ({ ...prev, is_locked: true }));
+                                }}
+                                onDirtyChange={setIsSoapDirty}
+                                onDraftChange={(draft) => setClinicalNoteDraft(prev => ({ ...prev, ...draft }))}
                             />
 
                             {/* Clinical File Attachments & Photos (S1-09.2, Manual pp. 80–88) */}
                             <VisitAttachments
                                 visitId={currentVisit.id}
-                                isLocked={isEncounterLocked}
+                                isLocked={isReadOnly || isEncounterLocked}
                                 initialAttachments={attachments || []}
                             />
 
@@ -609,9 +853,9 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                 <OdontogramChart
                                     visitId={currentVisit.id}
                                     initialOdontogram={encounter.odontogram}
-                                    isLocked={isEncounterLocked}
+                                    isLocked={isReadOnly || isEncounterLocked}
                                     onAddRowForSelected={(teethStr) => {
-                                        ledgerRef.current?.addRowWithTooth(teethStr);
+                                        requestAddLedgerRow(teethStr);
                                     }}
                                 />
                             )}
@@ -622,17 +866,19 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                     ref={ledgerRef}
                                     visitId={currentVisit.id}
                                     patientName={patient.name}
+                                    patientReference={patient.chart_number || undefined}
                                     isLocked={isEncounterLocked}
-                                    initialRows={ledger?.rows || []}
-                                    initialVisitTotals={ledger?.visit_totals || { fee: 0, discount: 0, net: 0, paid: 0, balance: 0 }}
+                                    isReadOnly={isReadOnly}
+                                    initialRows={latestLedgerRows}
+                                    initialVisitTotals={latestVisitTotals}
                                     initialPatientHistory={ledger?.patient_history || []}
-                                    initialBalanceSummary={ledger?.patient_balance_summary}
+                                    initialBalanceSummary={currentBalance}
+                                    initialEditLogs={latestEditLogs}
                                     currentDoctor={{ id: treating_doctor.id, name: treating_doctor.name }}
                                     onBalanceUpdated={(summary) => setCurrentBalance(summary)}
-                                    onLedgerUpdated={(rows, totals) => {
-                                        setLatestLedgerRows(rows);
-                                        setLatestVisitTotals(totals);
-                                    }}
+                                    onLedgerUpdated={handleLedgerUpdated}
+                                    onEditLogsUpdated={setLatestEditLogs}
+                                    onDirtyChange={setIsLedgerDirty}
                                     viewMode={workspaceViewMode === 'index_card' ? 'index_card' : 'split'}
                                 />
                             )}
@@ -766,8 +1012,14 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                         </div>
                                     </div>
                                     <div className="flex flex-wrap items-center justify-between gap-3">
-                                        <div className="text-xs font-medium text-emerald-700">
-                                            {alertsFeedback}
+                                        <div
+                                            role={alertsFeedback?.type === 'error' ? 'alert' : 'status'}
+                                            data-testid="cw-alerts-feedback"
+                                            className={`text-xs font-medium ${
+                                                alertsFeedback?.type === 'error' ? 'text-rose-700' : 'text-emerald-700'
+                                            }`}
+                                        >
+                                            {alertsFeedback?.text}
                                         </div>
                                         <button
                                             type="submit"
@@ -801,7 +1053,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                                         {plan.notes && <div className="text-[11px] text-slate-500">{plan.notes}</div>}
                                                     </div>
                                                     {plan.fee !== null && (
-                                                        <span className="font-mono font-semibold text-slate-700">₱{plan.fee.toFixed(2)}</span>
+                                                        <span className="font-mono font-semibold text-slate-700">{formatPeso(plan.fee)}</span>
                                                     )}
                                                 </div>
                                             ))}
@@ -869,7 +1121,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                                             {pv.status}
                                                         </span>
                                                         {pv.is_current && (
-                                                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-600 text-white">
+                                                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#0d9488] text-white">
                                                                 Current Encounter
                                                             </span>
                                                         )}
@@ -903,7 +1155,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                                                 className="px-2 py-0.5 rounded bg-white border border-slate-200 text-[11px] text-slate-700"
                                                             >
                                                                 {proc.tooth_numbers ? `#${proc.tooth_numbers} ` : ''}
-                                                                {proc.procedure_name} (₱{proc.final_price.toFixed(2)})
+                                                                {proc.procedure_name} ({formatPeso(proc.final_price)})
                                                             </span>
                                                         ))}
                                                     </div>
@@ -959,7 +1211,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                         Lifetime Billed
                                     </span>
                                     <div className="mt-1 text-xl font-bold font-mono text-slate-900">
-                                        ₱{(currentBalance?.lifetime_net || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                        {formatPeso(currentBalance?.lifetime_net || 0)}
                                     </div>
                                     <span className="text-[11px] text-slate-400">Total net clinical fees</span>
                                 </div>
@@ -969,7 +1221,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                         Lifetime Paid
                                     </span>
                                     <div className="mt-1 text-xl font-bold font-mono text-emerald-700">
-                                        ₱{(currentBalance?.lifetime_paid || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                        {formatPeso(currentBalance?.lifetime_paid || 0)}
                                     </div>
                                     <span className="text-[11px] text-slate-400">Recorded payments received</span>
                                 </div>
@@ -979,7 +1231,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                         Outstanding Balance
                                     </span>
                                     <div className={`mt-1 text-xl font-bold font-mono ${(currentBalance?.running_balance || 0) > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
-                                        ₱{(currentBalance?.running_balance || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                        {formatPeso(currentBalance?.running_balance || 0)}
                                     </div>
                                     <span className="text-[11px] text-slate-400">Current account balance</span>
                                 </div>
@@ -987,156 +1239,183 @@ export default function Workspace({ encounter }: WorkspaceProps) {
 
                             {/* Treatment Ledger Mirror in Billing Tab */}
                             <TreatmentLedger
+                                ref={ledgerRef}
                                 visitId={currentVisit.id}
                                 patientName={patient.name}
+                                patientReference={patient.chart_number || undefined}
                                 isLocked={isEncounterLocked}
-                                initialRows={ledger?.rows || []}
-                                initialVisitTotals={ledger?.visit_totals || { fee: 0, discount: 0, net: 0, paid: 0, balance: 0 }}
+                                isReadOnly={isReadOnly}
+                                initialRows={latestLedgerRows}
+                                initialVisitTotals={latestVisitTotals}
                                 initialPatientHistory={ledger?.patient_history || []}
                                 initialBalanceSummary={currentBalance}
+                                initialEditLogs={latestEditLogs}
                                 currentDoctor={{ id: treating_doctor.id, name: treating_doctor.name }}
                                 onBalanceUpdated={(summary) => setCurrentBalance(summary)}
-                                onLedgerUpdated={(rows, totals) => {
-                                    setLatestLedgerRows(rows);
-                                    setLatestVisitTotals(totals);
-                                }}
+                                onLedgerUpdated={handleLedgerUpdated}
+                                onEditLogsUpdated={setLatestEditLogs}
+                                onDirtyChange={setIsLedgerDirty}
                             />
                         </div>
                     )}
 
                     {/* TAB 5: Clinic Packages & Installments (Manual pp. 105–119) */}
                     {activeTab === 'packages' && (
-                        <PatientPackageTab
-                            patientId={patient.id}
-                            patientName={patient.name}
-                            visitId={currentVisit.id}
-                            isReadOnly={isReadOnly}
-                            onPaymentRecorded={() => {
-                                // Balance updated on patient package
-                            }}
-                        />
+                        canUsePackagesModule ? (
+                            <PatientPackageTab
+                                patientId={patient.id}
+                                patientName={patient.name}
+                                visitId={currentVisit.id}
+                                isReadOnly={isReadOnly}
+                                onPaymentRecorded={() => {
+                                    // Balance updated on patient package
+                                }}
+                            />
+                        ) : (
+                            <div data-testid="cw-packages-unavailable-banner">
+                                <AlertBanner
+                                    tone="info"
+                                    title="Treatment Packages Unavailable on Current Plan"
+                                >
+                                    Clinic package contracts and installment amortization schedules are not enabled for your current subscription plan or role.
+                                </AlertBanner>
+                            </div>
+                        )
                     )}
 
                     {/* Sticky Action Toolbar (Legacy V1 Parity: sticky_toolbar.php) */}
-                    <div className="sticky bottom-4 z-40 max-w-4xl mx-auto px-3 sm:px-4 mt-8" id="dccStickyToolbar" data-testid="dcc-sticky-toolbar">
-                        <div className="bg-white/95 backdrop-blur-md rounded-2xl sm:rounded-full border border-slate-200/90 shadow-xl px-3 sm:px-4 py-2 sm:py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-center sm:justify-between gap-1.5 sm:gap-2">
-                            <div className="flex flex-wrap sm:flex-nowrap items-center justify-center gap-1.5 sm:gap-2">
-                                {/* Add Row */}
-                                <button
-                                    type="button"
-                                    id="dccStickyAddRowBtn"
-                                    data-testid="btnCwAddRow"
-                                    disabled={isReadOnly || isEncounterLocked}
-                                    onClick={() => {
-                                        setActiveTab('clinical');
-                                        if (workspaceViewMode === 'odontogram') setWorkspaceViewMode('both');
-                                        setHasUnsavedChanges(true);
-                                        ledgerRef.current?.addRowWithTooth('');
-                                    }}
-                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-full transition-colors disabled:opacity-50 cursor-pointer shadow-2xs"
-                                >
-                                    <span>+</span>
-                                    <span>Add Row</span>
-                                </button>
+                    <div className="sticky bottom-4 z-40 max-w-4xl mx-auto px-2 sm:px-4 mt-8 pb-safe" id="dccStickyToolbar" data-testid="dcc-sticky-toolbar">
+                        <div className="bg-white/95 backdrop-blur-md rounded-2xl sm:rounded-full border border-slate-200/90 shadow-xl p-2 sm:px-4 sm:py-2.5">
+                            <div className="grid grid-cols-4 sm:flex sm:items-center sm:justify-between gap-1.5 sm:gap-2">
+                                <div className="col-span-4 sm:col-auto grid grid-cols-4 sm:flex items-center gap-1.5 sm:gap-2">
+                                    {/* Add Row */}
+                                    <button
+                                        type="button"
+                                        id="dccStickyAddRowBtn"
+                                        data-testid="btnCwAddRow"
+                                        disabled={isReadOnly || isEncounterLocked}
+                                        onClick={() => requestAddLedgerRow('')}
+                                        className="min-h-[44px] inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-xs font-bold text-white bg-[#0d9488] hover:bg-[#0f766e] rounded-xl sm:rounded-full transition-colors disabled:opacity-50 cursor-pointer shadow-2xs whitespace-nowrap"
+                                    >
+                                        <span>+</span>
+                                        <span>Add Row</span>
+                                    </button>
 
-                                {/* Save */}
-                                <button
-                                    type="button"
-                                    id="saveNotesBtn"
-                                    data-testid="btnCwSaveNotes"
-                                    disabled={isReadOnly || isEncounterLocked}
-                                    onClick={handleSaveWorkspace}
-                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-full transition-colors disabled:opacity-50 cursor-pointer"
-                                >
-                                    <i className="bi bi-floppy text-[11px]" aria-hidden="true" />
-                                    <span>Save</span>
-                                </button>
+                                    {/* Save */}
+                                    <button
+                                        type="button"
+                                        id="saveNotesBtn"
+                                        data-testid="btnCwSaveNotes"
+                                        disabled={isReadOnly || isEncounterLocked}
+                                        onClick={handleSaveWorkspace}
+                                        className="min-h-[44px] inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl sm:rounded-full transition-colors disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                                    >
+                                        <i className="bi bi-floppy text-[11px]" aria-hidden="true" />
+                                        <span>Save</span>
+                                    </button>
 
-                                {/* Docs */}
-                                <button
-                                    type="button"
-                                    id="dccStickyDocsBtn"
-                                    data-testid="btnCwDocs"
-                                    onClick={handleScrollToDocs}
-                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-full transition-colors cursor-pointer"
-                                >
-                                    <i className="bi bi-folder2-open text-[11px]" aria-hidden="true" />
-                                    <span>Docs</span>
-                                </button>
+                                    {/* Docs */}
+                                    <button
+                                        type="button"
+                                        id="dccStickyDocsBtn"
+                                        data-testid="btnCwDocs"
+                                        onClick={handleScrollToDocs}
+                                        className="min-h-[44px] inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl sm:rounded-full transition-colors cursor-pointer whitespace-nowrap"
+                                    >
+                                        <i className="bi bi-folder2-open text-[11px]" aria-hidden="true" />
+                                        <span>Docs</span>
+                                    </button>
 
-                                {/* Notes */}
-                                <button
-                                    type="button"
-                                    id="dccStickyNotesHistoryBtn"
-                                    data-testid="btnCwNotesHistory"
-                                    title="Notes & History"
-                                    onClick={handleOpenNotesHistory}
-                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-full transition-colors cursor-pointer"
-                                >
-                                    <i className="bi bi-journal-text text-[11px]" aria-hidden="true" />
-                                    <span>Notes</span>
-                                </button>
-                            </div>
+                                    {/* Notes */}
+                                    <button
+                                        type="button"
+                                        id="dccStickyNotesHistoryBtn"
+                                        data-testid="btnCwNotesHistory"
+                                        title="Notes & History"
+                                        onClick={handleOpenNotesHistory}
+                                        className="min-h-[44px] inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl sm:rounded-full transition-colors cursor-pointer whitespace-nowrap"
+                                    >
+                                        <i className="bi bi-journal-text text-[11px]" aria-hidden="true" />
+                                        <span>Notes</span>
+                                    </button>
+                                </div>
 
-                            {/* Separator */}
-                            <div className="h-5 w-px bg-slate-200 hidden sm:block shrink-0" />
+                                {/* Separator */}
+                                <div className="h-5 w-px bg-slate-200 hidden sm:block shrink-0" />
 
-                            <div className="flex flex-wrap sm:flex-nowrap items-center justify-center gap-1.5 sm:gap-2">
-                                {/* Revert */}
-                                <button
-                                    type="button"
-                                    id="revertVisitBtn"
-                                    data-testid="btnCwRevert"
-                                    disabled={isReadOnly || currentVisit.status === 'completed' || !queue_ticket}
-                                    onClick={handleRevert}
-                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-full transition-colors disabled:opacity-40 cursor-pointer"
-                                    title="Return patient to queue"
-                                >
-                                    <i className="bi bi-arrow-counterclockwise text-[11px]" aria-hidden="true" />
-                                    <span>Revert</span>
-                                </button>
+                                <div className="col-span-4 sm:col-auto grid grid-cols-4 sm:flex items-center gap-1.5 sm:gap-2">
+                                    {/* Revert */}
+                                    <button
+                                        type="button"
+                                        id="revertVisitBtn"
+                                        data-testid="btnCwRevert"
+                                        disabled={isReadOnly || currentVisit.status === 'completed' || !queue_ticket}
+                                        onClick={handleRevert}
+                                        className="min-h-[44px] inline-flex items-center justify-center gap-1 px-2 py-1.5 text-xs font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-xl sm:rounded-full transition-colors disabled:opacity-40 cursor-pointer whitespace-nowrap"
+                                        title="Return patient to queue"
+                                    >
+                                        <i className="bi bi-arrow-counterclockwise text-[11px]" aria-hidden="true" />
+                                        <span>Revert</span>
+                                    </button>
 
-                                {/* No Show */}
-                                <button
-                                    type="button"
-                                    id="cwNoShowBtn"
-                                    data-testid="btnCwNoShow"
-                                    disabled={isReadOnly || currentVisit.status === 'completed' || !queue_ticket}
-                                    onClick={handleNoShow}
-                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-orange-700 bg-orange-50 hover:bg-orange-100 border border-orange-200 rounded-full transition-colors disabled:opacity-40 cursor-pointer"
-                                    title="Mark appointment as No Show"
-                                >
-                                    <i className="bi bi-x-lg text-[10px]" aria-hidden="true" />
-                                    <span>No Show</span>
-                                </button>
+                                    {/* No Show */}
+                                    <button
+                                        type="button"
+                                        id="cwNoShowBtn"
+                                        data-testid="btnCwNoShow"
+                                        disabled={isReadOnly || currentVisit.status === 'completed' || !queue_ticket}
+                                        onClick={handleNoShow}
+                                        className="min-h-[44px] inline-flex items-center justify-center gap-1 px-2 py-1.5 text-xs font-bold text-orange-700 bg-orange-50 hover:bg-orange-100 border border-orange-200 rounded-xl sm:rounded-full transition-colors disabled:opacity-40 cursor-pointer whitespace-nowrap"
+                                        title="Mark appointment as No Show"
+                                    >
+                                        <i className="bi bi-x-lg text-[10px]" aria-hidden="true" />
+                                        <span>No Show</span>
+                                    </button>
 
-                                {/* Complete */}
-                                <button
-                                    type="button"
-                                    id="completeVisitBtn"
-                                    data-testid="btnCwComplete"
-                                    disabled={isReadOnly || currentVisit.status === 'completed'}
-                                    onClick={() => setIsCompleteModalOpen(true)}
-                                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-full transition-colors shadow-xs disabled:opacity-50 cursor-pointer"
-                                >
-                                    <i className="bi bi-check-lg text-[11px]" aria-hidden="true" />
-                                    <span>Complete</span>
-                                </button>
+                                    {/* Complete */}
+                                    <button
+                                        type="button"
+                                        id="completeVisitBtn"
+                                        data-testid="btnCwComplete"
+                                        disabled={isReadOnly || currentVisit.status === 'completed'}
+                                        onClick={() => setIsCompleteModalOpen(true)}
+                                        className="min-h-[44px] inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl sm:rounded-full transition-colors shadow-xs disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                                    >
+                                        <i className="bi bi-check-lg text-[11px]" aria-hidden="true" />
+                                        <span>Complete</span>
+                                    </button>
 
-                                {/* Close */}
-                                <button
-                                    type="button"
-                                    id="cwCloseWorkspaceBtn"
-                                    data-testid="btnCwClose"
-                                    onClick={handleCloseWorkspace}
-                                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-slate-500 hover:text-slate-800 rounded-full transition-colors cursor-pointer"
-                                >
-                                    <span>Close</span>
-                                </button>
+                                    {/* Close */}
+                                    <button
+                                        type="button"
+                                        id="cwCloseWorkspaceBtn"
+                                        data-testid="btnCwClose"
+                                        onClick={handleCloseWorkspace}
+                                        className="min-h-[44px] inline-flex items-center justify-center gap-1 px-2 py-1.5 text-xs font-bold text-slate-500 hover:text-slate-800 rounded-xl sm:rounded-full transition-colors cursor-pointer whitespace-nowrap"
+                                    >
+                                        <span>Close</span>
+                                    </button>
+                                </div>
                             </div>
                         </div>
                     </div>
-                </main>
+                </div>
+
+                <ConfirmModal
+                    isOpen={Boolean(pendingConfirmAction)}
+                    onClose={() => !isExecutingConfirmAction && setPendingConfirmAction(null)}
+                    onConfirm={executeConfirmedWorkspaceAction}
+                    title={pendingConfirmAction === 'revert' ? 'Return Patient to Waiting Queue?' : 'Mark Appointment as No Show?'}
+                    message={
+                        pendingConfirmAction === 'revert'
+                            ? 'Return this patient to waiting queue? Their visit status will be reverted.'
+                            : 'Mark this patient appointment as No Show?'
+                    }
+                    confirmLabel={pendingConfirmAction === 'revert' ? 'Return to Queue' : 'Mark No Show'}
+                    variant="warning"
+                    isLoading={isExecutingConfirmAction}
+                    confirmTestId="btn-confirm-workspace-action"
+                />
 
                 {/* 4. Complete Visit & Receipt Modals (S1-09.4, Manual pp. 89–95) */}
                 <CompleteVisitModal

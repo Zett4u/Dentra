@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import axios from 'axios';
+import { extractAxiosError } from '@/lib/httpErrors';
+import { ConfirmModal } from '@/Components/ui/Modal';
 
 export interface EncounterAttachment {
     id: number;
@@ -30,6 +32,9 @@ export const VisitAttachments: React.FC<VisitAttachmentsProps> = ({
     const [attachments, setAttachments] = useState<EncounterAttachment[]>(initialAttachments || []);
     const [isUploading, setIsUploading] = useState(false);
     const [uploadError, setUploadError] = useState<string | null>(null);
+    const [actionError, setActionError] = useState<string | null>(null);
+    const [pendingDeleteAttachment, setPendingDeleteAttachment] = useState<EncounterAttachment | null>(null);
+    const [isDeleting, setIsDeleting] = useState(false);
 
     // Form inputs
     const [attachmentType, setAttachmentType] = useState<'xray' | 'before' | 'after' | 'clinical_photo' | 'other'>('other');
@@ -102,33 +107,44 @@ export const VisitAttachments: React.FC<VisitAttachmentsProps> = ({
             } else {
                 setUploadError(data.message || 'Failed to upload attachment.');
             }
-        } catch (err: any) {
-            const msg = err.response?.data?.message || err.message || 'Network error during upload.';
-            setUploadError(msg);
+        } catch (err: unknown) {
+            setUploadError(extractAxiosError(err, 'Network error during upload.'));
         } finally {
             setIsUploading(false);
         }
     };
 
-    const handleDelete = async (attachmentId: number, e: React.MouseEvent) => {
+    const requestDelete = (attachment: EncounterAttachment, e: React.MouseEvent) => {
         e.stopPropagation();
         if (isLocked) return;
-        if (!confirm('Are you sure you want to delete this attachment?')) return;
+        setActionError(null);
+        setPendingDeleteAttachment(attachment);
+    };
+
+    const confirmDelete = async () => {
+        if (!pendingDeleteAttachment || isLocked) return;
+        const targetId = pendingDeleteAttachment.id;
+        setIsDeleting(true);
+        setActionError(null);
 
         try {
-            const response = await axios.delete(`/app/clinical/encounters/${visitId}/attachments/${attachmentId}`);
+            const response = await axios.delete(`/app/clinical/encounters/${visitId}/attachments/${targetId}`);
             const data = response.data;
-            if (data.success) {
-                setAttachments(prev => prev.filter(a => a.id !== attachmentId));
+            if (data?.success) {
+                setAttachments(prev => prev.filter(a => a.id !== targetId));
                 if (activeLightboxIndex !== null) {
                     setActiveLightboxIndex(null);
                 }
+                setPendingDeleteAttachment(null);
             } else {
-                alert(data.message || 'Failed to delete attachment.');
+                setActionError(data?.message || 'Failed to delete attachment.');
+                setPendingDeleteAttachment(null);
             }
-        } catch (err: any) {
-            const msg = err.response?.data?.message || err.message || 'Network error deleting attachment.';
-            alert(msg);
+        } catch (err: unknown) {
+            setActionError(extractAxiosError(err, 'Network error deleting attachment.'));
+            setPendingDeleteAttachment(null);
+        } finally {
+            setIsDeleting(false);
         }
     };
 
@@ -252,7 +268,7 @@ export const VisitAttachments: React.FC<VisitAttachmentsProps> = ({
                                 data-testid="cw-upload-attachment-btn"
                                 type="submit"
                                 disabled={isUploading || !selectedFile}
-                                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors shadow-xs disabled:opacity-50 text-nowrap"
+                                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#122a50] hover:bg-[#1a3a6c] rounded-lg transition-colors shadow-xs disabled:opacity-50 text-nowrap cursor-pointer"
                             >
                                 {isUploading ? (
                                     <>
@@ -271,8 +287,8 @@ export const VisitAttachments: React.FC<VisitAttachmentsProps> = ({
                         </div>
 
                         {uploadError && (
-                            <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-700 flex items-center gap-2">
-                                <svg className="w-4 h-4 text-rose-600 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <div role="alert" className="p-2.5 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-700 flex items-center gap-2">
+                                <svg className="w-4 h-4 text-rose-600 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                                 </svg>
                                 <span>{uploadError}</span>
@@ -281,19 +297,37 @@ export const VisitAttachments: React.FC<VisitAttachmentsProps> = ({
                     </form>
                 )}
 
+                {actionError && (
+                    <div
+                        role="alert"
+                        data-testid="cw-attachment-action-error"
+                        className="p-2.5 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-700 flex items-center justify-between gap-2"
+                    >
+                        <span>{actionError}</span>
+                        <button
+                            type="button"
+                            onClick={() => setActionError(null)}
+                            aria-label="Dismiss error"
+                            className="text-rose-700 hover:text-rose-900 font-bold cursor-pointer"
+                        >
+                            &times;
+                        </button>
+                    </div>
+                )}
+
                 {/* Compact Thumbnail Gallery Grid */}
                 {attachments.length === 0 ? (
                     <div
                         id="cwNoAttachmentsNotice"
                         className="py-10 text-center border-2 border-dashed border-slate-200 rounded-xl bg-slate-50/50"
                     >
-                        <div className="w-12 h-12 rounded-full bg-blue-50 text-blue-600 mx-auto flex items-center justify-center mb-2">
-                            <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <div className="w-12 h-12 rounded-full bg-teal-50 text-[#0d9488] mx-auto flex items-center justify-center mb-2">
+                            <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
                             </svg>
                         </div>
                         <h4 className="text-xs font-bold text-slate-800">No attachments uploaded for this visit</h4>
-                        <p className="text-[11px] text-slate-400 mt-0.5">
+                        <p className="text-[11px] text-slate-500 mt-0.5">
                             Upload X-Rays, before/after photos, or clinical documents (Max 5)
                         </p>
                     </div>
@@ -302,56 +336,63 @@ export const VisitAttachments: React.FC<VisitAttachmentsProps> = ({
                         {attachments.map((att, idx) => (
                             <div
                                 key={att.id}
-                                data-testid={`cw-attachment-thumb-${idx}`}
-                                onClick={() => { setActiveLightboxIndex(idx); setRotation(0); }}
-                                className="group relative bg-white border border-slate-200 rounded-xl overflow-hidden hover:shadow-md hover:border-blue-300 transition-all cursor-pointer flex flex-col"
+                                className="group relative bg-white border border-slate-200 rounded-xl overflow-hidden hover:shadow-md hover:border-[#0d9488]/60 transition-all flex flex-col"
                             >
-                                {/* Thumbnail */}
-                                <div className="h-32 bg-slate-900 relative overflow-hidden flex items-center justify-center">
-                                    <img
-                                        src={att.view_url}
-                                        alt={att.caption || att.file_name}
-                                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
-                                        loading="lazy"
-                                    />
-                                    {/* Type badge overlay */}
-                                    <span className={`absolute top-2 left-2 text-[10px] font-bold px-1.5 py-0.5 rounded border shadow-2xs ${getTypeBadgeClass(att.attachment_type)}`}>
-                                        {getTypeLabel(att.attachment_type)}
-                                    </span>
+                                <button
+                                    type="button"
+                                    data-testid={`cw-attachment-thumb-${idx}`}
+                                    onClick={() => { setActiveLightboxIndex(idx); setRotation(0); }}
+                                    aria-label={`Inspect attachment: ${att.caption || att.file_name}`}
+                                    className="w-full text-left flex flex-col flex-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488] focus-visible:ring-inset"
+                                >
+                                    {/* Thumbnail */}
+                                    <div className="h-32 w-full bg-slate-900 relative overflow-hidden flex items-center justify-center">
+                                        <img
+                                            src={att.view_url}
+                                            alt={att.caption || att.file_name}
+                                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                                            loading="lazy"
+                                        />
+                                        {/* Type badge overlay */}
+                                        <span className={`absolute top-2 left-2 text-[10px] font-bold px-1.5 py-0.5 rounded border shadow-2xs ${getTypeBadgeClass(att.attachment_type)}`}>
+                                            {getTypeLabel(att.attachment_type)}
+                                        </span>
+                                    </div>
 
-                                    {/* Delete Button */}
-                                    {!isLocked && (
-                                        <button
-                                            type="button"
-                                            data-testid={`cw-delete-attachment-${att.id}`}
-                                            onClick={(e) => { void handleDelete(att.id, e); }}
-                                            title="Delete Attachment"
-                                            className="absolute top-2 right-2 w-6 h-6 rounded-full bg-slate-900/70 hover:bg-rose-600 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
-                                        >
-                                            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                                    {/* Metadata caption */}
+                                    <div className="p-2.5 flex flex-col flex-1 justify-between bg-white w-full">
+                                        <div>
+                                            <div className="text-xs font-semibold text-slate-900 truncate" title={att.caption || att.file_name}>
+                                                {att.caption || att.file_name}
+                                            </div>
+                                            <div className="text-[10px] text-slate-500 mt-0.5 truncate">
+                                                {formatFileSize(att.file_size)} · {new Date(att.uploaded_at).toLocaleDateString()}
+                                            </div>
+                                        </div>
+                                        <div className="mt-2 flex items-center justify-between text-[10px] text-[#0d9488] font-semibold">
+                                            <span>Click to inspect</span>
+                                            <svg className="w-3 h-3 group-hover:translate-x-0.5 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14 5l7 7m0 0l-7 7m7-7H3" />
                                             </svg>
-                                        </button>
-                                    )}
-                                </div>
+                                        </div>
+                                    </div>
+                                </button>
 
-                                {/* Metadata caption */}
-                                <div className="p-2.5 flex flex-col flex-1 justify-between bg-white">
-                                    <div>
-                                        <div className="text-xs font-semibold text-slate-900 truncate" title={att.caption || att.file_name}>
-                                            {att.caption || att.file_name}
-                                        </div>
-                                        <div className="text-[10px] text-slate-400 mt-0.5 truncate">
-                                            {formatFileSize(att.file_size)} · {new Date(att.uploaded_at).toLocaleDateString()}
-                                        </div>
-                                    </div>
-                                    <div className="mt-2 flex items-center justify-between text-[10px] text-blue-600 font-medium">
-                                        <span>Click to inspect</span>
-                                        <svg className="w-3 h-3 group-hover:translate-x-0.5 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14 5l7 7m0 0l-7 7m7-7H3" />
+                                {/* Delete Button (Visible & Accessible on Touch & Keyboard) */}
+                                {!isLocked && (
+                                    <button
+                                        type="button"
+                                        data-testid={`cw-delete-attachment-${att.id}`}
+                                        onClick={(e) => requestDelete(att, e)}
+                                        title="Delete Attachment"
+                                        aria-label={`Delete ${att.caption || att.file_name}`}
+                                        className="absolute top-2 right-2 z-10 w-7 h-7 rounded-full bg-slate-900/80 hover:bg-rose-600 focus-visible:bg-rose-600 text-white flex items-center justify-center shadow-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                                    >
+                                        <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
                                         </svg>
-                                    </div>
-                                </div>
+                                    </button>
+                                )}
                             </div>
                         ))}
                     </div>
@@ -365,6 +406,7 @@ export const VisitAttachments: React.FC<VisitAttachmentsProps> = ({
                     className="fixed inset-0 z-[1120] flex items-center justify-center bg-slate-950/90 backdrop-blur-md p-4 animate-in fade-in duration-150"
                     role="dialog"
                     aria-modal="true"
+                    aria-labelledby="cwLightboxTitle"
                     onClick={() => { setActiveLightboxIndex(null); setRotation(0); }}
                 >
                     <div
@@ -417,10 +459,11 @@ export const VisitAttachments: React.FC<VisitAttachmentsProps> = ({
                                 {/* Close button */}
                                 <button
                                     type="button"
+                                    aria-label="Close"
                                     onClick={() => { setActiveLightboxIndex(null); setRotation(0); }}
-                                    className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white transition-colors"
+                                    className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition-colors cursor-pointer"
                                 >
-                                    <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
                                     </svg>
                                 </button>
@@ -434,13 +477,14 @@ export const VisitAttachments: React.FC<VisitAttachmentsProps> = ({
                                 <button
                                     id="cwLightboxPrevBtn"
                                     type="button"
+                                    aria-label="Previous attachment"
                                     onClick={() => {
                                         setActiveLightboxIndex(prev => (prev !== null && prev > 0 ? prev - 1 : attachments.length - 1));
                                         setRotation(0);
                                     }}
-                                    className="absolute left-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-slate-900/80 hover:bg-slate-800 text-white flex items-center justify-center shadow-lg transition-all z-10"
+                                    className="absolute left-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-slate-900/80 hover:bg-slate-800 text-white flex items-center justify-center shadow-lg transition-all z-10 cursor-pointer"
                                 >
-                                    <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
                                     </svg>
                                 </button>
@@ -460,13 +504,14 @@ export const VisitAttachments: React.FC<VisitAttachmentsProps> = ({
                                 <button
                                     id="cwLightboxNextBtn"
                                     type="button"
+                                    aria-label="Next attachment"
                                     onClick={() => {
                                         setActiveLightboxIndex(prev => (prev !== null && prev < attachments.length - 1 ? prev + 1 : 0));
                                         setRotation(0);
                                     }}
-                                    className="absolute right-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-slate-900/80 hover:bg-slate-800 text-white flex items-center justify-center shadow-lg transition-all z-10"
+                                    className="absolute right-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-slate-900/80 hover:bg-slate-800 text-white flex items-center justify-center shadow-lg transition-all z-10 cursor-pointer"
                                 >
-                                    <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
                                     </svg>
                                 </button>
@@ -488,6 +533,22 @@ export const VisitAttachments: React.FC<VisitAttachmentsProps> = ({
                     </div>
                 </div>
             )}
+
+            <ConfirmModal
+                isOpen={Boolean(pendingDeleteAttachment)}
+                onClose={() => setPendingDeleteAttachment(null)}
+                onConfirm={confirmDelete}
+                title="Delete Clinical Attachment"
+                message={
+                    pendingDeleteAttachment
+                        ? `Are you sure you want to permanently delete "${pendingDeleteAttachment.caption || pendingDeleteAttachment.file_name}"?`
+                        : ''
+                }
+                confirmLabel="Delete Attachment"
+                variant="danger"
+                isLoading={isDeleting}
+                confirmTestId="btn-confirm-delete-attachment"
+            />
         </div>
     );
 };

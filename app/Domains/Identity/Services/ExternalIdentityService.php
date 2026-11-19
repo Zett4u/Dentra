@@ -2,9 +2,11 @@
 
 namespace App\Domains\Identity\Services;
 
+use App\Domains\Notification\Services\TransactionalEmailService;
 use App\Exceptions\AccountLinkingRequiredException;
 use App\Models\ExternalIdentity;
 use App\Models\User;
+use App\Services\Audit\SecurityAuditService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
@@ -81,20 +83,19 @@ class ExternalIdentityService
             ]);
 
             try {
-                \App\Models\SecurityAuditEvent::create([
-                    'tenant_id' => 1,
-                    'actor_type' => 'user',
-                    'actor_id' => $user->id,
-                    'action' => 'external_identity.linked',
-                    'resource_type' => 'user',
-                    'resource_id' => (string) $user->id,
-                    'occurred_at' => now(),
-                    'context' => [
+                app(SecurityAuditService::class)->logSecurityEvent(
+                    actorType: 'user',
+                    actorId: (int) $user->id,
+                    action: 'external_identity.linked',
+                    tenantId: null,
+                    resourceType: 'user',
+                    resourceId: (string) $user->id,
+                    context: [
                         'issuer' => 'xoftware_x',
                         'subject' => $sub,
-                        'email' => $email,
-                    ],
-                ]);
+                        'email_masked' => TransactionalEmailService::maskEmail($email),
+                    ]
+                );
             } catch (\Throwable) {
                 // Non-blocking fallback
             }

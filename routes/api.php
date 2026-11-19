@@ -12,7 +12,6 @@ use App\Http\Controllers\Api\V1\HealthCheckController;
 use App\Http\Controllers\Api\V1\ReminderActionController;
 use App\Http\Controllers\Api\V1\SseStreamController;
 use App\Http\Controllers\Api\V1\WebhookController;
-use App\Http\Controllers\Auth\XoftwareOAuthController;
 use App\Models\DataExport;
 use App\Models\Patient;
 use Illuminate\Http\Request;
@@ -24,8 +23,8 @@ Route::get('/v1/health', HealthCheckController::class)->name('api.v1.health');
 Route::get('/health', HealthCheckController::class)->name('api.health');
 
 // Inbound Central M2M Challenge Verification
-Route::post('/v1/integration/challenge', [\App\Http\Controllers\Api\V1\SatelliteChallengeController::class, 'handle'])->name('api.v1.integration.challenge');
-Route::post('/integration/challenge', [\App\Http\Controllers\Api\V1\SatelliteChallengeController::class, 'handle'])->name('api.integration.challenge');
+Route::post('/v1/integration/challenge', [\App\Http\Controllers\Api\V1\SatelliteChallengeController::class, 'handle'])->middleware('throttle:30,1')->name('api.v1.integration.challenge');
+Route::post('/integration/challenge', [\App\Http\Controllers\Api\V1\SatelliteChallengeController::class, 'handle'])->middleware('throttle:30,1')->name('api.integration.challenge');
 
 Route::middleware(['auth:sanctum', 'tenant.context', 'branch.context'])->group(function () {
 
@@ -73,13 +72,25 @@ Route::middleware(['auth:sanctum', 'tenant.context', 'branch.context'])->group(f
             abort(403, 'Unauthorized download of export archive.');
         }
 
-        if (! Storage::disk('local')->exists($export->archive_path)) {
+        if ($export->isExpired()) {
+            abort(410, 'Export archive has expired.');
+        }
+
+        if (! Storage::disk('local')->exists((string) $export->archive_path)) {
             abort(404, 'Export archive file not found.');
         }
 
-        return Storage::disk('local')->download($export->archive_path, basename($export->archive_path), [
+        $rawArchive = Storage::disk('local')->get((string) $export->archive_path);
+        if (! hash_equals((string) $export->checksum, hash('sha256', (string) $rawArchive))) {
+            abort(500, 'Export archive checksum mismatch. File integrity compromised.');
+        }
+
+        return response($rawArchive, 200, [
             'Content-Type' => 'application/json',
+            'Content-Disposition' => 'attachment; filename="'.basename((string) $export->archive_path).'"',
             'X-Checksum-SHA256' => $export->checksum,
+            'Cache-Control' => 'no-store, private',
+            'Pragma' => 'no-cache',
         ]);
     })->name('api.exports.download');
 
@@ -135,13 +146,13 @@ Route::middleware(['auth:sanctum', 'tenant.context', 'branch.context'])->group(f
 });
 
 // Cross-Cutting Runtime SSE Stream Endpoint (Octane / REST + SSE)
-Route::prefix('v1')->middleware(['web'])->group(function () {
+Route::prefix('v1')->middleware(['web', 'throttle:30,1'])->group(function () {
     Route::get('/sse', [SseStreamController::class, 'stream'])->name('api.v1.sse');
 });
 
 // Interactive Reminder Patient Action Endpoint (Single-Use Token Proof)
 Route::prefix('v1')->group(function () {
-    Route::post('/actions/{token}', [ReminderActionController::class, 'execute'])->name('api.v1.actions.execute');
+    Route::post('/actions/{token}', [ReminderActionController::class, 'execute'])->middleware('throttle:20,1')->name('api.v1.actions.execute');
 });
 
 // Inbound Xoftware X Webhooks (Durable MySQL Idempotency + Cryptographic Verification)
@@ -151,11 +162,6 @@ Route::middleware('webhook.security')->group(function () {
 });
 
 // Inbound Channel Provider Webhooks (Delivery reconciliation & opt-outs)
-Route::prefix('v1/webhooks/provider')->group(function () {
+Route::prefix('v1/webhooks/provider')->middleware('throttle:120,1')->group(function () {
     Route::post('/{channel}/{driver}', [ProviderWebhookController::class, 'handle'])->name('api.v1.webhooks.provider');
-});
-
-// External Identity Provider: Server-Side Code Exchange (Section 9B)
-Route::prefix('auth')->group(function () {
-    Route::post('/xoftware-callback', [XoftwareOAuthController::class, 'exchangeCode'])->name('auth.xoftware.callback');
 });

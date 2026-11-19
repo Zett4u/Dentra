@@ -182,19 +182,18 @@ class PlatformSupportService
             ]);
         }
 
-        SecurityAuditEvent::create([
-            'tenant_id' => $resolvedTenantId,
-            'actor_type' => 'user',
-            'actor_id' => $actor->id,
-            'action' => 'support.ticket.created',
-            'resource_type' => 'platform_support_ticket',
-            'resource_id' => (string) $ticket->id,
-            'context' => [
+        app(\App\Services\Audit\SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'user',
+            actorId: (int) $actor->id,
+            action: 'support.ticket.created',
+            tenantId: $resolvedTenantId !== null ? (int) $resolvedTenantId : null,
+            resourceType: 'platform_support_ticket',
+            resourceId: (string) $ticket->id,
+            context: [
                 'ticket_number' => $ticket->ticket_number,
                 'subject' => $ticket->subject,
-            ],
-            'occurred_at' => now(),
-        ]);
+            ]
+        );
 
         return $ticket;
     }

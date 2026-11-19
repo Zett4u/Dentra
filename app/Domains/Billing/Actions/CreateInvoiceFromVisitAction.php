@@ -31,7 +31,7 @@ class CreateInvoiceFromVisitAction
      */
     public function execute(PatientVisit $visit, User $actor, array $options = []): Invoice
     {
-        $tenantId = (int) TenantContext::current()->getTenantId();
+        $tenantId = (int) TenantContext::require()->getTenantId();
         if ((int) $visit->tenant_id !== $tenantId) {
             throw new AccessDeniedHttpException('Cross-tenant billing access is strictly denied.');
         }
@@ -71,9 +71,11 @@ class CreateInvoiceFromVisitAction
                 $paymentStatus = 'paid';
             }
 
-            // Check if invoice already exists for this visit
+            // Check if a non-void invoice already exists for this visit (DB-10: never silently un-void a voided invoice)
             $invoice = Invoice::where('tenant_id', $tenantId)
                 ->where('visit_id', $visit->id)
+                ->whereNotIn('invoice_status', ['void', 'voided'])
+                ->orderByDesc('id')
                 ->lockForUpdate()
                 ->first();
 
@@ -102,6 +104,16 @@ class CreateInvoiceFromVisitAction
                     'finalized_at' => now(),
                 ]);
             } else {
+                $hasPayments = (float) $invoice->amount_paid > 0
+                    || PaymentTransaction::where('tenant_id', $tenantId)
+                        ->where('invoice_id', $invoice->id)
+                        ->where('action', 'payment')
+                        ->exists();
+
+                if ($hasPayments) {
+                    return $invoice;
+                }
+
                 $invoice->update([
                     'subtotal' => $subtotal,
                     'discount_amount' => $totalDiscount,
@@ -113,8 +125,10 @@ class CreateInvoiceFromVisitAction
                     'finalized_at' => $invoice->finalized_at ?? now(),
                 ]);
 
-                // Clear existing item snapshots to avoid duplicate lines on recalculation
-                InvoiceItem::where('invoice_id', $invoice->id)->delete();
+                // Clear existing item snapshots to avoid duplicate lines on recalculation (only when unpaid)
+                InvoiceItem::where('tenant_id', $tenantId)
+                    ->where('invoice_id', $invoice->id)
+                    ->delete();
             }
 
             // Create item snapshots from ledger rows
@@ -138,7 +152,14 @@ class CreateInvoiceFromVisitAction
             // If an in-chair checkout payment was recorded, persist immutable payment transaction
             if ($totalPaid > 0 && ! PaymentTransaction::where('invoice_id', $invoice->id)->exists()) {
                 $paymentNumber = $this->sequenceService->nextNumber($tenantId, 'payment');
-                $method = $options['payment_method'] ?? 'cash';
+                $method = strtolower(trim((string) ($options['payment_method'] ?? 'cash')));
+                $normalizedMethod = match ($method) {
+                    'card', 'credit_card', 'debit_card' => 'card',
+                    'gcash' => 'gcash',
+                    'bank_transfer' => 'bank_transfer',
+                    'maya', 'check', 'other' => 'other',
+                    default => 'cash',
+                };
                 $refNo = $options['reference_number'] ?? null;
 
                 PaymentTransaction::create([
@@ -148,7 +169,7 @@ class CreateInvoiceFromVisitAction
                     'payment_number' => $paymentNumber,
                     'action' => 'payment',
                     'amount' => $totalPaid,
-                    'payment_method' => in_array($method, ['cash', 'card', 'gcash', 'bank_transfer', 'other']) ? $method : 'cash',
+                    'payment_method' => $normalizedMethod,
                     'reference_number' => $refNo,
                     'previous_payment_status' => 'unpaid',
                     'new_payment_status' => $paymentStatus,

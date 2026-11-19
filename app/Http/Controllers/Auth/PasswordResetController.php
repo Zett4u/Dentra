@@ -4,14 +4,17 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Auth;
 
+use App\Domains\Notification\Services\TransactionalEmailService;
 use App\Http\Controllers\Controller;
-use App\Models\SecurityAuditEvent;
 use App\Models\User;
+use App\Services\Audit\SecurityAuditService;
 use App\Services\Crypto\CryptoService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Password;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password as PasswordRule;
 use Inertia\Inertia;
@@ -64,24 +67,31 @@ class PasswordResetController extends Controller
 
         Password::broker()->deleteToken($user);
 
-        // Revoke API tokens
+        // Revoke API tokens and invalidate active database web sessions (BE-DB-P1-04)
         $user->tokens()->delete();
 
-        // Audit event
-        SecurityAuditEvent::create([
-            'tenant_id' => $user->tenantMemberships()->first()?->tenant_id ?? 1,
-            'actor_type' => 'user',
-            'actor_id' => $user->id,
-            'action' => 'auth.password_reset_completed',
-            'resource_type' => 'user',
-            'resource_id' => (string) $user->id,
-            'context' => [
-                'email' => $user->email,
+        if (config('session.driver') === 'database') {
+            $sessionTable = (string) config('session.table', 'sessions');
+            if (Schema::hasTable($sessionTable)) {
+                DB::table($sessionTable)->where('user_id', $user->id)->delete();
+            }
+        }
+
+        // Audit event via SecurityAuditService (no raw email PII, no arbitrary tenant_id=1 fallback)
+        $activeTenantId = $user->tenantMemberships()->where('status', 'active')->value('tenant_id');
+        app(SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'user',
+            actorId: (int) $user->id,
+            action: 'auth.password_reset_completed',
+            tenantId: $activeTenantId !== null ? (int) $activeTenantId : null,
+            resourceType: 'user',
+            resourceId: (string) $user->id,
+            context: [
+                'email_masked' => TransactionalEmailService::maskEmail($user->email),
                 'ip' => $request->ip(),
                 'user_agent' => $request->userAgent(),
-            ],
-            'occurred_at' => now(),
-        ]);
+            ]
+        );
 
         return redirect()->route('login')->with('success', 'Your password has been reset successfully. You may now sign in with your new credentials.');
     }

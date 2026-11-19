@@ -5,6 +5,9 @@ namespace App\Http\Controllers\Web;
 use App\Context\BranchContext;
 use App\Context\TenantContext;
 use App\Domains\Clinical\Actions\GetProcedureTemplatesAction;
+use App\Domains\Clinical\Support\ClinicalPlanGate;
+use App\Domains\Subscription\Contracts\CapabilityResolver;
+use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -21,10 +24,28 @@ class ProcedureTemplateController extends Controller
      */
     public function index(Request $request): JsonResponse
     {
-        $tenantId = (int) TenantContext::current()->getTenantId();
-        $branchId = (int) BranchContext::current()->getBranchId();
+        $tenantContext = TenantContext::require();
+        $branchContext = BranchContext::current();
+        $tenantId = (int) $tenantContext->getTenantId();
+        $branchId = (int) ($branchContext?->getBranchId() ?? 0);
         $user = $request->user();
-        $doctorId = ($user && in_array($user->role ?? '', ['doctor', 'dentist'])) ? (int) $user->id : null;
+
+        $effectiveAccess = app(EntitlementResolver::class)->resolveForTenant($tenantId);
+        ClinicalPlanGate::assertAllowed($effectiveAccess, false);
+
+        $capabilityResolver = app(CapabilityResolver::class);
+        $canReadCatalog = $user && (
+            $capabilityResolver->can($user, 'clinical_records.read', $tenantContext, $branchContext)
+            || $capabilityResolver->can($user, 'visits.open', $tenantContext, $branchContext)
+            || $capabilityResolver->can($user, 'appointments.view', $tenantContext, $branchContext)
+        );
+
+        if (! $canReadCatalog) {
+            abort(403, 'UNAUTHORIZED_PROCEDURE_CATALOG: Insufficient capability to view the procedure catalog.');
+        }
+
+        $role = $tenantContext->getRole() ?: ($user?->role ?? '');
+        $doctorId = ($user && in_array($role, ['doctor', 'dentist'], true)) ? (int) $user->id : null;
         $query = $request->query('q');
 
         $templates = $this->getTemplatesAction->execute(

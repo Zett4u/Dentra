@@ -1,9 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Head, usePage } from '@inertiajs/react';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { PageHeader } from '@/Components/ui/PageHeader';
 import { AlertBanner } from '@/Components/ui/StateFeedback';
 import type { SharedInertiaProps } from '@/types/inertia';
+import { extractAxiosError } from '@/lib/httpErrors';
+import { formatPeso } from '@/lib/formatPeso';
 import axios from 'axios';
 
 export interface InvoiceItem {
@@ -79,8 +81,22 @@ export default function InvoiceShow({
             false
     );
     const allowRecordPayment = !resolvedReadOnly && (canRecordPayment ?? effectiveAccess?.actions?.canRecordPayment ?? true);
+    const isAdmin = Boolean(
+        auth?.user?.role === 'admin' ||
+        auth?.user?.is_admin ||
+        effectiveAccess?.is_admin ||
+        effectiveAccess?.actions?.canVoid ||
+        sharedProps.auth?.user?.role === 'admin'
+    );
+    const allowVoidInvoice = !resolvedReadOnly && isAdmin;
+
     const [invoice, setInvoice] = useState<InvoiceData>(initialInvoice);
     const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
+    const [isVoidModalOpen, setIsVoidModalOpen] = useState(false);
+    const [voidReason, setVoidReason] = useState('');
+    const [voidActionType, setVoidActionType] = useState<'void' | 'refund'>('void');
+    const [isVoiding, setIsVoiding] = useState(false);
+
     const [amount, setAmount] = useState<string>(String(initialInvoice.balance_due || 0));
     const [paymentMethod, setPaymentMethod] = useState<'cash' | 'card' | 'gcash' | 'bank_transfer' | 'other'>('cash');
     const [referenceNumber, setReferenceNumber] = useState('');
@@ -89,12 +105,25 @@ export default function InvoiceShow({
     const [actionMessage, setActionMessage] = useState<string | null>(null);
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-    const isFullyPaid = (invoice.payment_status === 'paid' || invoice.balance_due <= 0);
-    const isPartiallyPaid = !isFullyPaid && (invoice.payment_status === 'partial' || invoice.payment_status === 'partially_paid');
+    const isVoided = ['void', 'voided'].includes((invoice.invoice_status || '').toLowerCase());
+    const isFullyPaid = !isVoided && (invoice.payment_status === 'paid' || invoice.balance_due <= 0);
+    const isPartiallyPaid = !isVoided && !isFullyPaid && (invoice.payment_status === 'partial' || invoice.payment_status === 'partially_paid');
+
+    useEffect(() => {
+        if (!isPaymentModalOpen && !isVoidModalOpen) return;
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape' && !isSubmitting && !isVoiding) {
+                setIsPaymentModalOpen(false);
+                setIsVoidModalOpen(false);
+            }
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [isPaymentModalOpen, isVoidModalOpen, isSubmitting, isVoiding]);
 
     const handleRecordPayment = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (isSubmitting || isFullyPaid) return;
+        if (isSubmitting || isVoided || isFullyPaid || !allowRecordPayment) return;
 
         setIsSubmitting(true);
         setErrorMessage(null);
@@ -118,10 +147,43 @@ export default function InvoiceShow({
             } else {
                 setErrorMessage(res.data?.message || 'Failed to record payment.');
             }
-        } catch (err: any) {
-            setErrorMessage(err.response?.data?.message || err.message || 'Error recording payment.');
+        } catch (err: unknown) {
+            setErrorMessage(extractAxiosError(err, 'Error recording payment.'));
         } finally {
             setIsSubmitting(false);
+        }
+    };
+
+    const handleVoidInvoice = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (isVoiding || isVoided || !allowVoidInvoice) return;
+
+        setIsVoiding(true);
+        setErrorMessage(null);
+        setActionMessage(null);
+
+        try {
+            const res = await axios.post(`/app/billing/invoices/${invoice.id}/void`, {
+                reason: voidReason.trim() || 'Voided by administrator',
+                action: voidActionType,
+            });
+
+            if (res.data?.success) {
+                setActionMessage(res.data.message || 'Invoice voided successfully.');
+                if (res.data.invoice) {
+                    setInvoice(res.data.invoice);
+                } else {
+                    setInvoice((prev) => ({ ...prev, invoice_status: 'void' }));
+                }
+                setIsVoidModalOpen(false);
+                setVoidReason('');
+            } else {
+                setErrorMessage(res.data?.message || 'Failed to void invoice.');
+            }
+        } catch (err: unknown) {
+            setErrorMessage(extractAxiosError(err, 'Error voiding invoice.'));
+        } finally {
+            setIsVoiding(false);
         }
     };
 
@@ -143,19 +205,21 @@ export default function InvoiceShow({
                     <span
                         data-testid="invoice-status-badge"
                         className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider ${
-                            isFullyPaid
+                            isVoided
+                                ? 'bg-slate-200 text-slate-700 border border-slate-300'
+                                : isFullyPaid
                                 ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
                                 : isPartiallyPaid
                                 ? 'bg-amber-100 text-amber-800 border border-amber-300'
                                 : 'bg-rose-100 text-rose-800 border border-rose-300'
                         }`}
                     >
-                        {isFullyPaid ? 'Paid' : isPartiallyPaid ? 'Partially Paid' : 'Unpaid'}
+                        {isVoided ? 'Voided' : isFullyPaid ? 'Paid' : isPartiallyPaid ? 'Partially Paid' : 'Unpaid'}
                     </span>
                 }
                 actions={
-                    <div className="flex items-center gap-2">
-                        {!isFullyPaid && allowRecordPayment && (
+                    <div className="flex flex-wrap items-center gap-2">
+                        {!isVoided && !isFullyPaid && allowRecordPayment && (
                             <button
                                 type="button"
                                 data-testid="open-payment-modal-btn"
@@ -163,7 +227,7 @@ export default function InvoiceShow({
                                     setAmount(String(invoice.balance_due));
                                     setIsPaymentModalOpen(true);
                                 }}
-                                className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-xs transition"
+                                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 min-h-[44px] md:min-h-9 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-xs transition"
                             >
                                 <i className="bi bi-cash-coin" />
                                 <span>Record Payment</span>
@@ -172,11 +236,26 @@ export default function InvoiceShow({
                         <button
                             type="button"
                             onClick={() => window.print()}
-                            className="inline-flex items-center gap-1.5 px-3 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold rounded-xl transition"
+                            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[44px] md:min-h-9 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold rounded-xl transition"
                         >
                             <i className="bi bi-printer" />
                             <span>Print Receipt</span>
                         </button>
+                        {allowVoidInvoice && !isVoided && (
+                            <button
+                                type="button"
+                                data-testid="btn-void-invoice"
+                                onClick={() => {
+                                    setVoidActionType(invoice.total_paid > 0 ? 'refund' : 'void');
+                                    setVoidReason('');
+                                    setIsVoidModalOpen(true);
+                                }}
+                                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[44px] md:min-h-9 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold rounded-xl border border-rose-200 shadow-xs transition"
+                            >
+                                <i className="bi bi-x-circle" />
+                                <span>Void Invoice</span>
+                            </button>
+                        )}
                     </div>
                 }
             />
@@ -198,14 +277,14 @@ export default function InvoiceShow({
                     <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs">
                         <span className="text-xs uppercase font-bold text-slate-400 block tracking-wider">Total Billed</span>
                         <span data-testid="invoice-total" className="text-2xl font-black text-slate-900 mt-1 block">
-                            ₱{Number(invoice.total).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            {formatPeso(invoice.total)}
                         </span>
                     </div>
 
                     <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs">
                         <span className="text-xs uppercase font-bold text-slate-400 block tracking-wider">Total Paid</span>
                         <span data-testid="invoice-total-paid" className="text-2xl font-black text-emerald-600 mt-1 block">
-                            ₱{Number(invoice.total_paid).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            {formatPeso(invoice.total_paid)}
                         </span>
                     </div>
 
@@ -214,10 +293,10 @@ export default function InvoiceShow({
                         <span
                             data-testid="invoice-balance-due"
                             className={`text-2xl font-black mt-1 block ${
-                                isFullyPaid ? 'text-slate-400' : 'text-rose-600'
+                                isVoided || isFullyPaid ? 'text-slate-400' : 'text-rose-600'
                             }`}
                         >
-                            ₱{Number(invoice.balance_due).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            {formatPeso(invoice.balance_due)}
                         </span>
                     </div>
                 </div>
@@ -233,7 +312,8 @@ export default function InvoiceShow({
                         </span>
                     </div>
 
-                    <div className="overflow-x-auto">
+                    {/* Desktop Table View */}
+                    <div className="hidden sm:block overflow-x-auto">
                         <table className="w-full text-left text-xs border-collapse">
                             <thead>
                                 <tr className="bg-slate-50 text-slate-600 font-bold uppercase tracking-wider border-b border-slate-200 text-[11px]">
@@ -263,19 +343,55 @@ export default function InvoiceShow({
                                             </td>
                                             <td className="py-3 px-4 text-center font-mono">{item.quantity}</td>
                                             <td className="py-3 px-4 text-right font-mono text-slate-600">
-                                                ₱{Number(item.unit_price).toFixed(2)}
+                                                {formatPeso(item.unit_price)}
                                             </td>
                                             <td className="py-3 px-4 text-right font-mono text-slate-500">
-                                                ₱{Number(item.discount_amount).toFixed(2)}
+                                                {formatPeso(item.discount_amount)}
                                             </td>
                                             <td className="py-3 px-4 text-right font-mono font-bold text-slate-900">
-                                                ₱{Number(item.line_total).toFixed(2)}
+                                                {formatPeso(item.line_total)}
                                             </td>
                                         </tr>
                                     ))
                                 )}
                             </tbody>
                         </table>
+                    </div>
+
+                    {/* Mobile Stacked Procedure Cards (< 640px) */}
+                    <div className="sm:hidden divide-y divide-slate-100" data-testid="invoice-items-mobile-cards">
+                        {invoice.items.length === 0 ? (
+                            <div className="py-6 text-center text-slate-400 italic text-xs">
+                                No procedure items attached.
+                            </div>
+                        ) : (
+                            invoice.items.map((item) => (
+                                <div key={item.id} className="p-4 space-y-2 text-xs">
+                                    <div className="flex items-start justify-between gap-2">
+                                        <div className="font-bold text-slate-900 text-sm">
+                                            {item.description}
+                                        </div>
+                                        <div className="font-mono font-bold text-slate-900 text-sm shrink-0 tabular-nums">
+                                            {formatPeso(item.line_total)}
+                                        </div>
+                                    </div>
+                                    <div className="flex items-center justify-between text-slate-600 text-[11px]">
+                                        <span>
+                                            {item.tooth_number ? `Tooth #${item.tooth_number}` : 'General / Clinic-Wide'}
+                                        </span>
+                                        <span>Qty: <strong className="font-mono">{item.quantity}</strong></span>
+                                    </div>
+                                    <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1 border-t border-slate-50">
+                                        <span>Unit Fee: {formatPeso(item.unit_price)}</span>
+                                        {item.discount_amount > 0 && (
+                                            <span className="text-emerald-700 font-bold">
+                                                Disc: -{formatPeso(item.discount_amount)}
+                                            </span>
+                                        )}
+                                    </div>
+                                </div>
+                            ))
+                        )}
                     </div>
                 </div>
 
@@ -290,7 +406,8 @@ export default function InvoiceShow({
                         </span>
                     </div>
 
-                    <div className="overflow-x-auto">
+                    {/* Desktop Table View */}
+                    <div className="hidden sm:block overflow-x-auto">
                         <table className="w-full text-left text-xs border-collapse">
                             <thead>
                                 <tr className="bg-slate-50 text-slate-600 font-bold uppercase tracking-wider border-b border-slate-200 text-[11px]">
@@ -324,13 +441,46 @@ export default function InvoiceShow({
                                                 {pmt.payment_date ? new Date(pmt.payment_date).toLocaleString() : '—'}
                                             </td>
                                             <td className="py-3 px-4 text-right font-mono font-black text-emerald-600">
-                                                ₱{Number(pmt.amount).toFixed(2)}
+                                                {formatPeso(pmt.amount)}
                                             </td>
                                         </tr>
                                     ))
                                 )}
                             </tbody>
                         </table>
+                    </div>
+
+                    {/* Mobile Stacked Payment Cards (< 640px) */}
+                    <div className="sm:hidden divide-y divide-slate-100" data-testid="invoice-payments-mobile-cards">
+                        {invoice.payments.length === 0 ? (
+                            <div className="py-6 text-center text-slate-400 italic text-xs">
+                                No payment transactions recorded yet.
+                            </div>
+                        ) : (
+                            invoice.payments.map((pmt) => (
+                                <div key={pmt.id} className="p-4 space-y-2 text-xs">
+                                    <div className="flex items-center justify-between">
+                                        <div className="font-mono font-bold text-blue-700">
+                                            {pmt.receipt_number}
+                                        </div>
+                                        <div className="font-mono font-bold text-emerald-600 text-sm tabular-nums">
+                                            {formatPeso(pmt.amount)}
+                                        </div>
+                                    </div>
+                                    <div className="flex items-center justify-between text-slate-600 text-[11px]">
+                                        <span className="capitalize font-semibold">
+                                            {pmt.payment_method.replace('_', ' ')}
+                                        </span>
+                                        {pmt.reference_number && (
+                                            <span className="font-mono text-slate-500">Ref: {pmt.reference_number}</span>
+                                        )}
+                                    </div>
+                                    <div className="text-[10px] text-slate-400 font-mono">
+                                        {pmt.payment_date ? new Date(pmt.payment_date).toLocaleString() : '—'}
+                                    </div>
+                                </div>
+                            ))
+                        )}
                     </div>
                 </div>
             </div>
@@ -341,15 +491,17 @@ export default function InvoiceShow({
                     className="fixed inset-0 z-[1100] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs"
                     role="dialog"
                     aria-modal="true"
+                    aria-label="Record Clinical Payment"
                     data-testid="record-payment-modal"
                 >
-                    <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+                    <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4 max-h-[90vh] overflow-y-auto">
                         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                             <h3 className="text-base font-bold text-slate-900">
                                 Record Clinical Payment
                             </h3>
                             <button
                                 type="button"
+                                aria-label="Close modal"
                                 onClick={() => setIsPaymentModalOpen(false)}
                                 className="text-slate-400 hover:text-slate-600 p-1"
                             >
@@ -370,11 +522,11 @@ export default function InvoiceShow({
                                     value={amount}
                                     onChange={(e) => setAmount(e.target.value)}
                                     data-testid="payment-amount-input"
-                                    className="w-full px-3 py-2 text-sm font-mono font-bold rounded-lg border border-slate-300 focus:ring-2 focus:ring-teal-600 focus:outline-none"
+                                    className="w-full px-3 py-2 text-sm font-mono font-bold rounded-lg border border-slate-300 focus:ring-2 focus:ring-teal-600 focus:outline-none min-h-[44px] md:min-h-9"
                                     required
                                 />
                                 <span className="text-[11px] text-slate-400 mt-1 block">
-                                    Outstanding balance: ₱{Number(invoice.balance_due).toFixed(2)}
+                                    Outstanding balance: {formatPeso(invoice.balance_due)}
                                 </span>
                             </div>
 
@@ -386,7 +538,7 @@ export default function InvoiceShow({
                                     value={paymentMethod}
                                     onChange={(e) => setPaymentMethod(e.target.value as any)}
                                     data-testid="payment-method-select"
-                                    className="w-full px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 focus:ring-2 focus:ring-teal-600 focus:outline-none bg-white"
+                                    className="w-full px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 focus:ring-2 focus:ring-teal-600 focus:outline-none bg-white min-h-[44px] md:min-h-9"
                                 >
                                     <option value="cash">Cash (Direct Counter Settlement)</option>
                                     <option value="card">Credit / Debit Card Terminal</option>
@@ -406,15 +558,15 @@ export default function InvoiceShow({
                                     value={referenceNumber}
                                     onChange={(e) => setReferenceNumber(e.target.value)}
                                     data-testid="payment-reference-input"
-                                    className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-300 focus:ring-2 focus:ring-teal-600 focus:outline-none"
+                                    className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-300 focus:ring-2 focus:ring-teal-600 focus:outline-none min-h-[44px] md:min-h-9"
                                 />
                             </div>
 
-                            <div className="pt-2 border-t border-slate-100 flex items-center justify-end gap-2">
+                            <div className="pt-2 border-t border-slate-100 flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2">
                                 <button
                                     type="button"
                                     onClick={() => setIsPaymentModalOpen(false)}
-                                    className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg"
+                                    className="px-4 py-2 min-h-[44px] md:min-h-9 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg flex items-center justify-center border border-slate-200"
                                 >
                                     Cancel
                                 </button>
@@ -422,9 +574,89 @@ export default function InvoiceShow({
                                     type="submit"
                                     disabled={isSubmitting || parseFloat(amount) <= 0}
                                     data-testid="submit-payment-btn"
-                                    className="px-5 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-xs disabled:opacity-50"
+                                    className="px-5 py-2 min-h-[44px] md:min-h-9 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-xs disabled:opacity-50 flex items-center justify-center"
                                 >
                                     {isSubmitting ? 'Recording...' : 'Confirm Payment'}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
+
+            {/* Void Invoice Confirmation Modal (Admin-Only, DEC-01..09) */}
+            {isVoidModalOpen && (
+                <div
+                    className="fixed inset-0 z-[1100] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label="Void Invoice Confirmation"
+                    data-testid="void-invoice-modal"
+                >
+                    <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4 max-h-[90vh] overflow-y-auto">
+                        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                            <h3 className="text-base font-bold text-slate-900">
+                                Void Invoice #{invoice.invoice_number}
+                            </h3>
+                            <button
+                                type="button"
+                                aria-label="Close modal"
+                                onClick={() => setIsVoidModalOpen(false)}
+                                className="text-slate-400 hover:text-slate-600 p-1"
+                            >
+                                <i className="bi bi-x-lg text-sm" />
+                            </button>
+                        </div>
+
+                        <form onSubmit={handleVoidInvoice} className="space-y-4 text-xs">
+                            <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 text-xs">
+                                <strong>Warning:</strong> Voiding an official invoice is an irreversible governance action. {invoice.total_paid > 0 && 'Any recorded payments will be flagged for refund.'}
+                            </div>
+
+                            <div>
+                                <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+                                    Action Type
+                                </label>
+                                <select
+                                    value={voidActionType}
+                                    onChange={(e) => setVoidActionType(e.target.value as any)}
+                                    className="w-full px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 focus:ring-2 focus:ring-rose-500 focus:outline-none bg-white min-h-[44px] md:min-h-9"
+                                >
+                                    <option value="void">Void Invoice (Unsettled)</option>
+                                    <option value="refund">Void &amp; Record Full Refund</option>
+                                </select>
+                            </div>
+
+                            <div>
+                                <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+                                    Void / Cancellation Reason *
+                                </label>
+                                <textarea
+                                    required
+                                    rows={3}
+                                    data-testid="input-void-reason"
+                                    value={voidReason}
+                                    onChange={(e) => setVoidReason(e.target.value)}
+                                    placeholder="Provide detailed clinical or administrative justification..."
+                                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 focus:ring-2 focus:ring-rose-500 focus:outline-none"
+                                />
+                            </div>
+
+                            <div className="pt-2 border-t border-slate-100 flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2">
+                                <button
+                                    type="button"
+                                    onClick={() => setIsVoidModalOpen(false)}
+                                    className="px-4 py-2 min-h-[44px] md:min-h-9 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl flex items-center justify-center border border-slate-200"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="submit"
+                                    disabled={isVoiding || !voidReason.trim()}
+                                    data-testid="btn-confirm-void-invoice"
+                                    className="px-5 py-2 min-h-[44px] md:min-h-9 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-xs disabled:opacity-50 flex items-center justify-center"
+                                >
+                                    {isVoiding ? 'Voiding...' : 'Confirm Void Invoice'}
                                 </button>
                             </div>
                         </form>

@@ -6,6 +6,10 @@ use App\Context\BranchContext;
 use App\Context\TenantContext;
 use App\Domains\Clinical\Actions\CompleteClinicalEncounterAction;
 use App\Domains\Clinical\Actions\InitializeClinicalEncounterAction;
+use App\Domains\Clinical\Support\ClinicalPlanGate;
+use App\Domains\Notification\Services\TransactionalEmailService;
+use App\Domains\Subscription\Contracts\CapabilityResolver;
+use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Http\Controllers\Controller;
 use App\Models\BranchMembership;
 use App\Models\ClinicalNote;
@@ -20,7 +24,6 @@ use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
 use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
-use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 class ClinicalWorkspaceController extends Controller
 {
@@ -275,45 +278,107 @@ class ClinicalWorkspaceController extends Controller
     }
 
     /**
-     * Dispatch official payment receipt via email to registered patient.
+     * Dispatch official payment receipt via email to registered patient through TransactionalEmailService (BE-03).
      */
     public function sendReceipt(Request $request, int $visit): JsonResponse
     {
-        $tenantId = (int) TenantContext::current()->getTenantId();
+        $tenantContext = TenantContext::current();
+        if (! $tenantContext) {
+            abort(403, 'TENANT_CONTEXT_REQUIRED');
+        }
+
+        $branchContext = BranchContext::current();
+        if (! $branchContext) {
+            abort(403, 'BRANCH_ACCESS_DENIED');
+        }
+
+        $tenantId = (int) $tenantContext->getTenantId();
+        $branchId = (int) $branchContext->getBranchId();
+
         $this->assertClinicalWriteAllowed($tenantId);
+
         $patientVisit = PatientVisit::where('id', $visit)
             ->where('tenant_id', $tenantId)
-            ->with(['patient', 'treatingDoctor', 'tenant'])
+            ->with(['patient', 'treatingDoctor', 'tenant', 'branch'])
             ->firstOrFail();
 
-        $patient = $patientVisit->patient;
-        $email = $patient?->email;
+        if (! ($branchContext->isOrgAdminBypass() ?? false) && (int) $patientVisit->branch_id !== $branchId) {
+            abort(403, 'Cross-branch clinical access is prohibited.');
+        }
 
-        if (! $email) {
+        $actor = $request->user();
+        $capabilityResolver = app(CapabilityResolver::class);
+        $canSend = $actor && (
+            ($actor->isVerifiedDentist($tenantId) && ! ($branchContext->isOrgAdminBypass() ?? false))
+            || $capabilityResolver->can($actor, 'billing.process_payment', $tenantContext, $branchContext)
+            || $capabilityResolver->can($actor, 'billing.write', $tenantContext, $branchContext)
+        );
+        if (! $canSend) {
+            abort(403, 'UNAUTHORIZED_RECEIPT_DISPATCH: Only a verified clinician or authorized billing staff may dispatch official receipts.');
+        }
+
+        $emailService = app(TransactionalEmailService::class);
+        $resolvedEmail = $emailService->resolvePatientEmail($patientVisit->patient);
+
+        if ($resolvedEmail === null) {
             return response()->json([
                 'success' => false,
-                'message' => 'Patient has no email address on record.',
+                'message' => 'Patient has no valid email address on record.',
             ], 422);
         }
 
         $invoice = Invoice::where('visit_id', $patientVisit->id)
             ->where('tenant_id', $tenantId)
+            ->where('invoice_status', '!=', 'void')
+            ->latest('id')
             ->first();
 
-        \Illuminate\Support\Facades\Mail::to($email)->send(new \App\Mail\ClinicalReceiptMail($patientVisit, $invoice));
+        $delivery = $emailService->dispatchClinicalReceiptEmail(
+            visit: $patientVisit,
+            invoice: $invoice,
+            actorUserId: (int) $actor->id
+        );
+
+        if ($delivery->status === 'failed_terminal') {
+            return response()->json([
+                'success' => false,
+                'delivery_id' => $delivery->id,
+                'delivery_status' => $delivery->status,
+                'message' => $delivery->last_error ?: 'Patient has no valid email address on record.',
+            ], 422);
+        }
+
+        app(SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'user',
+            actorId: (int) $actor->id,
+            action: 'clinical_receipt.dispatched',
+            tenantId: $tenantId,
+            resourceType: 'patient_visit',
+            resourceId: $patientVisit->id,
+            context: [
+                'visit_id' => $patientVisit->id,
+                'patient_id' => $patientVisit->patient_id,
+                'branch_id' => $patientVisit->branch_id,
+                'invoice_id' => $invoice?->id,
+                'delivery_id' => $delivery->id,
+                'recipient_masked' => TransactionalEmailService::maskEmail($resolvedEmail),
+            ]
+        );
+
+        $maskedEmail = TransactionalEmailService::maskEmail($resolvedEmail);
 
         return response()->json([
             'success' => true,
-            'message' => "Official receipt successfully emailed to {$email}.",
+            'delivery_id' => $delivery->id,
+            'delivery_status' => $delivery->status,
+            'message' => "Official receipt queued for delivery to {$maskedEmail}.",
         ]);
     }
 
     private function assertClinicalWriteAllowed(int $tenantId): void
     {
-        $effectiveAccess = app(\App\Domains\Subscription\Contracts\EntitlementResolver::class)->resolveForTenant($tenantId);
-        if ($effectiveAccess->isReadOnly()) {
-            abort(403, 'READ_ONLY_MODE: Clinical record modifications and email dispatches are disabled while the subscription is in read-only mode.');
-        }
+        $effectiveAccess = app(EntitlementResolver::class)->resolveForTenant($tenantId);
+        ClinicalPlanGate::assertAllowed($effectiveAccess, true);
     }
 
     private function assertVerifiedClinicalDentist(Request $request, int $tenantId, PatientVisit $patientVisit): void

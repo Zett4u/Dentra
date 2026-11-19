@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { Drawer } from '@/Components/ui/Drawer';
+import { ConfirmModal } from '@/Components/ui/Modal';
+import { extractAxiosError } from '@/lib/httpErrors';
 
 export interface UserAccessData {
     id: number;
@@ -88,6 +90,7 @@ export const UserAccessManagementDrawer: React.FC<Props> = ({
 
     // MFA State
     const [isResettingMfa, setIsResettingMfa] = useState(false);
+    const [pendingSecurityAction, setPendingSecurityAction] = useState<'revoke_sessions' | 'reset_mfa' | null>(null);
 
     // Fetch user details when drawer opens
     useEffect(() => {
@@ -138,8 +141,11 @@ export const UserAccessManagementDrawer: React.FC<Props> = ({
                     }
                 }
             }
-        } catch (err: any) {
-            console.error('Failed to load user access details:', err);
+        } catch (err: unknown) {
+            setFeedback({
+                type: 'error',
+                message: extractAxiosError(err, 'Failed to load user access details.'),
+            });
         } finally {
             setLoading(false);
         }
@@ -194,9 +200,8 @@ export const UserAccessManagementDrawer: React.FC<Props> = ({
             setNewPassword('');
             fetchUserDetails(userId);
             if (onUserUpdated) onUserUpdated();
-        } catch (err: any) {
-            const msg = err.response?.data?.error || err.response?.data?.message || 'Failed to update password.';
-            setFeedback({ type: 'error', message: msg });
+        } catch (err: unknown) {
+            setFeedback({ type: 'error', message: extractAxiosError(err, 'Failed to update password.') });
         } finally {
             setIsSavingPassword(false);
         }
@@ -219,9 +224,8 @@ export const UserAccessManagementDrawer: React.FC<Props> = ({
                 fetchUserDetails(userId);
                 if (onUserUpdated) onUserUpdated();
             }
-        } catch (err: any) {
-            const msg = err.response?.data?.error || err.response?.data?.message || 'Failed to dispatch reset email.';
-            setFeedback({ type: 'error', message: msg });
+        } catch (err: unknown) {
+            setFeedback({ type: 'error', message: extractAxiosError(err, 'Failed to dispatch reset email.') });
         } finally {
             setIsSendingResetEmail(false);
         }
@@ -243,20 +247,16 @@ export const UserAccessManagementDrawer: React.FC<Props> = ({
             setFeedback({ type: 'success', message: resp.data.message || 'Account status updated.' });
             fetchUserDetails(userId);
             if (onUserUpdated) onUserUpdated();
-        } catch (err: any) {
-            const msg = err.response?.data?.error || err.response?.data?.message || 'Failed to update status.';
-            setFeedback({ type: 'error', message: msg });
+        } catch (err: unknown) {
+            setFeedback({ type: 'error', message: extractAxiosError(err, 'Failed to update status.') });
         } finally {
             setIsSavingStatus(false);
         }
     };
 
     // Action 5: Revoke All Sessions
-    const handleRevokeSessions = async () => {
+    const executeRevokeSessions = async () => {
         if (!userId) return;
-        if (!window.confirm('Are you sure you want to terminate all active sessions for this user? They will be signed out immediately.')) {
-            return;
-        }
 
         setIsRevokingSessions(true);
         setFeedback(null);
@@ -264,11 +264,12 @@ export const UserAccessManagementDrawer: React.FC<Props> = ({
         try {
             const resp = await axios.post(`/app/platform/accounts/${userId}/revoke-sessions`);
             setFeedback({ type: 'success', message: resp.data.message || 'All user sessions terminated.' });
+            setPendingSecurityAction(null);
             fetchUserDetails(userId);
             if (onUserUpdated) onUserUpdated();
-        } catch (err: any) {
-            const msg = err.response?.data?.error || err.response?.data?.message || 'Failed to revoke sessions.';
-            setFeedback({ type: 'error', message: msg });
+        } catch (err: unknown) {
+            setFeedback({ type: 'error', message: extractAxiosError(err, 'Failed to revoke sessions.') });
+            setPendingSecurityAction(null);
         } finally {
             setIsRevokingSessions(false);
         }
@@ -292,20 +293,16 @@ export const UserAccessManagementDrawer: React.FC<Props> = ({
             setFeedback({ type: 'success', message: resp.data.message || 'User role and permissions updated.' });
             fetchUserDetails(userId);
             if (onUserUpdated) onUserUpdated();
-        } catch (err: any) {
-            const msg = err.response?.data?.error || err.response?.data?.message || 'Failed to update permissions.';
-            setFeedback({ type: 'error', message: msg });
+        } catch (err: unknown) {
+            setFeedback({ type: 'error', message: extractAxiosError(err, 'Failed to update permissions.') });
         } finally {
             setIsSavingRole(false);
         }
     };
 
     // Action 7: Reset MFA
-    const handleResetMfa = async () => {
+    const executeResetMfa = async () => {
         if (!userId) return;
-        if (!window.confirm('Reset two-factor authentication requirement for this user? They will be prompted to re-enroll on their next login.')) {
-            return;
-        }
 
         setIsResettingMfa(true);
         setFeedback(null);
@@ -313,11 +310,12 @@ export const UserAccessManagementDrawer: React.FC<Props> = ({
         try {
             const resp = await axios.post(`/app/platform/accounts/${userId}/reset-mfa`);
             setFeedback({ type: 'success', message: resp.data.message || 'Two-factor authentication reset.' });
+            setPendingSecurityAction(null);
             fetchUserDetails(userId);
             if (onUserUpdated) onUserUpdated();
-        } catch (err: any) {
-            const msg = err.response?.data?.error || err.response?.data?.message || 'Failed to reset MFA.';
-            setFeedback({ type: 'error', message: msg });
+        } catch (err: unknown) {
+            setFeedback({ type: 'error', message: extractAxiosError(err, 'Failed to reset MFA.') });
+            setPendingSecurityAction(null);
         } finally {
             setIsResettingMfa(false);
         }
@@ -329,6 +327,7 @@ export const UserAccessManagementDrawer: React.FC<Props> = ({
     const userName = user?.name || (initialUser?.first_name ? `${initialUser.first_name} ${initialUser.last_name}` : 'User Access Control');
 
     return (
+        <>
         <Drawer
             isOpen={isOpen}
             onClose={onClose}
@@ -340,6 +339,7 @@ export const UserAccessManagementDrawer: React.FC<Props> = ({
                 {/* Feedback Notification Banner */}
                 {feedback && (
                     <div
+                        role={feedback.type === 'error' ? 'alert' : 'status'}
                         className={`p-3.5 rounded-xl text-xs font-semibold flex items-center justify-between gap-3 ${
                             feedback.type === 'success'
                                 ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
@@ -353,7 +353,8 @@ export const UserAccessManagementDrawer: React.FC<Props> = ({
                         <button
                             type="button"
                             onClick={() => setFeedback(null)}
-                            className="text-slate-400 hover:text-slate-600"
+                            aria-label="Dismiss notification"
+                            className="text-slate-600 hover:text-slate-900 cursor-pointer"
                         >
                             <i className="bi bi-x" />
                         </button>
@@ -741,7 +742,7 @@ export const UserAccessManagementDrawer: React.FC<Props> = ({
                             </p>
                             <button
                                 type="button"
-                                onClick={handleRevokeSessions}
+                                onClick={() => setPendingSecurityAction('revoke_sessions')}
                                 disabled={isRevokingSessions}
                                 className="px-3.5 py-2 rounded-xl bg-rose-600 text-white text-xs font-bold hover:bg-rose-700 transition-colors disabled:opacity-50 cursor-pointer flex items-center gap-2 shadow-sm"
                             >
@@ -878,7 +879,7 @@ export const UserAccessManagementDrawer: React.FC<Props> = ({
                                     </div>
                                     <button
                                         type="button"
-                                        onClick={handleResetMfa}
+                                        onClick={() => setPendingSecurityAction('reset_mfa')}
                                         disabled={isResettingMfa || isCentralIdentity}
                                         title={
                                             isCentralIdentity
@@ -920,7 +921,7 @@ export const UserAccessManagementDrawer: React.FC<Props> = ({
                                         ))}
                                     </div>
                                 ) : (
-                                    <p className="text-xs text-slate-400 italic">No recent audit log entries found.</p>
+                                    <p className="text-xs text-slate-600 italic">No recent audit log entries found.</p>
                                 )}
                             </div>
                         </div>
@@ -928,6 +929,33 @@ export const UserAccessManagementDrawer: React.FC<Props> = ({
                 })()}
             </div>
         </Drawer>
+
+        <ConfirmModal
+            isOpen={pendingSecurityAction !== null}
+            onClose={() => {
+                if (!isRevokingSessions && !isResettingMfa) {
+                    setPendingSecurityAction(null);
+                }
+            }}
+            onConfirm={pendingSecurityAction === 'revoke_sessions' ? executeRevokeSessions : executeResetMfa}
+            title={
+                pendingSecurityAction === 'revoke_sessions'
+                    ? 'Terminate Active Sessions'
+                    : 'Reset Two-Factor Authentication'
+            }
+            message={
+                pendingSecurityAction === 'revoke_sessions'
+                    ? 'Are you sure you want to terminate all active sessions for this user? They will be signed out immediately.'
+                    : 'Reset two-factor authentication requirement for this user? They will be prompted to re-enroll on their next login.'
+            }
+            confirmLabel={pendingSecurityAction === 'revoke_sessions' ? 'Revoke All Sessions' : 'Reset MFA'}
+            variant={pendingSecurityAction === 'revoke_sessions' ? 'danger' : 'warning'}
+            isLoading={pendingSecurityAction === 'revoke_sessions' ? isRevokingSessions : isResettingMfa}
+            testId="confirm-modal-user-security-action"
+            confirmTestId="btn-confirm-user-security-action"
+            cancelTestId="btn-cancel-user-security-action"
+        />
+        </>
     );
 };
 

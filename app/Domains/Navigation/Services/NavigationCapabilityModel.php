@@ -29,7 +29,9 @@ class NavigationCapabilityModel
     public function buildNavigation(
         User $user,
         TenantContext $tenantContext,
-        ?BranchContext $branchContext = null
+        ?BranchContext $branchContext = null,
+        ?array $preResolvedCapabilities = null,
+        ?array $preResolvedEffectiveAccess = null
     ): array {
         $effectiveAccess = $this->entitlementResolver->resolveForTenant($tenantContext->getTenantId());
         $subState = $effectiveAccess->getSubscriptionState();
@@ -76,8 +78,9 @@ class NavigationCapabilityModel
             default => null,
         };
 
-        // 2. Resolve capability map
-        $can = fn (string $cap) => $this->capabilityResolver->can($user, $cap, $tenantContext, $branchContext);
+        // 2. Resolve capability map once (PERF-01)
+        $capabilities = $preResolvedCapabilities ?? $this->capabilityResolver->resolveCapabilities($user, $tenantContext, $branchContext);
+        $can = static fn (string $cap): bool => ! empty($capabilities[$cap]);
 
         // 3. Assemble dynamic navigation items
         $items = [];
@@ -185,7 +188,7 @@ class NavigationCapabilityModel
             'is_read_only' => $isReadOnly,
             'subscription_state' => $subState->value,
             'items' => $items,
-            'effective_access' => $this->buildEffectiveAccess($user, $tenantContext, $branchContext),
+            'effective_access' => $preResolvedEffectiveAccess ?? $this->buildEffectiveAccess($user, $tenantContext, $branchContext, $capabilities),
         ];
     }
 
@@ -205,7 +208,8 @@ class NavigationCapabilityModel
     public function buildEffectiveAccess(
         User $user,
         TenantContext $tenantContext,
-        ?BranchContext $branchContext = null
+        ?BranchContext $branchContext = null,
+        ?array $preResolvedCapabilities = null
     ): array {
         $tenantId = $tenantContext->getTenantId();
         $effectiveAccess = $this->entitlementResolver->resolveForTenant($tenantId);
@@ -228,7 +232,8 @@ class NavigationCapabilityModel
             && $user->isVerifiedDentist($tenantId)
             && ($branchContext === null || ! $branchContext->isOrgAdminBypass());
 
-        $can = fn (string $cap): bool => $this->capabilityResolver->can($user, $cap, $tenantContext, $branchContext);
+        $capabilities = $preResolvedCapabilities ?? $this->capabilityResolver->resolveCapabilities($user, $tenantContext, $branchContext);
+        $can = static fn (string $cap): bool => ! empty($capabilities[$cap]);
 
         // Historical read-only continuity for Patient Directory:
         // Active clinics require patients.list; read-only expired/suspended clinics allow workforce with patients.view.
@@ -250,11 +255,14 @@ class NavigationCapabilityModel
 
         $normalizedEntitlements = [];
         if (is_array($entitlements)) {
-            if (array_is_list($entitlements)) {
-                $normalizedEntitlements = array_values(array_filter($entitlements, 'is_string'));
-            } else {
-                $normalizedEntitlements = array_keys(array_filter($entitlements));
+            foreach ($entitlements as $key => $val) {
+                if (is_int($key) && is_string($val) && $val !== '') {
+                    $normalizedEntitlements[] = $val;
+                } elseif (is_string($key) && ($val === true || $val === 1) && ! str_starts_with($key, 'max_')) {
+                    $normalizedEntitlements[] = $key;
+                }
             }
+            $normalizedEntitlements = array_values(array_unique($normalizedEntitlements));
         }
 
         return [

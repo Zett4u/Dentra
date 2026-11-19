@@ -37,12 +37,18 @@ export function useClinicRealtime({
     const [isConnected, setIsConnected] = useState(false);
     const [subscriptionAlert, setSubscriptionAlert] = useState<RealtimeSubscriptionAlert | null>(null);
     const eventSourceRef = useRef<EventSource | null>(null);
+    const eventSourceCleanupRef = useRef<(() => void) | null>(null);
     const effectiveAccessRef = useRef(effectiveAccess);
+    const onSubscriptionUpdatedRef = useRef(onSubscriptionUpdated);
     const isReloadingRef = useRef(false);
 
     useEffect(() => {
         effectiveAccessRef.current = effectiveAccess;
     }, [effectiveAccess]);
+
+    useEffect(() => {
+        onSubscriptionUpdatedRef.current = onSubscriptionUpdated;
+    }, [onSubscriptionUpdated]);
 
     const dismissAlert = useCallback(() => {
         setSubscriptionAlert(null);
@@ -56,40 +62,61 @@ export function useClinicRealtime({
         let isMounted = true;
         let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
-        const connect = () => {
+        const clearReconnectTimer = () => {
+            if (reconnectTimer) {
+                clearTimeout(reconnectTimer);
+                reconnectTimer = null;
+            }
+        };
+
+        const cleanupSource = () => {
+            if (eventSourceCleanupRef.current) {
+                eventSourceCleanupRef.current();
+                eventSourceCleanupRef.current = null;
+            }
             if (eventSourceRef.current) {
                 try {
                     eventSourceRef.current.close();
                 } catch {
                     // Safe close
                 }
+                eventSourceRef.current = null;
             }
+        };
+
+        const connect = () => {
+            if (!isMounted) return;
+            clearReconnectTimer();
+            cleanupSource();
 
             const url = '/api/v1/sse';
             const es = new EventSource(url, { withCredentials: true });
             eventSourceRef.current = es;
 
-            es.onopen = () => {
+            const handleOpen = () => {
+                clearReconnectTimer();
                 if (isMounted) {
                     setIsConnected(true);
                 }
             };
 
-            es.onerror = () => {
+            const handleError = () => {
                 if (isMounted) {
                     setIsConnected(false);
                 }
                 // Native EventSource auto-reconnects according to server retry header,
                 // but if closed, attempt reconnect after 3s
                 if (es.readyState === EventSource.CLOSED && isMounted) {
+                    clearReconnectTimer();
                     reconnectTimer = setTimeout(() => {
+                        reconnectTimer = null;
                         if (isMounted) connect();
                     }, 3000);
                 }
             };
 
             // Listen to authoritative subscription updates from Central control plane
-            es.addEventListener('subscription.updated', (event: MessageEvent) => {
+            const handleSubscriptionUpdated = (event: MessageEvent) => {
                 if (!isMounted) return;
 
                 try {
@@ -129,7 +156,7 @@ export function useClinicRealtime({
                             timestamp: Date.now(),
                         });
 
-                        onSubscriptionUpdated?.(payload);
+                        onSubscriptionUpdatedRef.current?.(payload);
 
                         // Trigger partial Inertia reload to sync navigation, effective access, and capabilities without full page teardown
                         if (!isReloadingRef.current) {
@@ -142,13 +169,13 @@ export function useClinicRealtime({
                             });
                         }
                     }
-                } catch (e) {
+                } catch {
                     // Ignore malformed message
                 }
-            });
+            };
 
             // Handle server-instructed cache reconciliation
-            es.addEventListener('reconciliation_required', () => {
+            const handleReconciliationRequired = () => {
                 if (!isMounted) return;
 
                 if (!isReloadingRef.current) {
@@ -160,26 +187,33 @@ export function useClinicRealtime({
                         },
                     });
                 }
-            });
+            };
+
+            es.onopen = handleOpen;
+            es.onerror = handleError;
+            if (typeof es.addEventListener === 'function') {
+                es.addEventListener('subscription.updated', handleSubscriptionUpdated);
+                es.addEventListener('reconciliation_required', handleReconciliationRequired);
+            }
+
+            eventSourceCleanupRef.current = () => {
+                es.onopen = null;
+                es.onerror = null;
+                if (typeof es.removeEventListener === 'function') {
+                    es.removeEventListener('subscription.updated', handleSubscriptionUpdated);
+                    es.removeEventListener('reconciliation_required', handleReconciliationRequired);
+                }
+            };
         };
 
         connect();
 
         return () => {
             isMounted = false;
-            if (reconnectTimer) {
-                clearTimeout(reconnectTimer);
-            }
-            if (eventSourceRef.current) {
-                try {
-                    eventSourceRef.current.close();
-                } catch {
-                    // Safe cleanup
-                }
-                eventSourceRef.current = null;
-            }
+            clearReconnectTimer();
+            cleanupSource();
         };
-    }, [tenantId, enabled, onSubscriptionUpdated]);
+    }, [tenantId, enabled]);
 
     return {
         isConnected,

@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { Head } from '@inertiajs/react';
 import axios from 'axios';
+import PublicSiteLayout from '@/Layouts/PublicSiteLayout';
+import { extractAxiosError } from '@/lib/httpErrors';
 
 interface AppointmentDetails {
     id: number;
@@ -32,6 +34,12 @@ export default function PatientConfirmation({
     clinicName,
     appointment,
 }: PatientConfirmationProps) {
+    const displayClinicName =
+        clinicName && clinicName.trim().length > 0 && clinicName !== 'Dentra Dental Aesthetics'
+            ? clinicName.trim()
+            : 'Dental Clinic';
+    const displayBranchName = appointment?.branchName?.trim() || 'Patient Appointment Desk';
+
     const [viewState, setViewState] = useState<'confirm' | 'notice' | 'success'>(
         initialViewState === 'notice' ? 'notice' : 'confirm'
     );
@@ -41,7 +49,7 @@ export default function PatientConfirmation({
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
     const handleConfirm = async () => {
-        if (!appointment?.rawToken) return;
+        if (isSubmitting || !appointment?.rawToken) return;
 
         setIsSubmitting(true);
         setErrorMessage(null);
@@ -51,7 +59,7 @@ export default function PatientConfirmation({
                 token: appointment.rawToken,
             });
 
-            if (response.data.success) {
+            if (response.data?.success) {
                 setViewState('success');
                 setFeedbackMessage(
                     response.data.already_confirmed
@@ -62,70 +70,90 @@ export default function PatientConfirmation({
                     setGoogleCalUrl(response.data.google_calendar_url);
                 }
             }
-        } catch (err: any) {
-            const msg =
-                err.response?.data?.message ||
-                'Unable to confirm your appointment at this moment. Please contact the clinic front desk.';
+        } catch (err: unknown) {
+            const msg = extractAxiosError(
+                err,
+                'Unable to confirm your appointment at this moment. Please contact the clinic front desk.'
+            );
             setErrorMessage(msg);
         } finally {
             setIsSubmitting(false);
         }
     };
 
-    return (
-        <div className="min-h-screen bg-slate-50 flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-8">
-            <Head title={`Appointment Confirmation — ${clinicName}`} />
+    const noticeTitle =
+        initialStatus === 'TOKEN_EXPIRED'
+            ? 'Confirmation Link Expired'
+            : initialStatus === 'TOKEN_REVOKED'
+              ? 'Link Superseded or Rescheduled'
+              : initialStatus === 'TOKEN_ALREADY_USED'
+                ? 'Appointment Already Confirmed'
+                : 'Confirmation Link Unavailable';
 
-            <div className="sm:mx-auto sm:w-full sm:max-w-lg">
-                <div className="bg-white rounded-3xl border border-slate-200/90 shadow-xl overflow-hidden">
-                    {/* Header Banner */}
-                    <div className="bg-[#122a50] p-6 sm:p-8 text-white text-center">
-                        <div className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-white/10 text-white mb-3 shadow-inner">
-                            <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path
-                                    strokeLinecap="round"
-                                    strokeLinejoin="round"
-                                    strokeWidth={2}
-                                    d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"
-                                />
-                            </svg>
+    return (
+        <PublicSiteLayout
+            variant="patient-portal"
+            portalClinicName={displayClinicName}
+            portalSubtitle={displayBranchName}
+        >
+            <Head title={`Appointment Confirmation (${displayClinicName})`} />
+
+            <div className="mx-auto flex w-full max-w-lg flex-col justify-center px-4 py-10 sm:px-6 sm:py-14">
+                <div className="bg-white rounded-3xl border border-slate-200/90 shadow-xl shadow-[#122a50]/5 overflow-hidden">
+                    {/* Clinic Header Banner */}
+                    <div className="bg-[#122a50] border-b-4 border-[#0d9488] p-6 sm:p-8 text-white text-center">
+                        <div
+                            className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-white/10 border border-white/15 text-teal-300 mb-3 shadow-inner"
+                            aria-hidden="true"
+                        >
+                            <i className="bi bi-calendar2-check text-xl" />
                         </div>
-                        <h1 className="text-xl sm:text-2xl font-black tracking-tight">{clinicName}</h1>
-                        <p className="text-xs sm:text-sm text-slate-300 mt-1 font-medium">
-                            {appointment?.branchName || 'Dental Care & Aesthetics'}
-                        </p>
+                        <h1 className="text-xl sm:text-2xl font-black tracking-tight">{displayClinicName}</h1>
+                        <p className="text-xs sm:text-sm text-slate-200 mt-1 font-medium">{displayBranchName}</p>
                     </div>
 
-                    {/* Notice View (Expired, Revoked, or Invalid Link) */}
+                    {/* Notice View (Expired, Revoked, Already Used, or Invalid Link) */}
                     {viewState === 'notice' && (
                         <div className="p-6 sm:p-8 text-center space-y-6">
-                            <div className="w-16 h-16 rounded-full bg-amber-50 text-amber-600 mx-auto flex items-center justify-center border border-amber-200">
-                                <svg className="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                    <path
-                                        strokeLinecap="round"
-                                        strokeLinejoin="round"
-                                        strokeWidth={2}
-                                        d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
-                                    />
-                                </svg>
+                            <div
+                                className={`w-16 h-16 rounded-full mx-auto flex items-center justify-center border ${
+                                    initialStatus === 'TOKEN_ALREADY_USED'
+                                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                        : 'bg-amber-50 text-amber-700 border-amber-200'
+                                }`}
+                                aria-hidden="true"
+                            >
+                                <i
+                                    className={`bi ${
+                                        initialStatus === 'TOKEN_ALREADY_USED'
+                                            ? 'bi-check2-circle'
+                                            : 'bi-exclamation-triangle'
+                                    } text-3xl`}
+                                />
                             </div>
-                            <div>
-                                <h2 className="text-lg font-bold text-slate-900 mb-2">
-                                    {initialStatus === 'TOKEN_EXPIRED'
-                                        ? 'Confirmation Link Expired'
-                                        : initialStatus === 'TOKEN_REVOKED'
-                                          ? 'Link Superseded or Rescheduled'
-                                          : initialStatus === 'TOKEN_ALREADY_USED'
-                                            ? 'Already Confirmed'
-                                            : 'Notice'}
-                                </h2>
-                                <p className="text-sm text-slate-600 leading-relaxed max-w-sm mx-auto">
+
+                            <div className="space-y-2">
+                                <h2 className="text-lg sm:text-xl font-extrabold text-[#122a50]">{noticeTitle}</h2>
+                                <p className="text-sm text-slate-600 leading-relaxed max-w-sm mx-auto break-words">
                                     {feedbackMessage}
                                 </p>
                             </div>
-                            <div className="p-4 bg-slate-50 rounded-2xl border border-slate-100 text-xs text-slate-500">
-                                If you need assistance with your booking or wish to select a new date, please contact our
-                                clinic front desk directly.
+
+                            <div className="rounded-2xl border border-slate-200/80 bg-slate-50/90 p-4 text-left space-y-2">
+                                <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#122a50]">
+                                    <i className="bi bi-life-preserver text-[#0d9488]" aria-hidden="true" />
+                                    <span>How to Proceed</span>
+                                </div>
+                                <ul className="space-y-1.5 text-xs text-slate-600 leading-relaxed list-disc pl-4">
+                                    <li>
+                                        If your visit was recently rescheduled, check your inbox for a newer
+                                        confirmation email from {displayClinicName}.
+                                    </li>
+                                    <li>
+                                        To request a fresh confirmation link or adjust your slot, contact our clinic
+                                        reception desk directly.
+                                    </li>
+                                </ul>
                             </div>
                         </div>
                     )}
@@ -134,106 +162,122 @@ export default function PatientConfirmation({
                     {viewState === 'confirm' && appointment && (
                         <div className="p-6 sm:p-8 space-y-6">
                             <div>
-                                <h2 className="text-lg font-bold text-slate-900">
+                                <h2 className="text-lg font-extrabold text-[#122a50]">
                                     Hello {appointment.patientFirstName},
                                 </h2>
-                                <p className="text-xs sm:text-sm text-slate-500 mt-1 leading-relaxed">
-                                    We have reserved your dental appointment. Please verify the schedule and confirm your
-                                    visit below.
+                                <p className="text-xs sm:text-sm text-slate-600 mt-1 leading-relaxed">
+                                    We have reserved your dental appointment. Please verify the schedule below and
+                                    confirm your attendance.
                                 </p>
                             </div>
 
                             {errorMessage && (
-                                <div className="p-3.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs font-semibold">
-                                    {errorMessage}
+                                <div
+                                    role="alert"
+                                    aria-live="assertive"
+                                    className="p-3.5 bg-rose-50 border border-rose-200 text-rose-900 rounded-xl text-xs font-semibold flex items-start gap-2.5"
+                                >
+                                    <i className="bi bi-exclamation-triangle-fill text-rose-700 text-sm mt-0.5 shrink-0" aria-hidden="true" />
+                                    <span className="break-words">{errorMessage}</span>
                                 </div>
                             )}
 
                             {/* Summary Card */}
-                            <div className="bg-slate-50/80 rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-3.5">
-                                <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                            <div className="bg-slate-50/90 rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-4">
+                                <div className="text-[11px] font-extrabold text-[#0f766e] uppercase tracking-wider">
                                     Appointment Details
                                 </div>
 
                                 <div className="flex items-start gap-3">
-                                    <div className="w-8 h-8 rounded-xl bg-blue-100 text-blue-600 flex items-center justify-center shrink-0 mt-0.5">
-                                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                            <path
-                                                strokeLinecap="round"
-                                                strokeLinejoin="round"
-                                                strokeWidth={2}
-                                                d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"
-                                            />
-                                        </svg>
+                                    <div
+                                        className="w-9 h-9 rounded-xl bg-[#f0fdfa] border border-teal-200 text-[#0f766e] flex items-center justify-center shrink-0 mt-0.5"
+                                        aria-hidden="true"
+                                    >
+                                        <i className="bi bi-calendar-event text-base" />
                                     </div>
-                                    <div>
-                                        <div className="text-xs text-slate-500 font-medium">Scheduled Date & Time</div>
-                                        <div className="text-sm font-bold text-slate-900 mt-0.5">
+                                    <div className="min-w-0">
+                                        <div className="text-xs text-slate-500 font-medium">Scheduled Date &amp; Time</div>
+                                        <div className="text-sm font-bold text-[#122a50] mt-0.5 break-words">
                                             {appointment.dateLabel}
                                         </div>
                                     </div>
                                 </div>
 
-                                <div className="flex items-start gap-3 pt-1 border-t border-slate-200/50">
-                                    <div className="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-600 flex items-center justify-center shrink-0 mt-0.5">
-                                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                            <path
-                                                strokeLinecap="round"
-                                                strokeLinejoin="round"
-                                                strokeWidth={2}
-                                                d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"
-                                            />
-                                        </svg>
+                                <div className="flex items-start gap-3 pt-3 border-t border-slate-200/70">
+                                    <div
+                                        className="w-9 h-9 rounded-xl bg-[#122a50]/10 border border-[#122a50]/15 text-[#122a50] flex items-center justify-center shrink-0 mt-0.5"
+                                        aria-hidden="true"
+                                    >
+                                        <i className="bi bi-person-badge text-base" />
                                     </div>
-                                    <div>
+                                    <div className="min-w-0">
                                         <div className="text-xs text-slate-500 font-medium">Attending Dentist</div>
-                                        <div className="text-sm font-bold text-slate-900 mt-0.5">
+                                        <div className="text-sm font-bold text-[#122a50] mt-0.5 break-words">
                                             {appointment.doctorName}
                                         </div>
                                     </div>
                                 </div>
 
-                                <div className="flex items-start gap-3 pt-1 border-t border-slate-200/50">
-                                    <div className="w-8 h-8 rounded-xl bg-purple-100 text-purple-600 flex items-center justify-center shrink-0 mt-0.5">
-                                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                            <path
-                                                strokeLinecap="round"
-                                                strokeLinejoin="round"
-                                                strokeWidth={2}
-                                                d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
-                                            />
-                                        </svg>
+                                <div className="flex items-start gap-3 pt-3 border-t border-slate-200/70">
+                                    <div
+                                        className="w-9 h-9 rounded-xl bg-[#f0fdfa] border border-teal-200 text-[#0f766e] flex items-center justify-center shrink-0 mt-0.5"
+                                        aria-hidden="true"
+                                    >
+                                        <i className="bi bi-clipboard2-check text-base" />
                                     </div>
-                                    <div>
+                                    <div className="min-w-0">
                                         <div className="text-xs text-slate-500 font-medium">Treatment / Purpose</div>
-                                        <div className="text-sm font-bold text-slate-900 mt-0.5">
+                                        <div className="text-sm font-bold text-[#122a50] mt-0.5 break-words">
                                             {appointment.purpose}
                                         </div>
                                     </div>
                                 </div>
+
+                                {appointment.branchAddress && (
+                                    <div className="flex items-start gap-3 pt-3 border-t border-slate-200/70">
+                                        <div
+                                            className="w-9 h-9 rounded-xl bg-slate-100 border border-slate-200 text-slate-700 flex items-center justify-center shrink-0 mt-0.5"
+                                            aria-hidden="true"
+                                        >
+                                            <i className="bi bi-geo-alt text-base" />
+                                        </div>
+                                        <div className="min-w-0">
+                                            <div className="text-xs text-slate-500 font-medium">Clinic Location</div>
+                                            <div className="text-sm font-semibold text-slate-800 mt-0.5 break-words">
+                                                {appointment.branchAddress}
+                                            </div>
+                                        </div>
+                                    </div>
+                                )}
                             </div>
 
                             {/* Action Button */}
-                            <div className="space-y-3 pt-2">
+                            <div className="space-y-3 pt-1">
                                 <button
                                     type="button"
                                     disabled={isSubmitting}
+                                    aria-busy={isSubmitting || undefined}
                                     onClick={handleConfirm}
-                                    className="w-full py-3.5 px-4 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-2xl text-sm shadow-md transition-all hover:shadow-lg disabled:opacity-50 flex items-center justify-center gap-2"
+                                    className="w-full min-h-[48px] py-3.5 px-4 bg-[#0d9488] hover:bg-[#0f766e] active:bg-[#115e59] text-white font-bold rounded-2xl text-sm shadow-md transition-all disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488] focus-visible:ring-offset-2"
                                 >
                                     {isSubmitting ? (
-                                        <span>Confirming Appointment...</span>
+                                        <>
+                                            <span
+                                                className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-white border-r-transparent"
+                                                aria-hidden="true"
+                                            />
+                                            <span>Confirming Appointment...</span>
+                                        </>
                                     ) : (
                                         <>
-                                            <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
-                                            </svg>
+                                            <i className="bi bi-check2-circle text-base" aria-hidden="true" />
                                             <span>Confirm My Appointment</span>
                                         </>
                                     )}
                                 </button>
-                                <p className="text-[11px] text-slate-400 text-center leading-tight">
-                                    Secures your operatory chair. Once confirmed, you will receive an automatic check-in pass.
+                                <p className="text-xs text-slate-500 text-center leading-relaxed">
+                                    Secures your operatory slot with {displayClinicName}. Contact clinic reception if you
+                                    need to reschedule.
                                 </p>
                             </div>
                         </div>
@@ -242,14 +286,15 @@ export default function PatientConfirmation({
                     {/* Success View */}
                     {viewState === 'success' && (
                         <div className="p-6 sm:p-8 text-center space-y-6">
-                            <div className="w-16 h-16 rounded-full bg-emerald-100 text-emerald-600 mx-auto flex items-center justify-center border border-emerald-200">
-                                <svg className="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
-                                </svg>
+                            <div
+                                className="w-16 h-16 rounded-full bg-emerald-100 text-emerald-700 mx-auto flex items-center justify-center border border-emerald-200"
+                                aria-hidden="true"
+                            >
+                                <i className="bi bi-check2-circle text-3xl" />
                             </div>
 
-                            <div>
-                                <h2 className="text-xl font-bold text-slate-900 mb-2">Booking Confirmed!</h2>
+                            <div className="space-y-2">
+                                <h2 className="text-xl font-extrabold text-[#122a50]">Booking Confirmed!</h2>
                                 <p className="text-sm text-slate-600 leading-relaxed max-w-sm mx-auto">
                                     {feedbackMessage}
                                 </p>
@@ -261,29 +306,30 @@ export default function PatientConfirmation({
                                         href={googleCalUrl}
                                         target="_blank"
                                         rel="noopener noreferrer"
-                                        className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-50 transition-colors shadow-2xs"
+                                        className="inline-flex min-h-[44px] items-center gap-2 px-5 py-2.5 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm font-bold text-[#122a50] hover:bg-slate-50 hover:border-[#0d9488] transition-colors shadow-2xs no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488]"
                                     >
-                                        <svg className="w-4 h-4 text-blue-600" fill="currentColor" viewBox="0 0 24 24">
-                                            <path d="M19 4h-1V2h-2v2H8V2H6v2H5c-1.11 0-1.99.9-1.99 2L3 20a2 2 0 002 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V9h14v11z" />
-                                        </svg>
+                                        <i className="bi bi-calendar-plus text-[#0d9488]" aria-hidden="true" />
                                         <span>Add to Google Calendar</span>
                                     </a>
                                 </div>
                             )}
 
-                            <div className="p-4 bg-slate-50 rounded-2xl border border-slate-100 text-xs text-slate-500 leading-relaxed">
-                                Please arrive 10 minutes prior to your scheduled time at {appointment?.branchAddress || clinicName}.
-                                If you need to reschedule, please call our clinic front desk.
+                            <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200/80 text-xs text-slate-600 leading-relaxed">
+                                Please arrive 10 minutes prior to your scheduled time at{' '}
+                                <span className="font-semibold text-[#122a50]">
+                                    {appointment?.branchAddress || displayClinicName}
+                                </span>
+                                . If you need to reschedule, please call our clinic front desk.
                             </div>
                         </div>
                     )}
 
                     {/* Card Footer */}
-                    <div className="p-4 bg-slate-50/70 border-t border-slate-100 text-center text-xs text-slate-400">
-                        &copy; {new Date().getFullYear()} {clinicName}. Confidential clinical notification.
+                    <div className="p-4 bg-slate-50/70 border-t border-slate-100 text-center text-xs text-slate-500">
+                        &copy; {new Date().getFullYear()} {displayClinicName}. Confidential clinical notification.
                     </div>
                 </div>
             </div>
-        </div>
+        </PublicSiteLayout>
     );
 }

@@ -8,6 +8,7 @@ use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Bus\Queueable;
 use Illuminate\Mail\Mailable;
+use Illuminate\Mail\Mailables\Address;
 use Illuminate\Mail\Mailables\Content;
 use Illuminate\Mail\Mailables\Envelope;
 use Illuminate\Queue\SerializesModels;
@@ -20,14 +21,25 @@ class AppointmentConfirmationMail extends Mailable
         public readonly Appointment $appointment,
         public readonly AppointmentToken $token,
         public readonly string $rawToken,
-        public readonly string $patientEmail
+        public readonly string $patientEmail,
+        public readonly ?string $replyToEmail = null
     ) {}
 
     public function envelope(): Envelope
     {
         $clinicName = $this->appointment->tenant?->name ?? 'Dental Clinic';
+        $branchName = $this->appointment->branch?->name ?? '';
+        $senderName = $branchName !== '' ? "{$clinicName} — {$branchName}" : $clinicName;
+
+        $replyTo = [];
+        if (! empty($this->replyToEmail) && filter_var($this->replyToEmail, FILTER_VALIDATE_EMAIL)) {
+            $replyTo[] = new Address($this->replyToEmail, $senderName);
+        } elseif ($globalReplyTo = config('mail.reply_to.address')) {
+            $replyTo[] = new Address($globalReplyTo, config('mail.reply_to.name', $senderName));
+        }
 
         return new Envelope(
+            replyTo: $replyTo,
             subject: "Please Confirm Your Upcoming Appointment — {$clinicName}",
         );
     }
@@ -41,9 +53,9 @@ class AppointmentConfirmationMail extends Mailable
 
         $patientName = $patient ? $patient->first_name : 'Valued Patient';
         $doctorName = User::formatDoctorName($dentist, 'Attending Dentist');
-        $clinicName = $tenant?->name ?? 'Dental Aesthetics Clinic';
+        $clinicName = $tenant?->name ?? 'Dental Clinic';
         $branchName = $branch?->name ?? 'Main Branch';
-        $purpose = $this->appointment->purpose ?: ($this->appointment->notes ?? 'Dental Consultation & Assessment');
+        $purpose = $this->appointment->purpose ?: 'Dental Consultation & Assessment';
 
         // Format date and time
         if ($this->appointment->scheduling_type === 'open_time') {

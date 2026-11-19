@@ -78,7 +78,7 @@ class WalkInIntake extends Model
 
     public function scopeForDay(Builder $query, string $day): Builder
     {
-        return $query->whereDate('arrival_day', $day);
+        return $query->where('arrival_day', $day);
     }
 
     public function scopePending(Builder $query): Builder

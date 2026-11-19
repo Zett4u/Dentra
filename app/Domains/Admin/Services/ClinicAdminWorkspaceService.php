@@ -111,23 +111,8 @@ class ClinicAdminWorkspaceService
         $selectedBranch = $selectedBranchId ? $authorizedBranches->firstWhere('id', $selectedBranchId) : null;
 
         $effectiveAccess = $this->entitlementResolver->resolveForTenant($tenantId);
-        $entitlements = $effectiveAccess->getEntitlements();
         $planCode = $effectiveAccess->getPlanCode();
         $isStarter = in_array(strtolower($planCode), ['clinic-starter', 'dentra_starter', 'starter'], true);
-
-        $hasFeature = static function (string $feature) use ($entitlements, $isStarter): bool {
-            if ($isStarter && in_array($feature, ['emr', 'clinic_billing', 'billing', 'queue'], true)) {
-                return false;
-            }
-            if (is_array($entitlements) && array_is_list($entitlements) && count($entitlements) > 0) {
-                return in_array($feature, $entitlements, true);
-            }
-            if (is_array($entitlements) && isset($entitlements[$feature])) {
-                return (bool) $entitlements[$feature];
-            }
-
-            return ! $isStarter;
-        };
 
         $subState = $effectiveAccess->getSubscriptionState()->value;
         $isReadOnly = $effectiveAccess->isReadOnly() || in_array($subState, self::READ_ONLY_STATES, true);
@@ -140,8 +125,8 @@ class ClinicAdminWorkspaceService
             'is_read_only' => $isReadOnly,
             'plan_code' => $planCode,
             'subscription_state' => $subState,
-            'has_billing' => $hasFeature('clinic_billing') || $hasFeature('billing'),
-            'has_queue' => $hasFeature('queue') || $hasFeature('emr'),
+            'has_billing' => ! $isStarter && ($effectiveAccess->hasFeature('clinic_billing') || $effectiveAccess->hasFeature('billing')),
+            'has_queue' => ! $isStarter && ($effectiveAccess->hasFeature('queue') || $effectiveAccess->hasFeature('emr')),
             'authorized_branch_ids' => $authorizedBranchIds,
             'authorized_branches' => $authorizedBranches,
             'all_tenant_branches' => $allTenantBranches,
@@ -302,13 +287,13 @@ class ClinicAdminWorkspaceService
         // 1. Today's Appointments & Schedule Summary
         $todayAppts = Appointment::where('tenant_id', $tenantId)
             ->whereIn('branch_id', $scopeBranchIds)
-            ->whereDate('appointment_day', $today)
+            ->where('appointment_day', $today)
             ->get(['id', 'status']);
 
         $upcoming7Days = Appointment::where('tenant_id', $tenantId)
             ->whereIn('branch_id', $scopeBranchIds)
-            ->whereDate('appointment_day', '>', $today)
-            ->whereDate('appointment_day', '<=', $plus7Days)
+            ->where('appointment_day', '>', $today)
+            ->where('appointment_day', '<=', $plus7Days)
             ->whereIn('status', ['pending_confirmation', 'confirmed', 'needs_reschedule'])
             ->count();
 
@@ -326,7 +311,7 @@ class ClinicAdminWorkspaceService
         if ($ctx['has_queue']) {
             $todayTickets = QueueTicket::where('tenant_id', $tenantId)
                 ->whereIn('branch_id', $scopeBranchIds)
-                ->whereDate('queue_date', $today)
+                ->where('queue_date', $today)
                 ->get(['id', 'status', 'is_walk_in']);
 
             $queueSummary = [
@@ -494,13 +479,13 @@ class ClinicAdminWorkspaceService
             ->whereIn('status', self::OPEN_FOLLOW_UP_STATUSES);
 
         $pendingFollowUpsTotal = (clone $openFollowUpsQuery)->count();
-        $overdueFollowUps = (clone $openFollowUpsQuery)->whereDate('recommended_due_date', '<', $today)->count();
-        $dueTodayFollowUps = (clone $openFollowUpsQuery)->whereDate('recommended_due_date', '=', $today)->count();
+        $overdueFollowUps = (clone $openFollowUpsQuery)->where('recommended_due_date', '<', $today)->count();
+        $dueTodayFollowUps = (clone $openFollowUpsQuery)->where('recommended_due_date', '=', $today)->count();
 
         $unconfirmedNext7Days = Appointment::where('tenant_id', $tenantId)
             ->whereIn('branch_id', $scopeBranchIds)
-            ->whereDate('appointment_day', '>=', $today)
-            ->whereDate('appointment_day', '<=', $plus7Days)
+            ->where('appointment_day', '>=', $today)
+            ->where('appointment_day', '<=', $plus7Days)
             ->where('status', 'pending_confirmation')
             ->count();
 
@@ -677,14 +662,14 @@ class ClinicAdminWorkspaceService
 
         $todayApptsCounts = Appointment::where('tenant_id', $tenantId)
             ->whereIn('branch_id', $branchIds ?: [0])
-            ->whereDate('appointment_day', $today)
+            ->where('appointment_day', $today)
             ->selectRaw('branch_id, COUNT(*) as total')
             ->groupBy('branch_id')
             ->pluck('total', 'branch_id');
 
         $activeQueueCounts = QueueTicket::where('tenant_id', $tenantId)
             ->whereIn('branch_id', $branchIds ?: [0])
-            ->whereDate('queue_date', $today)
+            ->where('queue_date', $today)
             ->whereIn('status', ['waiting', 'current', 'pending'])
             ->selectRaw('branch_id, COUNT(*) as total')
             ->groupBy('branch_id')
@@ -899,7 +884,7 @@ class ClinicAdminWorkspaceService
 
         $upcomingCounts = Appointment::where('tenant_id', $tenantId)
             ->whereIn('dentist_user_id', $doctorIds ?: [0])
-            ->whereDate('appointment_day', '>=', now()->toDateString())
+            ->where('appointment_day', '>=', now()->toDateString())
             ->whereIn('status', ['pending_confirmation', 'confirmed', 'checked_in', 'seated', 'needs_reschedule'])
             ->selectRaw('dentist_user_id, COUNT(*) as total')
             ->groupBy('dentist_user_id')
@@ -1179,13 +1164,13 @@ class ClinicAdminWorkspaceService
             $bId = (int) $branch->id;
             $todayAppts = Appointment::where('tenant_id', $tenantId)
                 ->where('branch_id', $bId)
-                ->whereDate('appointment_day', $today)
+                ->where('appointment_day', $today)
                 ->count();
 
             $activeQueue = $ctx['has_queue']
                 ? QueueTicket::where('tenant_id', $tenantId)
                     ->where('branch_id', $bId)
-                    ->whereDate('queue_date', $today)
+                    ->where('queue_date', $today)
                     ->whereIn('status', ['waiting', 'serving', 'in_consultation'])
                     ->count()
                 : null;

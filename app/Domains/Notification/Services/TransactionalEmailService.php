@@ -8,6 +8,7 @@ use App\Models\ClinicalFollowUp;
 use App\Models\Invoice;
 use App\Models\NotificationDelivery;
 use App\Models\Patient;
+use App\Models\PatientVisit;
 use App\Models\PaymentTransaction;
 use App\Models\User;
 use App\Models\WorkforceInvitation;
@@ -151,7 +152,7 @@ class TransactionalEmailService
             'patient_id' => (int) $appointment->patient_id,
             'channel' => 'email',
             'event_type' => $eventType,
-            'recipient_reference' => $hasValidEmail ? $patientEmail : self::maskEmail($patientEmail),
+            'recipient_reference' => self::maskEmail($patientEmail),
             'subject_summary' => $subject,
             'resource_type' => 'appointment',
             'resource_id' => (int) $appointment->id,
@@ -250,7 +251,7 @@ class TransactionalEmailService
                 'patient_id' => (int) $followUp->patient_id,
                 'channel' => 'email',
                 'event_type' => 'followup.reminder',
-                'recipient_reference' => $hasValidEmail ? $patientEmail : self::maskEmail($patientEmail),
+                'recipient_reference' => self::maskEmail($patientEmail),
                 'subject_summary' => $subject,
                 'resource_type' => 'clinical_follow_up',
                 'resource_id' => (int) $followUp->id,
@@ -343,7 +344,7 @@ class TransactionalEmailService
             'patient_id' => (int) $invoice->patient_id,
             'channel' => 'email',
             'event_type' => 'billing.receipt',
-            'recipient_reference' => $hasValidEmail ? $patientEmail : self::maskEmail($patientEmail),
+            'recipient_reference' => self::maskEmail($patientEmail),
             'subject_summary' => $subject,
             'resource_type' => 'invoice',
             'resource_id' => (int) $invoice->id,
@@ -386,6 +387,106 @@ class TransactionalEmailService
             SendClinicTransactionalEmailJob::dispatch(
                 deliveryId: (int) $delivery->id,
                 tenantId: (int) $invoice->tenant_id,
+                recipientEmail: (string) $patientEmail,
+                clinicName: $clinicName,
+                branchName: $branchName,
+                emailSubject: $subject,
+                heading: $heading,
+                patientFirstName: $patientFirstName,
+                introMessage: $intro,
+                details: $details,
+                replyToEmail: $replyToEmail
+            );
+        });
+
+        return $delivery;
+    }
+
+    /**
+     * Dispatch a Clinical Visit Receipt email post-commit through NotificationDelivery tracking (BE-03).
+     */
+    public function dispatchClinicalReceiptEmail(
+        PatientVisit $visit,
+        ?Invoice $invoice = null,
+        ?int $actorUserId = null
+    ): NotificationDelivery {
+        $visit->loadMissing(['patient', 'treatingDoctor', 'tenant', 'branch']);
+        $patient = $visit->patient;
+        $patientEmail = $this->resolvePatientEmail($patient);
+
+        $clinicName = $visit->tenant?->name ?? 'Dentra Dental Clinic';
+        $branchName = $visit->branch?->name ?? 'Main Branch';
+        $doctorName = User::formatDoctorName($visit->treatingDoctor, 'Attending Dentist');
+        $receiptRef = $visit->receipt_number ?: ($invoice?->invoice_number ?: "REC-{$visit->id}");
+
+        $subject = "Official Treatment Receipt ({$receiptRef}) — {$clinicName}";
+        $heading = 'Official Treatment & Payment Receipt';
+        $intro = 'Thank you for visiting our clinic. Below is a summary of your official treatment receipt.';
+
+        $idempotencyKey = substr(hash('sha256', implode('|', [
+            'clinical_receipt_email',
+            $visit->tenant_id,
+            $visit->id,
+            $invoice?->id ?? 0,
+            Str::random(6),
+        ])), 0, 64);
+
+        $hasValidEmail = $patientEmail !== null;
+
+        $delivery = NotificationDelivery::create([
+            'tenant_id' => (int) $visit->tenant_id,
+            'branch_id' => (int) $visit->branch_id,
+            'patient_id' => (int) $visit->patient_id,
+            'channel' => 'email',
+            'event_type' => 'billing.receipt',
+            'recipient_reference' => self::maskEmail($patient?->email),
+            'subject_summary' => $subject,
+            'resource_type' => $invoice ? 'invoice' : 'patient_visit',
+            'resource_id' => (int) ($invoice?->id ?? $visit->id),
+            'triggered_by_user_id' => $actorUserId,
+            'idempotency_key' => $idempotencyKey,
+            'status' => $hasValidEmail ? 'pending' : 'failed_terminal',
+            'delivery_outcome' => $hasValidEmail ? null : 'confirmed_failed',
+            'last_error' => $hasValidEmail ? null : 'Patient record does not have a valid email address.',
+            'attempt_count' => 0,
+        ]);
+
+        if (! $hasValidEmail) {
+            return $delivery;
+        }
+
+        $totalBilled = (float) ($invoice ? $invoice->total_amount : ($visit->total_billed ?? 0));
+        $totalPaid = (float) ($invoice ? $invoice->amount_paid : ($visit->total_paid ?? 0));
+        $balanceDue = (float) ($invoice ? $invoice->balance_due : ($visit->balance_due ?? max(0, $totalBilled - $totalPaid)));
+
+        $details = [
+            'Receipt #' => $receiptRef,
+            'Attending Dentist' => $doctorName,
+            'Visit Date' => ($visit->completed_at ?? $visit->started_at ?? now())->format('F j, Y'),
+            'Total Billed' => 'PHP '.number_format($totalBilled, 2),
+            'Amount Paid' => 'PHP '.number_format($totalPaid, 2),
+            'Remaining Balance' => 'PHP '.number_format($balanceDue, 2),
+        ];
+
+        $patientFirstName = $patient?->first_name ?: 'Valued Patient';
+        $replyToEmail = $this->resolveReplyToEmail($visit->branch, $visit->tenant);
+
+        DB::afterCommit(function () use (
+            $delivery,
+            $visit,
+            $patientEmail,
+            $clinicName,
+            $branchName,
+            $subject,
+            $heading,
+            $patientFirstName,
+            $intro,
+            $details,
+            $replyToEmail
+        ) {
+            SendClinicTransactionalEmailJob::dispatch(
+                deliveryId: (int) $delivery->id,
+                tenantId: (int) $visit->tenant_id,
                 recipientEmail: (string) $patientEmail,
                 clinicName: $clinicName,
                 branchName: $branchName,
@@ -445,7 +546,7 @@ class TransactionalEmailService
                 'patient_id' => null,
                 'channel' => 'email',
                 'event_type' => 'workforce.invitation',
-                'recipient_reference' => $hasValidEmail ? $recipientEmail : self::maskEmail($recipientEmail),
+                'recipient_reference' => self::maskEmail($recipientEmail),
                 'subject_summary' => $subject,
                 'resource_type' => 'workforce_invitation',
                 'resource_id' => (int) $invitation->id,

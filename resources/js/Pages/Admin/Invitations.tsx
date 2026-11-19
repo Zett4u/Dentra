@@ -6,6 +6,7 @@ import { InviteTeamModal } from '@/Components/Admin/InviteTeamModal';
 import type { AdminBaseProps, FoundationInvitation } from '@/Components/Admin/types';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { PageHeader } from '@/Components/ui/PageHeader';
+import { extractAxiosError } from '@/lib/httpErrors';
 
 interface AdminInvitationsProps extends AdminBaseProps {
     invitations?: FoundationInvitation[];
@@ -50,8 +51,7 @@ export default function AdminInvitations({
                 reloadInvitations();
             }
         } catch (err: unknown) {
-            const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
-            setActionError(msg || 'Failed to resend invitation.');
+            setActionError(extractAxiosError(err, 'Failed to resend invitation.'));
         } finally {
             setIsSubmitting(false);
         }
@@ -68,8 +68,7 @@ export default function AdminInvitations({
                 reloadInvitations();
             }
         } catch (err: unknown) {
-            const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
-            setActionError(msg || 'Failed to revoke invitation.');
+            setActionError(extractAxiosError(err, 'Failed to revoke invitation.'));
         } finally {
             setIsSubmitting(false);
         }
@@ -98,7 +97,7 @@ export default function AdminInvitations({
                             type="button"
                             data-testid="btn-invite-team-member"
                             onClick={() => setShowInviteModal(true)}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#122a50] hover:bg-slate-800 text-white font-bold text-xs rounded-xl shadow-xs transition"
+                            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-[44px] md:min-h-9 bg-[#122a50] hover:bg-slate-800 text-white font-bold text-xs rounded-xl shadow-xs transition w-full sm:w-auto"
                         >
                             <i className="bi bi-person-plus-fill" />
                             <span>+ New Invitation</span>
@@ -129,7 +128,8 @@ export default function AdminInvitations({
                 )}
 
                 <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs">
-                    <div className="overflow-x-auto">
+                    {/* Desktop Table View */}
+                    <div className="hidden md:block overflow-x-auto">
                         <table className="w-full text-left text-xs border-collapse" data-testid="invitations-table">
                             <thead>
                                 <tr className="bg-slate-50 text-slate-600 font-bold uppercase tracking-wider border-b border-slate-200 text-[11px]">
@@ -193,7 +193,7 @@ export default function AdminInvitations({
                                                             data-testid={`btn-resend-invitation-${inv.id}`}
                                                             disabled={isSubmitting}
                                                             onClick={() => handleResendInvitation(inv)}
-                                                            className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs"
+                                                            className="px-2.5 py-1 min-h-[32px] rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs"
                                                         >
                                                             Resend
                                                         </button>
@@ -202,7 +202,7 @@ export default function AdminInvitations({
                                                             data-testid={`btn-revoke-invitation-${inv.id}`}
                                                             disabled={isSubmitting}
                                                             onClick={() => handleRevokeInvitation(inv)}
-                                                            className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-xs"
+                                                            className="px-2.5 py-1 min-h-[32px] rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-xs"
                                                         >
                                                             Revoke
                                                         </button>
@@ -214,6 +214,75 @@ export default function AdminInvitations({
                                 )}
                             </tbody>
                         </table>
+                    </div>
+
+                    {/* Mobile Stacked Cards View (< 768px) */}
+                    <div className="md:hidden divide-y divide-slate-100" data-testid="invitations-mobile-cards-list">
+                        {invitations.length === 0 ? (
+                            <div className="p-6 text-center text-slate-400 italic text-xs">
+                                No workforce invitations sent yet. Invite doctors or staff to reserve seats and onboard cleanly.
+                            </div>
+                        ) : (
+                            invitations.map((inv) => (
+                                <div key={inv.id} className="p-4 space-y-3" data-testid={`invitation-card-${inv.id}`}>
+                                    <div className="flex items-start justify-between gap-2">
+                                        <div className="min-w-0">
+                                            <div className="font-bold text-sm text-slate-900 truncate">{inv.full_name}</div>
+                                            <div className="text-xs text-slate-500 font-mono truncate">{inv.email}</div>
+                                        </div>
+                                        <span
+                                            className={`shrink-0 inline-flex px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                                inv.status === 'accepted'
+                                                    ? 'bg-emerald-100 text-emerald-800'
+                                                    : inv.status === 'pending'
+                                                      ? 'bg-blue-100 text-blue-800'
+                                                      : 'bg-slate-200 text-slate-600'
+                                            }`}
+                                        >
+                                            {inv.status}
+                                        </span>
+                                    </div>
+
+                                    <div className="grid grid-cols-2 gap-2 text-xs">
+                                        <div className="bg-slate-50 p-2.5 rounded-xl">
+                                            <div className="text-[10px] uppercase font-bold text-slate-400">Role / Category</div>
+                                            <div className="font-bold text-indigo-800 uppercase text-[11px] truncate">{inv.role}</div>
+                                            {inv.staff_category && (
+                                                <div className="text-[10px] text-slate-500 capitalize">{inv.staff_category.replace(/_/g, ' ')}</div>
+                                            )}
+                                        </div>
+                                        <div className="bg-slate-50 p-2.5 rounded-xl">
+                                            <div className="text-[10px] uppercase font-bold text-slate-400">Branch & Expiry</div>
+                                            <div className="font-medium text-slate-700 truncate">{inv.primary_branch_name || 'Assigned Branch'}</div>
+                                            <div className="text-[10px] text-slate-400">
+                                                Exp: {inv.expires_at ? new Date(inv.expires_at).toLocaleDateString() : '—'}
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {inv.status === 'pending' && canInvite && (
+                                        <div className="grid grid-cols-2 gap-2 pt-1">
+                                            <button
+                                                type="button"
+                                                disabled={isSubmitting}
+                                                onClick={() => handleResendInvitation(inv)}
+                                                className="inline-flex items-center justify-center min-h-[44px] px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs"
+                                            >
+                                                Resend Invite
+                                            </button>
+                                            <button
+                                                type="button"
+                                                disabled={isSubmitting}
+                                                onClick={() => handleRevokeInvitation(inv)}
+                                                className="inline-flex items-center justify-center min-h-[44px] px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs border border-rose-200"
+                                            >
+                                                Revoke
+                                            </button>
+                                        </div>
+                                    )}
+                                </div>
+                            ))
+                        )}
                     </div>
                 </div>
             </div>

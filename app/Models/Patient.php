@@ -88,7 +88,6 @@ class Patient extends Model
         static::saved(function (Patient $patient): void {
             if (app()->bound(CapabilityResolver::class)) {
                 $resolver = app(CapabilityResolver::class);
-                $resolver->invalidateTenant((int) $patient->tenant_id);
                 if (! empty($patient->user_id)) {
                     $resolver->invalidateUser((int) $patient->user_id);
                 }
@@ -102,7 +101,6 @@ class Patient extends Model
         static::deleted(function (Patient $patient): void {
             if (app()->bound(CapabilityResolver::class)) {
                 $resolver = app(CapabilityResolver::class);
-                $resolver->invalidateTenant((int) $patient->tenant_id);
                 if (! empty($patient->user_id)) {
                     $resolver->invalidateUser((int) $patient->user_id);
                 }

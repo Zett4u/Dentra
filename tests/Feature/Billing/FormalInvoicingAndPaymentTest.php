@@ -35,6 +35,7 @@ class FormalInvoicingAndPaymentTest extends TestCase
     private User $dentistA;
     private User $staffA;
     private User $dentistB;
+    private User $staffB;
     private Patient $patientA;
     private PatientVisit $visitA;
     private PatientCryptoService $cryptoService;
@@ -165,6 +166,30 @@ class FormalInvoicingAndPaymentTest extends TestCase
             'tenant_id' => $this->tenantB->id,
             'user_id' => $this->dentistB->id,
             'role' => 'doctor',
+            'status' => 'active',
+        ]);
+
+        $this->staffB = User::create([
+            'first_name' => 'Bianca',
+            'last_name' => 'Billing',
+            'email' => 'bianca.billing.' . uniqid() . '@example.com',
+            'password' => bcrypt('password'),
+            'role' => 'staff',
+            'status' => 'active',
+        ]);
+
+        TenantMembership::create([
+            'tenant_id' => $this->tenantB->id,
+            'user_id' => $this->staffB->id,
+            'role' => 'staff',
+            'status' => 'active',
+        ]);
+
+        BranchMembership::create([
+            'tenant_id' => $this->tenantB->id,
+            'branch_id' => $this->branchB->id,
+            'user_id' => $this->staffB->id,
+            'role' => 'staff',
             'status' => 'active',
         ]);
 
@@ -405,7 +430,8 @@ class FormalInvoicingAndPaymentTest extends TestCase
                 'payment_method' => 'cash',
             ]);
 
-        $response->assertStatus(500); // DomainException
+        $response->assertStatus(422)
+            ->assertJsonPath('success', false);
     }
 
     public function test_strict_multi_tenant_isolation_tenant_b_cannot_access_or_pay_tenant_a_invoice(): void
@@ -416,15 +442,27 @@ class FormalInvoicingAndPaymentTest extends TestCase
         $createAction = app(CreateInvoiceFromVisitAction::class);
         $invoice = $createAction->execute($visit, $this->staffA);
 
-        // Switch context to Tenant B
+        // Switch context to Tenant B doctor: denied billing.process_payment (403) and isolated on view (404)
         $this->setTenantContext($this->tenantB, $this->branchB, $this->dentistB);
 
-        // Tenant B trying to view Tenant A's invoice
-        $viewRes = $this->actingAs($this->dentistB)->getJson("/app/billing/invoices/{$invoice->id}");
+        $this->actingAs($this->dentistB)
+            ->getJson("/app/billing/invoices/{$invoice->id}")
+            ->assertNotFound();
+
+        $this->actingAs($this->dentistB)
+            ->postJson("/app/billing/invoices/{$invoice->id}/payments", [
+                'amount' => 500.00,
+                'payment_method' => 'cash',
+            ])
+            ->assertStatus(403);
+
+        // Switch context to Tenant B staff (has billing.view & billing.process_payment): cross-tenant fails closed with 404
+        $this->setTenantContext($this->tenantB, $this->branchB, $this->staffB);
+
+        $viewRes = $this->actingAs($this->staffB)->getJson("/app/billing/invoices/{$invoice->id}");
         $viewRes->assertNotFound();
 
-        // Tenant B trying to post payment to Tenant A's invoice
-        $payRes = $this->actingAs($this->dentistB)->postJson("/app/billing/invoices/{$invoice->id}/payments", [
+        $payRes = $this->actingAs($this->staffB)->postJson("/app/billing/invoices/{$invoice->id}/payments", [
             'amount' => 500.00,
             'payment_method' => 'cash',
         ]);

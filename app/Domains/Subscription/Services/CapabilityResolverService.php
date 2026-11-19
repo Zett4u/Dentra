@@ -18,6 +18,14 @@ use Illuminate\Support\Facades\DB;
 
 class CapabilityResolverService implements CapabilityResolver
 {
+    /**
+     * Request-scoped standing snapshots keyed by spl_object_id(request()) on read-only HTTP requests.
+     * Flushed immediately on invalidateUser/invalidateTenant/clearCache and never shared across requests.
+     *
+     * @var array<string, array<string, mixed>>
+     */
+    private array $requestSnapshots = [];
+
     public function __construct(
         private readonly EntitlementResolver $entitlementResolver
     ) {}
@@ -206,12 +214,8 @@ class CapabilityResolverService implements CapabilityResolver
         ?BranchContext $branchContext = null,
         mixed $resource = null
     ): bool {
-        // --- Factor 1: Identity & Operator Check ---
+        // --- Factor 1: Fast local identity & operator guard ---
         if ($user->status !== 'active') {
-            return false;
-        }
-
-        if ($user->exists && ! User::withoutGlobalScopes()->whereKey($user->id)->where('status', 'active')->whereNull('deleted_at')->exists()) {
             return false;
         }
 
@@ -234,13 +238,61 @@ class CapabilityResolverService implements CapabilityResolver
             }
         }
 
-        // --- Factor 2: Tenant Membership ---
         $tenantCtx = $tenantContext ?? TenantContext::current();
         if ($tenantCtx === null) {
             return false;
         }
 
-        $dbTenantStatus = Tenant::withoutGlobalScopes()->whereKey($tenantCtx->getTenantId())->value('status');
+        $branchCtx = $branchContext ?? BranchContext::current();
+        $snapshot = $this->getStandingSnapshot($user, $tenantCtx, $branchCtx);
+
+        return $this->evaluateCanWithSnapshot($user, $capability, $tenantCtx, $branchCtx, $resource, $snapshot);
+    }
+
+    /**
+     * Evaluate a single capability against a pre-loaded live standing snapshot (PERF-01).
+     *
+     * @param  array<string, mixed>  $snapshot
+     */
+    protected function evaluateCanWithSnapshot(
+        User $user,
+        string $capability,
+        TenantContext $tenantCtx,
+        ?BranchContext $branchCtx,
+        mixed $resource,
+        array $snapshot
+    ): bool {
+        // --- Factor 1: Identity & Operator Check ---
+        if ($user->status !== 'active') {
+            return false;
+        }
+
+        if ($user->exists) {
+            $dbUser = $snapshot['db_user'];
+            if ($dbUser === null || $dbUser->status !== 'active' || $dbUser->deleted_at !== null) {
+                return false;
+            }
+        }
+
+        if ($user->role === 'system') {
+            if (
+                str_starts_with($capability, 'clinical_') ||
+                str_starts_with($capability, 'clinical_notes.') ||
+                str_starts_with($capability, 'odontogram.') ||
+                str_starts_with($capability, 'xrays.') ||
+                str_starts_with($capability, 'treatment_plans.') ||
+                str_starts_with($capability, 'visits.') ||
+                str_starts_with($capability, 'patients.') ||
+                str_starts_with($capability, 'patient_portal.') ||
+                str_starts_with($capability, 'appointments.') ||
+                str_starts_with($capability, 'households.')
+            ) {
+                return false;
+            }
+        }
+
+        // --- Factor 2: Tenant Membership ---
+        $dbTenantStatus = $snapshot['db_tenant_status'];
 
         if ($tenantCtx->getStatus() === 'closed' || $dbTenantStatus === 'closed') {
             return false;
@@ -251,8 +303,8 @@ class CapabilityResolverService implements CapabilityResolver
         }
 
         // Verify active tenant membership directly from local database if memberships exist for this user
-        if ($user->tenantMemberships()->exists()) {
-            $membership = $user->getActiveTenantMembership($tenantCtx->getTenantId());
+        $membership = $snapshot['active_membership'];
+        if ($snapshot['has_any_membership']) {
             if ($membership === null) {
                 return false;
             }
@@ -271,8 +323,8 @@ class CapabilityResolverService implements CapabilityResolver
         }
 
         // --- Factor 3: Conditional Branch Context ---
-        $branchCtx = $branchContext ?? BranchContext::current();
-        $tenantTracksBranches = BranchMembership::withoutGlobalScopes()->where('tenant_id', $tenantCtx->getTenantId())->exists();
+        $tenantTracksBranches = $snapshot['tenant_tracks_branches'];
+        $branchMembership = $snapshot['branch_membership'];
 
         if ($branchCtx !== null) {
             if ($branchCtx->getTenantId() !== $tenantCtx->getTenantId()) {
@@ -284,10 +336,7 @@ class CapabilityResolverService implements CapabilityResolver
                 return false;
             }
 
-            $dbBranchStatus = Branch::withoutGlobalScopes()
-                ->where('tenant_id', $tenantCtx->getTenantId())
-                ->whereKey($branchCtx->getBranchId())
-                ->value('status');
+            $dbBranchStatus = $snapshot['db_branch_status'];
 
             if (! $branchCtx->isOrgAdminBypass() && ($branchCtx->getStatus() !== 'active' || ($dbBranchStatus !== null && $dbBranchStatus !== 'active'))) {
                 return false;
@@ -295,20 +344,13 @@ class CapabilityResolverService implements CapabilityResolver
 
             // Doctor and Staff must hold active branch membership in this branch if branch memberships are tracked for this tenant
             if (in_array($userRole, ['doctor', 'staff'], true) && ! $branchCtx->isOrgAdminBypass()) {
-                if ($tenantTracksBranches) {
-                    $branchMembership = $user->getActiveBranchMembership($tenantCtx->getTenantId(), $branchCtx->getBranchId());
-                    if ($branchMembership === null) {
-                        return false;
-                    }
+                if ($tenantTracksBranches && $branchMembership === null) {
+                    return false;
                 }
             }
         } elseif (in_array($userRole, ['doctor', 'staff'], true) && $tenantTracksBranches) {
             // Unassigned staff/doctors with zero active branch memberships in a branch-tracked tenant fail closed
-            $hasAnyActiveBranch = $user->branchMemberships()
-                ->where('tenant_id', $tenantCtx->getTenantId())
-                ->where('status', 'active')
-                ->exists();
-            if (! $hasAnyActiveBranch) {
+            if (! $snapshot['has_any_active_branch']) {
                 return false;
             }
         }
@@ -327,22 +369,8 @@ class CapabilityResolverService implements CapabilityResolver
         $allowedRoles = self::ROLE_PERMISSIONS[$capability] ?? [];
         $hasRolePermission = in_array($effectiveLookupRole, $allowedRoles, true);
 
-        $membership = $membership ?? $user->getActiveTenantMembership($tenantCtx->getTenantId());
-
-        // Resolve branch context and branch membership if applicable
-        $branchMembership = ($branchCtx !== null)
-            ? $user->getActiveBranchMembership($tenantCtx->getTenantId(), $branchCtx->getBranchId())
-            : null;
-
-        $tenantOperationsMode = Tenant::withoutGlobalScopes()->whereKey($tenantCtx->getTenantId())->value('operations_mode') ?? 'team_based';
-
-        $branchOperationsMode = 'inherited';
-        if ($branchCtx !== null) {
-            $branchOperationsMode = Branch::withoutGlobalScopes()
-                ->where('tenant_id', $tenantCtx->getTenantId())
-                ->whereKey($branchCtx->getBranchId())
-                ->value('operations_mode') ?? 'inherited';
-        }
+        $tenantOperationsMode = $snapshot['tenant_ops_mode'] ?: 'team_based';
+        $branchOperationsMode = $snapshot['branch_ops_mode'] ?: 'inherited';
 
         $effectiveMode = ($branchOperationsMode !== 'inherited' && ! empty($branchOperationsMode))
             ? $branchOperationsMode
@@ -370,7 +398,7 @@ class CapabilityResolverService implements CapabilityResolver
 
         // Doctor financial collection delegation from DentistProfile
         if ($userRole === 'doctor' && in_array($capability, ['billing.process_payment', 'billing.write'], true)) {
-            $dentistProfile = $user->getDentistProfile($tenantCtx->getTenantId());
+            $dentistProfile = $snapshot['dentist_profile'];
             if ($dentistProfile && $dentistProfile->can_collect_payments) {
                 $hasRolePermission = true;
             }
@@ -402,9 +430,9 @@ class CapabilityResolverService implements CapabilityResolver
             return false;
         }
 
-        // Clinical capabilities ALWAYS require a verified, active DentistProfile in this tenant and doctor role
+        // Clinical capabilities ALWAYS require a verified, active DentistProfile in this tenant and doctor role (DEC-09 preserved)
         if (in_array($capability, self::CLINICAL_CAPABILITIES, true)) {
-            if ($userRole !== 'doctor' || ! $user->isVerifiedDentist($tenantCtx->getTenantId())) {
+            if ($userRole !== 'doctor' || ! $snapshot['is_verified_dentist']) {
                 return false;
             }
         }
@@ -417,7 +445,7 @@ class CapabilityResolverService implements CapabilityResolver
         }
 
         // --- Factor 6 & 7: Entitlement & Subscription State ---
-        $effectiveAccess = $this->entitlementResolver->resolveForTenant($tenantCtx->getTenantId());
+        $effectiveAccess = $snapshot['effective_access'];
         $subState = $effectiveAccess->getSubscriptionState();
 
         // Section 14, Item 16: patients.list in EXPIRED, SUSPENDED, or CANCELLED subscription state is BLOCKED
@@ -437,42 +465,29 @@ class CapabilityResolverService implements CapabilityResolver
             return $subState->allowsDataExport();
         }
 
-        // Plan capability gating (Starter vs Pro)
-        $entitlements = $effectiveAccess->getEntitlements();
-        if ($effectiveAccess->getPlanCode() === 'clinic-starter' || (is_array($entitlements) && isset($entitlements[0]))) {
-            $hasFeature = function (string $feature) use ($entitlements, $effectiveAccess): bool {
-                if ($effectiveAccess->getPlanCode() === 'clinic-starter' && in_array($feature, ['emr', 'clinic_billing', 'billing', 'queue'], true)) {
-                    return false;
-                }
-                if (is_array($entitlements) && isset($entitlements[0])) {
-                    return in_array($feature, $entitlements, true);
-                }
-                return true;
-            };
-
-            if (
-                str_starts_with($capability, 'clinical_') ||
-                str_starts_with($capability, 'clinical_notes.') ||
-                str_starts_with($capability, 'odontogram.') ||
-                str_starts_with($capability, 'xrays.') ||
-                str_starts_with($capability, 'treatment_plans.') ||
-                str_starts_with($capability, 'visits.')
-            ) {
-                if (! $hasFeature('emr')) {
-                    return false;
-                }
+        // Plan capability gating (Starter vs Pro / mixed list & associative entitlements via hasFeature)
+        if (
+            str_starts_with($capability, 'clinical_') ||
+            str_starts_with($capability, 'clinical_notes.') ||
+            str_starts_with($capability, 'odontogram.') ||
+            str_starts_with($capability, 'xrays.') ||
+            str_starts_with($capability, 'treatment_plans.') ||
+            str_starts_with($capability, 'visits.')
+        ) {
+            if (! $effectiveAccess->hasFeature('emr')) {
+                return false;
             }
+        }
 
-            if (str_starts_with($capability, 'billing.')) {
-                if (! $hasFeature('clinic_billing') && ! $hasFeature('billing')) {
-                    return false;
-                }
+        if (str_starts_with($capability, 'billing.')) {
+            if (! $effectiveAccess->hasFeature('clinic_billing') && ! $effectiveAccess->hasFeature('billing')) {
+                return false;
             }
+        }
 
-            if (str_starts_with($capability, 'queue.')) {
-                if (! $hasFeature('queue') && ! $hasFeature('emr')) {
-                    return false;
-                }
+        if (str_starts_with($capability, 'queue.')) {
+            if (! $effectiveAccess->hasFeature('queue') && ! $effectiveAccess->hasFeature('emr')) {
+                return false;
             }
         }
 
@@ -481,16 +496,20 @@ class CapabilityResolverService implements CapabilityResolver
 
     public function invalidateUser(int $userId): void
     {
+        $this->requestSnapshots = [];
         $this->incrementVersionKey("cap_u_ver:{$userId}");
     }
 
     public function invalidateTenant(int $tenantId): void
     {
+        $this->requestSnapshots = [];
         $this->incrementVersionKey("cap_t_ver:{$tenantId}");
     }
 
     public function clearCache(): void
     {
+        $this->requestSnapshots = [];
+
         try {
             Cache::flush();
         } catch (\Throwable) {
@@ -542,38 +561,36 @@ class CapabilityResolverService implements CapabilityResolver
         $branchId = $branchCtx?->getBranchId() ?? 0;
         $tenantId = $tenantCtx->getTenantId();
         $userId = (int) $user->id;
+        $snapshot = null;
 
         try {
             $tVer = (int) Cache::get("cap_t_ver:{$tenantId}", 1);
             $uVer = (int) Cache::get("cap_u_ver:{$userId}", 1);
-            $cacheKey = "user_caps:t{$tenantId}_u{$userId}_b{$branchId}:tv{$tVer}_uv{$uVer}";
-            $standingHash = $this->computeStandingFingerprint($user, $tenantCtx, $branchCtx);
+            $snapshot = $this->getStandingSnapshot($user, $tenantCtx, $branchCtx);
+            $standingHash = $this->fingerprintFromSnapshot($user, $tenantCtx, $branchCtx, $snapshot);
             $cacheKey = "user_caps:t{$tenantId}_u{$userId}_b{$branchId}:tv{$tVer}_uv{$uVer}_sf{$standingHash}";
 
-            $capabilities = Cache::remember($cacheKey, 300, function () use ($user, $tenantCtx, $branchCtx) {
+            $capabilities = Cache::remember($cacheKey, 300, function () use ($user, $tenantCtx, $branchCtx, $snapshot) {
                 $resolved = [];
                 foreach (array_keys(self::ROLE_PERMISSIONS) as $capability) {
-                    $resolved[$capability] = $this->can($user, $capability, $tenantCtx, $branchCtx);
+                    $resolved[$capability] = $this->evaluateCanWithSnapshot($user, $capability, $tenantCtx, $branchCtx, null, $snapshot);
                 }
 
                 return $resolved;
             });
 
             // Fail-closed defense-in-depth for high-risk clinical capabilities:
-            // Verify live dentist standing so expired credentials or cross-worker revocations cannot retain clinical access
-            $isLiveVerifiedDentist = null;
+            // Uses live dentist standing captured in this exact resolution snapshot.
             foreach (self::CLINICAL_CAPABILITIES as $clinicalCap) {
-                if (! empty($capabilities[$clinicalCap])) {
-                    $isLiveVerifiedDentist ??= $user->isVerifiedDentist($tenantId);
-                    if (! $isLiveVerifiedDentist) {
-                        $capabilities[$clinicalCap] = false;
-                    }
+                if (! empty($capabilities[$clinicalCap]) && ! $snapshot['is_verified_dentist']) {
+                    $capabilities[$clinicalCap] = false;
                 }
             }
 
             return $capabilities;
         } catch (\Throwable) {
             // Fail-closed on cache outage: deny all high-risk clinical and operational write capabilities
+            $snapshot ??= $this->getStandingSnapshot($user, $tenantCtx, $branchCtx);
             $capabilities = [];
             foreach (array_keys(self::ROLE_PERMISSIONS) as $capability) {
                 if (
@@ -582,12 +599,127 @@ class CapabilityResolverService implements CapabilityResolver
                 ) {
                     $capabilities[$capability] = false;
                 } else {
-                    $capabilities[$capability] = $this->can($user, $capability, $tenantCtx, $branchCtx);
+                    $capabilities[$capability] = $this->evaluateCanWithSnapshot($user, $capability, $tenantCtx, $branchCtx, null, $snapshot);
                 }
             }
 
             return $capabilities;
         }
+    }
+
+    /**
+     * Load live standing snapshot once per read-only HTTP request (keyed strictly by spl_object_id(request())),
+     * or live per invocation for mutating HTTP requests and direct non-HTTP test calls (PERF-01).
+     *
+     * @return array<string, mixed>
+     */
+    protected function getStandingSnapshot(
+        User $user,
+        TenantContext $tenantCtx,
+        ?BranchContext $branchCtx = null
+    ): array {
+        $req = app()->bound('request') ? request() : null;
+        $canMemoize = $req !== null
+            && $req->route() !== null
+            && in_array($req->getMethod(), ['GET', 'HEAD'], true);
+
+        if ($canMemoize) {
+            $cacheKey = implode(':', [
+                spl_object_id($req),
+                (int) $user->id,
+                (string) $user->status,
+                (string) $user->role,
+                $tenantCtx->getTenantId(),
+                $tenantCtx->getStatus(),
+                (string) $tenantCtx->getRole(),
+                $branchCtx?->getTenantId() ?? 0,
+                $branchCtx?->getBranchId() ?? 0,
+                $branchCtx?->getStatus() ?? 'none',
+                $branchCtx?->isOrgAdminBypass() ? '1' : '0',
+                DB::transactionLevel(),
+            ]);
+
+            if (isset($this->requestSnapshots[$cacheKey])) {
+                return $this->requestSnapshots[$cacheKey];
+            }
+
+            // Cap array size to guard long-lived workers against memory growth
+            if (count($this->requestSnapshots) > 32) {
+                $this->requestSnapshots = [];
+            }
+
+            return $this->requestSnapshots[$cacheKey] = $this->loadStandingSnapshot($user, $tenantCtx, $branchCtx);
+        }
+
+        return $this->loadStandingSnapshot($user, $tenantCtx, $branchCtx);
+    }
+
+    /**
+     * Fetch all live DB standing records in one consolidated, duplicate-free pass.
+     *
+     * @return array<string, mixed>
+     */
+    protected function loadStandingSnapshot(
+        User $user,
+        TenantContext $tenantCtx,
+        ?BranchContext $branchCtx = null
+    ): array {
+        $tenantId = $tenantCtx->getTenantId();
+        $branchId = $branchCtx?->getBranchId() ?? 0;
+        $userId = (int) $user->id;
+
+        $dbUser = User::withoutGlobalScopes()
+            ->whereKey($userId)
+            ->first(['status', 'role', 'deleted_at']);
+
+        $dbTenant = Tenant::withoutGlobalScopes()
+            ->whereKey($tenantId)
+            ->first(['status', 'operations_mode']);
+
+        $activeMembership = $user->getActiveTenantMembership($tenantId);
+        $hasAnyMembership = $activeMembership !== null || $user->tenantMemberships()->exists();
+
+        $tenantTracksBranches = BranchMembership::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->exists();
+
+        $dbBranch = null;
+        $branchMembership = null;
+        $hasAnyActiveBranch = false;
+
+        if ($branchCtx !== null) {
+            $dbBranch = Branch::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->whereKey($branchId)
+                ->first(['status', 'operations_mode']);
+            $branchMembership = $user->getActiveBranchMembership($tenantId, $branchId);
+        } elseif ($tenantTracksBranches) {
+            $hasAnyActiveBranch = $user->branchMemberships()
+                ->where('tenant_id', $tenantId)
+                ->where('status', 'active')
+                ->exists();
+        }
+
+        $dentistProfile = $user->getDentistProfile($tenantId);
+        $isVerifiedDentist = $dentistProfile !== null && $dentistProfile->isVerified();
+        $effectiveAccess = $this->entitlementResolver->resolveForTenant($tenantId);
+
+        return [
+            'db_user' => $dbUser,
+            'db_tenant_status' => $dbTenant?->status,
+            'tenant_ops_mode' => $dbTenant?->operations_mode ?? 'team_based',
+            'active_membership' => $activeMembership,
+            'has_any_membership' => $hasAnyMembership,
+            'tenant_tracks_branches' => $tenantTracksBranches,
+            'db_branch_status' => $dbBranch?->status,
+            'branch_ops_mode' => $dbBranch?->operations_mode ?? 'inherited',
+            'branch_membership' => $branchMembership,
+            'has_any_active_branch' => $hasAnyActiveBranch,
+            'dentist_profile' => $dentistProfile,
+            'is_verified_dentist' => $isVerifiedDentist,
+            'effective_access' => $effectiveAccess,
+            'tx_level' => DB::transactionLevel(),
+        ];
     }
 
     /**
@@ -600,69 +732,73 @@ class CapabilityResolverService implements CapabilityResolver
         TenantContext $tenantCtx,
         ?BranchContext $branchCtx = null
     ): string {
-        $tenantId = $tenantCtx->getTenantId();
-        $branchId = $branchCtx?->getBranchId() ?? 0;
-        $userId = (int) $user->id;
+        $snapshot = $this->getStandingSnapshot($user, $tenantCtx, $branchCtx);
 
-        $dbUser = User::withoutGlobalScopes()
-            ->whereKey($userId)
-            ->first(['status', 'role', 'deleted_at']);
+        return $this->fingerprintFromSnapshot($user, $tenantCtx, $branchCtx, $snapshot);
+    }
+
+    /**
+     * @param  array<string, mixed>  $snapshot
+     */
+    protected function fingerprintFromSnapshot(
+        User $user,
+        TenantContext $tenantCtx,
+        ?BranchContext $branchCtx,
+        array $snapshot
+    ): string {
+        $branchId = $branchCtx?->getBranchId() ?? 0;
+        $dbUser = $snapshot['db_user'];
 
         $userState = $dbUser
             ? sprintf('%s:%s:%s', $dbUser->status, $dbUser->role, $dbUser->deleted_at !== null ? 'del' : 'ok')
             : sprintf('mem:%s:%s', $user->status, $user->role);
 
-        $dbTenantStatus = (string) Tenant::withoutGlobalScopes()->whereKey($tenantId)->value('status');
-        $tenantState = sprintf('%s:%s', $tenantCtx->getStatus(), $dbTenantStatus);
+        $tenantState = sprintf('%s:%s', $tenantCtx->getStatus(), (string) ($snapshot['db_tenant_status'] ?? ''));
 
-        $activeMembership = $user->getActiveTenantMembership($tenantId);
-        $hasAnyMembership = $activeMembership !== null || $user->tenantMemberships()->exists();
+        $activeMembership = $snapshot['active_membership'];
+        $hasAnyMembership = (bool) $snapshot['has_any_membership'];
         $overridesHash = $activeMembership && ! empty($activeMembership->capability_overrides)
-            ? substr(md5(json_encode($activeMembership->capability_overrides)), 0, 8)
+            ? substr(md5((string) json_encode($activeMembership->capability_overrides)), 0, 8)
             : 'noov';
         $membershipState = $activeMembership
             ? sprintf('m:%s:%s:%s:%s', $activeMembership->role, $activeMembership->status, (string) $activeMembership->staff_category, $overridesHash)
             : sprintf('nom:%d:%s', $hasAnyMembership ? 1 : 0, (string) $tenantCtx->getRole());
 
-        $tenantTracksBranches = BranchMembership::withoutGlobalScopes()->where('tenant_id', $tenantId)->exists();
-        $bm = null;
+        $tenantTracksBranches = (bool) $snapshot['tenant_tracks_branches'];
+        $bm = $snapshot['branch_membership'];
         if ($branchCtx !== null) {
-            $dbBranchStatus = (string) Branch::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->whereKey($branchId)
-                ->value('status');
-            $bm = $user->getActiveBranchMembership($tenantId, $branchId);
             $branchState = sprintf(
                 'b:%d:%d:%s:%s:%d:%s',
                 $branchCtx->getTenantId(),
                 $branchId,
                 $branchCtx->getStatus(),
-                $dbBranchStatus,
+                (string) ($snapshot['db_branch_status'] ?? ''),
                 $branchCtx->isOrgAdminBypass() ? 1 : 0,
                 $bm ? ($bm->role.':'.$bm->status) : ($tenantTracksBranches ? 'none' : 'untracked')
             );
         } else {
-            $hasAnyActiveBranch = $tenantTracksBranches
-                && $user->branchMemberships()->where('tenant_id', $tenantId)->where('status', 'active')->exists();
+            $hasAnyActiveBranch = (bool) $snapshot['has_any_active_branch'];
             $branchState = sprintf('nob:%d:%d', $tenantTracksBranches ? 1 : 0, $hasAnyActiveBranch ? 1 : 0);
         }
 
         $branchOverridesHash = ($bm && ! empty($bm->capability_overrides))
-            ? substr(md5(json_encode($bm->capability_overrides)), 0, 8)
+            ? substr(md5((string) json_encode($bm->capability_overrides)), 0, 8)
             : 'nobov';
         $branchPreset = $bm ? (string) $bm->operational_preset : 'nobp';
         $tenantPreset = $activeMembership ? (string) $activeMembership->operational_preset : 'notp';
-        $tenantOpsMode = (string) Tenant::withoutGlobalScopes()->whereKey($tenantId)->value('operations_mode');
+        $tenantOpsMode = (string) ($snapshot['tenant_ops_mode'] ?? '');
         $branchOpsMode = ($branchCtx !== null)
-            ? (string) Branch::withoutGlobalScopes()->where('tenant_id', $tenantId)->whereKey($branchId)->value('operations_mode')
+            ? (string) ($snapshot['branch_ops_mode'] ?? '')
             : 'nobop';
 
-        $isVerifiedDentist = $user->isVerifiedDentist($tenantId) ? 1 : 0;
-        $effectiveAccess = $this->entitlementResolver->resolveForTenant($tenantId);
+        $dentistProfile = $snapshot['dentist_profile'];
+        $isVerifiedDentist = $snapshot['is_verified_dentist'] ? 1 : 0;
+        $canCollectPayments = ($dentistProfile && $dentistProfile->can_collect_payments) ? 1 : 0;
+        $effectiveAccess = $snapshot['effective_access'];
         $subState = $effectiveAccess->getSubscriptionState()->value;
         $subPlanCode = $effectiveAccess->getPlanCode();
         $subEntitlementsHash = substr(md5((string) json_encode($effectiveAccess->getEntitlements())), 0, 8);
-        $txLevel = DB::transactionLevel();
+        $txLevel = (int) $snapshot['tx_level'];
 
         return substr(sha1(implode('|', [
             $userState,
@@ -670,7 +806,7 @@ class CapabilityResolverService implements CapabilityResolver
             $membershipState,
             $branchState,
             "presets:{$tenantPreset}:{$branchPreset}:{$tenantOpsMode}:{$branchOpsMode}:{$branchOverridesHash}",
-            "dentist:{$isVerifiedDentist}",
+            "dentist:{$isVerifiedDentist}:{$canCollectPayments}",
             "sub:{$subState}:{$subPlanCode}:{$subEntitlementsHash}",
             "tx:{$txLevel}",
         ])), 0, 16);

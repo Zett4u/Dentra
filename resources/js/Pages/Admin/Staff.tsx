@@ -8,6 +8,7 @@ import { InviteTeamModal } from '@/Components/Admin/InviteTeamModal';
 import { MemberDetailDrawer } from '@/Components/Admin/MemberDetailDrawer';
 import type { AdminBaseProps, FoundationInvitation, FoundationMember } from '@/Components/Admin/types';
 import { Pagination } from '@/Components/ui/Pagination';
+import { extractAxiosError } from '@/lib/httpErrors';
 
 type StaffViewMode = 'directory' | 'invitations' | 'matrix';
 
@@ -97,8 +98,7 @@ export default function AdminStaff({
                 reloadStaff();
             }
         } catch (err: unknown) {
-            const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
-            setActionError(msg || 'Failed to update branch assignment.');
+            setActionError(extractAxiosError(err, 'Failed to update branch assignment.'));
         } finally {
             setBusyMatrixKey(null);
         }
@@ -115,8 +115,7 @@ export default function AdminStaff({
                 reloadStaff();
             }
         } catch (err: unknown) {
-            const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
-            setActionError(msg || 'Failed to resend workforce invitation.');
+            setActionError(extractAxiosError(err, 'Failed to resend workforce invitation.'));
         } finally {
             setBusyInvId(null);
         }
@@ -133,8 +132,7 @@ export default function AdminStaff({
                 reloadStaff();
             }
         } catch (err: unknown) {
-            const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
-            setActionError(msg || 'Failed to revoke workforce invitation.');
+            setActionError(extractAxiosError(err, 'Failed to revoke workforce invitation.'));
         } finally {
             setBusyInvId(null);
         }
@@ -163,7 +161,7 @@ export default function AdminStaff({
                             type="button"
                             data-testid="btn-invite-team-member"
                             onClick={() => setShowInviteModal(true)}
-                            className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#122a50] hover:bg-slate-800 text-white font-bold text-xs rounded-xl shadow-xs transition"
+                            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 min-h-[44px] md:min-h-9 bg-[#122a50] hover:bg-slate-800 text-white font-bold text-xs rounded-xl shadow-xs transition w-full sm:w-auto"
                         >
                             <i className="bi bi-person-plus-fill" />
                             <span>Invite Team Member</span>
@@ -184,14 +182,14 @@ export default function AdminStaff({
 
                 {/* Workflow Mode Filter inside Staff Management */}
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 text-xs shadow-2xs" role="tablist" aria-label="Staff management views">
+                    <div className="inline-flex w-full sm:w-auto overflow-x-auto rounded-xl border border-slate-200 bg-white p-1 text-xs shadow-2xs" role="tablist" aria-label="Staff management views">
                         <button
                             type="button"
                             role="tab"
                             aria-selected={viewMode === 'directory'}
                             data-testid="staff-view-directory"
                             onClick={() => setViewMode('directory')}
-                            className={`px-3.5 py-1.5 rounded-lg font-bold transition ${
+                            className={`min-h-[44px] md:min-h-9 px-3.5 py-2 md:py-1.5 rounded-lg font-bold transition whitespace-nowrap shrink-0 ${
                                 viewMode === 'directory' ? 'bg-[#122a50] text-white' : 'text-slate-600 hover:bg-slate-50'
                             }`}
                         >
@@ -203,7 +201,7 @@ export default function AdminStaff({
                             aria-selected={viewMode === 'invitations'}
                             data-testid="staff-view-invitations"
                             onClick={() => setViewMode('invitations')}
-                            className={`px-3.5 py-1.5 rounded-lg font-bold transition ${
+                            className={`min-h-[44px] md:min-h-9 px-3.5 py-2 md:py-1.5 rounded-lg font-bold transition whitespace-nowrap shrink-0 ${
                                 viewMode === 'invitations' ? 'bg-[#122a50] text-white' : 'text-slate-600 hover:bg-slate-50'
                             }`}
                         >
@@ -215,7 +213,7 @@ export default function AdminStaff({
                             aria-selected={viewMode === 'matrix'}
                             data-testid="staff-view-matrix"
                             onClick={() => setViewMode('matrix')}
-                            className={`px-3.5 py-1.5 rounded-lg font-bold transition ${
+                            className={`min-h-[44px] md:min-h-9 px-3.5 py-2 md:py-1.5 rounded-lg font-bold transition whitespace-nowrap shrink-0 ${
                                 viewMode === 'matrix' ? 'bg-[#122a50] text-white' : 'text-slate-600 hover:bg-slate-50'
                             }`}
                         >
@@ -226,7 +224,7 @@ export default function AdminStaff({
 
                 {viewMode === 'directory' && (
                     <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs">
-                        <div className="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+                        <div className="px-5 py-4 border-b border-slate-100 flex flex-col md:flex-row md:items-center justify-between gap-3">
                             <div>
                                 <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
                                     Workforce Directory ({filteredMembers.length})
@@ -235,7 +233,7 @@ export default function AdminStaff({
                                     Review active, suspended, and revoked accounts; adjust roles, branches, or delegated capabilities.
                                 </p>
                             </div>
-                            <div className="flex flex-wrap items-center gap-2">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 md:flex md:flex-wrap items-center gap-2">
                                 <input
                                     type="search"
                                     value={searchQuery}
@@ -245,7 +243,7 @@ export default function AdminStaff({
                                     }}
                                     placeholder="Search name, email, or WF code..."
                                     data-testid="input-search-team"
-                                    className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-slate-800 text-xs w-56"
+                                    className="px-3 py-2 md:py-1.5 min-h-[44px] md:min-h-9 rounded-xl border border-slate-200 bg-white text-slate-800 text-base sm:text-xs w-full sm:w-56"
                                 />
                                 <select
                                     value={roleFilter}
@@ -254,7 +252,7 @@ export default function AdminStaff({
                                         setCurrentPage(1);
                                     }}
                                     aria-label="Filter by role"
-                                    className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700"
+                                    className="px-2.5 py-2 md:py-1.5 min-h-[44px] md:min-h-9 rounded-xl border border-slate-200 bg-white text-base sm:text-xs font-semibold text-slate-700 w-full sm:w-auto"
                                 >
                                     <option value="all">All Roles</option>
                                     <option value="org_owner">Clinic Owner</option>
@@ -270,7 +268,7 @@ export default function AdminStaff({
                                         setCurrentPage(1);
                                     }}
                                     aria-label="Filter by status"
-                                    className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700"
+                                    className="px-2.5 py-2 md:py-1.5 min-h-[44px] md:min-h-9 rounded-xl border border-slate-200 bg-white text-base sm:text-xs font-semibold text-slate-700 w-full sm:w-auto"
                                 >
                                     <option value="all">All Statuses</option>
                                     <option value="active">Active</option>
@@ -285,7 +283,7 @@ export default function AdminStaff({
                                             setCurrentPage(1);
                                         }}
                                         aria-label="Filter by branch"
-                                        className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700"
+                                        className="px-2.5 py-2 md:py-1.5 min-h-[44px] md:min-h-9 rounded-xl border border-slate-200 bg-white text-base sm:text-xs font-semibold text-slate-700 w-full sm:w-auto"
                                     >
                                         <option value="all">All Branches</option>
                                         {branches.map((b) => (
@@ -298,7 +296,8 @@ export default function AdminStaff({
                             </div>
                         </div>
 
-                        <div className="overflow-x-auto">
+                        {/* Desktop Table View */}
+                        <div className="hidden md:block overflow-x-auto">
                             <table className="w-full text-left text-xs border-collapse" data-testid="team-members-table">
                                 <thead>
                                     <tr className="bg-slate-50 text-slate-600 font-bold uppercase tracking-wider border-b border-slate-200 text-[11px]">
@@ -391,7 +390,7 @@ export default function AdminStaff({
                                                         type="button"
                                                         data-testid={`btn-manage-member-${m.user_id}`}
                                                         onClick={() => setSelectedMember(m)}
-                                                        className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs transition"
+                                                        className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs transition min-h-[32px]"
                                                     >
                                                         {isReadOnly || !canManageTeam ? 'View Details' : 'Manage Member'}
                                                     </button>
@@ -402,6 +401,97 @@ export default function AdminStaff({
                                 </tbody>
                             </table>
                         </div>
+
+                        {/* Mobile Stacked Cards View (< 768px) */}
+                        <div className="md:hidden divide-y divide-slate-100" data-testid="staff-mobile-cards-list">
+                            {filteredMembers.length === 0 ? (
+                                <div className="p-6 text-center text-slate-400 italic text-xs">
+                                    No team members match the current filters.
+                                </div>
+                            ) : (
+                                paginatedMembers.map((m) => (
+                                    <div key={m.user_id} className="p-4 space-y-3" data-testid={`staff-card-${m.user_id}`}>
+                                        <div className="flex items-start justify-between gap-2">
+                                            <div className="min-w-0">
+                                                <div className="font-bold text-sm text-slate-900 truncate">{m.name}</div>
+                                                <div className="text-xs text-slate-400 font-mono truncate">{m.email}</div>
+                                            </div>
+                                            <span
+                                                className={`shrink-0 inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                                    m.status === 'active'
+                                                        ? 'bg-emerald-100 text-emerald-800'
+                                                        : m.status === 'suspended'
+                                                          ? 'bg-amber-100 text-amber-800'
+                                                          : 'bg-rose-100 text-rose-800'
+                                                }`}
+                                            >
+                                                {m.status}
+                                            </span>
+                                        </div>
+
+                                        <div className="grid grid-cols-2 gap-2 text-xs">
+                                            <div className="bg-slate-50 p-2 rounded-lg">
+                                                <div className="text-[10px] uppercase font-bold text-slate-400">Code</div>
+                                                <div className="font-mono text-slate-700 font-semibold">{m.workforce_code || `WF-${m.user_id}`}</div>
+                                            </div>
+                                            <div className="bg-slate-50 p-2 rounded-lg">
+                                                <div className="text-[10px] uppercase font-bold text-slate-400">Role</div>
+                                                <div className="font-semibold text-indigo-700 uppercase text-[11px] truncate">
+                                                    {m.tenant_role.replace('_', ' ')}
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        {m.tenant_role === 'doctor' && (
+                                            <div className="text-xs">
+                                                <span className="text-slate-400 mr-1.5 text-[11px]">PRC Standing:</span>
+                                                <span
+                                                    className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                                        m.dentist_profile?.is_verified
+                                                            ? 'bg-emerald-100 text-emerald-800'
+                                                            : 'bg-amber-100 text-amber-800'
+                                                    }`}
+                                                >
+                                                    {m.dentist_profile?.is_verified
+                                                        ? `Verified (${m.dentist_profile.license_number})`
+                                                        : 'Unverified PRC'}
+                                                </span>
+                                            </div>
+                                        )}
+
+                                        <div>
+                                            <div className="text-[10px] uppercase font-bold text-slate-400 mb-1">Assigned Branches</div>
+                                            <div className="flex flex-wrap gap-1">
+                                                {branches
+                                                    .filter((b) => m.assigned_branch_ids.includes(b.id))
+                                                    .map((b) => (
+                                                        <span
+                                                            key={b.id}
+                                                            className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-700"
+                                                        >
+                                                            {b.name}
+                                                        </span>
+                                                    ))}
+                                                {m.assigned_branch_ids.length === 0 && (
+                                                    <span className="text-[11px] text-rose-500 italic">No branch assigned</span>
+                                                )}
+                                            </div>
+                                        </div>
+
+                                        <div className="pt-1">
+                                            <button
+                                                type="button"
+                                                onClick={() => setSelectedMember(m)}
+                                                className="w-full inline-flex items-center justify-center min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs transition"
+                                            >
+                                                {isReadOnly || !canManageTeam ? 'View Details' : 'Manage Member'}
+                                            </button>
+                                        </div>
+                                    </div>
+                                ))
+                            )}
+                        </div>
+
                         {filteredMembers.length > 0 && (
                             <div data-testid="staff-pagination" className="border-t border-slate-100 px-4 py-3 bg-slate-50/50">
                                 <Pagination
@@ -433,7 +523,8 @@ export default function AdminStaff({
                             </p>
                         </div>
 
-                        <div className="overflow-x-auto">
+                        {/* Desktop Invitations Table View */}
+                        <div className="hidden md:block overflow-x-auto">
                             <table className="w-full text-left text-xs border-collapse" data-testid="invitations-table">
                                 <thead>
                                     <tr className="bg-slate-50 text-slate-600 font-bold uppercase tracking-wider border-b border-slate-200 text-[11px]">
@@ -486,7 +577,7 @@ export default function AdminStaff({
                                                                 disabled={busyInvId === inv.id}
                                                                 data-testid={`btn-resend-invitation-${inv.id}`}
                                                                 onClick={() => handleResendInvitation(inv)}
-                                                                className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs disabled:opacity-50"
+                                                                className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs disabled:opacity-50 min-h-[32px]"
                                                             >
                                                                 Resend
                                                             </button>
@@ -495,8 +586,8 @@ export default function AdminStaff({
                                                                 disabled={busyInvId === inv.id}
                                                                 data-testid={`btn-revoke-invitation-${inv.id}`}
                                                                 onClick={() => handleRevokeInvitation(inv)}
-                                                                className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-xs border border-rose-200 disabled:opacity-50"
-                                                            >
+                                                                className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-xs border border-rose-200 disabled:opacity-50 min-h-[32px]"
+                                                             >
                                                                 Revoke
                                                             </button>
                                                         </div>
@@ -512,6 +603,77 @@ export default function AdminStaff({
                                 </tbody>
                             </table>
                         </div>
+
+                        {/* Mobile Invitations Cards View (< 768px) */}
+                        <div className="md:hidden divide-y divide-slate-100" data-testid="invitations-mobile-cards-list">
+                            {invitations.length === 0 ? (
+                                <div className="p-6 text-center text-slate-400 italic text-xs">
+                                    No workforce invitations recorded yet.
+                                </div>
+                            ) : (
+                                invitations.map((inv) => (
+                                    <div key={inv.id} className="p-4 space-y-3" data-testid={`invitation-card-${inv.id}`}>
+                                        <div className="flex items-start justify-between gap-2">
+                                            <div className="min-w-0">
+                                                <div className="font-bold text-sm text-slate-900 truncate">{inv.full_name}</div>
+                                                <div className="text-xs text-slate-400 font-mono truncate">{inv.email}</div>
+                                            </div>
+                                            <span
+                                                className={`shrink-0 inline-flex px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                                    inv.status === 'pending'
+                                                        ? 'bg-amber-100 text-amber-800'
+                                                        : inv.status === 'accepted'
+                                                          ? 'bg-emerald-100 text-emerald-800'
+                                                          : 'bg-slate-100 text-slate-500'
+                                                }`}
+                                            >
+                                                {inv.status}
+                                            </span>
+                                        </div>
+
+                                        <div className="grid grid-cols-2 gap-2 text-xs">
+                                            <div className="bg-slate-50 p-2 rounded-lg">
+                                                <div className="text-[10px] uppercase font-bold text-slate-400">Role</div>
+                                                <div className="font-semibold text-indigo-700 uppercase text-[11px] truncate">
+                                                    {inv.role.replace('_', ' ')}
+                                                </div>
+                                            </div>
+                                            <div className="bg-slate-50 p-2 rounded-lg">
+                                                <div className="text-[10px] uppercase font-bold text-slate-400">Primary Branch</div>
+                                                <div className="font-semibold text-slate-700 text-[11px] truncate">
+                                                    {inv.primary_branch_name || 'Main Clinic'}
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        {!isReadOnly && canInviteStaff && inv.status === 'pending' ? (
+                                            <div className="grid grid-cols-2 gap-2 pt-1">
+                                                <button
+                                                    type="button"
+                                                    disabled={busyInvId === inv.id}
+                                                    onClick={() => handleResendInvitation(inv)}
+                                                    className="inline-flex items-center justify-center min-h-[44px] px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs disabled:opacity-50"
+                                                >
+                                                    Resend Invite
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    disabled={busyInvId === inv.id}
+                                                    onClick={() => handleRevokeInvitation(inv)}
+                                                    className="inline-flex items-center justify-center min-h-[44px] px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-xs border border-rose-200 disabled:opacity-50"
+                                                >
+                                                    Revoke
+                                                </button>
+                                            </div>
+                                        ) : (
+                                            <div className="text-[11px] text-slate-400">
+                                                Invited by {inv.invited_by_name}
+                                            </div>
+                                        )}
+                                    </div>
+                                ))
+                            )}
+                        </div>
                     </div>
                 )}
 
@@ -526,8 +688,8 @@ export default function AdminStaff({
                             </p>
                         </div>
 
-                        <div className="overflow-x-auto">
-                            <table className="w-full text-left text-xs border-collapse" data-testid="staff-branch-matrix-table">
+                        <div className="overflow-x-auto -mx-1 px-1 sm:mx-0 sm:px-0">
+                            <table className="w-full text-left text-xs border-collapse min-w-[500px]" data-testid="staff-branch-matrix-table">
                                 <thead>
                                     <tr className="bg-slate-50 text-slate-600 font-bold uppercase tracking-wider border-b border-slate-200 text-[11px]">
                                         <th className="py-3 px-4">Personnel</th>
@@ -556,7 +718,7 @@ export default function AdminStaff({
                                                             disabled={isReadOnly || !canManageTeam || busyMatrixKey === key}
                                                             data-testid={`staff-matrix-toggle-${m.user_id}-${b.id}`}
                                                             onClick={() => handleToggleBranchAssignment(m, b.id, assigned)}
-                                                            className={`px-3 py-1 rounded-lg text-[11px] font-bold transition ${
+                                                            className={`min-h-[44px] md:min-h-8 px-3 py-1.5 md:py-1 rounded-lg text-[11px] font-bold transition ${
                                                                 assigned
                                                                     ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
                                                                     : 'bg-slate-100 text-slate-500 border border-slate-200 hover:bg-slate-200'

@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { Head, Link, router } from '@inertiajs/react';
 import axios from 'axios';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
+import { AlertBanner } from '@/Components/ui/StateFeedback';
+import { extractAxiosError } from '@/lib/httpErrors';
 
 interface SupportMessage {
     id: number;
@@ -57,12 +59,14 @@ export default function SupportShow({ ticket }: SupportShowProps) {
     const [submittingReply, setSubmittingReply] = useState(false);
     const [updatingStatus, setUpdatingStatus] = useState(false);
     const [statusError, setStatusError] = useState<string | null>(null);
+    const [replyError, setReplyError] = useState<string | null>(null);
 
     const handleSendReply = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!replyText.trim()) return;
 
         setSubmittingReply(true);
+        setReplyError(null);
         try {
             await axios.post(`/app/platform/support/${ticket.id}/reply`, {
                 message: replyText,
@@ -70,8 +74,8 @@ export default function SupportShow({ ticket }: SupportShowProps) {
             });
             setReplyText('');
             router.reload();
-        } catch (err: any) {
-            alert(err.response?.data?.message || 'Failed to submit message.');
+        } catch (err: unknown) {
+            setReplyError(extractAxiosError(err, 'Failed to submit message.'));
         } finally {
             setSubmittingReply(false);
         }
@@ -85,8 +89,8 @@ export default function SupportShow({ ticket }: SupportShowProps) {
                 status: newStatus,
             });
             router.reload();
-        } catch (err: any) {
-            setStatusError(err.response?.data?.message || 'Failed to update ticket status.');
+        } catch (err: unknown) {
+            setStatusError(extractAxiosError(err, 'Failed to update ticket status.'));
         } finally {
             setUpdatingStatus(false);
         }
@@ -95,45 +99,52 @@ export default function SupportShow({ ticket }: SupportShowProps) {
     const getStatusBadge = (status: string) => {
         switch (status) {
             case 'open':
-                return 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30';
+                return 'bg-emerald-50 text-emerald-800 border border-emerald-200';
             case 'in_progress':
-                return 'bg-sky-500/10 text-sky-400 border border-sky-500/30';
+                return 'bg-sky-50 text-sky-800 border border-sky-200';
             case 'waiting_client':
-                return 'bg-purple-500/10 text-purple-400 border border-purple-500/30';
+                return 'bg-purple-50 text-purple-800 border border-purple-200';
             case 'resolved':
-                return 'bg-teal-500/10 text-teal-400 border border-teal-500/30';
+                return 'bg-teal-50 text-teal-800 border border-teal-200';
             case 'closed':
-                return 'bg-slate-700/50 text-slate-400 border border-slate-600/30';
+                return 'bg-slate-100 text-slate-700 border border-slate-200';
             default:
-                return 'bg-slate-500/10 text-slate-400 border border-slate-500/30';
+                return 'bg-slate-100 text-slate-700 border border-slate-200';
         }
     };
 
     return (
-        <AppShellLayout activeSection="platform-support">
+        <AppShellLayout
+            activeSection="platform-support"
+            title="Support & Messages"
+            subtitle={`Ticket ${ticket.ticket_number} — ${ticket.tenant.name}`}
+        >
             <Head title={`Ticket ${ticket.ticket_number} — Platform Support`} />
 
             <div className="space-y-6 max-w-5xl mx-auto">
                 {/* Top Nav */}
-                <div className="flex items-center justify-between">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <Link
                         href="/app/platform/support"
-                        className="inline-flex items-center gap-2 text-xs font-medium text-slate-400 hover:text-white transition-colors"
+                        className="inline-flex items-center gap-2 min-h-[44px] md:min-h-8 text-xs font-semibold text-[#122a50] hover:text-[#0f766e] transition-colors no-underline"
                     >
-                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" />
                         </svg>
                         Back to All Support Tickets
                     </Link>
 
                     {/* Status Dropdown */}
-                    <div className="flex items-center gap-3">
-                        <span className="text-xs text-slate-400">Change Status:</span>
+                    <div className="flex items-center gap-3 w-full sm:w-auto">
+                        <label htmlFor="support-ticket-status" className="text-xs font-medium text-slate-600 shrink-0">
+                            Change Status:
+                        </label>
                         <select
+                            id="support-ticket-status"
                             value={ticket.status}
                             disabled={updatingStatus}
                             onChange={(e) => handleStatusChange(e.target.value)}
-                            className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-slate-200 font-medium focus:outline-none focus:border-teal-500 transition-colors disabled:opacity-50"
+                            className="bg-white border border-slate-300 rounded-xl px-3 py-2 min-h-[44px] md:min-h-8 text-base sm:text-xs text-slate-900 font-semibold focus:outline-none focus:border-[#0d9488] focus:ring-1 focus:ring-[#0d9488] transition-colors disabled:opacity-50 w-full sm:w-auto"
                         >
                             <option value="open">Open</option>
                             <option value="in_progress">In Progress</option>
@@ -145,36 +156,50 @@ export default function SupportShow({ ticket }: SupportShowProps) {
                 </div>
 
                 {statusError && (
-                    <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400 text-xs">
+                    <AlertBanner
+                        tone="danger"
+                        title="Status update failed"
+                        role="alert"
+                        action={
+                            <button
+                                type="button"
+                                onClick={() => setStatusError(null)}
+                                aria-label="Dismiss error"
+                                className="rounded-lg border border-red-300 bg-white px-2.5 py-1 text-xs font-bold text-red-900 hover:bg-red-100 cursor-pointer"
+                            >
+                                Dismiss
+                            </button>
+                        }
+                    >
                         {statusError}
-                    </div>
+                    </AlertBanner>
                 )}
 
                 {/* Ticket Overview Header */}
-                <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-6 shadow-xl shadow-black/20">
+                <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs">
                     <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                         <div>
-                            <div className="flex items-center gap-3">
-                                <span className="font-mono text-base font-bold text-teal-400">
+                            <div className="flex flex-wrap items-center gap-2.5">
+                                <span className="font-mono text-base font-bold text-[#0f766e]">
                                     {ticket.ticket_number}
                                 </span>
                                 <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold capitalize ${getStatusBadge(ticket.status)}`}>
                                     {ticket.status.replace('_', ' ')}
                                 </span>
-                                <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-800 text-slate-300 border border-slate-700 capitalize">
+                                <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700 border border-slate-200 capitalize">
                                     {ticket.priority} priority
                                 </span>
                             </div>
-                            <h1 className="text-xl font-bold text-white mt-2">{ticket.subject}</h1>
+                            <h1 className="text-xl font-bold text-[#122a50] mt-2">{ticket.subject}</h1>
                         </div>
 
-                        <div className="flex flex-col items-start md:items-end text-xs text-slate-400 space-y-1">
+                        <div className="flex flex-col items-start md:items-end text-xs text-slate-600 space-y-1">
                             <div>
-                                Clinic: <span className="text-slate-200 font-semibold">{ticket.tenant.name}</span>
-                                {ticket.branch && <span className="text-slate-400"> ({ticket.branch.name})</span>}
+                                Clinic: <span className="text-slate-900 font-semibold">{ticket.tenant.name}</span>
+                                {ticket.branch && <span className="text-slate-600"> ({ticket.branch.name})</span>}
                             </div>
                             <div>
-                                Opened by: <span className="text-slate-300">{ticket.created_by?.name || 'System Operator'}</span>
+                                Opened by: <span className="text-slate-800 font-medium">{ticket.created_by?.name || 'System Operator'}</span>
                             </div>
                             <div>
                                 Opened: {ticket.created_at ? new Date(ticket.created_at).toLocaleString() : 'N/A'}
@@ -185,11 +210,11 @@ export default function SupportShow({ ticket }: SupportShowProps) {
 
                 {/* Messages Stream */}
                 <div className="space-y-4">
-                    <div className="flex items-center justify-between">
-                        <h2 className="text-sm font-semibold text-slate-300 tracking-wide uppercase">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h2 className="text-sm font-bold text-[#122a50] tracking-wide uppercase">
                             Conversation History ({ticket.messages.length})
                         </h2>
-                        <span className="text-xs text-slate-500">
+                        <span className="text-xs text-slate-600">
                             Internal notes are highlighted and strictly invisible to clinic users
                         </span>
                     </div>
@@ -201,29 +226,29 @@ export default function SupportShow({ ticket }: SupportShowProps) {
                                 key={m.id}
                                 className={`rounded-2xl p-5 border transition-all ${
                                     isInternal
-                                        ? 'bg-amber-950/20 border-amber-500/40 shadow-lg shadow-amber-950/20'
+                                        ? 'bg-amber-50/80 border-amber-300 shadow-2xs'
                                         : m.user.is_platform_staff
-                                        ? 'bg-slate-900/90 border-indigo-500/30'
-                                        : 'bg-slate-900/50 border-slate-800'
+                                        ? 'bg-white border-indigo-200 shadow-2xs'
+                                        : 'bg-white border-slate-200 shadow-2xs'
                                 }`}
                             >
-                                <div className="flex items-center justify-between mb-3">
+                                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                                     <div className="flex items-center gap-2">
                                         <div
                                             className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold ${
                                                 isInternal
-                                                    ? 'bg-amber-500/20 text-amber-400'
+                                                    ? 'bg-amber-100 text-amber-900'
                                                     : m.user.is_platform_staff
-                                                    ? 'bg-indigo-500/20 text-indigo-400'
-                                                    : 'bg-teal-500/20 text-teal-400'
+                                                    ? 'bg-indigo-100 text-indigo-800'
+                                                    : 'bg-teal-100 text-teal-800'
                                             }`}
                                         >
                                             {m.user.name.charAt(0).toUpperCase()}
                                         </div>
                                         <div>
-                                            <span className="text-sm font-semibold text-slate-200">{m.user.name}</span>
+                                            <span className="text-sm font-semibold text-slate-900">{m.user.name}</span>
                                             {m.user.is_platform_staff && (
-                                                <span className="ml-2 px-2 py-0.5 rounded text-[10px] font-medium bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
+                                                <span className="ml-2 px-2 py-0.5 rounded text-[10px] font-semibold bg-indigo-50 text-indigo-800 border border-indigo-200">
                                                     Platform Operator
                                                 </span>
                                             )}
@@ -232,17 +257,17 @@ export default function SupportShow({ ticket }: SupportShowProps) {
 
                                     <div className="flex items-center gap-3">
                                         {isInternal && (
-                                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/40 tracking-wider uppercase">
+                                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300 tracking-wider uppercase">
                                                 Internal Note
                                             </span>
                                         )}
-                                        <span className="text-xs text-slate-500">
+                                        <span className="text-xs text-slate-600">
                                             {m.created_at ? new Date(m.created_at).toLocaleString() : ''}
                                         </span>
                                     </div>
                                 </div>
 
-                                <div className="text-sm text-slate-300 whitespace-pre-wrap leading-relaxed pl-9">
+                                <div className="text-sm text-slate-800 whitespace-pre-wrap leading-relaxed pl-9">
                                     {m.message}
                                 </div>
                             </div>
@@ -251,10 +276,30 @@ export default function SupportShow({ ticket }: SupportShowProps) {
                 </div>
 
                 {/* Reply Form */}
-                <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-5 shadow-2xl">
+                <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4">
+                    {replyError && (
+                        <AlertBanner
+                            tone="danger"
+                            title="Reply delivery failed"
+                            role="alert"
+                            action={
+                                <button
+                                    type="button"
+                                    onClick={() => setReplyError(null)}
+                                    aria-label="Dismiss error"
+                                    className="rounded-lg border border-red-300 bg-white px-2.5 py-1 text-xs font-bold text-red-900 hover:bg-red-100 cursor-pointer"
+                                >
+                                    Dismiss
+                                </button>
+                            }
+                        >
+                            {replyError}
+                        </AlertBanner>
+                    )}
+
                     <form onSubmit={handleSendReply} className="space-y-4">
-                        <div className="flex items-center justify-between">
-                            <label className="text-sm font-semibold text-slate-200">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <label htmlFor="support-reply-textarea" className="text-sm font-bold text-[#122a50]">
                                 {isInternalNote ? 'Add Confidential Internal Note' : 'Send Reply to Clinic'}
                             </label>
 
@@ -264,15 +309,16 @@ export default function SupportShow({ ticket }: SupportShowProps) {
                                     type="checkbox"
                                     checked={isInternalNote}
                                     onChange={(e) => setIsInternalNote(e.target.checked)}
-                                    className="w-4 h-4 rounded text-amber-500 focus:ring-amber-500 bg-slate-950 border-slate-700"
+                                    className="w-4 h-4 rounded text-amber-600 focus:ring-amber-500 bg-white border-slate-300"
                                 />
-                                <span className={isInternalNote ? 'text-amber-400 font-semibold' : 'text-slate-400'}>
+                                <span className={isInternalNote ? 'text-amber-800 font-semibold' : 'text-slate-600 font-medium'}>
                                     Mark as Internal Note (Hidden from Clinic)
                                 </span>
                             </label>
                         </div>
 
                         <textarea
+                            id="support-reply-textarea"
                             rows={4}
                             value={replyText}
                             onChange={(e) => setReplyText(e.target.value)}
@@ -281,16 +327,16 @@ export default function SupportShow({ ticket }: SupportShowProps) {
                                     ? 'Record private operator investigation findings, incident references, or root causes...'
                                     : 'Write a response visible to the clinic administrator and staff...'
                             }
-                            className={`w-full bg-slate-950 rounded-xl px-4 py-3 text-sm text-slate-200 placeholder-slate-500 focus:outline-none transition-colors border ${
+                            className={`w-full bg-white rounded-xl px-4 py-3 text-base sm:text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-1 transition-colors border ${
                                 isInternalNote
-                                    ? 'border-amber-500/40 focus:border-amber-500'
-                                    : 'border-slate-800 focus:border-teal-500'
+                                    ? 'border-amber-300 focus:border-amber-500 focus:ring-amber-500'
+                                    : 'border-slate-300 focus:border-[#0d9488] focus:ring-[#0d9488]'
                             }`}
                             required
                         />
 
-                        <div className="flex items-center justify-between pt-1">
-                            <span className="text-xs text-slate-500">
+                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-1">
+                            <span className="text-xs text-slate-600">
                                 {isInternalNote
                                     ? 'Note: Only Super Admins with platform operator credentials can view this message.'
                                     : 'This reply will be published to the clinic helpdesk thread immediately.'}
@@ -299,10 +345,10 @@ export default function SupportShow({ ticket }: SupportShowProps) {
                             <button
                                 type="submit"
                                 disabled={submittingReply || !replyText.trim()}
-                                className={`px-5 py-2.5 rounded-xl text-xs font-semibold text-white transition-all disabled:opacity-50 cursor-pointer ${
+                                className={`inline-flex items-center justify-center min-h-[44px] md:min-h-9 px-5 py-2.5 rounded-xl text-xs font-bold text-white transition-colors disabled:opacity-50 cursor-pointer shadow-xs w-full sm:w-auto shrink-0 ${
                                     isInternalNote
-                                        ? 'bg-amber-600 hover:bg-amber-700 shadow-lg shadow-amber-600/20'
-                                        : 'bg-teal-500 hover:bg-teal-600 shadow-lg shadow-teal-500/20'
+                                        ? 'bg-amber-600 hover:bg-amber-700'
+                                        : 'bg-[#0d9488] hover:bg-[#0f766e]'
                                 }`}
                             >
                                 {submittingReply

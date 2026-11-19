@@ -4,7 +4,6 @@ namespace App\Http\Controllers\Web;
 
 use App\Context\BranchContext;
 use App\Context\TenantContext;
-use App\Domains\Appointment\Services\AppointmentLifecycleService;
 use App\Domains\Appointment\Services\AppointmentTokenService;
 use App\Domains\Notification\Services\TransactionalEmailService;
 use App\Domains\Subscription\Contracts\EntitlementResolver;
@@ -19,10 +18,9 @@ use App\Models\ClinicalFollowupLog;
 use App\Models\Invoice;
 use App\Models\NotificationDelivery;
 use App\Models\Patient;
-use App\Models\PatientDoctorAssignment;
 use App\Models\PatientPackage;
 use App\Models\PatientVisit;
-use App\Models\QueueTicket;
+use App\Models\TenantMembership;
 use App\Models\User;
 use App\Services\Audit\SecurityAuditService;
 use Carbon\Carbon;
@@ -75,10 +73,25 @@ class FollowUpCenterController extends Controller
         $dentistFilter = (int) $request->input('dentist_id', 0);
         $searchQuery = trim((string) $request->input('search', ''));
         $emailStatusFilter = (string) $request->input('email_status', 'all');
+        $dateFilter = (string) $request->input('date_filter', 'all');
+        $dateFrom = trim((string) $request->input('date_from', ''));
+        $dateTo = trim((string) $request->input('date_to', ''));
 
-        // Doctor role auto-scoping unless viewing clinic-wide permitted items
-        if ($actorRole === 'doctor' && ! $request->has('dentist_id')) {
-            $dentistFilter = (int) $user->id;
+        // SEC-S7-P1-07: Non-supervising doctors are strictly locked to their own practitioner scope.
+        $isLockedDoctor = false;
+        if ($actorRole === 'doctor') {
+            $isSupervisingDoctor = (bool) \App\Models\DentistProfile::where('tenant_id', $tenantId)
+                ->where('user_id', $user->id)
+                ->where('status', 'active')
+                ->where('verification_status', 'verified')
+                ->value('can_supervise');
+
+            if (! $isSupervisingDoctor) {
+                $dentistFilter = (int) $user->id;
+                $isLockedDoctor = true;
+            } elseif (! $request->has('dentist_id')) {
+                $dentistFilter = (int) $user->id;
+            }
         }
 
         // Can view full unmasked patient contact details (phone/email)
@@ -129,45 +142,78 @@ class FollowUpCenterController extends Controller
             ->limit(250)
             ->get();
 
-        // Preload latest email delivery per appointment
+        // Preload latest email delivery per appointment (PERF-02: skip empty IN query)
         $apptIds = $allBranchAppointments->pluck('id')->all();
-        $latestDeliveriesByAppt = NotificationDelivery::where('tenant_id', $tenantId)
-            ->where('resource_type', 'appointment')
-            ->whereIn('resource_id', $apptIds)
-            ->orderByDesc('id')
-            ->get()
-            ->groupBy('resource_id')
-            ->map(fn ($group) => $group->first());
+        $latestDeliveriesByAppt = empty($apptIds)
+            ? collect()
+            : NotificationDelivery::where('tenant_id', $tenantId)
+                ->where('resource_type', 'appointment')
+                ->whereIn('resource_id', $apptIds)
+                ->orderByDesc('id')
+                ->get()
+                ->groupBy('resource_id')
+                ->map(fn ($group) => $group->first());
 
-        // Preload patient outstanding balances (from Invoices + PatientPackages)
+        // Preload patient outstanding balances (from Invoices + PatientPackages),
+        // scoping branch_id IS NULL rows by patient_branch_assignments so cross-branch debtors never leak (API-02)
         $patientIds = $allBranchAppointments->pluck('patient_id')->unique()->values()->all();
-        $invoiceBalances = Invoice::where('tenant_id', $tenantId)
-            ->where('invoice_status', 'finalized')
-            ->where('balance_due', '>', 0)
-            ->groupBy('patient_id')
-            ->selectRaw('patient_id, SUM(balance_due) as total_due')
+        $applyBranchOrNullPatientScope = static function ($query, string $table) use ($tenantId, $branchId): void {
+            $query->where("{$table}.branch_id", $branchId)
+                ->orWhere(function ($nullQ) use ($tenantId, $branchId, $table) {
+                    $nullQ->whereNull("{$table}.branch_id")
+                        ->where(function ($assignQ) use ($tenantId, $branchId, $table) {
+                            $assignQ->whereExists(function ($sub) use ($tenantId, $branchId, $table) {
+                                $sub->selectRaw('1')
+                                    ->from('patient_branch_assignments as pba')
+                                    ->whereColumn('pba.patient_id', "{$table}.patient_id")
+                                    ->where('pba.tenant_id', $tenantId)
+                                    ->where('pba.branch_id', $branchId);
+                            })->orWhereNotExists(function ($sub) use ($tenantId, $table) {
+                                $sub->selectRaw('1')
+                                    ->from('patient_branch_assignments as pba_any')
+                                    ->whereColumn('pba_any.patient_id', "{$table}.patient_id")
+                                    ->where('pba_any.tenant_id', $tenantId);
+                            });
+                        });
+                });
+        };
+
+        $invoiceBalances = Invoice::where('invoices.tenant_id', $tenantId)
+            ->where(fn ($q) => $applyBranchOrNullPatientScope($q, 'invoices'))
+            ->where('invoices.invoice_status', 'finalized')
+            ->where('invoices.balance_due', '>', 0)
+            ->groupBy('invoices.patient_id')
+            ->selectRaw('invoices.patient_id, SUM(invoices.balance_due) as total_due')
             ->pluck('total_due', 'patient_id');
 
-        $packageBalances = PatientPackage::where('tenant_id', $tenantId)
-            ->where('status', 'ACTIVE')
-            ->where('remaining_balance', '>', 0)
-            ->groupBy('patient_id')
-            ->selectRaw('patient_id, SUM(remaining_balance) as total_pkg_due')
+        $packageBalances = PatientPackage::where('patient_packages.tenant_id', $tenantId)
+            ->where(fn ($q) => $applyBranchOrNullPatientScope($q, 'patient_packages'))
+            ->where('patient_packages.status', 'ACTIVE')
+            ->where('patient_packages.remaining_balance', '>', 0)
+            ->groupBy('patient_packages.patient_id')
+            ->selectRaw('patient_packages.patient_id, SUM(patient_packages.remaining_balance) as total_pkg_due')
             ->pluck('total_pkg_due', 'patient_id');
+
+        // Keep patient references by ID to defer AES-256-GCM contact decryption until after tab/date/search filtering (PERF-02)
+        /** @var array<int, Patient> $patientsById */
+        $patientsById = [];
 
         $appointmentRows = $allBranchAppointments->map(function (Appointment $appt) use (
             $latestDeliveriesByAppt,
             $invoiceBalances,
             $packageBalances,
-            $canViewFullContact,
-            $today
+            $today,
+            &$patientsById
         ) {
             $patient = $appt->patient;
+            if ($patient) {
+                $patientsById[(int) $patient->id] = $patient;
+            }
             $dentist = $appt->dentist;
             $delivery = $latestDeliveriesByAppt->get($appt->id);
 
-            $invDue = (float) ($invoiceBalances[$appt->patient_id] ?? 0.0);
-            $pkgDue = (float) ($packageBalances[$appt->patient_id] ?? 0.0);
+            $invDue = round((float) ($invoiceBalances[$appt->patient_id] ?? 0.0), 2);
+            $pkgDue = round((float) ($packageBalances[$appt->patient_id] ?? 0.0), 2);
             $outstandingBalance = round($invDue + $pkgDue, 2);
 
             $apptDay = $appt->appointment_day?->format('Y-m-d') ?? substr((string) $appt->scheduled_start_at, 0, 10);
@@ -183,8 +229,8 @@ class FollowUpCenterController extends Controller
                 'patient_id' => (int) $appt->patient_id,
                 'patient_name' => $patient ? trim("{$patient->last_name}, {$patient->first_name}") : 'Unknown Patient',
                 'patient_chart_number' => $patient?->chart_number ?? '—',
-                'patient_email' => $canViewFullContact ? ($patient?->email ?? null) : TransactionalEmailService::maskEmail($patient?->email),
-                'patient_phone' => $canViewFullContact ? ($patient?->phone ?? null) : null,
+                'patient_email' => null,
+                'patient_phone' => null,
                 'dentist_user_id' => (int) $appt->dentist_user_id,
                 'dentist_name' => User::formatDoctorName($dentist),
                 'scheduling_type' => $appt->scheduling_type,
@@ -195,6 +241,8 @@ class FollowUpCenterController extends Controller
                 'status' => $appt->status,
                 'revision' => (int) $appt->revision,
                 'notes' => $appt->notes,
+                'invoice_balance' => $invDue,
+                'package_balance' => $pkgDue,
                 'outstanding_balance' => $outstandingBalance,
                 'is_missed_or_inactive' => $isMissedOrInactive,
                 'ready_to_schedule' => in_array($appt->status, ['needs_reschedule', 'no_show'], true),
@@ -204,7 +252,87 @@ class FollowUpCenterController extends Controller
             ];
         });
 
-        // Also include patients with outstanding balances or ready-to-schedule who may not have a recent appointment row
+        // Also include patients with outstanding balances who do not have a recent appointment row in this branch
+        $debtorPatientIds = $invoiceBalances->keys()
+            ->merge($packageBalances->keys())
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->diff($patientIds)
+            ->values()
+            ->all();
+
+        if (! empty($debtorPatientIds)) {
+            $debtorPatientsQuery = Patient::where('patients.tenant_id', $tenantId)
+                ->whereIn('patients.id', $debtorPatientIds)
+                ->where(function ($bq) use ($tenantId, $branchId) {
+                    $bq->whereExists(function ($sub) use ($tenantId, $branchId) {
+                        $sub->selectRaw('1')
+                            ->from('patient_branch_assignments as pba')
+                            ->whereColumn('pba.patient_id', 'patients.id')
+                            ->where('pba.tenant_id', $tenantId)
+                            ->where('pba.branch_id', $branchId);
+                    })->orWhereNotExists(function ($sub) use ($tenantId) {
+                        $sub->selectRaw('1')
+                            ->from('patient_branch_assignments as pba_any')
+                            ->whereColumn('pba_any.patient_id', 'patients.id')
+                            ->where('pba_any.tenant_id', $tenantId);
+                    });
+                })
+                ->with('activeDoctorAssignment.doctor');
+
+            if ($dentistFilter > 0) {
+                $debtorPatientsQuery->where(function ($q) use ($dentistFilter, $tenantId, $branchId) {
+                    $q->whereHas('activeDoctorAssignment', fn ($aq) => $aq->where('doctor_id', $dentistFilter))
+                        ->orWhereExists(function ($sub) use ($dentistFilter, $tenantId, $branchId) {
+                            $sub->selectRaw('1')
+                                ->from('invoices')
+                                ->whereColumn('invoices.patient_id', 'patients.id')
+                                ->where('invoices.tenant_id', $tenantId)
+                                ->where('invoices.doctor_id', $dentistFilter)
+                                ->where(function ($invBranch) use ($branchId) {
+                                    $invBranch->where('invoices.branch_id', $branchId)
+                                        ->orWhereNull('invoices.branch_id');
+                                });
+                        });
+                });
+            }
+
+            foreach ($debtorPatientsQuery->limit(250)->get() as $debtor) {
+                $invDue = round((float) ($invoiceBalances[$debtor->id] ?? 0.0), 2);
+                $pkgDue = round((float) ($packageBalances[$debtor->id] ?? 0.0), 2);
+                $outstandingBalance = round($invDue + $pkgDue, 2);
+                if ($outstandingBalance <= 0) {
+                    continue;
+                }
+                $patientsById[(int) $debtor->id] = $debtor;
+                $assignedDoc = $debtor->activeDoctorAssignment?->doctor;
+                $appointmentRows->push([
+                    'id' => -((int) $debtor->id),
+                    'patient_id' => (int) $debtor->id,
+                    'patient_name' => trim("{$debtor->last_name}, {$debtor->first_name}"),
+                    'patient_chart_number' => $debtor->chart_number ?? '—',
+                    'patient_email' => null,
+                    'patient_phone' => null,
+                    'dentist_user_id' => (int) ($assignedDoc?->id ?? 0),
+                    'dentist_name' => $assignedDoc ? User::formatDoctorName($assignedDoc) : 'Unassigned',
+                    'scheduling_type' => 'walk_in',
+                    'appointment_day' => 'No Upcoming Appt',
+                    'time_label' => 'Balance Only',
+                    'status' => 'completed',
+                    'revision' => 1,
+                    'notes' => 'Outstanding clinic balance follow-up',
+                    'invoice_balance' => $invDue,
+                    'package_balance' => $pkgDue,
+                    'outstanding_balance' => $outstandingBalance,
+                    'is_missed_or_inactive' => false,
+                    'ready_to_schedule' => false,
+                    'email_status' => 'not_sent',
+                    'last_email_at' => null,
+                    'last_email_error' => null,
+                ]);
+            }
+        }
+
         $tabCounts = [
             'all' => $appointmentRows->count(),
             'pending_confirmation' => $appointmentRows->where('status', 'pending_confirmation')->count(),
@@ -214,7 +342,20 @@ class FollowUpCenterController extends Controller
             'ready_to_schedule' => $appointmentRows->where('ready_to_schedule', true)->count(),
         ];
 
-        $filteredAppointmentRows = $appointmentRows->filter(function (array $row) use ($activeTab, $searchQuery, $emailStatusFilter) {
+        $validDateFrom = $this->isValidYmdDate($dateFrom) ? $dateFrom : '';
+        $validDateTo = $this->isValidYmdDate($dateTo) ? $dateTo : '';
+        $isExactDateFilter = $this->isValidYmdDate($dateFilter);
+
+        $filteredAppointmentRows = $appointmentRows->filter(function (array $row) use (
+            $activeTab,
+            $searchQuery,
+            $emailStatusFilter,
+            $dateFilter,
+            $isExactDateFilter,
+            $validDateFrom,
+            $validDateTo,
+            $today
+        ) {
             if ($activeTab === 'pending_confirmation' && $row['status'] !== 'pending_confirmation') {
                 return false;
             }
@@ -233,6 +374,27 @@ class FollowUpCenterController extends Controller
             if ($emailStatusFilter !== 'all' && $row['email_status'] !== $emailStatusFilter) {
                 return false;
             }
+
+            $rowDay = (string) ($row['appointment_day'] ?? '');
+            $isDateStr = preg_match('/^\d{4}-\d{2}-\d{2}$/', $rowDay) === 1;
+            if ($dateFilter !== '' && $dateFilter !== 'all') {
+                if ($dateFilter === 'today' && (! $isDateStr || $rowDay !== $today)) {
+                    return false;
+                } elseif ($dateFilter === 'upcoming' && (! $isDateStr || $rowDay < $today)) {
+                    return false;
+                } elseif (in_array($dateFilter, ['past_due', 'overdue', 'past'], true) && (! $isDateStr || $rowDay >= $today)) {
+                    return false;
+                } elseif ($isExactDateFilter && $rowDay !== $dateFilter) {
+                    return false;
+                }
+            }
+            if ($validDateFrom !== '' && (! $isDateStr || $rowDay < $validDateFrom)) {
+                return false;
+            }
+            if ($validDateTo !== '' && (! $isDateStr || $rowDay > $validDateTo)) {
+                return false;
+            }
+
             if ($searchQuery !== '') {
                 $haystack = strtolower($row['patient_name'].' '.$row['patient_chart_number'].' '.$row['dentist_name'].' '.($row['notes'] ?? ''));
                 if (! str_contains($haystack, strtolower($searchQuery))) {
@@ -241,6 +403,16 @@ class FollowUpCenterController extends Controller
             }
 
             return true;
+        })->map(function (array $row) use ($patientsById, $canViewFullContact) {
+            // Decrypt contact fields strictly post-filter (PERF-02)
+            $patient = $patientsById[$row['patient_id']] ?? null;
+            if ($patient) {
+                $email = $patient->email;
+                $row['patient_email'] = $canViewFullContact ? ($email ?? null) : TransactionalEmailService::maskEmail($email);
+                $row['patient_phone'] = $canViewFullContact ? ($patient->phone ?? null) : null;
+            }
+
+            return $row;
         })->values()->all();
 
         // 4. Part B: Clinical Follow-Ups & Recalls (`clinical_follow_ups`)
@@ -257,8 +429,11 @@ class FollowUpCenterController extends Controller
             ->orderByDesc('id')
             ->limit(200)
             ->get()
-            ->map(function (ClinicalFollowUp $cf) use ($today, $canViewFullContact) {
+            ->map(function (ClinicalFollowUp $cf) use ($today, &$patientsById) {
                 $patient = $cf->patient;
+                if ($patient) {
+                    $patientsById[(int) $patient->id] = $patient;
+                }
                 $resp = $cf->responsibleUser;
                 $dueDate = $cf->recommended_due_date?->format('Y-m-d') ?? $today;
                 $isActive = ! in_array($cf->status, ['completed', 'declined', 'cancelled'], true);
@@ -277,8 +452,8 @@ class FollowUpCenterController extends Controller
                     'patient_id' => (int) $cf->patient_id,
                     'patient_name' => $patient ? trim("{$patient->last_name}, {$patient->first_name}") : 'Unknown Patient',
                     'patient_chart_number' => $patient?->chart_number ?? '—',
-                    'patient_email' => $canViewFullContact ? ($patient?->email ?? null) : TransactionalEmailService::maskEmail($patient?->email),
-                    'patient_phone' => $canViewFullContact ? ($patient?->phone ?? null) : null,
+                    'patient_email' => null,
+                    'patient_phone' => null,
                     'source_visit_id' => $cf->source_visit_id,
                     'source_appointment_id' => $cf->source_appointment_id,
                     'linked_appointment_id' => $cf->linked_appointment_id,
@@ -327,37 +502,56 @@ class FollowUpCenterController extends Controller
             }
 
             return true;
+        })->map(function (array $item) use ($patientsById, $canViewFullContact) {
+            // Decrypt contact fields strictly post-filter (PERF-02)
+            $patient = $patientsById[$item['patient_id']] ?? null;
+            if ($patient) {
+                $email = $patient->email;
+                $item['patient_email'] = $canViewFullContact ? ($email ?? null) : TransactionalEmailService::maskEmail($email);
+                $item['patient_phone'] = $canViewFullContact ? ($patient->phone ?? null) : null;
+            }
+
+            return $item;
         })->values()->all();
 
-        // 5. Accessible patients for creating a new follow-up / recall directly
-        $patientsQuery = Patient::where('tenant_id', $tenantId);
+        // 5. Accessible patients for creating a new follow-up / recall directly (correlated SQL whereExists — avoids PDO bind cliff)
+        $patientsQuery = Patient::where('patients.tenant_id', $tenantId);
         if ($actorRole === 'doctor') {
-            $assignedPatientIds = PatientDoctorAssignment::where('tenant_id', $tenantId)
-                ->where('doctor_id', $user->id)
-                ->where('is_active', true)
-                ->pluck('patient_id')
-                ->all();
-            $branchApptPatientIds = $allBranchAppointments->where('dentist_user_id', $user->id)->pluck('patient_id')->all();
-            $branchTicketPatientIds = QueueTicket::where('tenant_id', $tenantId)
-                ->where('branch_id', $branchId)
-                ->where('dentist_user_id', $user->id)
-                ->pluck('patient_id')
-                ->all();
-            $branchVisitPatientIds = PatientVisit::where('tenant_id', $tenantId)
-                ->where('branch_id', $branchId)
-                ->where(function ($q) use ($user) {
-                    $q->where('treating_doctor_id', $user->id)
-                        ->orWhere('doctor_id', $user->id);
-                })
-                ->pluck('patient_id')
-                ->all();
-            $allowedPatientIds = array_values(array_unique(array_merge(
-                $assignedPatientIds,
-                $branchApptPatientIds,
-                $branchTicketPatientIds,
-                $branchVisitPatientIds
-            )));
-            $patientsQuery->whereIn('id', $allowedPatientIds ?: [0]);
+            $doctorUserId = (int) $user->id;
+            $patientsQuery->where(function ($q) use ($tenantId, $branchId, $doctorUserId) {
+                $q->whereExists(function ($sub) use ($tenantId, $doctorUserId) {
+                    $sub->selectRaw('1')
+                        ->from('patient_doctor_assignments as pda')
+                        ->whereColumn('pda.patient_id', 'patients.id')
+                        ->where('pda.tenant_id', $tenantId)
+                        ->where('pda.doctor_id', $doctorUserId)
+                        ->where('pda.is_active', true);
+                })->orWhereExists(function ($sub) use ($tenantId, $branchId, $doctorUserId) {
+                    $sub->selectRaw('1')
+                        ->from('appointments as a')
+                        ->whereColumn('a.patient_id', 'patients.id')
+                        ->where('a.tenant_id', $tenantId)
+                        ->where('a.branch_id', $branchId)
+                        ->where('a.dentist_user_id', $doctorUserId);
+                })->orWhereExists(function ($sub) use ($tenantId, $branchId, $doctorUserId) {
+                    $sub->selectRaw('1')
+                        ->from('queue_tickets as qt')
+                        ->whereColumn('qt.patient_id', 'patients.id')
+                        ->where('qt.tenant_id', $tenantId)
+                        ->where('qt.branch_id', $branchId)
+                        ->where('qt.dentist_user_id', $doctorUserId);
+                })->orWhereExists(function ($sub) use ($tenantId, $branchId, $doctorUserId) {
+                    $sub->selectRaw('1')
+                        ->from('patient_visits as pv')
+                        ->whereColumn('pv.patient_id', 'patients.id')
+                        ->where('pv.tenant_id', $tenantId)
+                        ->where('pv.branch_id', $branchId)
+                        ->where(function ($docQ) use ($doctorUserId) {
+                            $docQ->where('pv.treating_doctor_id', $doctorUserId)
+                                ->orWhere('pv.doctor_id', $doctorUserId);
+                        });
+                });
+            });
         }
 
         $patients = $patientsQuery
@@ -379,29 +573,51 @@ class FollowUpCenterController extends Controller
             ->all();
 
         // 6. Recent Transactional Email Delivery History for this tenant/branch
-        $otherBranchApptIds = Appointment::where('tenant_id', $tenantId)
-            ->where('branch_id', '!=', $branchId)
-            ->pluck('id')
-            ->all();
-        $otherBranchFollowUpIds = ClinicalFollowUp::where('tenant_id', $tenantId)
-            ->where('branch_id', '!=', $branchId)
-            ->pluck('id')
-            ->all();
-
-        $emailDeliveriesQuery = NotificationDelivery::where('tenant_id', $tenantId)
-            ->where('channel', 'email')
+        // Correlated SQL WHERE NOT EXISTS replaces unbounded pluck() + NOT IN (PERF-02 / DB-08)
+        $emailDeliveriesQuery = NotificationDelivery::where('notification_deliveries.tenant_id', $tenantId)
+            ->where('notification_deliveries.channel', 'email')
             ->where(function ($q) use ($branchId) {
-                $q->where('branch_id', $branchId)->orWhereNull('branch_id');
+                $q->where('notification_deliveries.branch_id', $branchId)
+                    ->orWhereNull('notification_deliveries.branch_id');
+            })
+            ->whereNotExists(function ($sub) use ($tenantId, $branchId) {
+                $sub->selectRaw('1')
+                    ->from('appointments')
+                    ->whereColumn('appointments.id', 'notification_deliveries.resource_id')
+                    ->where('notification_deliveries.resource_type', 'appointment')
+                    ->where('appointments.tenant_id', $tenantId)
+                    ->where('appointments.branch_id', '!=', $branchId);
+            })
+            ->whereNotExists(function ($sub) use ($tenantId, $branchId) {
+                $sub->selectRaw('1')
+                    ->from('clinical_follow_ups')
+                    ->whereColumn('clinical_follow_ups.id', 'notification_deliveries.resource_id')
+                    ->where('notification_deliveries.resource_type', 'clinical_follow_up')
+                    ->where('clinical_follow_ups.tenant_id', $tenantId)
+                    ->where('clinical_follow_ups.branch_id', '!=', $branchId);
             });
 
-        if (! empty($otherBranchApptIds)) {
-            $emailDeliveriesQuery->whereNot(function ($q) use ($otherBranchApptIds) {
-                $q->where('resource_type', 'appointment')->whereIn('resource_id', $otherBranchApptIds);
-            });
-        }
-        if (! empty($otherBranchFollowUpIds)) {
-            $emailDeliveriesQuery->whereNot(function ($q) use ($otherBranchFollowUpIds) {
-                $q->where('resource_type', 'clinical_follow_up')->whereIn('resource_id', $otherBranchFollowUpIds);
+        if ($isLockedDoctor) {
+            $emailDeliveriesQuery->where(function ($q) use ($tenantId, $user) {
+                $q->where(function ($sub) use ($tenantId, $user) {
+                    $sub->where('notification_deliveries.resource_type', 'appointment')
+                        ->whereExists(function ($ex) use ($tenantId, $user) {
+                            $ex->selectRaw('1')
+                                ->from('appointments')
+                                ->whereColumn('appointments.id', 'notification_deliveries.resource_id')
+                                ->where('appointments.tenant_id', $tenantId)
+                                ->where('appointments.dentist_user_id', (int) $user->id);
+                        });
+                })->orWhere(function ($sub) use ($tenantId, $user) {
+                    $sub->where('notification_deliveries.resource_type', 'clinical_follow_up')
+                        ->whereExists(function ($ex) use ($tenantId, $user) {
+                            $ex->selectRaw('1')
+                                ->from('clinical_follow_ups')
+                                ->whereColumn('clinical_follow_ups.id', 'notification_deliveries.resource_id')
+                                ->where('clinical_follow_ups.tenant_id', $tenantId)
+                                ->where('clinical_follow_ups.responsible_user_id', (int) $user->id);
+                        });
+                });
             });
         }
 
@@ -441,6 +657,15 @@ class FollowUpCenterController extends Controller
             'dentistFilter' => $dentistFilter,
             'searchQuery' => $searchQuery,
             'emailStatusFilter' => $emailStatusFilter,
+            'dateFilter' => $dateFilter,
+            'filters' => [
+                'date_filter' => $dateFilter,
+                'date_from' => $dateFrom,
+                'date_to' => $dateTo,
+                'search' => $searchQuery,
+                'dentist_id' => $dentistFilter,
+                'email_status' => $emailStatusFilter,
+            ],
             'tabCounts' => $tabCounts,
             'clinicalCounts' => $clinicalCounts,
             'appointmentFollowUps' => $filteredAppointmentRows,
@@ -485,8 +710,17 @@ class FollowUpCenterController extends Controller
         if (! $request->has('recommended_due_date') && $request->has('due_date')) {
             $request->merge(['recommended_due_date' => $request->input('due_date')]);
         }
+        if (! $request->has('responsible_user_id') && $request->has('assigned_to_user_id')) {
+            $request->merge(['responsible_user_id' => $request->input('assigned_to_user_id')]);
+        }
         if (! $request->has('responsible_user_id') && $request->has('dentist_id')) {
             $request->merge(['responsible_user_id' => $request->input('dentist_id')]);
+        }
+        if (! $request->has('source_visit_id') && $request->has('visit_id')) {
+            $request->merge(['source_visit_id' => $request->input('visit_id')]);
+        }
+        if (! $request->has('source_appointment_id') && $request->has('appointment_id')) {
+            $request->merge(['source_appointment_id' => $request->input('appointment_id')]);
         }
         if (! $request->has('notes') && $request->has('recommended_action')) {
             $request->merge(['notes' => $request->input('recommended_action')]);
@@ -507,6 +741,39 @@ class FollowUpCenterController extends Controller
         $patient = Patient::where('tenant_id', $tenantId)->find((int) $validated['patient_id']);
         if (! $patient) {
             return response()->json(['message' => 'Patient not found in active clinic.', 'error' => 'PATIENT_NOT_FOUND'], 404);
+        }
+
+        if (! $this->isPatientAccessibleInBranch($patient, $tenantId, $branchId, $branchCtx)) {
+            return response()->json(['message' => 'Cross-branch patient follow-up creation is forbidden.', 'error' => 'CROSS_BRANCH_PATIENT_FORBIDDEN'], 403);
+        }
+
+        // Validate optional foreign references within active tenant & branch (SEC-S6-05 / API-08)
+        if (! empty($validated['source_visit_id'])) {
+            $visitExists = PatientVisit::where('tenant_id', $tenantId)
+                ->where('branch_id', $branchId)
+                ->where('patient_id', $patient->id)
+                ->where('id', (int) $validated['source_visit_id'])
+                ->exists();
+            if (! $visitExists) {
+                return response()->json(['message' => 'Source clinical visit was not found in the active branch for this patient.', 'error' => 'INVALID_SOURCE_VISIT'], 422);
+            }
+        }
+
+        if (! empty($validated['source_appointment_id'])) {
+            $apptExists = Appointment::where('tenant_id', $tenantId)
+                ->where('branch_id', $branchId)
+                ->where('patient_id', $patient->id)
+                ->where('id', (int) $validated['source_appointment_id'])
+                ->exists();
+            if (! $apptExists) {
+                return response()->json(['message' => 'Source appointment was not found in the active branch for this patient.', 'error' => 'INVALID_SOURCE_APPOINTMENT'], 422);
+            }
+        }
+
+        if (! empty($validated['responsible_user_id'])) {
+            if (! $this->isValidBranchAssignee((int) $validated['responsible_user_id'], $tenantId, $branchId)) {
+                return response()->json(['message' => 'Assigned user is not an active member of the current clinic branch.', 'error' => 'INVALID_RESPONSIBLE_USER'], 422);
+            }
         }
 
         $followUp = DB::transaction(function () use ($validated, $tenantId, $branchId, $user) {
@@ -596,6 +863,13 @@ class FollowUpCenterController extends Controller
 
         $this->resolveAuthorizedRole($user, $tenantId, $branchId, $tenantCtx, $branchCtx);
 
+        if (! $request->has('responsible_user_id') && $request->has('assigned_to_user_id')) {
+            $request->merge(['responsible_user_id' => $request->input('assigned_to_user_id')]);
+        }
+        if (! $request->has('linked_appointment_id') && $request->has('appointment_id')) {
+            $request->merge(['linked_appointment_id' => $request->input('appointment_id')]);
+        }
+
         $validated = $request->validate([
             'status' => ['required', 'string', 'in:scheduled,contacted,awaiting_response,confirmed,completed,declined,cancelled'],
             'outcome_notes' => ['nullable', 'string', 'max:1000'],
@@ -604,6 +878,15 @@ class FollowUpCenterController extends Controller
             'recommended_due_date' => ['nullable', 'date'],
             'linked_appointment_id' => ['nullable', 'integer'],
         ]);
+
+        if (! empty($validated['responsible_user_id'])) {
+            if (! $this->isValidBranchAssignee((int) $validated['responsible_user_id'], $tenantId, $branchId)) {
+                return response()->json([
+                    'message' => 'Assigned user is not an active member of the current clinic branch.',
+                    'error' => 'INVALID_RESPONSIBLE_USER',
+                ], 422);
+            }
+        }
 
         return DB::transaction(function () use ($id, $tenantId, $branchId, $user, $validated) {
             $followUp = ClinicalFollowUp::where('tenant_id', $tenantId)
@@ -625,6 +908,20 @@ class FollowUpCenterController extends Controller
                 ], 422);
             }
 
+            if (! empty($validated['linked_appointment_id'])) {
+                $appt = Appointment::where('tenant_id', $tenantId)
+                    ->where('branch_id', $branchId)
+                    ->where('patient_id', $followUp->patient_id)
+                    ->find((int) $validated['linked_appointment_id']);
+                if (! $appt) {
+                    return response()->json([
+                        'message' => 'Linked appointment was not found in the active branch for this patient.',
+                        'error' => 'INVALID_LINKED_APPOINTMENT',
+                    ], 422);
+                }
+                $followUp->linked_appointment_id = $appt->id;
+            }
+
             $followUp->status = $toStatus;
             if (array_key_exists('outcome_notes', $validated) && $validated['outcome_notes'] !== null) {
                 $followUp->outcome_notes = $validated['outcome_notes'];
@@ -637,12 +934,6 @@ class FollowUpCenterController extends Controller
             }
             if (! empty($validated['recommended_due_date'])) {
                 $followUp->recommended_due_date = $validated['recommended_due_date'];
-            }
-            if (! empty($validated['linked_appointment_id'])) {
-                $appt = Appointment::where('tenant_id', $tenantId)->find((int) $validated['linked_appointment_id']);
-                if ($appt) {
-                    $followUp->linked_appointment_id = $appt->id;
-                }
             }
 
             if (in_array($toStatus, ['contacted', 'awaiting_response'], true)) {
@@ -724,19 +1015,25 @@ class FollowUpCenterController extends Controller
 
         $this->resolveAuthorizedRole($user, $tenantId, $branchId, $tenantCtx, $branchCtx);
 
-        $followUp = ClinicalFollowUp::where('tenant_id', $tenantId)
-            ->where('branch_id', $branchId)
-            ->with(['patient', 'responsibleUser', 'tenant', 'branch'])
-            ->find((int) $id);
+        // DB-06: Lock row inside transaction, capture real $fromStatus, and dispatch before incrementing reminder_count
+        // so TransactionalEmailService's ($followUp->reminder_count + 1) idempotency key does not double-increment.
+        $delivery = DB::transaction(function () use ($id, $user, $tenantId, $branchId) {
+            $followUp = ClinicalFollowUp::where('tenant_id', $tenantId)
+                ->where('branch_id', $branchId)
+                ->with(['patient', 'responsibleUser', 'tenant', 'branch'])
+                ->lockForUpdate()
+                ->find((int) $id);
 
-        if (! $followUp) {
-            return response()->json(['message' => 'Follow-up record not found.', 'error' => 'FOLLOWUP_NOT_FOUND'], 404);
-        }
+            if (! $followUp) {
+                return null;
+            }
 
-        $delivery = DB::transaction(function () use ($followUp, $user, $tenantId, $branchId) {
+            $fromStatus = (string) $followUp->status;
+            $delivery = $this->emailService->dispatchFollowUpReminderEmail($followUp, $user->id);
+
             $followUp->reminder_count = (int) $followUp->reminder_count + 1;
             $followUp->last_reminded_at = now();
-            if ($followUp->status === ClinicalFollowUp::STATUS_SCHEDULED) {
+            if ($fromStatus === ClinicalFollowUp::STATUS_SCHEDULED) {
                 $followUp->status = ClinicalFollowUp::STATUS_AWAITING_RESPONSE;
             }
             $followUp->save();
@@ -747,13 +1044,17 @@ class FollowUpCenterController extends Controller
                 'clinical_follow_up_id' => $followUp->id,
                 'actor_user_id' => $user->id,
                 'action' => 'reminded',
-                'from_status' => 'scheduled',
+                'from_status' => $fromStatus,
                 'to_status' => $followUp->status,
                 'notes' => 'Dispatched follow-up email reminder to patient.',
             ]);
 
-            return $this->emailService->dispatchFollowUpReminderEmail($followUp, $user->id);
+            return $delivery;
         });
+
+        if (! $delivery) {
+            return response()->json(['message' => 'Follow-up record not found.', 'error' => 'FOLLOWUP_NOT_FOUND'], 404);
+        }
 
         return response()->json([
             'success' => true,
@@ -784,7 +1085,12 @@ class FollowUpCenterController extends Controller
             return response()->json(['message' => 'Subscription is in read-only mode.', 'error' => 'SUBSCRIPTION_EXPIRED_READ_ONLY'], 403);
         }
 
-        $this->resolveAuthorizedRole($user, $tenantId, $branchId, $tenantCtx, $branchCtx);
+        $actorRole = $this->resolveAuthorizedRole($user, $tenantId, $branchId, $tenantCtx, $branchCtx);
+        $isLockedDoctor = $actorRole === 'doctor' && ! (bool) \App\Models\DentistProfile::where('tenant_id', $tenantId)
+            ->where('user_id', $user->id)
+            ->where('status', 'active')
+            ->where('verification_status', 'verified')
+            ->value('can_supervise');
 
         $delivery = NotificationDelivery::where('tenant_id', $tenantId)->find((int) $deliveryId);
         if (! $delivery) {
@@ -801,6 +1107,9 @@ class FollowUpCenterController extends Controller
                 ->find((int) $delivery->resource_id);
             if (! $appt) {
                 return response()->json(['message' => 'Appointment not found in active branch.', 'error' => 'APPOINTMENT_NOT_FOUND'], 404);
+            }
+            if ($isLockedDoctor && (int) $appt->dentist_user_id !== (int) $user->id) {
+                return response()->json(['message' => 'You are not authorized to retry notifications for another practitioner\'s appointment.', 'error' => 'FORBIDDEN_HORIZONTAL_ACCESS'], 403);
             }
             if ($appt->status === 'pending_confirmation') {
                 $tokenData = $tokenService->createConfirmationToken($appt, $user->id);
@@ -820,7 +1129,12 @@ class FollowUpCenterController extends Controller
             if (! $cf) {
                 return response()->json(['message' => 'Follow-up record not found in active branch.', 'error' => 'FOLLOWUP_NOT_FOUND'], 404);
             }
+            if ($isLockedDoctor && (int) $cf->responsible_user_id !== (int) $user->id) {
+                return response()->json(['message' => 'You are not authorized to retry notifications for another practitioner\'s follow-up.', 'error' => 'FORBIDDEN_HORIZONTAL_ACCESS'], 403);
+            }
             $this->emailService->dispatchFollowUpReminderEmail($cf, $user->id);
+        } elseif ($isLockedDoctor) {
+            return response()->json(['message' => 'You are not authorized to retry this notification delivery.', 'error' => 'FORBIDDEN_HORIZONTAL_ACCESS'], 403);
         }
 
         return response()->json([
@@ -863,40 +1177,102 @@ class FollowUpCenterController extends Controller
             ], 422);
         }
 
+        $request->validate([
+            'appointment_ids' => ['nullable', 'array'],
+        ]);
+
         $branch = Branch::where('tenant_id', $tenantId)->where('id', $branchId)->first();
         $timezone = $branch?->getTimezone() ?? 'Asia/Manila';
         $today = Carbon::now($timezone)->toDateString();
 
         $searchQuery = trim((string) ($request->input('search', $request->input('q', ''))));
         $dentistFilter = (int) ($request->input('dentist_id', $request->input('doctor_id', 0)));
-        if ($actorRole === 'doctor' && $dentistFilter === 0) {
+        // SEC-S6-05: Lock doctor role to their own user ID so doctors cannot resend another doctor's confirmations
+        if ($actorRole === 'doctor') {
             $dentistFilter = (int) $user->id;
+        }
+
+        $appointmentIds = collect($request->input('appointment_ids', []))
+            ->filter(fn ($id) => is_numeric($id) && (int) $id > 0)
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
+
+        // API-01: When appointment_ids was explicitly passed and filters to empty (e.g. [] or synthetic IDs <= 0),
+        // short-circuit immediately instead of falling through to up to 25 unselected branch appointments.
+        if ($request->has('appointment_ids') && empty($appointmentIds)) {
+            return response()->json([
+                'success' => true,
+                'processed' => 0,
+                'sent' => 0,
+                'skipped' => 0,
+                'failed' => 0,
+                'message' => 'No eligible pending appointments selected.',
+                'batch' => [
+                    'processed' => 0,
+                    'sent' => 0,
+                    'skipped' => 0,
+                    'failed' => 0,
+                    'remaining_eligible' => 0,
+                ],
+                'results' => [],
+            ]);
         }
 
         $query = Appointment::where('tenant_id', $tenantId)
             ->where('branch_id', $branchId)
             ->where('status', 'pending_confirmation')
-            ->whereDate('appointment_day', '>=', $today)
+            ->where('appointment_day', '>=', $today)
             ->with(['patient', 'dentist'])
             ->orderBy('appointment_day')
             ->orderBy('scheduled_start_at');
+
+        if (! empty($appointmentIds)) {
+            $query->whereIn('id', $appointmentIds);
+        }
 
         if ($dentistFilter > 0) {
             $query->where('dentist_user_id', $dentistFilter);
         }
 
-        $candidates = $query->limit(25)->get();
-
         if ($searchQuery !== '') {
-            $needle = strtolower($searchQuery);
-            $candidates = $candidates->filter(function (Appointment $appt) use ($needle) {
-                $patientName = $appt->patient ? "{$appt->patient->last_name}, {$appt->patient->first_name}" : '';
-                $dentistName = $appt->dentist ? User::formatDoctorName($appt->dentist, '') : '';
-                $haystack = strtolower($patientName . ' ' . ($appt->patient?->chart_number ?? '') . ' ' . $dentistName . ' ' . ($appt->notes ?? ''));
-
-                return str_contains($haystack, $needle);
-            })->values();
+            $escaped = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], mb_strtolower($searchQuery));
+            $like = "%{$escaped}%";
+            $query->where(function ($sq) use ($like) {
+                $sq->whereRaw("LOWER(COALESCE(notes, '')) LIKE ? ESCAPE '!'", [$like])
+                    ->orWhereHas('patient', function ($pq) use ($like) {
+                        $pq->withoutGlobalScopes()
+                            ->where(function ($pq2) use ($like) {
+                                $pq2->whereRaw("LOWER(first_name) LIKE ? ESCAPE '!'", [$like])
+                                    ->orWhereRaw("LOWER(last_name) LIKE ? ESCAPE '!'", [$like])
+                                    ->orWhereRaw("LOWER(chart_number) LIKE ? ESCAPE '!'", [$like])
+                                    ->orWhereRaw("LOWER(CONCAT(last_name, ', ', first_name)) LIKE ? ESCAPE '!'", [$like]);
+                            });
+                    })
+                    ->orWhereHas('dentist', function ($dq) use ($like) {
+                        $dq->where(function ($dq2) use ($like) {
+                            $dq2->whereRaw("LOWER(first_name) LIKE ? ESCAPE '!'", [$like])
+                                ->orWhereRaw("LOWER(last_name) LIKE ? ESCAPE '!'", [$like])
+                                ->orWhereRaw("LOWER(CONCAT(first_name, ' ', last_name)) LIKE ? ESCAPE '!'", [$like]);
+                        });
+                    });
+            });
         }
+
+        $totalEligible = (clone $query)->count();
+        $candidates = $query->limit(25)->get();
+        $remainingEligible = max(0, $totalEligible - $candidates->count());
+
+        // API-03 / PERF-02: Preload latest confirmation token timestamps in a single query
+        $candidateIds = $candidates->pluck('id')->all();
+        $latestTokenTimestamps = empty($candidateIds)
+            ? collect()
+            : AppointmentToken::whereIn('appointment_id', $candidateIds)
+                ->where('token_type', AppointmentTokenService::TOKEN_TYPE_CONFIRM)
+                ->groupBy('appointment_id')
+                ->selectRaw('appointment_id, MAX(created_at) as latest_created_at')
+                ->pluck('latest_created_at', 'appointment_id');
 
         $results = [];
         $sent = 0;
@@ -915,12 +1291,8 @@ class FollowUpCenterController extends Controller
                 continue;
             }
 
-            $latestToken = AppointmentToken::where('appointment_id', $appt->id)
-                ->where('token_type', AppointmentTokenService::TOKEN_TYPE_CONFIRM)
-                ->latest('created_at')
-                ->first();
-
-            if ($latestToken && $latestToken->created_at->diffInSeconds(now()) < 60) {
+            $latestTokenAt = $latestTokenTimestamps->get($appt->id);
+            if ($latestTokenAt && Carbon::parse($latestTokenAt)->diffInSeconds(now()) < 60) {
                 $skipped++;
                 $results[] = [
                     'appointment_id' => (int) $appt->id,
@@ -966,6 +1338,7 @@ class FollowUpCenterController extends Controller
                 'sent' => $sent,
                 'skipped' => $skipped,
                 'failed' => $failed,
+                'remaining_eligible' => $remainingEligible,
             ]
         );
 
@@ -977,10 +1350,72 @@ class FollowUpCenterController extends Controller
                 'sent' => $sent,
                 'skipped' => $skipped,
                 'failed' => $failed,
-                'remaining_eligible' => 0,
+                'remaining_eligible' => $remainingEligible,
             ],
             'results' => $results,
         ]);
+    }
+
+    private function isValidYmdDate(string $value): bool
+    {
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $value) !== 1) {
+            return false;
+        }
+
+        $parsed = Carbon::createFromFormat('Y-m-d', $value);
+
+        return $parsed !== false && $parsed->format('Y-m-d') === $value;
+    }
+
+    private function isPatientAccessibleInBranch(
+        Patient $patient,
+        int $tenantId,
+        int $branchId,
+        ?BranchContext $branchCtx
+    ): bool {
+        if ($branchCtx?->isOrgAdminBypass() ?? false) {
+            return true;
+        }
+
+        $assignedBranchIds = $patient->branchAssignments()
+            ->withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->pluck('branch_id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+
+        return empty($assignedBranchIds) || in_array($branchId, $assignedBranchIds, true);
+    }
+
+    private function isValidBranchAssignee(int $userId, int $tenantId, int $branchId): bool
+    {
+        $tenantMembership = TenantMembership::where('tenant_id', $tenantId)
+            ->where('user_id', $userId)
+            ->where('status', 'active')
+            ->first();
+
+        if (! $tenantMembership) {
+            return false;
+        }
+
+        if (in_array($tenantMembership->role, ['org_owner', 'admin'], true)) {
+            return true;
+        }
+
+        $hasAnyBranchMemberships = BranchMembership::where('tenant_id', $tenantId)
+            ->where('user_id', $userId)
+            ->where('status', 'active')
+            ->exists();
+
+        if (! $hasAnyBranchMemberships) {
+            return true;
+        }
+
+        return BranchMembership::where('tenant_id', $tenantId)
+            ->where('branch_id', $branchId)
+            ->where('user_id', $userId)
+            ->where('status', 'active')
+            ->exists();
     }
 
     /**

@@ -40,10 +40,6 @@ class HealthCheckController extends Controller
             $redisHealthy = in_array(config('cache.default'), ['array', 'file', 'database'], true);
         }
 
-        $oidcConfigured = ! empty(config('services.xoftware_x.client_id'))
-            && ! empty(config('services.xoftware_x.identity_url'))
-            && ! empty(config('services.xoftware_x.token_url'));
-
         $webhookConfigured = ! empty(config('services.xoftware.webhook_secret'))
             || ! empty(config('services.xoftware.webhook_previous_secret'))
             || ! empty(config('services.xoftware_x.jwks_url'));
@@ -53,7 +49,6 @@ class HealthCheckController extends Controller
         return response()->json([
             'status' => $overallHealthy ? 'ok' : 'degraded',
             'service' => 'dentra-clinic-v2',
-            'environment' => config('app.env'),
             'timestamp' => now()->toIso8601String(),
             'checks' => [
                 'database' => $dbHealthy ? 'ok' : 'error',
@@ -61,10 +56,7 @@ class HealthCheckController extends Controller
                 'cache_queue' => $redisHealthy ? 'ok' : 'degraded',
             ],
             'central_integration' => [
-                'enabled' => (bool) config('services.xoftware_x.enabled', false),
-                'oidc_configured' => $oidcConfigured,
                 'webhook_verification_configured' => $webhookConfigured,
-                'pairing_verification_note' => 'Public health probe verifies local runtime and configuration presence only; live SSO and signed webhook pairing require authenticated flow verification.',
             ],
         ], $overallHealthy ? 200 : 503);
     }

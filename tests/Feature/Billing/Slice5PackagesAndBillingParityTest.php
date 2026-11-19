@@ -830,11 +830,23 @@ class Slice5PackagesAndBillingParityTest extends TestCase
             'line_total' => 10000.00,
         ]);
 
-        // Query All: both invoices returned
+        // Query All: both invoices returned + GAP-04 enrolledPackages and packageSummary included
         $allRes = $this->actingAs($this->adminA)->getJson('/app/billing?source=all');
         $allRes->assertStatus(200);
         $allInvoices = collect($allRes->json('invoices'));
         $this->assertCount(2, $allInvoices);
+        $this->assertEquals(1, $allRes->json('packageSummary.showing_count'));
+        $this->assertEquals(40000.00, (float) $allRes->json('packageSummary.active_balance'));
+        $this->assertEquals('Clear Aligner Program', $allRes->json('enrolledPackages.0.package_name'));
+
+        // SEC-FIN-01: Standard doctor without billing.write cannot create clinic packages
+        $this->setTenantAContext($this->doctorA);
+        $this->actingAs($this->doctorA)->postJson('/app/billing/packages', [
+            'package_name' => 'Unauthorized Doctor Package',
+            'payment_type' => 'Installment',
+            'contract_amount' => 25000.00,
+        ])->assertStatus(403);
+        $this->setTenantAContext($this->adminA);
 
         // Query Clinical Only
         $clnRes = $this->actingAs($this->adminA)->getJson('/app/billing?source=clinical');

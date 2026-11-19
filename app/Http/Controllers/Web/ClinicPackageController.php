@@ -34,11 +34,7 @@ class ClinicPackageController extends Controller
         $user = $request->user();
 
         $effectiveAccess = $this->entitlementResolver->resolveForTenant($tenantId);
-        $entitlements = $effectiveAccess->getEntitlements();
-        if (
-            $effectiveAccess->getPlanCode() === 'clinic-starter'
-            || (is_array($entitlements) && isset($entitlements[0]) && ! in_array('clinic_billing', $entitlements, true) && ! in_array('billing', $entitlements, true))
-        ) {
+        if (! $effectiveAccess->hasFeature('clinic_billing') && ! $effectiveAccess->hasFeature('billing')) {
             abort(403, 'PLAN_UPGRADE_REQUIRED: Clinic packages and installment plans require a Pro subscription.');
         }
 
@@ -47,19 +43,20 @@ class ClinicPackageController extends Controller
         }
 
         $isReadOnly = $effectiveAccess->isReadOnly();
-        $canManagePackages = ! $isReadOnly && $this->capabilityResolver->can($user, 'billing.view', $tenantContext, $branchContext);
+        $canManagePackages = ! $isReadOnly && $this->capabilityResolver->can($user, 'billing.write', $tenantContext, $branchContext);
 
         $search = trim((string) $request->query('search', ''));
         $status = strtoupper(trim((string) $request->query('status', 'ALL')));
         $paymentType = trim((string) $request->query('payment_type', 'ALL'));
-        $perPage = (int) $request->query('per_page', 15);
+        $perPage = max(1, min(100, (int) $request->query('per_page', 15)));
 
         $query = ClinicPackage::where('tenant_id', $tenantId)
             ->with('creator')
             ->withCount('patientPackages');
 
         if ($search !== '') {
-            $query->where('package_name', 'like', "%{$search}%");
+            $escapedSearch = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $search);
+            $query->whereRaw("package_name LIKE ? ESCAPE '!'", ["%{$escapedSearch}%"]);
         }
 
         if (in_array($status, ['ACTIVE', 'ARCHIVED'], true)) {
@@ -166,15 +163,11 @@ class ClinicPackageController extends Controller
             abort(403, 'READ_ONLY_MODE: Clinic package modifications are disabled while the subscription is in read-only mode.');
         }
 
-        $entitlements = $effectiveAccess->getEntitlements();
-        if (
-            $effectiveAccess->getPlanCode() === 'clinic-starter'
-            || (is_array($entitlements) && isset($entitlements[0]) && ! in_array('clinic_billing', $entitlements, true) && ! in_array('billing', $entitlements, true))
-        ) {
+        if (! $effectiveAccess->hasFeature('clinic_billing') && ! $effectiveAccess->hasFeature('billing')) {
             abort(403, 'PLAN_UPGRADE_REQUIRED: Clinic packages and installment plans require a Pro subscription.');
         }
 
-        if (! $user || ! $this->capabilityResolver->can($user, 'billing.view', $tenantContext, $branchContext)) {
+        if (! $user || ! $this->capabilityResolver->can($user, 'billing.write', $tenantContext, $branchContext)) {
             abort(403, 'Insufficient capability to manage clinic packages.');
         }
 

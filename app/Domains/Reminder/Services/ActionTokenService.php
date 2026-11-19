@@ -43,12 +43,12 @@ class ActionTokenService
     }
 
     /**
-     * Validate and resolve the action token against the current appointment version.
-     * Rejects tampered, expired, consumed, or version-mismatched tokens.
+     * Cryptographically verify signature, payload integrity, and expiration without consuming the token.
+     * Allows callers to load authoritative DB state (e.g., Appointment.revision) before version binding.
      *
      * @return array{tenant_id: int, appointment_id: int, appointment_version: int, action: string, nonce: string}
      */
-    public function validateToken(string $token, int $currentAppointmentVersion): array
+    public function verifyAndDecodeToken(string $token): array
     {
         $parts = explode('.', $token);
         if (count($parts) !== 2) {
@@ -66,24 +66,13 @@ class ActionTokenService
         // 2. Decode payload
         $json = base64_decode(strtr($encodedPayload, '-_', '+/'));
         $payload = json_decode($json, true);
-        if (! is_array($payload) || ! isset($payload['nonce'], $payload['expires_at'], $payload['appointment_version'])) {
+        if (! is_array($payload) || ! isset($payload['tenant_id'], $payload['appointment_id'], $payload['action'], $payload['nonce'], $payload['expires_at'], $payload['appointment_version'])) {
             throw new RuntimeException('Malformed action token payload.');
         }
 
         // 3. Expiration check
         if (now()->timestamp > (int) $payload['expires_at']) {
             throw new RuntimeException('Action token has expired.');
-        }
-
-        // 4. Single-use consumption check
-        $consumedKey = "action_token_consumed:{$payload['nonce']}";
-        if (Cache::has($consumedKey)) {
-            throw new RuntimeException('Action token has already been consumed (single-use).');
-        }
-
-        // 5. Version-binding check (Rescheduled appointments invalidate prior tokens)
-        if ((int) $payload['appointment_version'] !== $currentAppointmentVersion) {
-            throw new RuntimeException("Action token is bound to appointment version {$payload['appointment_version']}, but current version is {$currentAppointmentVersion}. Token is invalid.");
         }
 
         return [
@@ -96,14 +85,41 @@ class ActionTokenService
     }
 
     /**
-     * Atomically consume the token to enforce single-use semantics.
+     * Validate and resolve the action token against the current appointment version.
+     * Rejects tampered, expired, consumed, or version-mismatched tokens.
+     *
+     * @return array{tenant_id: int, appointment_id: int, appointment_version: int, action: string, nonce: string}
+     */
+    public function validateToken(string $token, int $currentAppointmentVersion): array
+    {
+        $decoded = $this->verifyAndDecodeToken($token);
+
+        // 4. Single-use consumption check
+        $consumedKey = "action_token_consumed:{$decoded['nonce']}";
+        if (Cache::has($consumedKey)) {
+            throw new RuntimeException('Action token has already been consumed (single-use).');
+        }
+
+        // 5. Version-binding check (Rescheduled appointments invalidate prior tokens)
+        if ($decoded['appointment_version'] !== $currentAppointmentVersion) {
+            throw new RuntimeException("Action token is bound to appointment version {$decoded['appointment_version']}, but current version is {$currentAppointmentVersion}. Token is invalid.");
+        }
+
+        return $decoded;
+    }
+
+    /**
+     * Atomically consume the token to enforce single-use semantics (prevents TOCTOU replay race).
      */
     public function consumeToken(array $validatedPayload): void
     {
         $nonce = $validatedPayload['nonce'];
         $consumedKey = "action_token_consumed:{$nonce}";
 
-        // Persist consumed marker for 7 days
-        Cache::put($consumedKey, true, now()->addDays(7));
+        // Atomic add: fails closed if a concurrent request already claimed this nonce
+        $claimed = Cache::add($consumedKey, true, now()->addDays(7));
+        if (! $claimed) {
+            throw new RuntimeException('Action token has already been consumed (single-use).');
+        }
     }
 }

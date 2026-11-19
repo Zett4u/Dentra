@@ -9,6 +9,7 @@ use App\Http\Controllers\Controller;
 use App\Models\PlatformIncident;
 use App\Models\SecurityAuditEvent;
 use App\Models\User;
+use App\Support\CsvSanitizer;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -129,19 +130,19 @@ class PlatformMonitoringController extends Controller
                 /** @var SecurityAuditEvent $event */
                 $formatted = $this->monitoringService->formatAuditEvent($event);
                 fputcsv($out, [
-                    $formatted['id'],
-                    $formatted['uuid'],
-                    $formatted['action'],
-                    $formatted['severity'],
-                    $formatted['actor_type'],
-                    $formatted['actor_id'],
-                    $formatted['tenant_id'],
-                    $formatted['resource_type'],
-                    $formatted['resource_id'],
-                    $formatted['ip_address'],
-                    $formatted['integrity_digest'],
-                    $formatted['occurred_at'],
-                    json_encode($formatted['context'], JSON_UNESCAPED_SLASHES),
+                    CsvSanitizer::escapeCell($formatted['id']),
+                    CsvSanitizer::escapeCell($formatted['uuid']),
+                    CsvSanitizer::escapeCell($formatted['action']),
+                    CsvSanitizer::escapeCell($formatted['severity']),
+                    CsvSanitizer::escapeCell($formatted['actor_type']),
+                    CsvSanitizer::escapeCell($formatted['actor_id']),
+                    CsvSanitizer::escapeCell($formatted['tenant_id']),
+                    CsvSanitizer::escapeCell($formatted['resource_type']),
+                    CsvSanitizer::escapeCell($formatted['resource_id']),
+                    CsvSanitizer::escapeCell($formatted['ip_address']),
+                    CsvSanitizer::escapeCell($formatted['integrity_digest']),
+                    CsvSanitizer::escapeCell($formatted['occurred_at']),
+                    CsvSanitizer::escapeCell(json_encode($formatted['context'], JSON_UNESCAPED_SLASHES)),
                 ]);
             }
 

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Web;
 
 use App\Context\BranchContext;
 use App\Context\TenantContext;
+use App\Domains\Clinical\Support\LedgerEditLogPresenter;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Http\Controllers\Controller;
 use App\Models\Appointment;
@@ -29,6 +30,7 @@ use App\Models\TenantMembership;
 use App\Models\User;
 use App\Models\VisitTreatmentLedger;
 use App\Services\Audit\SecurityAuditService;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -45,7 +47,8 @@ class AuditTrailController extends Controller
      */
     public function index(Request $request): InertiaResponse|JsonResponse
     {
-        $tenantId = (int) TenantContext::current()->getTenantId();
+        $tenantCtx = TenantContext::current();
+        $tenantId = (int) ($tenantCtx?->getTenantId() ?? 0);
         $branchId = (int) (BranchContext::current()?->getBranchId() ?? 0);
         $user = $request->user();
 
@@ -67,6 +70,10 @@ class AuditTrailController extends Controller
             abort(403, 'AUDIT_ACCESS_DENIED: Administrative or Attending Clinician standing required to view clinic audit logs.');
         }
 
+        $branchCtx = BranchContext::current();
+        $canReadClinical = app(\App\Domains\Subscription\Contracts\CapabilityResolver::class)
+            ->can($user, 'clinical_records.read', $tenantCtx, $branchCtx);
+
         $isBranchScoped = in_array($role, ['branch_admin', 'doctor'], true);
         $authorizedBranchIds = $isBranchScoped
             ? BranchMembership::where('tenant_id', $tenantId)
@@ -87,8 +94,8 @@ class AuditTrailController extends Controller
         $moduleFilter = (string) $request->query('module', 'all');
         $actorFilter = (int) $request->query('actor_id', 0);
         $actionFilter = trim((string) $request->query('action', ''));
-        $dateFrom = (string) $request->query('date_from', '');
-        $dateTo = (string) $request->query('date_to', '');
+        $dateFrom = $this->normalizeValidDate((string) $request->query('date_from', ''));
+        $dateTo = $this->normalizeValidDate((string) $request->query('date_to', ''));
 
         $events = collect();
 
@@ -119,10 +126,10 @@ class AuditTrailController extends Controller
             $secQuery->where('action', 'like', "%{$actionFilter}%");
         }
         if ($dateFrom !== '') {
-            $secQuery->whereDate('occurred_at', '>=', $dateFrom);
+            $secQuery->where('occurred_at', '>=', $dateFrom.' 00:00:00');
         }
         if ($dateTo !== '') {
-            $secQuery->whereDate('occurred_at', '<=', $dateTo);
+            $secQuery->where('occurred_at', '<=', $dateTo.' 23:59:59');
         }
 
         foreach ($secQuery->get() as $ev) {
@@ -220,6 +227,10 @@ class AuditTrailController extends Controller
                 continue;
             }
             $fieldLabel = $ll->field_changed ?: 'updated';
+            $isFinancialField = in_array((string) $ll->field_changed, ['paid_amount', 'fee', 'discount_amount'], true);
+            $redactClinicalDiff = ! $canReadClinical && ! $isFinancialField;
+            $decodedOld = $redactClinicalDiff ? null : json_decode((string) $ll->old_value, true);
+            $decodedNew = $redactClinicalDiff ? null : json_decode((string) $ll->new_value, true);
             $events->push([
                 'id' => 'ledger-log-'.$ll->id,
                 'source' => 'ledger_audit',
@@ -230,15 +241,21 @@ class AuditTrailController extends Controller
                 'resource_type' => 'visit_treatment_ledger',
                 'resource_id' => (string) ($ll->ledger_id ?? $ll->visit_id),
                 'patient_id' => null,
-                'summary' => "Digital Index Card (Visit #{$ll->visit_id}): {$fieldLabel} updated".($ll->edit_reason ? " ({$ll->edit_reason})" : ''),
-                'context' => [
+                'summary' => $redactClinicalDiff
+                    ? "Digital Index Card (Visit #{$ll->visit_id}): {$fieldLabel} updated (Clinical details restricted)"
+                    : "Digital Index Card (Visit #{$ll->visit_id}): {$fieldLabel} updated".($ll->edit_reason ? " ({$ll->edit_reason})" : ''),
+                'context' => $this->auditService->scrubPhi([
                     'visit_id' => $ll->visit_id,
                     'ledger_id' => $ll->ledger_id,
                     'field_changed' => $ll->field_changed,
-                    'old_value' => $ll->old_value,
-                    'new_value' => $ll->new_value,
-                    'reason' => $ll->edit_reason,
-                ],
+                    'old_value' => $redactClinicalDiff
+                        ? '[REDACTED_CLINICAL_PHI]'
+                        : (is_array($decodedOld) ? $this->auditService->scrubPhi($decodedOld) : $ll->old_value),
+                    'new_value' => $redactClinicalDiff
+                        ? '[REDACTED_CLINICAL_PHI]'
+                        : (is_array($decodedNew) ? $this->auditService->scrubPhi($decodedNew) : $ll->new_value),
+                    'reason' => $redactClinicalDiff ? '[REDACTED_CLINICAL_PHI]' : $ll->edit_reason,
+                ]),
                 'occurred_at' => $ll->created_at?->toIso8601String(),
             ]);
         }
@@ -265,11 +282,11 @@ class AuditTrailController extends Controller
                 'resource_id' => (string) $fl->clinical_follow_up_id,
                 'patient_id' => null,
                 'summary' => "Follow-Up #{$fl->clinical_follow_up_id}: {$fl->action} ({$fl->from_status} → {$fl->to_status})",
-                'context' => [
+                'context' => $this->auditService->scrubPhi([
                     'from_status' => $fl->from_status,
                     'to_status' => $fl->to_status,
-                    'notes' => $fl->notes,
-                ],
+                    'notes' => $canReadClinical ? $fl->notes : '[REDACTED_CLINICAL_PHI]',
+                ]),
                 'occurred_at' => $fl->created_at?->toIso8601String(),
             ]);
         }
@@ -352,260 +369,364 @@ class AuditTrailController extends Controller
             abort(404, 'Patient not found.');
         }
 
-        if (! app(CapabilityResolver::class)->can($user, 'patients.view', $tenantCtx, $branchCtx, $patient)) {
+        $capabilityResolver = app(CapabilityResolver::class);
+        if (! $capabilityResolver->can($user, 'patients.view', $tenantCtx, $branchCtx, $patient)) {
             abort(403, 'Unauthorized to view activity for this patient.');
         }
+
+        // SEC-S6-06: Redact clinical PHI details when caller lacks clinical_records.read
+        $canReadClinical = $capabilityResolver->can($user, 'clinical_records.read', $tenantCtx, $branchCtx, $patient);
+
+        // PERF-07: Gate source queries by requested filter and cap each source at 100 rows
+        $filter = (string) $request->query('filter', 'all');
+        $includeAll = ! in_array($filter, ['services', 'transfers', 'visits'], true);
+        $includeVisits = $includeAll || $filter === 'visits';
+        $includeTransfers = $includeAll || $filter === 'transfers';
+        $includeServices = $includeAll || $filter === 'services';
 
         $timeline = collect();
 
         // 1. Patient Registration
-        $timeline->push([
-            'id' => 'pat-reg-'.$patient->id,
-            'category' => 'patient_registration',
-            'filter_group' => 'visits',
-            'title' => "Patient Registered ({$patient->chart_number})",
-            'description' => "Clinic chart {$patient->chart_number} created.",
-            'actor_name' => 'Clinic Registration',
-            'occurred_at' => $patient->created_at?->toIso8601String(),
-        ]);
-
-        // 1b. Doctor Assignments & Transfers
-        $assignments = PatientDoctorAssignment::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('patient_id', $patient->id)
-            ->with(['doctor', 'assignedBy'])
-            ->orderByDesc('id')
-            ->get();
-
-        foreach ($assignments as $asg) {
-            $docName = User::formatDoctorName($asg->doctor, 'Doctor');
-            $isTransfer = $asg->transfer_type === 'direct_transfer';
+        if ($includeVisits) {
             $timeline->push([
-                'id' => 'asg-'.$asg->id,
-                'category' => $isTransfer ? 'doctor_transfer' : 'doctor_assignment',
-                'filter_group' => 'transfers',
-                'title' => $isTransfer ? "Transferred to {$docName}" : "Assigned to {$docName}",
-                'description' => ($asg->transfer_reason ?: 'Direct patient doctor assignment').($asg->is_active ? ' • Currently Active' : ' • Closed'),
-                'actor_name' => $asg->assignedBy?->name ?? 'Clinic Staff',
-                'occurred_at' => $asg->assigned_at?->toIso8601String() ?? $asg->created_at?->toIso8601String(),
+                'id' => 'pat-reg-'.$patient->id,
+                'category' => 'patient_registration',
+                'filter_group' => 'visits',
+                'title' => "Patient Registered ({$patient->chart_number})",
+                'description' => "Clinic chart {$patient->chart_number} created.",
+                'actor_name' => 'Clinic Registration',
+                'occurred_at' => $patient->created_at?->toIso8601String(),
             ]);
         }
 
-        // 1c. Doctor Release Logs
-        $releases = PatientReleaseLog::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('patient_id', $patient->id)
-            ->with(['fromDoctor', 'releasedBy'])
-            ->orderByDesc('id')
-            ->get();
+        // 1b & 1c. Doctor Assignments, Transfers & Release Logs
+        if ($includeTransfers) {
+            $assignments = PatientDoctorAssignment::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('patient_id', $patient->id)
+                ->with(['doctor', 'assignedBy'])
+                ->orderByDesc('id')
+                ->limit(100)
+                ->get();
 
-        foreach ($releases as $rel) {
-            $fromDocName = User::formatDoctorName($rel->fromDoctor, 'Doctor');
-            $timeline->push([
-                'id' => 'rel-'.$rel->id,
-                'category' => 'doctor_release',
-                'filter_group' => 'transfers',
-                'title' => "Released from {$fromDocName} to Unassigned",
-                'description' => $rel->reason,
-                'actor_name' => $rel->releasedBy?->name ?? 'Clinic Staff',
-                'occurred_at' => $rel->released_at?->toIso8601String() ?? $rel->created_at?->toIso8601String(),
-            ]);
+            foreach ($assignments as $asg) {
+                $docName = User::formatDoctorName($asg->doctor, 'Doctor');
+                $isTransfer = $asg->transfer_type === 'direct_transfer';
+                $timeline->push([
+                    'id' => 'asg-'.$asg->id,
+                    'category' => $isTransfer ? 'doctor_transfer' : 'doctor_assignment',
+                    'filter_group' => 'transfers',
+                    'title' => $isTransfer ? "Transferred to {$docName}" : "Assigned to {$docName}",
+                    'description' => ($asg->transfer_reason ?: 'Direct patient doctor assignment').($asg->is_active ? ' • Currently Active' : ' • Closed'),
+                    'actor_name' => $asg->assignedBy?->name ?? 'Clinic Staff',
+                    'occurred_at' => $asg->assigned_at?->toIso8601String() ?? $asg->created_at?->toIso8601String(),
+                ]);
+            }
+
+            $releases = PatientReleaseLog::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('patient_id', $patient->id)
+                ->with(['fromDoctor', 'releasedBy'])
+                ->orderByDesc('id')
+                ->limit(100)
+                ->get();
+
+            foreach ($releases as $rel) {
+                $fromDocName = User::formatDoctorName($rel->fromDoctor, 'Doctor');
+                $timeline->push([
+                    'id' => 'rel-'.$rel->id,
+                    'category' => 'doctor_release',
+                    'filter_group' => 'transfers',
+                    'title' => "Released from {$fromDocName} to Unassigned",
+                    'description' => $rel->reason,
+                    'actor_name' => $rel->releasedBy?->name ?? 'Clinic Staff',
+                    'occurred_at' => $rel->released_at?->toIso8601String() ?? $rel->created_at?->toIso8601String(),
+                ]);
+            }
         }
 
         // 2. Appointments & Confirmations / Reschedules / Cancellations
-        $appointments = Appointment::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('patient_id', $patient->id)
-            ->with(['dentist', 'statusHistories.actor'])
-            ->get();
+        if ($includeVisits || $includeTransfers) {
+            $appointments = Appointment::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('patient_id', $patient->id)
+                ->with(['dentist', 'statusHistories.actor'])
+                ->orderByDesc('id')
+                ->limit(100)
+                ->get();
 
-        foreach ($appointments as $appt) {
-            $timeline->push([
-                'id' => 'appt-'.$appt->id,
-                'category' => 'appointment',
-                'filter_group' => 'visits',
-                'title' => 'Appointment Scheduled ('.strtoupper($appt->status).')',
-                'description' => ($appt->notes ?: 'Dental Appointment').' with '.User::formatDoctorName($appt->dentist, 'Any Dentist')." on {$appt->appointment_day?->format('Y-m-d')} at ".($appt->scheduled_start_at?->format('H:i') ?? 'Open Time'),
-                'actor_name' => $appt->dentist?->name ?? 'Scheduling',
-                'occurred_at' => $appt->created_at?->toIso8601String(),
-            ]);
+            foreach ($appointments as $appt) {
+                if ($includeVisits) {
+                    $timeline->push([
+                        'id' => 'appt-'.$appt->id,
+                        'category' => 'appointment',
+                        'filter_group' => 'visits',
+                        'title' => 'Appointment Scheduled ('.strtoupper($appt->status).')',
+                        'description' => ($appt->notes ?: 'Dental Appointment').' with '.User::formatDoctorName($appt->dentist, 'Any Dentist')." on {$appt->appointment_day?->format('Y-m-d')} at ".($appt->scheduled_start_at?->format('H:i') ?? 'Open Time'),
+                        'actor_name' => $appt->dentist?->name ?? 'Scheduling',
+                        'occurred_at' => $appt->created_at?->toIso8601String(),
+                    ]);
+                }
 
-            foreach ($appt->statusHistories as $hist) {
-                $reasonPart = $hist->notes ?: $hist->reason_code;
-                $timeline->push([
-                    'id' => 'appt-hist-'.$hist->id,
-                    'category' => 'appointment_lifecycle',
-                    'filter_group' => $hist->reason_code === 'doctor_transfer' ? 'transfers' : 'visits',
-                    'title' => 'Appointment Status: '.strtoupper((string) $hist->to_status),
-                    'description' => "Status {$hist->from_status} → {$hist->to_status}".($reasonPart ? " — {$reasonPart}" : ''),
-                    'actor_name' => $hist->actor?->name ?? 'Clinic Staff',
-                    'occurred_at' => $hist->created_at?->toIso8601String(),
-                ]);
+                foreach ($appt->statusHistories as $hist) {
+                    $histGroup = $hist->reason_code === 'doctor_transfer' ? 'transfers' : 'visits';
+                    if (($histGroup === 'transfers' && ! $includeTransfers) || ($histGroup === 'visits' && ! $includeVisits)) {
+                        continue;
+                    }
+                    $reasonPart = $hist->notes ?: $hist->reason_code;
+                    $timeline->push([
+                        'id' => 'appt-hist-'.$hist->id,
+                        'category' => 'appointment_lifecycle',
+                        'filter_group' => $histGroup,
+                        'title' => 'Appointment Status: '.strtoupper((string) $hist->to_status),
+                        'description' => "Status {$hist->from_status} → {$hist->to_status}".($reasonPart ? " — {$reasonPart}" : ''),
+                        'actor_name' => $hist->actor?->name ?? 'Clinic Staff',
+                        'occurred_at' => $hist->created_at?->toIso8601String(),
+                    ]);
+                }
             }
         }
 
         // 3. Queue Check-in / Call / Seat / Complete
-        $tickets = QueueTicket::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('patient_id', $patient->id)
-            ->with('dentist')
-            ->get();
-
-        foreach ($tickets as $ticket) {
-            $docLabel = User::formatDoctorName($ticket->dentist);
-            $timeline->push([
-                'id' => 'queue-'.$ticket->id,
-                'category' => 'queue',
-                'filter_group' => 'visits',
-                'title' => "Queue Ticket {$ticket->queue_code} (".strtoupper($ticket->status).')',
-                'description' => "Type: {$ticket->queue_type} • Assigned: {$docLabel}",
-                'actor_name' => $docLabel !== 'Unassigned' ? $docLabel : 'Reception Queue',
-                'occurred_at' => $ticket->check_in_time?->toIso8601String() ?? $ticket->created_at?->toIso8601String(),
-            ]);
-        }
-
-        // 4. Clinical Encounters, SOAP Notes, Digital Index Card & Odontogram
-        $visits = PatientVisit::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('patient_id', $patient->id)
-            ->with(['treatingDoctor', 'clinicalNote'])
-            ->get();
-
-        foreach ($visits as $visit) {
-            $timeline->push([
-                'id' => 'visit-'.$visit->id,
-                'category' => 'clinical_encounter',
-                'filter_group' => 'visits',
-                'title' => "Clinical Encounter #{$visit->id} (".strtoupper($visit->status).')',
-                'description' => $visit->clinical_summary ?: 'Attending: '.($visit->treatingDoctor?->name ?? 'Dentist'),
-                'actor_name' => $visit->treatingDoctor?->name ?? 'Attending Dentist',
-                'occurred_at' => $visit->started_at?->toIso8601String() ?? $visit->created_at?->toIso8601String(),
-            ]);
-
-            $ledgerRows = VisitTreatmentLedger::where('tenant_id', $tenantId)
-                ->where('visit_id', $visit->id)
-                ->where('is_deleted', false)
-                ->with('doctor')
+        if ($includeVisits) {
+            $tickets = QueueTicket::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('patient_id', $patient->id)
+                ->with('dentist')
+                ->orderByDesc('id')
+                ->limit(100)
                 ->get();
 
+            foreach ($tickets as $ticket) {
+                $docLabel = User::formatDoctorName($ticket->dentist);
+                $timeline->push([
+                    'id' => 'queue-'.$ticket->id,
+                    'category' => 'queue',
+                    'filter_group' => 'visits',
+                    'title' => "Queue Ticket {$ticket->queue_code} (".strtoupper($ticket->status).')',
+                    'description' => "Type: {$ticket->queue_type} • Assigned: {$docLabel}",
+                    'actor_name' => $docLabel !== 'Unassigned' ? $docLabel : 'Reception Queue',
+                    'occurred_at' => $ticket->check_in_time?->toIso8601String() ?? $ticket->created_at?->toIso8601String(),
+                ]);
+            }
+        }
+
+        // 4. Clinical Encounters & Hoisted Digital Index Card Rows (PERF-07: zero N+1, unused clinicalNote dropped)
+        $visitsById = collect();
+        if ($includeVisits || $includeServices) {
+            $visits = PatientVisit::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('patient_id', $patient->id)
+                ->with('treatingDoctor')
+                ->orderByDesc('id')
+                ->limit(100)
+                ->get();
+
+            $visitsById = $visits->keyBy('id');
+
+            if ($includeVisits) {
+                foreach ($visits as $visit) {
+                    $attendingName = $visit->treatingDoctor?->name ?? 'Dentist';
+                    $visitDescription = $canReadClinical
+                        ? ($visit->clinical_summary ?: 'Attending: '.$attendingName)
+                        : 'Attending: '.$attendingName.' • Clinical summary restricted';
+
+                    $timeline->push([
+                        'id' => 'visit-'.$visit->id,
+                        'category' => 'clinical_encounter',
+                        'filter_group' => 'visits',
+                        'title' => "Clinical Encounter #{$visit->id} (".strtoupper($visit->status).')',
+                        'description' => $visitDescription,
+                        'actor_name' => $visit->treatingDoctor?->name ?? 'Attending Dentist',
+                        'occurred_at' => $visit->started_at?->toIso8601String() ?? $visit->created_at?->toIso8601String(),
+                    ]);
+                }
+            }
+        }
+
+        if ($includeServices) {
+            // Hoisted VisitTreatmentLedger query (eliminates 2N N+1 loop)
+            $visitIds = $visitsById->keys()->all();
+            $ledgerRows = ! empty($visitIds)
+                ? VisitTreatmentLedger::where('tenant_id', $tenantId)
+                    ->whereIn('visit_id', $visitIds)
+                    ->where('is_deleted', false)
+                    ->with('doctor')
+                    ->orderByDesc('id')
+                    ->limit(100)
+                    ->get()
+                : collect();
+
             foreach ($ledgerRows as $row) {
+                $parentVisit = $visitsById->get($row->visit_id);
                 $timeline->push([
                     'id' => 'ledger-'.$row->id,
                     'category' => 'digital_index_card',
                     'filter_group' => 'services',
-                    'title' => "Digital Index Card: {$row->finding}",
-                    'description' => 'Tooth: '.($row->tooth_number ?: 'General').' • Fee: ₱'.number_format((float) $row->fee, 2).' • Status: '.($row->status ?? 'COMPLETED'),
-                    'actor_name' => $row->doctor?->name ?? ($visit->treatingDoctor?->name ?? 'Dentist'),
+                    'title' => $canReadClinical
+                        ? "Digital Index Card: {$row->finding}"
+                        : 'Treatment Ledger Entry (Clinical details restricted)',
+                    'description' => $canReadClinical
+                        ? 'Tooth: '.($row->tooth_number ?: 'General').' • Fee: ₱'.number_format((float) $row->fee, 2).' • Status: '.($row->status ?? 'COMPLETED')
+                        : 'Fee: ₱'.number_format((float) $row->fee, 2).' • Status: '.($row->status ?? 'COMPLETED'),
+                    'actor_name' => $row->doctor?->name ?? ($parentVisit?->treatingDoctor?->name ?? 'Dentist'),
                     'occurred_at' => $row->created_at?->toIso8601String(),
                 ]);
             }
-        }
 
-        // 5. Odontogram Tooth Records
-        $toothRecords = PatientToothRecord::where('tenant_id', $tenantId)
-            ->where('patient_id', $patient->id)
-            ->with('recordedBy')
-            ->get();
+            // 4b. Treatment Audit History (LedgerEditLog via shared LedgerEditLogPresenter)
+            $ledgerEditLogs = LedgerEditLog::where('tenant_id', $tenantId)
+                ->where('patient_id', $patient->id)
+                ->with('editor')
+                ->orderByDesc('id')
+                ->limit(100)
+                ->get();
 
-        foreach ($toothRecords as $tr) {
-            $timeline->push([
-                'id' => 'tooth-'.$tr->id,
-                'category' => 'odontogram',
-                'filter_group' => 'services',
-                'title' => "Odontogram Tooth #{$tr->tooth_number}: {$tr->condition}",
-                'description' => 'Dentition: '.($tr->dentition_type ?? 'permanent').' • Status: '.($tr->treatment_status ?? 'existing').($tr->notes ? " • {$tr->notes}" : ''),
-                'actor_name' => $tr->recordedBy?->name ?? 'Dentist',
-                'occurred_at' => $tr->updated_at?->toIso8601String() ?? $tr->created_at?->toIso8601String(),
-            ]);
-        }
+            foreach ($ledgerEditLogs as $editLog) {
+                $formatted = LedgerEditLogPresenter::format($editLog);
+                $isPaymentAudit = $formatted['field_changed'] === 'paid_amount';
+                $description = ($canReadClinical || $isPaymentAudit)
+                    ? $formatted['change_summary'].($formatted['visit_id'] ? " • Visit #{$formatted['visit_id']}" : '')
+                    : 'Clinical ledger entry updated (restricted to attending clinicians)'.($formatted['visit_id'] ? " • Visit #{$formatted['visit_id']}" : '');
 
-        // 6. Clinical Follow-Ups
-        $followUps = ClinicalFollowUp::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('patient_id', $patient->id)
-            ->with('responsibleUser')
-            ->get();
-
-        foreach ($followUps as $fu) {
-            $timeline->push([
-                'id' => 'fu-'.$fu->id,
-                'category' => 'follow_up',
-                'filter_group' => 'visits',
-                'title' => 'Clinical Follow-Up ('.strtoupper($fu->status).')',
-                'description' => ($fu->notes ?: 'Follow-Up')." • Due: {$fu->recommended_due_date?->format('Y-m-d')}",
-                'actor_name' => $fu->responsibleUser?->name ?? 'Follow-Up Center',
-                'occurred_at' => $fu->updated_at?->toIso8601String() ?? $fu->created_at?->toIso8601String(),
-            ]);
-        }
-
-        // 7. Invoices, Payments, Receipts & Voids
-        $invoices = Invoice::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('patient_id', $patient->id)
-            ->with(['payments.recordedBy', 'doctor'])
-            ->get();
-
-        foreach ($invoices as $inv) {
-            $timeline->push([
-                'id' => 'inv-'.$inv->id,
-                'category' => 'invoice',
-                'filter_group' => 'services',
-                'title' => "Official Invoice {$inv->invoice_number} (".strtoupper($inv->payment_status).')',
-                'description' => 'Total: ₱'.number_format((float) $inv->total_amount, 2).' • Balance: ₱'.number_format((float) $inv->balance_due, 2),
-                'actor_name' => $inv->doctor?->name ?? 'Billing',
-                'occurred_at' => $inv->created_at?->toIso8601String(),
-            ]);
-
-            foreach ($inv->payments as $pay) {
-                $cat = in_array($pay->action, ['void', 'refund'], true) ? 'void_refund' : 'payment_receipt';
                 $timeline->push([
-                    'id' => 'pay-'.$pay->id,
-                    'category' => $cat,
+                    'id' => 'ledger-edit-'.$formatted['id'],
+                    'category' => 'ledger_audit',
                     'filter_group' => 'services',
-                    'title' => strtoupper($pay->action ?? 'PAYMENT')." Receipt {$pay->payment_number}",
-                    'description' => 'Amount: ₱'.number_format((float) $pay->amount, 2).' via '.strtoupper($pay->payment_method).($pay->reason ? " — {$pay->reason}" : ''),
-                    'actor_name' => $pay->recordedBy?->name ?? 'Cashier',
-                    'occurred_at' => $pay->recorded_at?->toIso8601String() ?? $pay->created_at?->toIso8601String(),
+                    'title' => 'Treatment Ledger Audit: '.$formatted['action'],
+                    'description' => $description,
+                    'actor_name' => $formatted['recorded_by'],
+                    'occurred_at' => $editLog->created_at?->toIso8601String(),
+                ]);
+            }
+
+            // 5. Odontogram Tooth Records
+            $toothRecords = PatientToothRecord::where('tenant_id', $tenantId)
+                ->where('patient_id', $patient->id)
+                ->with('recordedBy')
+                ->orderByDesc('id')
+                ->limit(100)
+                ->get();
+
+            foreach ($toothRecords as $tr) {
+                $timeline->push([
+                    'id' => 'tooth-'.$tr->id,
+                    'category' => 'odontogram',
+                    'filter_group' => 'services',
+                    'title' => $canReadClinical
+                        ? "Odontogram Tooth #{$tr->tooth_number}: {$tr->condition}"
+                        : 'Odontogram Chart Updated (Clinical details restricted)',
+                    'description' => $canReadClinical
+                        ? 'Dentition: '.($tr->dentition_type ?? 'permanent').' • Status: '.($tr->treatment_status ?? 'existing').($tr->notes ? " • {$tr->notes}" : '')
+                        : 'Status: '.($tr->treatment_status ?? 'recorded').' • Restricted to attending clinicians',
+                    'actor_name' => $tr->recordedBy?->name ?? 'Dentist',
+                    'occurred_at' => $tr->updated_at?->toIso8601String() ?? $tr->created_at?->toIso8601String(),
                 ]);
             }
         }
 
-        // 8. Package Enrollments
-        $packages = PatientPackage::where('tenant_id', $tenantId)
-            ->where('patient_id', $patient->id)
-            ->with('package')
-            ->get();
+        // 6. Clinical Follow-Ups
+        if ($includeVisits) {
+            $followUps = ClinicalFollowUp::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('patient_id', $patient->id)
+                ->with('responsibleUser')
+                ->orderByDesc('id')
+                ->limit(100)
+                ->get();
 
-        foreach ($packages as $pkg) {
-            $timeline->push([
-                'id' => 'pkg-'.$pkg->id,
-                'category' => 'package_enrollment',
-                'filter_group' => 'services',
-                'title' => 'Enrolled in Package: '.($pkg->package?->package_name ?? 'Treatment Package'),
-                'description' => 'Contract Total: ₱'.number_format((float) $pkg->total_payable, 2).' • Paid: ₱'.number_format((float) $pkg->amount_paid, 2),
-                'actor_name' => 'Clinic Packages',
-                'occurred_at' => $pkg->created_at?->toIso8601String(),
-            ]);
+            foreach ($followUps as $fu) {
+                $fuDesc = $canReadClinical
+                    ? ($fu->notes ?: 'Follow-Up')
+                    : 'Scheduled Care Follow-Up';
+                $timeline->push([
+                    'id' => 'fu-'.$fu->id,
+                    'category' => 'follow_up',
+                    'filter_group' => 'visits',
+                    'title' => 'Clinical Follow-Up ('.strtoupper($fu->status).')',
+                    'description' => $fuDesc." • Due: {$fu->recommended_due_date?->format('Y-m-d')}",
+                    'actor_name' => $fu->responsibleUser?->name ?? 'Follow-Up Center',
+                    'occurred_at' => $fu->updated_at?->toIso8601String() ?? $fu->created_at?->toIso8601String(),
+                ]);
+            }
+        }
+
+        // 7 & 8. Invoices, Payments, Receipts, Voids & Package Enrollments
+        if ($includeServices) {
+            $invoices = Invoice::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('patient_id', $patient->id)
+                ->with(['payments.recordedBy', 'doctor'])
+                ->orderByDesc('id')
+                ->limit(100)
+                ->get();
+
+            foreach ($invoices as $inv) {
+                $timeline->push([
+                    'id' => 'inv-'.$inv->id,
+                    'category' => 'invoice',
+                    'filter_group' => 'services',
+                    'title' => "Official Invoice {$inv->invoice_number} (".strtoupper($inv->payment_status).')',
+                    'description' => 'Total: ₱'.number_format((float) $inv->total_amount, 2).' • Balance: ₱'.number_format((float) $inv->balance_due, 2),
+                    'actor_name' => $inv->doctor?->name ?? 'Billing',
+                    'occurred_at' => $inv->created_at?->toIso8601String(),
+                ]);
+
+                foreach ($inv->payments as $pay) {
+                    $cat = in_array($pay->action, ['void', 'refund'], true) ? 'void_refund' : 'payment_receipt';
+                    $timeline->push([
+                        'id' => 'pay-'.$pay->id,
+                        'category' => $cat,
+                        'filter_group' => 'services',
+                        'title' => strtoupper($pay->action ?? 'PAYMENT')." Receipt {$pay->payment_number}",
+                        'description' => 'Amount: ₱'.number_format((float) $pay->amount, 2).' via '.strtoupper($pay->payment_method).($pay->reason ? " — {$pay->reason}" : ''),
+                        'actor_name' => $pay->recordedBy?->name ?? 'Cashier',
+                        'occurred_at' => $pay->recorded_at?->toIso8601String() ?? $pay->created_at?->toIso8601String(),
+                    ]);
+                }
+            }
+
+            $packages = PatientPackage::where('tenant_id', $tenantId)
+                ->where('patient_id', $patient->id)
+                ->with('package')
+                ->orderByDesc('id')
+                ->limit(100)
+                ->get();
+
+            foreach ($packages as $pkg) {
+                $timeline->push([
+                    'id' => 'pkg-'.$pkg->id,
+                    'category' => 'package_enrollment',
+                    'filter_group' => 'services',
+                    'title' => 'Enrolled in Package: '.($pkg->package?->package_name ?? 'Treatment Package'),
+                    'description' => 'Contract Total: ₱'.number_format((float) $pkg->total_payable, 2).' • Paid: ₱'.number_format((float) $pkg->amount_paid, 2),
+                    'actor_name' => 'Clinic Packages',
+                    'occurred_at' => $pkg->created_at?->toIso8601String(),
+                ]);
+            }
         }
 
         // 9. Transactional Email Deliveries
-        $deliveries = NotificationDelivery::where('tenant_id', $tenantId)
-            ->where('patient_id', $patient->id)
-            ->get();
+        if ($includeVisits) {
+            $deliveries = NotificationDelivery::where('tenant_id', $tenantId)
+                ->where('patient_id', $patient->id)
+                ->orderByDesc('id')
+                ->limit(100)
+                ->get();
 
-        foreach ($deliveries as $del) {
-            $timeline->push([
-                'id' => 'email-'.$del->id,
-                'category' => 'email_delivery',
-                'filter_group' => 'visits',
-                'title' => 'Email Notification: '.($del->subject_summary ?: $del->event_type),
-                'description' => 'Status: '.strtoupper((string) $del->status).' • Recipient: '.($del->recipient_reference ?: 'Masked'),
-                'actor_name' => 'Transactional Mailer',
-                'occurred_at' => $del->created_at?->toIso8601String(),
-            ]);
+            foreach ($deliveries as $del) {
+                $timeline->push([
+                    'id' => 'email-'.$del->id,
+                    'category' => 'email_delivery',
+                    'filter_group' => 'visits',
+                    'title' => 'Email Notification: '.($del->subject_summary ?: $del->event_type),
+                    'description' => 'Status: '.strtoupper((string) $del->status).' • Recipient: '.($del->recipient_reference ?: 'Masked'),
+                    'actor_name' => 'Transactional Mailer',
+                    'occurred_at' => $del->created_at?->toIso8601String(),
+                ]);
+            }
         }
 
-        $filter = (string) $request->query('filter', 'all');
         if (in_array($filter, ['services', 'transfers', 'visits'], true)) {
             $timeline = $timeline->where('filter_group', $filter)->values();
         }
@@ -647,6 +768,22 @@ class AuditTrailController extends Controller
         }
 
         return 'administration';
+    }
+
+    private function normalizeValidDate(string $rawDate): string
+    {
+        $trimmed = trim($rawDate);
+        if ($trimmed === '' || ! preg_match('/^\d{4}-\d{2}-\d{2}$/', $trimmed)) {
+            return '';
+        }
+
+        try {
+            $parsed = CarbonImmutable::createFromFormat('!Y-m-d', $trimmed);
+
+            return ($parsed !== false && $parsed->format('Y-m-d') === $trimmed) ? $trimmed : '';
+        } catch (\Throwable) {
+            return '';
+        }
     }
 
     private function formatAuditSummary(string $action, ?string $resourceType, ?string $resourceId, array $context): string

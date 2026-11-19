@@ -110,8 +110,13 @@ test.describe('Root URL Navigation & Real SSO Login Gateway', () => {
         await page.getByRole('button', { name: 'Sign In as Receptionist (PoC)' }).click();
         await page.waitForURL('**/app/foundation');
 
-        // Trigger logout
+        // Verify GET /logout never terminates session (CSRF defense)
         await page.goto('/logout');
+        await page.waitForURL('**/app/staff/dashboard');
+
+        // Trigger real POST /logout via authenticated shell user menu
+        await page.getByTestId('user-menu-button').click();
+        await page.getByTestId('menu-logout-button').click();
         await page.waitForURL('**/login**');
 
         await expect(page.getByText('Successfully Signed Out')).toBeVisible();

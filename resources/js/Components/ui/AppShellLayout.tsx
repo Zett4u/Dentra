@@ -10,6 +10,8 @@ import type {
 } from '@/types/inertia';
 import { AlertBanner } from './StateFeedback';
 import { useClinicRealtime } from '@/hooks/useClinicRealtime';
+import { MotionProvider } from '@/Components/mobile/MotionPrimitives';
+import { MobileBottomNav } from '@/Components/mobile/MobileBottomNav';
 
 export interface AppShellLayoutProps {
     user?: AuthenticatedUser | null;
@@ -18,6 +20,7 @@ export interface AppShellLayoutProps {
     capabilities?: Record<string, boolean> | null;
     navigation?: NavigationModel | null;
     effectiveAccess?: EffectiveAccessProjection | null;
+    hideBottomNav?: boolean;
     activeSection?:
         | 'foundation'
         | 'dashboard'
@@ -66,9 +69,14 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
     effectiveAccess,
     activeSection = 'foundation',
     title,
+    hideBottomNav,
     children,
 }) => {
     const page = usePage<SharedInertiaProps>();
+    const isEncounterWorkspace =
+        typeof page.url === 'string' && page.url.startsWith('/app/clinical/encounters/');
+    const shouldHideBottomNav = Boolean(hideBottomNav || isEncounterWorkspace);
+
     const resolvedUser = user !== undefined ? user : (page.props.auth?.user ?? null);
     const resolvedTenant = tenant !== undefined ? tenant : (page.props.tenant ?? null);
     const resolvedBranch = branch !== undefined ? branch : (page.props.branch ?? null);
@@ -98,6 +106,8 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
     const [isLoggingOut, setIsLoggingOut] = useState(false);
     const [isSwitchingContext, setIsSwitchingContext] = useState(false);
     const sidebarNavRef = useRef<HTMLElement | null>(null);
+    const userMenuContainerRef = useRef<HTMLDivElement | null>(null);
+    const userMenuButtonRef = useRef<HTMLButtonElement | null>(null);
 
     const handleLogout = () => {
         if (isLoggingOut) return;
@@ -163,21 +173,38 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
         if (!mobileSidebarOpen && !userMenuOpen) return;
         const onKeyDown = (e: KeyboardEvent) => {
             if (e.key === 'Escape') {
+                const wasMenuOpen = userMenuOpen;
                 setMobileSidebarOpen(false);
+                setUserMenuOpen(false);
+                if (wasMenuOpen) {
+                    userMenuButtonRef.current?.focus();
+                }
+            }
+        };
+        const onPointerDown = (e: MouseEvent) => {
+            if (
+                userMenuOpen &&
+                userMenuContainerRef.current &&
+                !userMenuContainerRef.current.contains(e.target as Node)
+            ) {
                 setUserMenuOpen(false);
             }
         };
         window.addEventListener('keydown', onKeyDown);
-        return () => window.removeEventListener('keydown', onKeyDown);
+        document.addEventListener('mousedown', onPointerDown);
+        return () => {
+            window.removeEventListener('keydown', onKeyDown);
+            document.removeEventListener('mousedown', onPointerDown);
+        };
     }, [mobileSidebarOpen, userMenuOpen]);
 
     const banner = resolvedNavigation?.banner ?? null;
     // Legacy V1 shows no informational trial banner; only surface warnings/errors.
     const showBanner = banner !== null && banner.type !== 'info' && banner.type !== 'notice';
 
-    const brandName = resolvedTenant?.name ?? 'Dominguez Dental Aesthetics';
+    const brandName = resolvedTenant?.name ?? 'Dental Clinic';
     const brandInitials = React.useMemo(() => {
-        if (!brandName) return 'DDA';
+        if (!brandName) return 'DC';
         const words = brandName.trim().split(/\s+/);
         if (words.length === 1 && words[0]) return words[0].slice(0, 3).toUpperCase();
         return words.map((w) => w[0] ?? '').slice(0, 3).join('').toUpperCase();
@@ -300,7 +327,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
         activeSection === 'dashboard' ||
         activeSection === 'overview';
 
-    const canSeeDashboard = Boolean(tenant);
+    const canSeeDashboard = Boolean(resolvedTenant);
 
     const coreItems: NavItem[] = [
         ...(!isAdmin && canSeeDashboard
@@ -508,12 +535,13 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
     const labelsVisible = desktopSidebarOpen || mobileSidebarOpen;
 
     return (
-        <div
-            className={`min-h-screen ${activeSection === 'calendar' ? 'h-screen overflow-hidden' : ''} bg-[#f7fafc] text-[#122a50] flex flex-col font-sans`}
-        >
+        <MotionProvider>
+            <div
+                className={`min-h-screen ${activeSection === 'calendar' ? 'h-screen overflow-hidden' : ''} bg-[#f7fafc] text-[#122a50] flex flex-col font-sans`}
+            >
             <a
                 href="#main-clinical-workspace"
-                className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-lg focus:bg-[#122a50] focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white focus:shadow-lg"
+                className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[1200] focus:rounded-lg focus:bg-[#122a50] focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white focus:shadow-lg"
             >
                 Skip to main clinical workspace
             </a>
@@ -678,20 +706,23 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                     {/* Global Topbar: title left, notifications + single canonical account menu right */}
                     <header
                         style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
-                        className="sticky top-0 z-[1020] flex h-16 min-h-16 shrink-0 items-center justify-between gap-4 border-b border-[#dfe6e8] bg-white px-4 sm:px-6"
+                        className="sticky top-0 z-[1020] flex h-16 min-h-16 shrink-0 items-center justify-between gap-3 sm:gap-4 border-b border-[#dfe6e8] bg-white px-3 sm:px-6"
                     >
-                        <div className="flex min-w-0 items-center gap-2">
+                        <div className="flex min-w-0 flex-1 items-center gap-2">
                             <button
                                 type="button"
                                 onClick={() => setMobileSidebarOpen((prev) => !prev)}
                                 aria-expanded={mobileSidebarOpen}
                                 aria-controls="clinic-sidebar-nav"
                                 aria-label="Toggle navigation menu"
-                                className="inline-flex items-center justify-center rounded-lg p-1 text-slate-800 lg:hidden"
+                                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg p-2 text-slate-800 hover:bg-slate-100 active:bg-slate-200 transition-colors lg:hidden cursor-pointer shrink-0"
                             >
                                 <PanelIcon open={mobileSidebarOpen} />
                             </button>
-                            <h1 className="truncate text-[0.9375rem] font-semibold tracking-tight text-[#122a50]">
+                            <h1
+                                className="truncate min-w-0 text-[0.9375rem] font-semibold tracking-tight text-[#122a50]"
+                                title={typeof pageTitle === 'string' ? pageTitle : undefined}
+                            >
                                 {pageTitle}
                                 {activeSection === 'patients' && (
                                     <span className="sr-only"> — Patient Registry</span>
@@ -699,40 +730,29 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                             </h1>
                         </div>
 
-                        <div className="relative flex items-center gap-3">
+                        <div ref={userMenuContainerRef} className="relative flex items-center gap-2 sm:gap-3 shrink-0">
                             {resolvedBranch && (
                                 <span
                                     data-testid="header-active-branch-pill"
-                                    className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-700"
+                                    className="inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full bg-slate-100 border border-slate-200 text-[11px] sm:text-xs font-semibold text-slate-700 max-w-[120px] sm:max-w-none shrink-0"
+                                    title={resolvedBranch.name}
                                 >
-                                    <i className="bi bi-geo-alt-fill text-amber-600 text-[11px]" aria-hidden="true" />
-                                    <span className="max-w-36 truncate">{resolvedBranch.name}</span>
+                                    <i className="bi bi-geo-alt-fill text-amber-600 text-[10px] sm:text-[11px] shrink-0" aria-hidden="true" />
+                                    <span className="truncate max-w-[80px] sm:max-w-36">{resolvedBranch.name}</span>
                                 </span>
                             )}
 
-                            <button
-                                type="button"
-                                className="relative inline-flex h-9 w-9 items-center justify-center rounded-full text-slate-800 hover:bg-slate-100"
-                                aria-label="Notifications"
-                            >
-                                <i className="bi bi-bell text-xl" aria-hidden="true" />
-                                <span
-                                    aria-hidden="true"
-                                    className="pointer-events-none absolute top-1 right-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full border-[1.5px] border-white bg-rose-600 px-1 text-[0.6rem] font-bold leading-none text-white"
-                                >
-                                    3
-                                </span>
-                            </button>
-
                             {/* Single Canonical Account & Session Menu Button (Responsive Desktop + Mobile) */}
                             <button
+                                ref={userMenuButtonRef}
                                 type="button"
                                 data-testid="user-menu-button"
                                 onClick={() => setUserMenuOpen((prev) => !prev)}
                                 aria-expanded={userMenuOpen}
+                                aria-controls="user-menu-panel"
                                 aria-haspopup="menu"
                                 aria-label="Account and clinic session menu"
-                                className="inline-flex items-center gap-2 rounded-full sm:rounded-xl border border-slate-200 bg-slate-50/80 hover:bg-slate-100 p-1 sm:px-2.5 sm:py-1.5 text-sm font-semibold text-slate-900 transition"
+                                className="inline-flex items-center gap-2 rounded-full sm:rounded-xl border border-slate-200 bg-slate-50/80 hover:bg-slate-100 p-1 sm:px-2.5 sm:py-1.5 text-sm font-semibold text-slate-900 transition cursor-pointer"
                             >
                                 <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#122a50] text-xs font-bold text-[#c5a059]">
                                     {userName.charAt(0).toUpperCase() || 'U'}
@@ -745,12 +765,16 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
 
                             {/* Canonical Account, Clinic/Branch Switcher & Single Log Out Menu */}
                             <div
+                                id="user-menu-panel"
                                 role="menu"
                                 data-testid="user-menu-panel"
+                                hidden={!userMenuOpen}
+                                inert={!userMenuOpen}
+                                aria-hidden={!userMenuOpen}
                                 className={
                                     userMenuOpen
                                         ? 'absolute right-0 top-full z-[1070] mt-2 w-80 rounded-2xl border border-slate-200 bg-white p-0 shadow-xl'
-                                        : 'sr-only pointer-events-none'
+                                        : 'hidden'
                                 }
                             >
                                 <div className="border-b border-slate-100 px-4 py-3 bg-slate-50/60 rounded-t-2xl">
@@ -929,7 +953,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                         <div className="px-4 pt-4 sm:px-6">
                             <AlertBanner
                                 tone={banner.type}
-                                title={`Subscription Status: ${navigation?.subscription_state ?? 'Notice'}`}
+                                title={`Subscription Status: ${resolvedNavigation?.subscription_state ?? 'Notice'}`}
                             >
                                 {banner.message}
                             </AlertBanner>
@@ -941,13 +965,30 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                         className={
                             activeSection === 'calendar'
                                 ? 'flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden p-0'
-                                : 'flex-1 min-w-0 overflow-x-hidden p-4 sm:p-6 lg:p-8'
+                                : [
+                                      'flex-1 min-w-0 overflow-x-hidden p-4 sm:p-6 lg:p-8',
+                                      !shouldHideBottomNav ? 'pb-24 lg:pb-6' : '',
+                                  ]
+                                      .filter(Boolean)
+                                      .join(' ')
                         }
                     >
                         {children}
                     </main>
                 </div>
             </div>
+
+            {!shouldHideBottomNav && (
+                <MobileBottomNav
+                    user={resolvedUser}
+                    tenant={resolvedTenant}
+                    branch={resolvedBranch}
+                    effectiveAccess={resolvedEffectiveAccess}
+                    capabilities={resolvedCapabilities}
+                    activeSection={activeSection}
+                />
+            )}
         </div>
+    </MotionProvider>
     );
 };

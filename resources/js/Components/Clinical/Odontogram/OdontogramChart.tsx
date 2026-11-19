@@ -1,5 +1,6 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import axios from 'axios';
+import { extractAxiosError } from '@/lib/httpErrors';
 
 export interface ToothHistoryItem {
     id: number;
@@ -102,6 +103,22 @@ export const OdontogramChart: React.FC<OdontogramChartProps> = ({
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+    useEffect(() => {
+        if (!isConditionModalOpen && !inspectTooth) return;
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key !== 'Escape') return;
+            if (inspectTooth) {
+                setInspectTooth(null);
+                return;
+            }
+            if (isConditionModalOpen && !isSubmitting) {
+                setIsConditionModalOpen(false);
+            }
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [isConditionModalOpen, inspectTooth, isSubmitting]);
+
     const sortedSelectedTeeth = useMemo(() => {
         return Array.from(selectedTeeth).sort((a, b) => a - b);
     }, [selectedTeeth]);
@@ -181,8 +198,8 @@ export const OdontogramChart: React.FC<OdontogramChartProps> = ({
             } else {
                 setErrorMessage(res.data?.message || 'Failed to update tooth condition.');
             }
-        } catch (err: any) {
-            setErrorMessage(err.response?.data?.message || err.message || 'Network error updating tooth condition.');
+        } catch (err: unknown) {
+            setErrorMessage(extractAxiosError(err, 'Network error updating tooth condition.'));
         } finally {
             setIsSubmitting(false);
         }
@@ -204,8 +221,8 @@ export const OdontogramChart: React.FC<OdontogramChartProps> = ({
             } else {
                 setErrorMessage(res.data?.message || 'Failed to clear selected teeth.');
             }
-        } catch (err: any) {
-            setErrorMessage(err.response?.data?.message || err.message || 'Network error clearing teeth.');
+        } catch (err: unknown) {
+            setErrorMessage(extractAxiosError(err, 'Network error clearing teeth.'));
         } finally {
             setIsSubmitting(false);
         }
@@ -255,22 +272,27 @@ export const OdontogramChart: React.FC<OdontogramChartProps> = ({
         const bottomSurface = arch === 'upper' ? 'L' : 'B';
 
         return (
-            <div
+            <button
                 key={num}
+                type="button"
                 data-testid={`tooth-item-${num}`}
+                aria-pressed={isSelected}
+                aria-label={`Tooth ${num}: ${conditionConfig.label}${data.surfaces.length > 0 ? `, surfaces ${data.surfaces.join(' ')}` : ''}${data.findings.length > 0 ? ` (${data.findings.join('; ')})` : ''}`}
                 onClick={() => toggleToothSelection(num)}
                 onDoubleClick={() => setInspectTooth(data)}
                 onMouseEnter={() => setHoveredTooth(data)}
                 onMouseLeave={() => setHoveredTooth(null)}
-                className={`relative flex flex-col items-center justify-between w-11 h-16 sm:w-12 sm:h-18 p-1 rounded-lg border text-center cursor-pointer select-none transition-all ${conditionConfig.bg} ${conditionConfig.border} ${
+                onFocus={() => setHoveredTooth(data)}
+                onBlur={() => setHoveredTooth(null)}
+                className={`relative flex flex-col items-center justify-between w-11 h-16 sm:w-12 sm:h-18 p-1 rounded-lg border text-center cursor-pointer select-none transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488] focus-visible:ring-offset-1 ${conditionConfig.bg} ${conditionConfig.border} ${
                     isSelected
-                        ? 'ring-2 ring-blue-600 ring-offset-1 border-blue-600 scale-105 shadow-md z-10'
+                        ? 'ring-2 ring-[#0d9488] ring-offset-1 border-[#0d9488] scale-105 shadow-md z-10'
                         : 'hover:-translate-y-0.5 hover:shadow-xs'
                 }`}
                 title={`Tooth ${num}: ${conditionConfig.label}${data.findings.length > 0 ? ` (${data.findings.join('; ')})` : ''}`}
             >
                 {/* Tooth Number & Treatment Status Indicator */}
-                <div className="w-full flex items-center justify-between px-0.5">
+                <span className="w-full flex items-center justify-between px-0.5">
                     <span className={`text-[10px] font-bold leading-none ${data.status === 'missing' ? 'line-through text-slate-200' : conditionConfig.text}`}>
                         {num}
                     </span>
@@ -281,12 +303,12 @@ export const OdontogramChart: React.FC<OdontogramChartProps> = ({
                                     ? 'bg-amber-500'
                                     : data.treatment_status === 'completed'
                                     ? 'bg-emerald-600'
-                                    : 'bg-blue-600'
+                                    : 'bg-[#0d9488]'
                             }`}
                             title={`Treatment Status: ${data.treatment_status}`}
                         />
                     )}
-                </div>
+                </span>
 
                 {/* 5-Surface Interactive Anatomical SVG Diagram (M, D, B/F, L/P, O/I) */}
                 <svg
@@ -386,7 +408,7 @@ export const OdontogramChart: React.FC<OdontogramChartProps> = ({
 
                 {/* Surface / Condition Footer Label */}
                 {data.surfaces.length > 0 && data.status !== 'missing' ? (
-                    <span className="text-[8px] font-mono font-bold tracking-tighter text-blue-900 bg-white/90 px-1 rounded leading-none">
+                    <span className="text-[8px] font-mono font-bold tracking-tighter text-[#122a50] bg-white/90 px-1 rounded leading-none">
                         {data.surfaces.join('')}
                     </span>
                 ) : (
@@ -394,7 +416,7 @@ export const OdontogramChart: React.FC<OdontogramChartProps> = ({
                         {data.status === 'sound' ? 'OK' : data.status.slice(0, 4)}
                     </span>
                 )}
-            </div>
+            </button>
         );
     };
 
@@ -466,9 +488,9 @@ export const OdontogramChart: React.FC<OdontogramChartProps> = ({
                         data-testid="odontogram-add-row-btn"
                         onClick={handleAddRowForSelected}
                         disabled={sortedSelectedTeeth.length === 0 || isLocked}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold shadow-xs transition-colors ${
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold shadow-xs transition-colors cursor-pointer ${
                             sortedSelectedTeeth.length > 0 && !isLocked
-                                ? 'bg-blue-600 text-white hover:bg-blue-700 active:bg-blue-800'
+                                ? 'bg-[#0d9488] text-white hover:bg-[#0f766e] active:bg-[#115e59]'
                                 : 'bg-slate-100 text-slate-400 cursor-not-allowed border border-slate-200'
                         }`}
                         title="Add row in Digital Index Card prefilled with selected tooth numbers"
@@ -641,7 +663,7 @@ export const OdontogramChart: React.FC<OdontogramChartProps> = ({
                 </div>
             </div>
 
-            {/* Hover Tooltip / Detail Strip */}
+            {/* Hover / Focus Tooltip & Keyboard Surface Controls */}
             <div className="px-4 py-3 bg-slate-50/80 border-t border-slate-200 text-xs min-h-[48px] flex items-center justify-between flex-wrap gap-2">
                 {hoveredTooth ? (
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -667,46 +689,77 @@ export const OdontogramChart: React.FC<OdontogramChartProps> = ({
                             </span>
                         )}
                         {hoveredTooth.last_date && (
-                            <span className="text-slate-400 text-[11px]">
+                            <span className="text-slate-500 text-[11px]">
                                 Last recorded: {hoveredTooth.last_date}
                             </span>
                         )}
-                        {hoveredTooth.history.length > 0 && (
-                            <button
-                                type="button"
-                                onClick={() => setInspectTooth(hoveredTooth)}
-                                className="text-blue-600 font-semibold underline"
-                            >
-                                View History ({hoveredTooth.history.length})
-                            </button>
-                        )}
+                        <button
+                            type="button"
+                            onClick={() => setInspectTooth(hoveredTooth)}
+                            className="text-[#0d9488] hover:text-[#0f766e] font-semibold underline cursor-pointer"
+                        >
+                            View History ({hoveredTooth.history.length})
+                        </button>
                     </div>
                 ) : (
-                    <span className="text-slate-400 text-[11px]">
-                        Click any tooth or individual SVG surface (M, O, D, B, L) to select · Double-click tooth to inspect full history · Click &quot;Mark Condition / Surface&quot; or &quot;Add Row for Selected&quot;
+                    <span className="text-slate-500 text-[11px]">
+                        Click or press Space/Enter on any tooth to select · Click an SVG surface (M, O, D, B, L) or use Surface buttons when selected · Double-click tooth or use &quot;View History&quot; to inspect history
                     </span>
+                )}
+                {sortedSelectedTeeth.length > 0 && !isLocked && (
+                    <div className="flex items-center gap-1" role="group" aria-label="Quick surface selection for selected teeth">
+                        <span className="text-[11px] font-semibold text-slate-600 mr-1">Surfaces:</span>
+                        {(['M', 'O', 'D', 'B', 'L'] as const).map((surf) => {
+                            const active = selectedSurfaces.includes(surf);
+                            return (
+                                <button
+                                    key={surf}
+                                    type="button"
+                                    aria-pressed={active}
+                                    onClick={() => toggleSurface(surf)}
+                                    className={`px-2 py-0.5 rounded text-[11px] font-bold border transition-colors cursor-pointer ${
+                                        active
+                                            ? 'bg-[#0d9488] text-white border-[#0d9488]'
+                                            : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                                    }`}
+                                >
+                                    {surf}
+                                </button>
+                            );
+                        })}
+                    </div>
                 )}
             </div>
 
             {/* Modal: Mark Condition, Surfaces & Treatment Sync */}
             {isConditionModalOpen && (
-                <div className="fixed inset-0 z-[1100] overflow-y-auto bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4" role="dialog" aria-modal="true">
-                    <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+                <div
+                    className="fixed inset-0 z-[1100] overflow-y-auto bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby="odontogramConditionModalTitle"
+                    onClick={() => !isSubmitting && setIsConditionModalOpen(false)}
+                >
+                    <div
+                        className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 space-y-4"
+                        onClick={(e) => e.stopPropagation()}
+                    >
                         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                             <div>
-                                <h3 className="text-base font-bold text-slate-900">
+                                <h3 id="odontogramConditionModalTitle" className="text-base font-bold text-slate-900">
                                     Record Tooth Condition &amp; Treatment State
                                 </h3>
                                 <p className="text-xs text-slate-500">
-                                    Selected teeth: <strong className="text-blue-600 font-mono">#{sortedSelectedTeeth.join(', #')}</strong>
+                                    Selected teeth: <strong className="text-[#0d9488] font-mono">#{sortedSelectedTeeth.join(', #')}</strong>
                                 </p>
                             </div>
                             <button
                                 type="button"
+                                aria-label="Close"
                                 onClick={() => setIsConditionModalOpen(false)}
-                                className="text-slate-400 hover:text-slate-600 text-lg font-bold"
+                                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 text-lg font-bold cursor-pointer"
                             >
-                                ✕
+                                &times;
                             </button>
                         </div>
 
@@ -783,9 +836,9 @@ export const OdontogramChart: React.FC<OdontogramChartProps> = ({
                                             key={s.key}
                                             type="button"
                                             onClick={() => toggleSurface(s.key)}
-                                            className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition-all ${
+                                            className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition-all cursor-pointer ${
                                                 active
-                                                    ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                                                    ? 'bg-[#0d9488] text-white border-[#0d9488] shadow-xs'
                                                     : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                                             }`}
                                         >
@@ -888,7 +941,7 @@ export const OdontogramChart: React.FC<OdontogramChartProps> = ({
                                 type="button"
                                 onClick={handleSaveCondition}
                                 disabled={isSubmitting}
-                                className="px-5 py-2 rounded-lg text-xs font-semibold bg-blue-600 text-white hover:bg-blue-700 active:bg-blue-800 shadow-xs disabled:opacity-50"
+                                className="px-5 py-2 rounded-lg text-xs font-semibold bg-[#0d9488] text-white hover:bg-[#0f766e] active:bg-[#115e59] shadow-xs disabled:opacity-50 cursor-pointer"
                             >
                                 {isSubmitting ? 'Saving...' : 'Save Condition'}
                             </button>
@@ -899,14 +952,29 @@ export const OdontogramChart: React.FC<OdontogramChartProps> = ({
 
             {/* Tooth History Drawer / Modal */}
             {inspectTooth && (
-                <div className="fixed inset-0 z-[1100] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4" role="dialog" aria-modal="true">
-                    <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-xl border border-slate-200 space-y-3" data-testid="tooth-history-modal">
+                <div
+                    className="fixed inset-0 z-[1100] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby="odontogramHistoryModalTitle"
+                    onClick={() => setInspectTooth(null)}
+                >
+                    <div
+                        className="bg-white rounded-2xl max-w-md w-full p-5 shadow-xl border border-slate-200 space-y-3"
+                        data-testid="tooth-history-modal"
+                        onClick={(e) => e.stopPropagation()}
+                    >
                         <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
-                            <h4 className="text-sm font-bold text-slate-900">
+                            <h4 id="odontogramHistoryModalTitle" className="text-sm font-bold text-slate-900">
                                 Tooth #{inspectTooth.tooth_number} Clinical History
                             </h4>
-                            <button onClick={() => setInspectTooth(null)} className="text-slate-400 hover:text-slate-600">
-                                ✕
+                            <button
+                                type="button"
+                                aria-label="Close"
+                                onClick={() => setInspectTooth(null)}
+                                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 font-bold cursor-pointer"
+                            >
+                                &times;
                             </button>
                         </div>
                         <div className="max-h-64 overflow-y-auto space-y-2 text-xs">

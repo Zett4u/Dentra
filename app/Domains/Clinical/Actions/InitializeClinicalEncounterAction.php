@@ -4,9 +4,13 @@ namespace App\Domains\Clinical\Actions;
 
 use App\Context\BranchContext;
 use App\Context\TenantContext;
+use App\Domains\Clinical\Support\ClinicalPlanGate;
+use App\Domains\Clinical\Support\LedgerEditLogPresenter;
 use App\Domains\Patient\Services\PatientCryptoService;
+use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Models\ClinicalFollowUp;
 use App\Models\ClinicalNote;
+use App\Models\LedgerEditLog;
 use App\Models\PatientToothRecord;
 use App\Models\PatientVisit;
 use App\Models\User;
@@ -24,8 +28,14 @@ class InitializeClinicalEncounterAction
      */
     public function execute(int $visitId, User $actor): array
     {
-        $tenantId = (int) TenantContext::current()->getTenantId();
-        $branchId = (int) BranchContext::current()->getBranchId();
+        $tenantCtx = TenantContext::current();
+        if (! $tenantCtx) {
+            throw new AccessDeniedHttpException('TENANT_CONTEXT_REQUIRED');
+        }
+
+        $branchCtx = BranchContext::current();
+        $tenantId = (int) $tenantCtx->getTenantId();
+        $branchId = (int) ($branchCtx?->getBranchId() ?? 0);
 
         $visit = PatientVisit::where('id', $visitId)
             ->where('tenant_id', $tenantId)
@@ -42,9 +52,10 @@ class InitializeClinicalEncounterAction
             throw new NotFoundHttpException('Encounter visit not found.');
         }
 
-        $tenantCtx = TenantContext::current();
-        $branchCtx = BranchContext::current();
-        $actorRole = $tenantCtx?->getRole() ?: $actor->role;
+        $effectiveAccess = app(EntitlementResolver::class)->resolveForTenant($tenantId);
+        ClinicalPlanGate::assertAllowed($effectiveAccess, false);
+
+        $actorRole = $tenantCtx->getRole() ?: $actor->role;
         $isAdminRole = in_array($actorRole, ['admin', 'org_owner', 'branch_admin'], true)
             || ($branchCtx?->isOrgAdminBypass() ?? false);
 
@@ -103,14 +114,20 @@ class InitializeClinicalEncounterAction
             ->orderBy('created_at', 'asc')
             ->get();
 
-        // Load Treatment Ledger Rows & Running Balance (S1-09.3)
-        $currentLedgerRows = VisitTreatmentLedger::where('visit_id', $visit->id)
+        // Load Treatment Ledger Rows & Running Balance in 1 consolidated fetch (PERF-06)
+        $allActiveLedger = VisitTreatmentLedger::where('patient_id', $visit->patient_id)
             ->where('tenant_id', $tenantId)
             ->where('is_deleted', false)
-            ->orderBy('sort_order')
-            ->orderBy('id')
-            ->with(['doctor', 'signer'])
+            ->with(['doctor', 'signer', 'visit:id,clinical_summary'])
             ->get();
+
+        $currentLedgerRows = $allActiveLedger
+            ->where('visit_id', $visit->id)
+            ->sortBy([
+                ['sort_order', 'asc'],
+                ['id', 'asc'],
+            ])
+            ->values();
 
         $visitFee = (float) $currentLedgerRows->sum('fee');
         $visitDiscount = (float) $currentLedgerRows->sum('discount_amount');
@@ -118,25 +135,33 @@ class InitializeClinicalEncounterAction
         $visitPaid = (float) $currentLedgerRows->sum('paid_amount');
         $visitBalance = max(0, $visitNet - $visitPaid);
 
-        $patientHistoryLedger = VisitTreatmentLedger::where('patient_id', $visit->patient_id)
-            ->where('tenant_id', $tenantId)
-            ->where('is_deleted', false)
+        $patientHistoryLedger = $allActiveLedger
             ->where('visit_id', '!=', $visit->id)
-            ->orderBy('ledger_date', 'desc')
-            ->orderBy('id', 'desc')
-            ->with(['doctor', 'signer'])
-            ->get();
+            ->sort(function (VisitTreatmentLedger $a, VisitTreatmentLedger $b): int {
+                $dateCmp = strcmp(
+                    (string) ($b->ledger_date?->format('Y-m-d') ?? ''),
+                    (string) ($a->ledger_date?->format('Y-m-d') ?? '')
+                );
 
-        $allActiveLedger = VisitTreatmentLedger::where('patient_id', $visit->patient_id)
-            ->where('tenant_id', $tenantId)
-            ->where('is_deleted', false)
-            ->get();
+                return $dateCmp !== 0 ? $dateCmp : ($b->id <=> $a->id);
+            })
+            ->values();
 
         $lifetimeFee = (float) $allActiveLedger->sum('fee');
         $lifetimeDiscount = (float) $allActiveLedger->sum('discount_amount');
         $lifetimeNet = max(0, $lifetimeFee - $lifetimeDiscount);
         $lifetimePaid = (float) $allActiveLedger->sum('paid_amount');
         $runningBalance = max(0, $lifetimeNet - $lifetimePaid);
+
+        $editLogs = LedgerEditLog::where('tenant_id', $tenantId)
+            ->where('patient_id', $visit->patient_id)
+            ->with('editor')
+            ->orderByDesc('id')
+            ->limit(50)
+            ->get()
+            ->map(static fn (LedgerEditLog $log) => LedgerEditLogPresenter::format($log))
+            ->values()
+            ->all();
 
         // Load 52-Tooth Odontogram Chart (32 Permanent + 20 Primary, S1-10.1, Manual pp. 68–79)
         $odontogramAction = new GetPatientOdontogramAction();
@@ -150,15 +175,14 @@ class InitializeClinicalEncounterAction
         }
 
         // Previous outstanding balance before this visit
-        $previousRows = $allActiveLedger->where('visit_id', '!=', $visit->id);
-        $prevNet = max(0, (float) $previousRows->sum('fee') - (float) $previousRows->sum('discount_amount'));
-        $prevPaid = (float) $previousRows->sum('paid_amount');
+        $prevNet = max(0, (float) $patientHistoryLedger->sum('fee') - (float) $patientHistoryLedger->sum('discount_amount'));
+        $prevPaid = (float) $patientHistoryLedger->sum('paid_amount');
         $previousBalance = max(0, $prevNet - $prevPaid);
 
         $cryptoService = app(PatientCryptoService::class);
-        $allergiesText = $cryptoService->decryptClinicalText($visit->patient->allergies_ciphertext) ?? '';
-        $medicalAlertsText = $cryptoService->decryptClinicalText($visit->patient->medical_alerts_ciphertext) ?? '';
-        $emergencyContactPhone = $visit->patient->emergency_contact_phone_ciphertext
+        $allergiesText = $cryptoService->decryptClinicalText($visit->patient?->allergies_ciphertext) ?? '';
+        $medicalAlertsText = $cryptoService->decryptClinicalText($visit->patient?->medical_alerts_ciphertext) ?? '';
+        $emergencyContactPhone = $visit->patient?->emergency_contact_phone_ciphertext
             ? $cryptoService->decryptEmergencyPhone($visit->patient->emergency_contact_phone_ciphertext)
             : null;
 
@@ -217,13 +241,11 @@ class InitializeClinicalEncounterAction
             ->values()
             ->all();
 
-        $pendingLedgerPlans = VisitTreatmentLedger::where('tenant_id', $tenantId)
-            ->where('patient_id', $visit->patient_id)
-            ->where('is_deleted', false)
+        $pendingLedgerPlans = $allActiveLedger
             ->where('status', 'planned')
-            ->orderByDesc('id')
-            ->limit(25)
-            ->get()
+            ->sortByDesc('id')
+            ->take(25)
+            ->values()
             ->map(fn ($row) => [
                 'source' => 'ledger',
                 'id' => (int) $row->id,
@@ -310,21 +332,21 @@ class InitializeClinicalEncounterAction
                 'balance_due' => (float) ($visit->balance_due ?? 0),
             ],
             'patient' => [
-                'id' => $visit->patient->id,
-                'name' => $visit->patient->full_name,
-                'first_name' => $visit->patient->first_name,
-                'last_name' => $visit->patient->last_name,
-                'chart_number' => $visit->patient->chart_number,
-                'date_of_birth' => $visit->patient->dob?->format('Y-m-d'),
-                'gender' => $visit->patient->gender,
-                'contact_number' => $visit->patient->phone,
-                'emergency_contact' => $visit->patient->emergency_contact_name,
+                'id' => $visit->patient?->id ?? $visit->patient_id,
+                'name' => $visit->patient?->full_name ?? 'Patient',
+                'first_name' => $visit->patient?->first_name ?? '',
+                'last_name' => $visit->patient?->last_name ?? '',
+                'chart_number' => $visit->patient?->chart_number,
+                'date_of_birth' => $visit->patient?->dob?->format('Y-m-d'),
+                'gender' => $visit->patient?->gender,
+                'contact_number' => $visit->patient?->phone,
+                'emergency_contact' => $visit->patient?->emergency_contact_name,
                 'emergency_contact_phone' => $emergencyContactPhone,
                 'allergies' => $this->splitClinicalList($allergiesText),
                 'medical_alerts' => $this->splitClinicalList($medicalAlertsText),
                 'allergies_text' => $allergiesText,
                 'medical_alerts_text' => $medicalAlertsText,
-                'medical_alerts_updated_at' => $visit->patient->medical_alerts_updated_at?->toIso8601String(),
+                'medical_alerts_updated_at' => $visit->patient?->medical_alerts_updated_at?->toIso8601String(),
             ],
             'treating_doctor' => [
                 'id' => $visit->treatingDoctor?->id ?? $visit->treating_doctor_id,
@@ -372,7 +394,7 @@ class InitializeClinicalEncounterAction
                     'amendment_text' => $a->amendment_text,
                     'reason' => $a->reason,
                     'signed_at' => $a->signed_at?->toIso8601String(),
-                    'doctor_name' => $a->doctor->name,
+                    'doctor_name' => $a->doctor?->name ?? 'Attending Dentist',
                 ])->values()->all(),
             ],
             'attachments' => $attachments->map(fn ($att) => [
@@ -384,7 +406,7 @@ class InitializeClinicalEncounterAction
                 'file_size' => $att->file_size,
                 'mime_type' => $att->mime_type,
                 'view_url' => route('app.clinical.attachments.show', ['visit' => $visit->id, 'attachment' => $att->id]),
-                'uploaded_at' => $att->created_at->toIso8601String(),
+                'uploaded_at' => $att->created_at?->toIso8601String(),
                 'uploader_name' => $att->uploader?->name,
             ])->values()->all(),
             'ledger' => [
@@ -407,7 +429,7 @@ class InitializeClinicalEncounterAction
                     'status' => $r->status ?? ($visit->status === 'completed' ? 'locked' : 'in_progress'),
                     'tdy' => (bool) ($r->tdy ?? false),
                     'previous_balance' => round((float) ($r->previous_balance ?? $previousBalance), 2),
-                    'remarks' => $r->remarks ?? $r->visit?->clinical_summary ?? '',
+                    'remarks' => $r->remarks ?? $visit->clinical_summary ?? '',
                     'source' => ($r->created_at && $r->created_at->lt('2026-10-01')) ? 'legacy_v1' : 'v2_cloud',
                     'created_at' => $r->created_at?->toIso8601String(),
                 ])->values()->all(),
@@ -449,6 +471,7 @@ class InitializeClinicalEncounterAction
                     'lifetime_paid' => round($lifetimePaid, 2),
                     'running_balance' => round($runningBalance, 2),
                 ],
+                'edit_logs' => $editLogs,
             ],
             'odontogram' => $odontogramData,
             'patient_history' => [

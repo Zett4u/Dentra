@@ -447,6 +447,10 @@ class PatientDirectoryController extends Controller
         $branchId = $branchContext?->getBranchId();
         $isOrgAdminBypass = $branchContext?->isOrgAdminBypass() ?? false;
         $actorRole = $this->assignmentService->resolveActorRole($user, $tenantContext);
+        $effectiveAccess = app(\App\Domains\Subscription\Contracts\EntitlementResolver::class)->resolveForTenant($tenantId);
+        $canReadClinical = strtolower($effectiveAccess->getPlanCode()) !== 'clinic-starter'
+            && $effectiveAccess->hasFeature('emr')
+            && $this->capabilityResolver->can($user, 'clinical_records.read', $tenantContext, $branchContext);
 
         $filter = (string) $request->query('filter', 'all');
         if (! in_array($filter, ['all', 'services', 'transfers', 'visits'], true)) {
@@ -552,6 +556,7 @@ class PatientDirectoryController extends Controller
                 }
                 $docName = User::formatDoctorName($row->doctor, 'Clinic Dentist');
                 $patientName = trim("{$row->patient->last_name}, {$row->patient->first_name}");
+                $netFeeFormatted = '₱'.number_format(max(0.0, (float) $row->fee - (float) $row->discount_amount), 2);
                 $feed->push([
                     'id' => 'feed-svc-'.$row->id,
                     'type' => 'services',
@@ -559,8 +564,10 @@ class PatientDirectoryController extends Controller
                     'patient_id' => (int) $row->patient->id,
                     'patient_name' => $patientName,
                     'chart_number' => (string) $row->patient->chart_number,
-                    'title' => (string) $row->finding,
-                    'description' => 'Tooth: '.($row->tooth_number ?: 'General').' • Net Fee: ₱'.number_format(max(0.0, (float) $row->fee - (float) $row->discount_amount), 2),
+                    'title' => $canReadClinical ? (string) $row->finding : 'Treatment Service (Clinical details restricted)',
+                    'description' => $canReadClinical
+                        ? 'Tooth: '.($row->tooth_number ?: 'General').' • Net Fee: '.$netFeeFormatted
+                        : 'Net Fee: '.$netFeeFormatted.' • Clinical details restricted',
                     'actor_name' => $docName,
                     'occurred_at' => $row->created_at?->toIso8601String(),
                 ]);
@@ -588,7 +595,9 @@ class PatientDirectoryController extends Controller
                     'patient_name' => $patientName,
                     'chart_number' => (string) $visit->patient->chart_number,
                     'title' => 'Clinical Visit #'.$visit->id.' ('.strtoupper((string) $visit->status).')',
-                    'description' => $visit->clinical_summary ?: ($visit->chief_complaint ?: 'Chairside clinical visit'),
+                    'description' => $canReadClinical
+                        ? ($visit->clinical_summary ?: ($visit->chief_complaint ?: 'Chairside clinical visit'))
+                        : 'Chairside clinical visit (Clinical summary restricted)',
                     'actor_name' => $docName,
                     'occurred_at' => $visit->started_at?->toIso8601String() ?? $visit->created_at?->toIso8601String(),
                 ]);

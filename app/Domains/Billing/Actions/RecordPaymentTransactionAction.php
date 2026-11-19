@@ -5,8 +5,11 @@ namespace App\Domains\Billing\Actions;
 use App\Context\TenantContext;
 use App\Domains\Billing\Services\TenantSequenceService;
 use App\Models\Invoice;
+use App\Models\LedgerEditLog;
 use App\Models\PaymentTransaction;
 use App\Models\User;
+use App\Models\VisitTreatmentLedger;
+use App\Services\Audit\SecurityAuditService;
 use DomainException;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
@@ -35,7 +38,7 @@ class RecordPaymentTransactionAction
      */
     public function execute(Invoice $invoice, User $actor, array $payload): array
     {
-        $tenantId = (int) TenantContext::current()->getTenantId();
+        $tenantId = (int) TenantContext::require()->getTenantId();
         if ((int) $invoice->tenant_id !== $tenantId) {
             throw new AccessDeniedHttpException('Cross-tenant payment recording is strictly denied.');
         }
@@ -81,13 +84,14 @@ class RecordPaymentTransactionAction
                 }
             }
 
-            // Invariant: Database-backed idempotency key check
+            // Invariant: Database-backed idempotency key check (DB-07: escape LIKE wildcards safely across dialects)
             $idempotencyKey = ! empty($payload['idempotency_key']) ? trim((string) $payload['idempotency_key']) : null;
-            if ($idempotencyKey) {
+            if ($idempotencyKey !== null && $idempotencyKey !== '') {
+                $escapedKey = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $idempotencyKey);
                 $idempotentExists = PaymentTransaction::where('tenant_id', $tenantId)
-                    ->where(function ($q) use ($idempotencyKey) {
+                    ->where(function ($q) use ($idempotencyKey, $escapedKey) {
                         $q->where('reference_number', $idempotencyKey)
-                            ->orWhere('notes', 'LIKE', "%[idempotency:{$idempotencyKey}]%");
+                            ->orWhereRaw("notes LIKE ? ESCAPE '!'", ["%[idempotency:{$escapedKey}]%"]);
                     })
                     ->exists();
 
@@ -150,12 +154,14 @@ class RecordPaymentTransactionAction
             // Sync payment settlement back to linked Digital Index Card (VisitTreatmentLedger) rows
             if ($lockedInvoice->visit_id) {
                 $remainingToApply = $amount;
-                $ledgerRows = \App\Models\VisitTreatmentLedger::where('tenant_id', $tenantId)
+                $ledgerRows = VisitTreatmentLedger::where('tenant_id', $tenantId)
                     ->where('visit_id', $lockedInvoice->visit_id)
                     ->where('is_deleted', false)
                     ->orderBy('sort_order')
                     ->lockForUpdate()
                     ->get();
+
+                $posAuditReason = trim((string) ($payload['reason'] ?? "POS Payment {$paymentNumber}"));
 
                 foreach ($ledgerRows as $row) {
                     if ($remainingToApply <= 0.001) {
@@ -173,11 +179,26 @@ class RecordPaymentTransactionAction
                     $row->update([
                         'paid_amount' => $updatedPaid,
                     ]);
+
+                    LedgerEditLog::create([
+                        'tenant_id' => $tenantId,
+                        'branch_id' => (int) ($row->branch_id ?: $lockedInvoice->branch_id),
+                        'ledger_id' => (int) $row->id,
+                        'visit_id' => (int) $lockedInvoice->visit_id,
+                        'patient_id' => (int) $lockedInvoice->patient_id,
+                        'doctor_id' => (int) ($row->doctor_id ?: $lockedInvoice->doctor_id ?: $actor->id),
+                        'field_changed' => 'paid_amount',
+                        'old_value' => number_format($rowPaid, 2, '.', ''),
+                        'new_value' => number_format($updatedPaid, 2, '.', ''),
+                        'edit_reason' => $posAuditReason !== '' ? $posAuditReason : "POS Payment {$paymentNumber}",
+                        'edited_by_user_id' => (int) $actor->id,
+                    ]);
+
                     $remainingToApply = round($remainingToApply - $applied, 2);
                 }
             }
 
-            app(\App\Services\Audit\SecurityAuditService::class)->logSecurityEvent(
+            app(SecurityAuditService::class)->logSecurityEvent(
                 actorType: 'user',
                 actorId: (int) $actor->id,
                 action: 'billing.payment.recorded',

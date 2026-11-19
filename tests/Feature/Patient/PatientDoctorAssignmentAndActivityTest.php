@@ -810,10 +810,24 @@ class PatientDoctorAssignmentAndActivityTest extends TestCase
             'is_deleted' => false,
         ]);
 
-        // Per-patient activity returns both transfer and service events and supports filters
+        \App\Models\LedgerEditLog::create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'visit_id' => $visit1->id,
+            'patient_id' => $assignedToDoc1->id,
+            'doctor_id' => $this->doctorA1->id,
+            'field_changed' => 'procedure_added',
+            'new_value' => json_encode(['finding' => 'Composite Filling (MOD)', 'fee' => 2500]),
+            'edit_reason' => 'Initial charting',
+            'edited_by_user_id' => $this->doctorA1->id,
+        ]);
+
+        // Per-patient activity returns both transfer and service events (including ledger_audit) and supports filters
         $resPatientAll = $this->actingClinic($this->staffA1)->getJson("/app/patients/{$assignedToDoc1->id}/activity");
         $resPatientAll->assertOk()->assertJsonPath('success', true);
-        $this->assertGreaterThanOrEqual(3, count($resPatientAll->json('activity')));
+        $this->assertGreaterThanOrEqual(4, count($resPatientAll->json('activity')));
+        $categories = collect($resPatientAll->json('activity'))->pluck('category')->all();
+        $this->assertContains('ledger_audit', $categories);
 
         $resTransfersOnly = $this->actingClinic($this->staffA1)->getJson("/app/patients/{$assignedToDoc1->id}/activity?filter=transfers");
         $resTransfersOnly->assertOk();

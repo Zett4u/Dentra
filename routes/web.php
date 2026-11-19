@@ -18,6 +18,7 @@ use App\Http\Controllers\Web\DentistStatusController;
 use App\Http\Controllers\Web\DoctorCommandCenterController;
 use App\Http\Controllers\Web\FollowUpCenterController;
 use App\Http\Controllers\Web\FrontendFoundationController;
+use App\Http\Controllers\Web\MobileHomeController;
 use App\Http\Controllers\Web\PatientAppointmentConfirmationController;
 use App\Http\Controllers\Web\PatientDirectoryController;
 use App\Http\Controllers\Web\PatientPackageController;
@@ -42,38 +43,43 @@ Route::get('/', [FrontendFoundationController::class, 'root'])->name('home');
 Route::get('/health', HealthCheckController::class)->name('web.health');
 
 // External Identity Provider: OIDC Authorization Code Flow with PKCE S256
-Route::get('/auth/xoftware-redirect', [XoftwareOAuthController::class, 'redirect'])->name('web.auth.xoftware.redirect');
+Route::get('/auth/xoftware-redirect', [XoftwareOAuthController::class, 'redirect'])->middleware('throttle:20,1')->name('web.auth.xoftware.redirect');
 Route::get('/auth/xoftware-callback', [XoftwareOAuthController::class, 'callback'])->name('web.auth.xoftware.callback.get');
-Route::post('/auth/xoftware-callback', [XoftwareOAuthController::class, 'exchangeCode'])->name('web.auth.xoftware.callback');
+Route::post('/auth/xoftware-callback', [XoftwareOAuthController::class, 'exchangeCode'])->middleware('throttle:10,1')->name('web.auth.xoftware.callback');
 
-// Session Termination
-Route::match(['get', 'post'], '/logout', [XoftwareOAuthController::class, 'logout'])->name('logout');
+// Session Termination (POST-only logout; GET safely redirects home without mutating session)
+Route::post('/logout', [XoftwareOAuthController::class, 'logout'])->name('logout');
+Route::get('/logout', fn () => redirect()->route('home'));
 
 // Public Authentication Gateway (Inertia v2)
 Route::get('/login', [FrontendFoundationController::class, 'loginNotice'])->name('login');
-Route::post('/login', [XoftwareOAuthController::class, 'directLogin'])->name('login.post');
+Route::post('/login', [XoftwareOAuthController::class, 'directLogin'])->middleware('throttle:20,1')->name('login.post');
 
 // Public Password Reset Loop
-Route::get('/reset-password/{token}', [PasswordResetController::class, 'showResetForm'])->name('password.reset');
+Route::get('/reset-password/{token}', [PasswordResetController::class, 'showResetForm'])->middleware('throttle:20,1')->name('password.reset');
 Route::post('/reset-password', [PasswordResetController::class, 'resetPassword'])->middleware('throttle:10,1')->name('password.update');
 
 // S1-07.4 Public Patient Appointment Confirmation Loop
-Route::get('/confirm-appointment', [PatientAppointmentConfirmationController::class, 'show'])->name('web.appointment.confirm.view');
+Route::get('/confirm-appointment', [PatientAppointmentConfirmationController::class, 'show'])->middleware('throttle:30,1')->name('web.appointment.confirm.view');
 Route::post('/confirm-appointment', [PatientAppointmentConfirmationController::class, 'confirm'])->middleware('throttle:20,1')->name('web.appointment.confirm.submit');
 
 // S1-08.3 Public Waiting TV Display (Zero-PHI Waiting Room Screen)
-Route::get('/display/{tenantSlug}/{branchSlug}', [PublicQueueDisplayController::class, 'display'])->name('web.queue.display');
-Route::get('/display/{tenantSlug}/{branchSlug}/state', [PublicQueueDisplayController::class, 'publicState'])->name('web.queue.display.state');
+Route::get('/display/{tenantSlug}/{branchSlug}', [PublicQueueDisplayController::class, 'display'])->middleware('throttle:120,1')->name('web.queue.display');
+Route::get('/display/{tenantSlug}/{branchSlug}/state', [PublicQueueDisplayController::class, 'publicState'])->middleware('throttle:120,1')->name('web.queue.display.state');
 
 // Non-Production Development Session Helper (Hard-blocked with 404 outside local/testing)
 Route::post('/dev/session-login', [FrontendFoundationController::class, 'establishDevSession'])->name('dev.session.login');
 
 // Workforce Invitation Inspection & Acceptance (Central-backed identity required for acceptance)
-Route::get('/invitations/workforce/{token}', [FrontendFoundationController::class, 'showWorkforceInvitation'])->name('web.invitations.workforce.show');
-Route::post('/invitations/workforce/{token}/accept', [FrontendFoundationController::class, 'acceptWorkforceInvitation'])->middleware('auth')->name('web.invitations.workforce.accept');
+Route::get('/invitations/workforce/{token}', [FrontendFoundationController::class, 'showWorkforceInvitation'])->middleware('throttle:20,1')->name('web.invitations.workforce.show');
+Route::post('/invitations/workforce/{token}/accept', [FrontendFoundationController::class, 'acceptWorkforceInvitation'])->middleware(['auth', 'throttle:20,1'])->name('web.invitations.workforce.accept');
 
 // Authenticated Clinic Frontend Shell & Clinical Operations
 Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.access'])->prefix('app')->group(function () {
+    // Stage 8 Mobile Navigation & Command Center
+    Route::get('/home', [MobileHomeController::class, 'index'])->name('app.home');
+    Route::get('/more', [MobileHomeController::class, 'more'])->name('app.more');
+
     // Active Branch & Clinic Organization Switching (Non-Logout Context Switchers)
     Route::post('/context/switch-branch', [FrontendFoundationController::class, 'switchBranch'])->name('app.context.switch-branch');
     Route::post('/context/switch-tenant', [FrontendFoundationController::class, 'switchTenant'])->name('app.context.switch-tenant');

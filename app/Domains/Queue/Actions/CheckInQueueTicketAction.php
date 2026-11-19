@@ -184,7 +184,7 @@ class CheckInQueueTicketAction
             $activeTicket = QueueTicket::where('tenant_id', $tenantId)
                 ->where('branch_id', $branchId)
                 ->where('patient_id', $patientId)
-                ->whereDate('queue_date', $today)
+                ->where('queue_date', $today)
                 ->whereIn('status', ['waiting', 'current', 'pending'])
                 ->lockForUpdate()
                 ->first();

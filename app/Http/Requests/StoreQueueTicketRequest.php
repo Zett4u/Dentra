@@ -5,6 +5,7 @@ namespace App\Http\Requests;
 use App\Context\BranchContext;
 use App\Context\TenantContext;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
+use App\Models\Appointment;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 
@@ -15,16 +16,59 @@ class StoreQueueTicketRequest extends FormRequest
      */
     public function authorize(): bool
     {
+        $user = $this->user();
         $tenantContext = TenantContext::current();
-        if (! $tenantContext) {
+        $branchContext = BranchContext::current();
+
+        if (! $user || ! $tenantContext || ! $branchContext) {
             return false;
         }
 
-        $branchContext = BranchContext::current();
         $resolver = app(CapabilityResolver::class);
 
-        return $resolver->can($this->user(), 'appointments.create', $tenantContext, $branchContext)
-            || $resolver->can($this->user(), 'appointments.manage_status', $tenantContext, $branchContext);
+        if ($resolver->can($user, 'queue.manage', $tenantContext, $branchContext)) {
+            return true;
+        }
+
+        // Strict legacy DCC parity: allow a doctor without queue.manage to directly check in
+        // ONLY their own scheduled appointment in the active tenant and branch (never walk-ins
+        // and never another dentist's appointment).
+        if ($tenantContext->getRole() !== 'doctor') {
+            return false;
+        }
+
+        if (! $resolver->can($user, 'appointments.manage_status', $tenantContext, $branchContext)) {
+            return false;
+        }
+
+        if (
+            $this->boolean('is_walk_in')
+            || $this->filled('walk_in_intake_id')
+            || $this->input('queue_type') === 'walk_in'
+        ) {
+            return false;
+        }
+
+        $appointmentId = $this->integer('appointment_id');
+        if ($appointmentId <= 0) {
+            return false;
+        }
+
+        if ($this->filled('dentist_user_id') && (int) $this->input('dentist_user_id') !== (int) $user->id) {
+            return false;
+        }
+
+        $appointmentQuery = Appointment::query()
+            ->where('id', $appointmentId)
+            ->where('tenant_id', $tenantContext->getTenantId())
+            ->where('branch_id', $branchContext->getBranchId())
+            ->where('dentist_user_id', (int) $user->id);
+
+        if ($this->filled('patient_id')) {
+            $appointmentQuery->where('patient_id', $this->integer('patient_id'));
+        }
+
+        return $appointmentQuery->exists();
     }
 
     /**

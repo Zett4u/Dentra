@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Head, router } from '@inertiajs/react';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
+import { Modal } from '@/Components/ui/Modal';
 
 interface AuditEventRow {
   id: string;
@@ -93,7 +94,7 @@ export default function AuditLogs({
                   setModuleFilter(m.id);
                   applyFilters(m.id);
                 }}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
+                className={`px-3 py-2 md:py-1.5 min-h-[44px] md:min-h-8 rounded-xl text-xs font-bold transition ${
                   moduleFilter === m.id
                     ? 'bg-[#122a50] text-white'
                     : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
@@ -113,7 +114,7 @@ export default function AuditLogs({
                 data-testid="audit-actor-filter"
                 value={actorFilter}
                 onChange={(e) => setActorFilter(Number(e.target.value))}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                className="w-full px-3 py-2 min-h-[44px] md:min-h-9 rounded-xl border border-slate-300 text-base sm:text-xs"
               >
                 <option value={0}>All Workforce Users</option>
                 {workforceUsers.map((u) => (
@@ -134,7 +135,7 @@ export default function AuditLogs({
                 value={actionFilter}
                 onChange={(e) => setActionFilter(e.target.value)}
                 placeholder="e.g. void, reschedule, odontogram..."
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                className="w-full px-3 py-2 min-h-[44px] md:min-h-9 rounded-xl border border-slate-300 text-base sm:text-xs"
               />
             </div>
 
@@ -146,7 +147,7 @@ export default function AuditLogs({
                 type="date"
                 value={dateFrom}
                 onChange={(e) => setDateFrom(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                className="w-full px-3 py-2 min-h-[44px] md:min-h-9 rounded-xl border border-slate-300 text-base sm:text-xs"
               />
             </div>
 
@@ -158,7 +159,7 @@ export default function AuditLogs({
                 type="date"
                 value={dateTo}
                 onChange={(e) => setDateTo(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                className="w-full px-3 py-2 min-h-[44px] md:min-h-9 rounded-xl border border-slate-300 text-base sm:text-xs"
               />
             </div>
 
@@ -167,7 +168,7 @@ export default function AuditLogs({
                 type="button"
                 data-testid="audit-apply-filters"
                 onClick={() => applyFilters()}
-                className="w-full px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800"
+                className="w-full px-4 py-2 min-h-[44px] md:min-h-9 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 transition"
               >
                 Apply Audit Filters
               </button>
@@ -177,7 +178,7 @@ export default function AuditLogs({
 
         {/* Audit Events Table */}
         <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs">
-          <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
+          <div className="px-5 py-3.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
             <div className="text-xs font-bold uppercase tracking-wider text-slate-700">
               Append-Only Clinical &amp; Security Audit Stream ({events.length} events)
             </div>
@@ -186,7 +187,8 @@ export default function AuditLogs({
             </span>
           </div>
 
-          <div className="overflow-x-auto">
+          {/* Desktop Table View */}
+          <div className="hidden md:block overflow-x-auto -mx-3 px-3 sm:mx-0 sm:px-0">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-500">
@@ -238,7 +240,7 @@ export default function AuditLogs({
                         <button
                           type="button"
                           onClick={() => setSelectedEvent(ev)}
-                          className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-[11px]"
+                          className="px-2.5 py-1 min-h-[32px] rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-[11px]"
                         >
                           JSON Payload
                         </button>
@@ -249,51 +251,80 @@ export default function AuditLogs({
               </tbody>
             </table>
           </div>
+
+          {/* Mobile Stacked Cards View (< 768px) */}
+          <div className="md:hidden divide-y divide-slate-100" data-testid="audit-mobile-cards-list">
+            {events.length === 0 ? (
+              <div className="py-12 text-center text-slate-400 text-xs">
+                No audit records match the selected filters.
+              </div>
+            ) : (
+              events.map((ev) => (
+                <div key={ev.id} className="p-4 space-y-2.5 text-xs">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="font-mono font-bold text-slate-900">{ev.action}</div>
+                      <div className="text-[10px] text-slate-400 font-mono">
+                        {ev.occurred_at ? new Date(ev.occurred_at).toLocaleString() : '—'}
+                      </div>
+                    </div>
+                    <span className="shrink-0 px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-slate-100 text-slate-700">
+                      {ev.module}
+                    </span>
+                  </div>
+
+                  <div className="text-slate-600 font-medium leading-relaxed bg-slate-50 p-2.5 rounded-xl">
+                    {ev.summary}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <div className="text-[11px] text-slate-500 font-mono">
+                      By: <span className="font-bold text-slate-800">{ev.actor_name}</span> • {ev.resource_type}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedEvent(ev)}
+                      className="inline-flex items-center justify-center min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs"
+                    >
+                      Inspect JSON
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
         </div>
       </div>
 
       {/* Inspect Audit Context Modal */}
-      {selectedEvent && (
-        <div
-          className="fixed inset-0 z-[1100] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
-          data-testid="audit-event-modal"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl border border-slate-200 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900 font-mono">
-                  {selectedEvent.action}
-                </h3>
-                <p className="text-xs text-slate-500">
-                  Actor: {selectedEvent.actor_name} • {selectedEvent.occurred_at}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedEvent(null)}
-                className="text-slate-400 hover:text-slate-600 font-bold"
-              >
-                ✕
-              </button>
-            </div>
+      <Modal
+        isOpen={Boolean(selectedEvent)}
+        onClose={() => setSelectedEvent(null)}
+        title={selectedEvent ? <span className="font-mono text-sm">{selectedEvent.action}</span> : undefined}
+        subtitle={
+          selectedEvent
+            ? `Actor: ${selectedEvent.actor_name} • ${selectedEvent.occurred_at ?? '—'}`
+            : undefined
+        }
+        ariaLabel="Audit Event Details"
+        size="lg"
+        testId="audit-event-modal"
+        bodyClassName="space-y-4"
+        primaryAction={{
+          label: 'Close',
+          onClick: () => setSelectedEvent(null),
+          variant: 'primary',
+        }}
+      >
+        {selectedEvent && (
+          <>
             <div className="text-xs text-slate-700 font-medium">{selectedEvent.summary}</div>
             <pre className="bg-slate-900 text-emerald-400 p-4 rounded-xl text-[11px] font-mono overflow-x-auto max-h-72">
               {JSON.stringify(selectedEvent.context, null, 2)}
             </pre>
-            <div className="flex justify-end">
-              <button
-                type="button"
-                onClick={() => setSelectedEvent(null)}
-                className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold"
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </Modal>
     </AppShellLayout>
   );
 }

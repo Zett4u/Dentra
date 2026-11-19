@@ -1,4 +1,7 @@
 import React, { useState, useEffect } from 'react';
+import { getCsrfToken } from '@/lib/csrf';
+import { formatPeso } from '@/lib/formatPeso';
+import { extractAxiosError, safeJson } from '@/lib/httpErrors';
 
 export interface ActivePackageData {
     id: number;
@@ -82,6 +85,7 @@ export default function PatientPackageTab({
     onPaymentRecorded,
 }: PatientPackageTabProps) {
     const [isLoading, setIsLoading] = useState(true);
+    const [loadError, setLoadError] = useState<string | null>(null);
     const [activePackage, setActivePackage] = useState<ActivePackageData | null>(null);
     const [packageHistory, setPackageHistory] = useState<ActivePackageData[]>([]);
     const [availablePackages, setAvailablePackages] = useState<AvailablePackageItem[]>([]);
@@ -93,6 +97,7 @@ export default function PatientPackageTab({
     // Enroll Form
     const [selectedPackageId, setSelectedPackageId] = useState<number | ''>('');
     const [enrollNotes, setEnrollNotes] = useState('');
+    const [replacementReason, setReplacementReason] = useState('');
     const [isEnrolling, setIsEnrolling] = useState(false);
     const [enrollError, setEnrollError] = useState<string | null>(null);
 
@@ -105,20 +110,27 @@ export default function PatientPackageTab({
 
     const fetchPackageDetails = async () => {
         setIsLoading(true);
+        setLoadError(null);
         try {
             const res = await fetch(`/app/patients/${patientId}/packages`, {
                 headers: {
                     Accept: 'application/json',
                 },
             });
-            if (res.ok) {
-                const data = await res.json();
-                setActivePackage(data.active_package || null);
-                setPackageHistory(data.package_history || []);
-                setAvailablePackages(data.available_packages || []);
+            const parsed = await safeJson<{
+                active_package?: ActivePackageData | null;
+                package_history?: ActivePackageData[];
+                available_packages?: AvailablePackageItem[];
+            }>(res);
+            if (parsed.ok && parsed.data) {
+                setActivePackage(parsed.data.active_package || null);
+                setPackageHistory(parsed.data.package_history || []);
+                setAvailablePackages(parsed.data.available_packages || []);
+            } else {
+                setLoadError(parsed.errorMessage || 'Unable to load treatment package details.');
             }
-        } catch (err) {
-            console.error('Failed to load patient packages:', err);
+        } catch (err: unknown) {
+            setLoadError(extractAxiosError(err, 'Network error loading treatment package details.'));
         } finally {
             setIsLoading(false);
         }
@@ -151,26 +163,45 @@ export default function PatientPackageTab({
     const handleEnrollSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         if (isReadOnly || !selectedPackageId) return;
+        const isReplacingActive = Boolean(activePackage && activePackage.status === 'ACTIVE');
+        if (isReplacingActive && !replacementReason.trim()) {
+            setEnrollError('Replacement reason is required when replacing an active package.');
+            return;
+        }
         setEnrollError(null);
         setIsEnrolling(true);
 
         try {
+            const payload: Record<string, unknown> = {
+                package_id: selectedPackageId,
+                notes: enrollNotes,
+            };
+            if (isReplacingActive) {
+                payload.replace_active = true;
+                payload.replacement_reason = replacementReason.trim();
+            }
+
             const res = await fetch(`/app/patients/${patientId}/packages/enroll`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
                     Accept: 'application/json',
-                    'X-CSRF-TOKEN': (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement)?.content || '',
+                    'X-CSRF-TOKEN': getCsrfToken(),
                 },
-                body: JSON.stringify({
-                    package_id: selectedPackageId,
-                    notes: enrollNotes,
-                }),
+                body: JSON.stringify(payload),
             });
 
-            const data = await res.json();
-            if (!res.ok) {
-                setEnrollError(data.message || data.errors?.package_id?.[0] || 'Enrollment failed.');
+            const parsed = await safeJson<{
+                message?: string;
+                errors?: { replacement_reason?: string[]; package_id?: string[] };
+            }>(res);
+            if (!parsed.ok) {
+                setEnrollError(
+                    parsed.data?.errors?.replacement_reason?.[0] ||
+                    parsed.data?.errors?.package_id?.[0] ||
+                    parsed.errorMessage ||
+                    'Enrollment failed.'
+                );
                 setIsEnrolling(false);
                 return;
             }
@@ -178,10 +209,11 @@ export default function PatientPackageTab({
             setIsEnrollModalOpen(false);
             setSelectedPackageId('');
             setEnrollNotes('');
+            setReplacementReason('');
             await fetchPackageDetails();
             onPaymentRecorded?.();
-        } catch (err: any) {
-            setEnrollError(err.message || 'Network error.');
+        } catch (err: unknown) {
+            setEnrollError(extractAxiosError(err, 'Network error.'));
         } finally {
             setIsEnrolling(false);
         }
@@ -199,7 +231,7 @@ export default function PatientPackageTab({
                 headers: {
                     'Content-Type': 'application/json',
                     Accept: 'application/json',
-                    'X-CSRF-TOKEN': (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement)?.content || '',
+                    'X-CSRF-TOKEN': getCsrfToken(),
                 },
                 body: JSON.stringify({
                     amount: Number(payAmount) || 0,
@@ -209,9 +241,16 @@ export default function PatientPackageTab({
                 }),
             });
 
-            const data = await res.json();
-            if (!res.ok) {
-                setPayError(data.message || data.errors?.amount?.[0] || 'Payment recording failed.');
+            const parsed = await safeJson<{
+                message?: string;
+                errors?: { amount?: string[] };
+            }>(res);
+            if (!parsed.ok) {
+                setPayError(
+                    parsed.data?.errors?.amount?.[0] ||
+                    parsed.errorMessage ||
+                    'Payment recording failed.'
+                );
                 setIsPaying(false);
                 return;
             }
@@ -221,8 +260,8 @@ export default function PatientPackageTab({
             setPayRemarks('January');
             await fetchPackageDetails();
             onPaymentRecorded?.();
-        } catch (err: any) {
-            setPayError(err.message || 'Network error.');
+        } catch (err: unknown) {
+            setPayError(extractAxiosError(err, 'Network error.'));
         } finally {
             setIsPaying(false);
         }
@@ -250,13 +289,14 @@ export default function PatientPackageTab({
                     </p>
                 </div>
 
-                {!isReadOnly && (
+                {!isReadOnly && !loadError && (
                     <div className="flex items-center gap-2">
                         <button
                             type="button"
                             data-testid="btn-top-enroll-package"
                             onClick={() => {
                                 setEnrollError(null);
+                                setReplacementReason('');
                                 setIsEnrollModalOpen(true);
                             }}
                             className="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-xl shadow-xs transition-colors inline-flex items-center gap-1.5"
@@ -285,8 +325,27 @@ export default function PatientPackageTab({
                 )}
             </div>
 
-            {/* Active Package Display */}
-            {activePackage ? (
+            {/* Load Error State OR Active Package Display */}
+            {loadError ? (
+                <div
+                    role="alert"
+                    data-testid="package-load-error-banner"
+                    className="bg-rose-50 rounded-2xl border border-rose-200 p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                >
+                    <div className="space-y-1">
+                        <h4 className="text-sm font-bold text-rose-900">Unable to Load Treatment Packages</h4>
+                        <p className="text-xs text-rose-800">{loadError}</p>
+                    </div>
+                    <button
+                        type="button"
+                        data-testid="btn-retry-load-packages"
+                        onClick={() => { void fetchPackageDetails(); }}
+                        className="shrink-0 px-4 py-2 bg-white hover:bg-rose-100 text-rose-800 border border-rose-300 font-bold text-xs rounded-xl transition-colors cursor-pointer"
+                    >
+                        Retry
+                    </button>
+                </div>
+            ) : activePackage ? (
                 <div className="bg-gradient-to-br from-white to-amber-50/30 rounded-2xl border-2 border-amber-200/80 p-6 shadow-sm">
                     <div className="flex flex-col md:flex-row md:items-center justify-between pb-4 border-b border-amber-200/60 gap-4">
                         <div>
@@ -312,7 +371,7 @@ export default function PatientPackageTab({
                         <div className="text-right">
                             <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Remaining Balance</div>
                             <div className="text-2xl font-black font-mono text-red-600 mt-0.5">
-                                ₱{Number(activePackage.remaining_balance).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                {formatPeso(activePackage.remaining_balance)}
                             </div>
                         </div>
                     </div>
@@ -322,28 +381,28 @@ export default function PatientPackageTab({
                         <div className="bg-white p-3 rounded-xl border border-slate-200">
                             <span className="text-slate-400 text-[10px] font-bold uppercase">Contract Amount</span>
                             <div className="font-mono font-bold text-slate-800 text-sm mt-0.5">
-                                ₱{Number(activePackage.contract_amount).toLocaleString('en-PH', { minimumFractionDigits: 2 })}
+                                {formatPeso(activePackage.contract_amount)}
                             </div>
                         </div>
 
                         <div className="bg-white p-3 rounded-xl border border-slate-200">
                             <span className="text-slate-400 text-[10px] font-bold uppercase">Package Discount</span>
                             <div className="font-mono font-bold text-emerald-700 text-sm mt-0.5">
-                                {Number(activePackage.discount_percent) > 0 ? `${Number(activePackage.discount_percent)}% (₱${Number(activePackage.discount_amount).toLocaleString('en-PH')})` : 'None'}
+                                {Number(activePackage.discount_percent) > 0 ? `${Number(activePackage.discount_percent)}% (${formatPeso(activePackage.discount_amount)})` : 'None'}
                             </div>
                         </div>
 
                         <div className="bg-white p-3 rounded-xl border border-slate-200">
                             <span className="text-slate-400 text-[10px] font-bold uppercase">Total Payable</span>
                             <div className="font-mono font-bold text-slate-900 text-sm mt-0.5">
-                                ₱{Number(activePackage.total_payable).toLocaleString('en-PH', { minimumFractionDigits: 2 })}
+                                {formatPeso(activePackage.total_payable)}
                             </div>
                         </div>
 
                         <div className="bg-white p-3 rounded-xl border border-slate-200">
                             <span className="text-slate-400 text-[10px] font-bold uppercase">Total Paid to Date</span>
                             <div className="font-mono font-bold text-emerald-700 text-sm mt-0.5">
-                                ₱{Number(activePackage.amount_paid).toLocaleString('en-PH', { minimumFractionDigits: 2 })}
+                                {formatPeso(activePackage.amount_paid)}
                             </div>
                         </div>
                     </div>
@@ -392,10 +451,10 @@ export default function PatientPackageTab({
                                                     </span>
                                                 </td>
                                                 <td className="py-2.5 px-3 text-right font-mono font-bold text-emerald-700">
-                                                    ₱{Number(pay.amount_paid).toLocaleString('en-PH', { minimumFractionDigits: 2 })}
+                                                    {formatPeso(pay.amount_paid)}
                                                 </td>
                                                 <td className="py-2.5 px-3 text-right font-mono text-slate-600">
-                                                    ₱{Number(pay.new_balance).toLocaleString('en-PH', { minimumFractionDigits: 2 })}
+                                                    {formatPeso(pay.new_balance)}
                                                 </td>
                                                 <td className="py-2.5 px-3 text-center font-mono text-[11px] text-blue-600 font-bold">
                                                     {pay.invoice?.invoice_number || '—'}
@@ -459,7 +518,7 @@ export default function PatientPackageTab({
                                     <span className="text-slate-400 text-[11px] ml-2">Enrolled: {new Date(pkg.enrolled_at).toLocaleDateString()}</span>
                                 </div>
                                 <div className="flex items-center gap-3">
-                                    <span className="font-mono text-slate-600">Total: ₱{Number(pkg.total_payable).toLocaleString('en-PH')}</span>
+                                    <span className="font-mono text-slate-600">Total: {formatPeso(pkg.total_payable)}</span>
                                     <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
                                         pkg.status === 'COMPLETED' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'
                                     }`}>
@@ -474,7 +533,13 @@ export default function PatientPackageTab({
 
             {/* Enroll Package Modal */}
             {isEnrollModalOpen && (
-                <div data-testid="modal-enroll-package" className="fixed inset-0 z-[1120] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4" role="dialog" aria-modal="true">
+                <div
+                    data-testid="modal-enroll-package"
+                    className="fixed inset-0 z-[1120] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label="Enroll in Clinic Package"
+                >
                     <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto">
                         <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-4">
                             <h3 className="text-base font-bold text-slate-900">
@@ -482,6 +547,7 @@ export default function PatientPackageTab({
                             </h3>
                             <button
                                 type="button"
+                                aria-label="Close modal"
                                 onClick={() => setIsEnrollModalOpen(false)}
                                 className="text-slate-400 hover:text-slate-600 text-lg"
                             >
@@ -516,11 +582,28 @@ export default function PatientPackageTab({
                                     <option value="">-- Choose Clinic Package --</option>
                                     {availablePackages.map((pkg) => (
                                         <option key={pkg.id} value={pkg.id}>
-                                            {pkg.package_name} (₱{Number(pkg.contract_amount).toLocaleString('en-PH')} - {pkg.payment_type})
+                                            {pkg.package_name} ({formatPeso(pkg.contract_amount)} - {pkg.payment_type})
                                         </option>
                                     ))}
                                 </select>
                             </div>
+
+                            {activePackage && activePackage.status === 'ACTIVE' && (
+                                <div>
+                                    <label className="block font-bold text-slate-700 mb-1">
+                                        Replacement Reason <span className="text-red-500">*</span>
+                                    </label>
+                                    <input
+                                        type="text"
+                                        required
+                                        data-testid="input-package-replacement-reason"
+                                        value={replacementReason}
+                                        onChange={(e) => setReplacementReason(e.target.value)}
+                                        placeholder="e.g. Upgrading from standard to self-ligating braces contract"
+                                        className="w-full border border-slate-300 rounded-xl p-2.5 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                    />
+                                </div>
+                            )}
 
                             <div>
                                 <label className="block font-bold text-slate-700 mb-1">
@@ -547,7 +630,11 @@ export default function PatientPackageTab({
                                 <button
                                     type="submit"
                                     data-testid="btn-confirm-enroll-package"
-                                    disabled={isEnrolling || !selectedPackageId}
+                                    disabled={
+                                        isEnrolling ||
+                                        !selectedPackageId ||
+                                        Boolean(activePackage && activePackage.status === 'ACTIVE' && !replacementReason.trim())
+                                    }
                                     className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow-xs disabled:opacity-50 cursor-pointer"
                                 >
                                     {isEnrolling ? 'Enrolling...' : 'Enroll Patient'}
@@ -560,7 +647,13 @@ export default function PatientPackageTab({
 
             {/* Enter Payment Modal */}
             {isPaymentModalOpen && activePackage && (
-                <div data-testid="modal-package-payment" className="fixed inset-0 z-[1120] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4" role="dialog" aria-modal="true">
+                <div
+                    data-testid="modal-package-payment"
+                    className="fixed inset-0 z-[1120] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label="Record Package Installment"
+                >
                     <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto">
                         <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-4">
                             <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
@@ -568,6 +661,7 @@ export default function PatientPackageTab({
                             </h3>
                             <button
                                 type="button"
+                                aria-label="Close modal"
                                 onClick={() => setIsPaymentModalOpen(false)}
                                 className="text-slate-400 hover:text-slate-600 text-lg"
                             >
@@ -599,7 +693,7 @@ export default function PatientPackageTab({
                                     className="w-full border border-slate-300 rounded-xl p-2.5 text-slate-900 font-mono text-base font-bold focus:outline-none focus:ring-2 focus:ring-emerald-500"
                                 />
                                 <div className="text-[11px] text-slate-500 mt-1">
-                                    Remaining Balance: <span className="font-mono font-bold text-slate-800">₱{Number(activePackage.remaining_balance).toLocaleString('en-PH', { minimumFractionDigits: 2 })}</span>
+                                    Remaining Balance: <span className="font-mono font-bold text-slate-800">{formatPeso(activePackage.remaining_balance)}</span>
                                 </div>
                             </div>
 

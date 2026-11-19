@@ -419,8 +419,13 @@ class PlatformSuperAdminControlCenterTest extends TestCase
             ],
         ]);
 
-        // Verify audit event recorded
+        // Verify audit event recorded with masked email PII and platform-global tenant_id = null
         $this->assertDatabaseHas('security_audit_events', [
+            'tenant_id' => null,
+            'action' => 'platform.superadmin.invite_initiated',
+            'resource_id' => 'ne***n@staging.xoftwarex.com',
+        ]);
+        $this->assertDatabaseMissing('security_audit_events', [
             'action' => 'platform.superadmin.invite_initiated',
             'resource_id' => 'new.superadmin@staging.xoftwarex.com',
         ]);

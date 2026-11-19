@@ -5,10 +5,12 @@ namespace App\Domains\Queue\Actions;
 use App\Domains\Appointment\Services\CalendarChangePublisher;
 use App\Models\Appointment;
 use App\Models\Branch;
+use App\Models\BranchMembership;
 use App\Models\DentistChairSession;
 use App\Models\DentistProfile;
 use App\Models\PatientVisit;
 use App\Models\QueueTicket;
+use App\Models\TenantMembership;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use DomainException;
@@ -32,12 +34,46 @@ class ClaimNextQueuePatientAction
         int $branchId,
         User $actor
     ): array {
-        // 1. Verify dentist availability
-        $profile = DentistProfile::where('tenant_id', $tenantId)
+        // 1. Fail-closed verification of target practitioner standing and availability
+        $hasTenantMembership = TenantMembership::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
             ->where('user_id', $dentistUserId)
+            ->where('status', 'active')
+            ->exists();
+
+        if (! $hasTenantMembership) {
+            throw new DomainException('Practitioner does not hold active membership in this clinic.');
+        }
+
+        $tenantTracksBranches = BranchMembership::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->exists();
+
+        if ($tenantTracksBranches) {
+            $hasBranchMembership = BranchMembership::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('branch_id', $branchId)
+                ->where('user_id', $dentistUserId)
+                ->where('status', 'active')
+                ->exists();
+
+            if (! $hasBranchMembership) {
+                throw new DomainException('Practitioner does not hold active membership in this branch.');
+            }
+        }
+
+        $profile = DentistProfile::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('user_id', $dentistUserId)
+            ->where('status', 'active')
+            ->where('verification_status', 'verified')
             ->first();
 
-        if ($profile && in_array($profile->queue_status, ['break_time', 'rest_day'], true)) {
+        if (! $profile) {
+            throw new DomainException('Verified active dentist profile is required to claim patients.');
+        }
+
+        if (in_array($profile->queue_status, ['break_time', 'rest_day'], true)) {
             $formattedStatus = ucfirst(str_replace('_', ' ', $profile->queue_status));
             throw new DomainException("Cannot call patient while on {$formattedStatus}.");
         }
@@ -51,16 +87,15 @@ class ClaimNextQueuePatientAction
             $today = $nowBranch->toDateString();
             $dueWindow = $nowBranch->addMinutes(15)->format('Y-m-d H:i:s');
 
-            // 2. Conclude any previous 'current' ticket for this doctor today
-            $previousCurrent = QueueTicket::where('tenant_id', $tenantId)
+            // 2. Conclude any open/stale 'current' tickets for this doctor regardless of queue_date
+            $previousCurrentTickets = QueueTicket::where('tenant_id', $tenantId)
                 ->where('branch_id', $branchId)
                 ->where('dentist_user_id', $dentistUserId)
-                ->whereDate('queue_date', $today)
                 ->where('status', 'current')
                 ->lockForUpdate()
-                ->first();
+                ->get();
 
-            if ($previousCurrent) {
+            foreach ($previousCurrentTickets as $previousCurrent) {
                 $previousCurrent->update([
                     'status' => 'done',
                     'completed_time' => now(),
@@ -68,10 +103,13 @@ class ClaimNextQueuePatientAction
                 ]);
 
                 if ($previousCurrent->visit_id) {
-                    PatientVisit::where('id', $previousCurrent->visit_id)->update([
-                        'status' => 'completed',
-                        'completed_at' => now(),
-                    ]);
+                    PatientVisit::withoutGlobalScopes()
+                        ->where('tenant_id', $tenantId)
+                        ->where('id', $previousCurrent->visit_id)
+                        ->update([
+                            'status' => 'completed',
+                            'completed_at' => now(),
+                        ]);
                 }
 
                 $this->calendarChangePublisher->record(
@@ -89,7 +127,7 @@ class ClaimNextQueuePatientAction
             // 3. TIER 1: Own appointment that is currently eligible/due
             $candidate = QueueTicket::where('tenant_id', $tenantId)
                 ->where('branch_id', $branchId)
-                ->whereDate('queue_date', $today)
+                ->where('queue_date', $today)
                 ->where('status', 'waiting')
                 ->where(function ($q) use ($dentistUserId) {
                     $q->where('dentist_user_id', $dentistUserId)
@@ -115,7 +153,7 @@ class ClaimNextQueuePatientAction
             if (! $candidate) {
                 $candidate = QueueTicket::where('tenant_id', $tenantId)
                     ->where('branch_id', $branchId)
-                    ->whereDate('queue_date', $today)
+                    ->where('queue_date', $today)
                     ->where('status', 'waiting')
                     ->where(function ($q) use ($dentistUserId) {
                         $q->whereNull('dentist_user_id')
@@ -143,7 +181,7 @@ class ClaimNextQueuePatientAction
             if (! $candidate) {
                 $candidate = QueueTicket::where('tenant_id', $tenantId)
                     ->where('branch_id', $branchId)
-                    ->whereDate('queue_date', $today)
+                    ->where('queue_date', $today)
                     ->where('status', 'waiting')
                     ->orderByRaw(
                         'CASE WHEN dentist_user_id = ? OR scheduled_dentist_user_id = ? THEN 1 ELSE 2 END ASC',

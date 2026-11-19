@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Context\TenantContext;
+use App\Domains\Notification\Services\TransactionalEmailService;
 use App\Mail\AppointmentConfirmationMail;
 use App\Models\Appointment;
 use App\Models\AppointmentToken;
@@ -82,7 +83,7 @@ class SendAppointmentConfirmationEmailJob implements ShouldQueue
                     'patient_id' => (int) $appointment->patient_id,
                     'channel' => 'email',
                     'event_type' => 'appointment.confirmation_requested',
-                    'recipient_reference' => $patientEmail ?: 'no-email@clinic.local',
+                    'recipient_reference' => TransactionalEmailService::maskEmail($patientEmail),
                     'subject_summary' => "Please Confirm Your Upcoming Appointment — {$clinicName}",
                     'resource_type' => 'appointment',
                     'resource_id' => (int) $appointment->id,
@@ -100,12 +101,15 @@ class SendAppointmentConfirmationEmailJob implements ShouldQueue
                 return;
             }
 
+            $replyToEmail = app(TransactionalEmailService::class)->resolveReplyToEmail($appointment->branch, $appointment->tenant);
+
             try {
                 $sent = Mail::to($patientEmail)->send(new AppointmentConfirmationMail(
                     appointment: $appointment,
                     token: $token,
                     rawToken: $this->rawToken,
-                    patientEmail: $patientEmail
+                    patientEmail: $patientEmail,
+                    replyToEmail: $replyToEmail
                 ));
 
                 $msgId = ($sent && method_exists($sent, 'getMessageId')) ? $sent->getMessageId() : null;

@@ -21,7 +21,7 @@ class PlatformAuditController extends Controller
      */
     public function index(Request $request): Response
     {
-        $auditTrail = $this->monitoringService->getPlatformAuditTrail(limit: 100);
+        $auditTrail = $this->monitoringService->getPlatformAuditTrail(['limit' => 100]);
 
         return Inertia::render('Platform/Audit', [
             'auditTrail' => $auditTrail,

@@ -521,7 +521,7 @@ test.describe('P0 Legacy Button Name & Interaction Parity Suite (Modules 1–7)'
 
         await page.getByTestId(`btn-followup-cancel-${fixtures.apptPendingId}`).click();
         await expect(page.getByTestId('followup-cancel-modal')).toBeVisible();
-        await page.getByTestId('followup-cancel-modal').getByRole('button', { name: 'Close' }).click();
+        await page.getByTestId('followup-cancel-modal').getByRole('button', { name: 'Close', exact: true }).click();
 
         // With Balance tab -> View Billing deep link
         await page.getByTestId('followup-tab-with_balance').click();
@@ -534,7 +534,7 @@ test.describe('P0 Legacy Button Name & Interaction Parity Suite (Modules 1–7)'
         await expect(page.getByTestId('followup-availability-modal')).toBeVisible();
         await expect(page.getByTestId('btn-followup-schedule-appointment')).toHaveText('Schedule Appointment');
         await page.screenshot({ path: path.join(ARTIFACT_DIR, 'parity-04-followup-availability-modal.png') });
-        await page.getByTestId('followup-availability-modal').getByRole('button', { name: 'Close' }).click();
+        await page.getByTestId('followup-availability-modal').getByRole('button', { name: 'Close', exact: true }).click();
 
         // ═══════════════════════════════════════════════════════════════════════
         // MODULE 4 & 5: DOCTOR COMMAND CENTER & CLINICAL WORKSPACE STICKY TOOLBAR
@@ -589,7 +589,7 @@ test.describe('P0 Legacy Button Name & Interaction Parity Suite (Modules 1–7)'
 
         // Test Notes sticky button switches to Timeline & History tab, then return to Clinical tab
         await page.getByTestId('btnCwNotesHistory').click();
-        await expect(page.getByText('Encounter Session Timeline')).toBeVisible();
+        await expect(page.getByText(/Past Consultations & Encounter History|Encounter Session Timeline/)).toBeVisible();
         await page.getByTestId('cw-tab-clinical').click();
 
         // Test Close dirty-guard: Add Row marks unsaved changes; dismissing confirm keeps user on workspace

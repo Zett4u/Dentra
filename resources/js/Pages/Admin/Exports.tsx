@@ -5,6 +5,7 @@ import { AdminModuleNav } from '@/Components/Admin/AdminModuleNav';
 import type { AdminBaseProps, FoundationExport } from '@/Components/Admin/types';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { PageHeader } from '@/Components/ui/PageHeader';
+import { extractAxiosError } from '@/lib/httpErrors';
 
 interface AdminExportsProps extends AdminBaseProps {
     exports?: FoundationExport[];
@@ -39,8 +40,7 @@ export default function AdminExports({
                 router.reload({ only: ['exports'] });
             }
         } catch (err: unknown) {
-            const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
-            setActionError(msg || 'Failed to generate clinic data export.');
+            setActionError(extractAxiosError(err, 'Failed to generate clinic data export.'));
         } finally {
             setIsGeneratingExport(false);
         }
@@ -90,7 +90,7 @@ export default function AdminExports({
                         data-testid="btn-hero-generate-export"
                         disabled={isGeneratingExport}
                         onClick={handleGenerateExport}
-                        className="px-5 py-2.5 bg-white hover:bg-blue-50 text-blue-950 font-bold text-xs rounded-xl shadow-sm transition shrink-0 disabled:opacity-50 flex items-center gap-2"
+                        className="px-5 py-2.5 min-h-[44px] md:min-h-9 bg-white hover:bg-blue-50 text-blue-950 font-bold text-xs rounded-xl shadow-sm transition shrink-0 disabled:opacity-50 flex items-center justify-center gap-2 w-full sm:w-auto"
                     >
                         <i className={`bi ${isGeneratingExport ? 'bi-arrow-repeat animate-spin' : 'bi-download'}`} />
                         <span>{isGeneratingExport ? 'Generating Export...' : 'Request Export Now'}</span>
@@ -98,8 +98,8 @@ export default function AdminExports({
                 </div>
 
                 <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs">
-                    <div className="overflow-x-auto">
-                        <table className="w-full text-left text-xs border-collapse" data-testid="exports-table">
+                    <div className="overflow-x-auto -mx-3 px-3 sm:mx-0 sm:px-0">
+                        <table className="w-full text-left text-xs border-collapse min-w-[600px]" data-testid="exports-table">
                             <thead>
                                 <tr className="bg-slate-50 text-slate-600 font-bold uppercase tracking-wider border-b border-slate-200 text-[11px]">
                                     <th className="py-3 px-4">Export ID</th>
@@ -141,7 +141,7 @@ export default function AdminExports({
                                                     data-testid={`btn-download-export-${exp.id}`}
                                                     target="_blank"
                                                     rel="noopener noreferrer"
-                                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold text-xs rounded-lg transition"
+                                                    className="inline-flex items-center justify-center min-h-[44px] md:min-h-8 gap-1.5 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold text-xs rounded-lg transition"
                                                 >
                                                     <i className="bi bi-download" />
                                                     <span>Download JSON</span>

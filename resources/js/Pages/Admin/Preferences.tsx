@@ -5,6 +5,7 @@ import { AdminModuleNav } from '@/Components/Admin/AdminModuleNav';
 import type { AdminBaseProps, ClinicSettings, FoundationProcedureTemplate } from '@/Components/Admin/types';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { PageHeader } from '@/Components/ui/PageHeader';
+import { extractAxiosError } from '@/lib/httpErrors';
 
 interface AdminPreferencesProps extends AdminBaseProps {
     clinicSettings?: ClinicSettings;
@@ -81,8 +82,7 @@ export default function AdminPreferences({
                 router.reload();
             }
         } catch (err: unknown) {
-            const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
-            setActionError(msg || 'Failed to upload clinic branding logo.');
+            setActionError(extractAxiosError(err, 'Failed to upload clinic branding logo.'));
         } finally {
             setIsUploadingLogo(false);
         }
@@ -102,8 +102,7 @@ export default function AdminPreferences({
                 router.reload();
             }
         } catch (err: unknown) {
-            const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
-            setActionError(msg || 'Failed to remove clinic branding logo.');
+            setActionError(extractAxiosError(err, 'Failed to remove clinic branding logo.'));
         } finally {
             setIsRemovingLogo(false);
         }
@@ -129,8 +128,7 @@ export default function AdminPreferences({
                 router.reload({ only: ['clinicSettings', 'tenant'] });
             }
         } catch (err: unknown) {
-            const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
-            setActionError(msg || 'Failed to save clinical preferences.');
+            setActionError(extractAxiosError(err, 'Failed to save clinical preferences.'));
         } finally {
             setIsSubmitting(false);
         }
@@ -156,8 +154,7 @@ export default function AdminPreferences({
                 router.reload({ only: ['procedureTemplates'] });
             }
         } catch (err: unknown) {
-            const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
-            setActionError(msg || 'Failed to save procedure template.');
+            setActionError(extractAxiosError(err, 'Failed to save procedure template.'));
         } finally {
             setIsSubmitting(false);
         }
@@ -258,7 +255,7 @@ export default function AdminPreferences({
                                     <button
                                         type="submit"
                                         disabled={!selectedLogoFile || isReadOnly || isUploadingLogo}
-                                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#122a50] hover:bg-[#1a3a6c] text-white text-xs font-bold shadow-2xs disabled:opacity-50 transition-colors cursor-pointer"
+                                        className="inline-flex items-center justify-center min-h-[44px] md:min-h-9 gap-1.5 px-4 py-2 rounded-xl bg-[#122a50] hover:bg-[#1a3a6c] text-white text-xs font-bold shadow-2xs disabled:opacity-50 transition-colors cursor-pointer w-full sm:w-auto"
                                         data-testid="btn-upload-logo"
                                     >
                                         {isUploadingLogo ? (
@@ -280,7 +277,7 @@ export default function AdminPreferences({
                                                 setSelectedLogoFile(null);
                                                 setLogoPreviewUrl(null);
                                             }}
-                                            className="px-3 py-2 rounded-xl text-xs font-bold text-slate-600 hover:text-slate-800 hover:bg-slate-100 transition-colors"
+                                            className="min-h-[44px] md:min-h-9 px-3 py-2 rounded-xl text-xs font-bold text-slate-600 hover:text-slate-800 hover:bg-slate-100 transition-colors w-full sm:w-auto text-center"
                                         >
                                             Cancel
                                         </button>
@@ -291,7 +288,7 @@ export default function AdminPreferences({
                                             onClick={handleRemoveLogo}
                                             disabled={isRemovingLogo || isUploadingLogo}
                                             data-testid="btn-remove-logo"
-                                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold transition-colors disabled:opacity-50 cursor-pointer"
+                                            className="inline-flex items-center justify-center min-h-[44px] md:min-h-9 gap-1.5 px-3 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold transition-colors disabled:opacity-50 cursor-pointer w-full sm:w-auto"
                                         >
                                             <i className="bi bi-trash3" />
                                             <span>{isRemovingLogo ? 'Removing...' : 'Remove Logo'}</span>
@@ -326,7 +323,7 @@ export default function AdminPreferences({
                                             onChange={(e) => setClinicDisplayName(e.target.value)}
                                             placeholder="e.g. Zen Dental Clinic"
                                             data-testid="input-clinic-name"
-                                            className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600"
+                                            className="w-full px-3 py-2 min-h-[44px] md:min-h-9 border border-slate-200 rounded-xl text-base sm:text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600"
                                         />
                                     </div>
                                     <div>
@@ -338,7 +335,7 @@ export default function AdminPreferences({
                                             value={clinicTimezone}
                                             onChange={(e) => setClinicTimezone(e.target.value)}
                                             data-testid="select-clinic-timezone"
-                                            className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600"
+                                            className="w-full px-3 py-2 min-h-[44px] md:min-h-9 border border-slate-200 rounded-xl text-base sm:text-xs text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600"
                                         >
                                             <option value="Asia/Manila">Asia/Manila (GMT+8)</option>
                                             <option value="Asia/Singapore">Asia/Singapore (GMT+8)</option>
@@ -358,7 +355,7 @@ export default function AdminPreferences({
                                             value={clinicCurrency}
                                             onChange={(e) => setClinicCurrency(e.target.value)}
                                             data-testid="select-clinic-currency"
-                                            className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs text-slate-800 bg-white font-mono focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600"
+                                            className="w-full px-3 py-2 min-h-[44px] md:min-h-9 border border-slate-200 rounded-xl text-base sm:text-xs text-slate-800 bg-white font-mono focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600"
                                         >
                                             <option value="PHP">PHP (₱)</option>
                                             <option value="USD">USD ($)</option>
@@ -514,12 +511,12 @@ export default function AdminPreferences({
                                         onChange={(e) => setClinicReplyToEmail(e.target.value)}
                                         placeholder="e.g. reception@yourdentalclinic.com"
                                         data-testid="input-clinic-reply-to"
-                                        className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600"
+                                        className="w-full px-3 py-2 min-h-[44px] md:min-h-9 border border-slate-200 rounded-xl text-base sm:text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600"
                                     />
                                 </div>
                             </div>
 
-                            <div className="flex items-center justify-between pt-3 border-t border-slate-100">
+                            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-3 border-t border-slate-100">
                                 <div className="text-xs text-slate-500">
                                     Active Default:{' '}
                                     <strong className="font-mono text-slate-900" data-testid="active-default-chart-mode">
@@ -531,7 +528,7 @@ export default function AdminPreferences({
                                         type="submit"
                                         data-testid="btn-save-clinical-preferences"
                                         disabled={isSubmitting}
-                                        className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs disabled:opacity-50"
+                                        className="inline-flex items-center justify-center min-h-[44px] md:min-h-9 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs disabled:opacity-50 w-full sm:w-auto"
                                     >
                                         {isSubmitting ? 'Saving...' : 'Save Clinical Preferences'}
                                     </button>
@@ -563,7 +560,7 @@ export default function AdminPreferences({
                                         value={tplKeyword}
                                         onChange={(e) => setTplKeyword(e.target.value)}
                                         placeholder="e.g. prophy"
-                                        className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-mono"
+                                        className="w-full px-3 py-2 min-h-[44px] md:min-h-9 rounded-lg border border-slate-300 text-base sm:text-xs font-mono"
                                     />
                                 </div>
                                 <div className="sm:col-span-2">
@@ -577,7 +574,7 @@ export default function AdminPreferences({
                                         value={tplFinding}
                                         onChange={(e) => setTplFinding(e.target.value)}
                                         placeholder="e.g. Oral Prophylaxis (Scaling & Polishing)"
-                                        className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-xs"
+                                        className="w-full px-3 py-2 min-h-[44px] md:min-h-9 rounded-lg border border-slate-300 text-base sm:text-xs"
                                     />
                                 </div>
                                 <div>
@@ -593,7 +590,7 @@ export default function AdminPreferences({
                                         value={tplFee}
                                         onChange={(e) => setTplFee(e.target.value)}
                                         placeholder="1500.00"
-                                        className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-mono"
+                                        className="w-full px-3 py-2 min-h-[44px] md:min-h-9 rounded-lg border border-slate-300 text-base sm:text-xs font-mono"
                                     />
                                 </div>
                                 <div>
@@ -601,7 +598,7 @@ export default function AdminPreferences({
                                         type="submit"
                                         data-testid="btn-save-procedure-template"
                                         disabled={isSubmitting}
-                                        className="w-full px-3 py-1.5 rounded-lg bg-[#122a50] text-white text-xs font-bold hover:bg-slate-800"
+                                        className="w-full inline-flex items-center justify-center min-h-[44px] md:min-h-9 px-3 py-2 rounded-lg bg-[#122a50] text-white text-xs font-bold hover:bg-slate-800 transition"
                                     >
                                         + Save Service
                                     </button>
@@ -609,8 +606,8 @@ export default function AdminPreferences({
                             </form>
                         )}
 
-                        <div className="overflow-x-auto">
-                            <table className="w-full text-left text-xs border-collapse">
+                        <div className="overflow-x-auto -mx-3 px-3 sm:mx-0 sm:px-0">
+                            <table className="w-full text-left text-xs border-collapse min-w-[500px]">
                                 <thead>
                                     <tr className="bg-slate-50 text-slate-600 font-bold uppercase tracking-wider border-b border-slate-200 text-[11px]">
                                         <th className="py-2.5 px-4">Keyword</th>

@@ -13,21 +13,69 @@ class SecurityAuditService
         'first_name',
         'last_name',
         'middle_name',
+        'full_name',
         'email',
+        'target_email',
+        'owner_email',
+        'recipient_email',
+        'patient_email',
+        'email_address',
         'email_ciphertext',
+        'recipient_reference',
         'phone',
+        'phone_number',
+        'mobile',
+        'emergency_contact',
+        'emergency_phone',
         'phone_ciphertext',
+        'emergency_phone_ciphertext',
         'birth_date',
         'date_of_birth',
+        'dob',
+        'allergies',
+        'medical_alerts',
         'diagnosis',
+        'finding',
+        'notes',
         'medical_notes',
+        'clinical_summary',
+        'chief_complaint',
+        'subjective',
+        'objective',
+        'assessment',
+        'plan',
         'prescription',
         'clinical_notes',
+        'old_value',
+        'new_value',
         'address',
         'password',
+        'password_confirmation',
         'token',
+        'access_token',
+        'refresh_token',
+        'id_token',
         'secret',
+        'api_key',
         'credit_card',
+    ];
+
+    /**
+     * Explicit metadata keys that are safe even when containing sensitive substrings.
+     */
+    protected const SAFE_METADATA_KEYS = [
+        'email_masked',
+        'target_email_masked',
+        'owner_email_masked',
+        'recipient_masked',
+        'phone_masked',
+        'token_id',
+        'token_type',
+        'token_hash',
+        'has_email',
+        'email_sent',
+        'email_verified',
+        'webhook_verification_configured',
     ];
 
     /**
@@ -103,7 +151,7 @@ class SecurityAuditService
         foreach ($data as $key => $value) {
             $normalizedKey = strtolower((string) $key);
 
-            if (in_array($normalizedKey, self::SENSITIVE_FIELDS, true)) {
+            if ($this->isSensitiveKey($normalizedKey)) {
                 $scrubbed[$key] = '[MASKED_PHI]';
             } elseif (is_array($value)) {
                 $scrubbed[$key] = $this->scrubPhi($value);
@@ -113,5 +161,28 @@ class SecurityAuditService
         }
 
         return $scrubbed;
+    }
+
+    private function isSensitiveKey(string $normalizedKey): bool
+    {
+        if (in_array($normalizedKey, self::SAFE_METADATA_KEYS, true)) {
+            return false;
+        }
+
+        if (str_ends_with($normalizedKey, '_masked') || str_ends_with($normalizedKey, '_count') || str_ends_with($normalizedKey, '_configured')) {
+            return false;
+        }
+
+        if (in_array($normalizedKey, self::SENSITIVE_FIELDS, true)) {
+            return true;
+        }
+
+        foreach (['email', 'phone', 'password', 'secret', 'ciphertext', 'allerg'] as $needle) {
+            if (str_contains($normalizedKey, $needle)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

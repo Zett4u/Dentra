@@ -173,11 +173,7 @@ class HandleInertiaRequests extends Middleware
                     return [];
                 }
 
-                return $this->capabilityResolver->resolveCapabilities(
-                    $request->user(),
-                    TenantContext::current(),
-                    BranchContext::current()
-                );
+                return $this->resolveRequestCapabilities($request);
             },
             'navigation' => function () use ($request) {
                 if (! $this->resolveAuthenticatedTenantSession($request)) {
@@ -187,7 +183,9 @@ class HandleInertiaRequests extends Middleware
                 return $this->navigationCapabilityModel->buildNavigation(
                     $request->user(),
                     TenantContext::current(),
-                    BranchContext::current()
+                    BranchContext::current(),
+                    $this->resolveRequestCapabilities($request),
+                    $this->resolveRequestEffectiveAccess($request)
                 );
             },
             'effectiveAccess' => function () use ($request) {
@@ -195,11 +193,7 @@ class HandleInertiaRequests extends Middleware
                     return null;
                 }
 
-                return $this->navigationCapabilityModel->buildEffectiveAccess(
-                    $request->user(),
-                    TenantContext::current(),
-                    BranchContext::current()
-                );
+                return $this->resolveRequestEffectiveAccess($request);
             },
             'flash' => fn () => [
                 'success' => $request->session()->get('success'),
@@ -222,6 +216,51 @@ class HandleInertiaRequests extends Middleware
         }
 
         return $response;
+    }
+
+    /**
+     * Request-scoped memoization for resolved capabilities on the active Request instance.
+     *
+     * @return array<string, bool>
+     */
+    private function resolveRequestCapabilities(Request $request): array
+    {
+        $cached = $request->attributes->get('_inertia_resolved_capabilities');
+        if (is_array($cached)) {
+            return $cached;
+        }
+
+        $capabilities = $this->capabilityResolver->resolveCapabilities(
+            $request->user(),
+            TenantContext::current(),
+            BranchContext::current()
+        );
+        $request->attributes->set('_inertia_resolved_capabilities', $capabilities);
+
+        return $capabilities;
+    }
+
+    /**
+     * Request-scoped memoization for effectiveAccess so navigation and effectiveAccess share one build.
+     *
+     * @return array<string, mixed>
+     */
+    private function resolveRequestEffectiveAccess(Request $request): array
+    {
+        $cached = $request->attributes->get('_inertia_effective_access');
+        if (is_array($cached)) {
+            return $cached;
+        }
+
+        $effectiveAccess = $this->navigationCapabilityModel->buildEffectiveAccess(
+            $request->user(),
+            TenantContext::current(),
+            BranchContext::current(),
+            $this->resolveRequestCapabilities($request)
+        );
+        $request->attributes->set('_inertia_effective_access', $effectiveAccess);
+
+        return $effectiveAccess;
     }
 
     private function resolveAuthenticatedTenantSession(Request $request): bool

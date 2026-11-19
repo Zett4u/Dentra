@@ -847,6 +847,18 @@ class LegacyMigrationService
             }
 
             $derivedBal = max(0.0, round($totalAmt - $derivedPaid, 2));
+            if ($payStatus === 'partial' && $totalAmt > 0.0 && $txAmt >= $totalAmt - 0.009 && $derivedBal <= 0.009) {
+                $anomalies[] = [
+                    'code' => 'LEGACY_PARTIAL_STATUS_FULLY_PAID_TX',
+                    'table' => 'invoices',
+                    'source_id' => $invId,
+                    'detail' => sprintf(
+                        'Legacy invoice marked partial has payment_transactions total (%.2f) covering invoice total (%.2f); derived balance_due=0.00 while preserving legacy payment_status=partial pending accounting sign-off.',
+                        $txAmt,
+                        $totalAmt
+                    ),
+                ];
+            }
             $itemsSum = round($itemSumByInvoice[$invId] ?? 0.0, 2);
             if ($itemsSum > 0.0 && abs($itemsSum - $totalAmt) >= 0.01) {
                 $anomalies[] = [
@@ -3402,7 +3414,7 @@ class LegacyMigrationService
                     ->where('tenant_id', $tenant->id)
                     ->where('branch_id', $branch->id)
                     ->where('patient_id', $patient->id)
-                    ->whereDate('appointment_day', $apptDate)
+                    ->where('appointment_day', $apptDate)
                     ->where('scheduled_start_at', $startAt)
                     ->first();
 
@@ -3765,7 +3777,7 @@ class LegacyMigrationService
                 $existingFu = ClinicalFollowUp::withoutGlobalScopes()
                     ->where('tenant_id', $tenant->id)
                     ->where('patient_id', $patient->id)
-                    ->whereDate('recommended_due_date', $dueDate)
+                    ->where('recommended_due_date', $dueDate)
                     ->first();
 
                 if ($existingFu) {

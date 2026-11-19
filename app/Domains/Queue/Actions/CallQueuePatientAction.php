@@ -4,10 +4,12 @@ namespace App\Domains\Queue\Actions;
 
 use App\Domains\Appointment\Services\CalendarChangePublisher;
 use App\Models\Branch;
+use App\Models\BranchMembership;
 use App\Models\DentistChairSession;
 use App\Models\DentistProfile;
 use App\Models\PatientVisit;
 use App\Models\QueueTicket;
+use App\Models\TenantMembership;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use DomainException;
@@ -29,12 +31,10 @@ class CallQueuePatientAction
         int $dentistUserId,
         User $actor
     ): QueueTicket {
-        // 1. Verify dentist availability
-        $profile = DentistProfile::where('tenant_id', $ticket->tenant_id)
-            ->where('user_id', $dentistUserId)
-            ->first();
+        // 1. Fail-closed verification of target practitioner standing and availability
+        $profile = $this->assertVerifiedPractitioner($ticket->tenant_id, $ticket->branch_id, $dentistUserId);
 
-        if ($profile && in_array($profile->queue_status, ['break_time', 'rest_day'], true)) {
+        if (in_array($profile->queue_status, ['break_time', 'rest_day'], true)) {
             $formattedStatus = ucfirst(str_replace('_', ' ', $profile->queue_status));
             throw new DomainException("Cannot call patient while on {$formattedStatus}.");
         }
@@ -55,16 +55,15 @@ class CallQueuePatientAction
             $timezone = $branch?->getTimezone() ?? 'Asia/Manila';
             $today = CarbonImmutable::now($timezone)->toDateString();
 
-            // 2. Conclude any previous 'current' ticket for this doctor today
-            $previousCurrent = QueueTicket::where('tenant_id', $ticket->tenant_id)
+            // 2. Conclude any open/stale 'current' tickets for this doctor regardless of queue_date
+            $previousCurrentTickets = QueueTicket::where('tenant_id', $ticket->tenant_id)
                 ->where('branch_id', $ticket->branch_id)
                 ->where('dentist_user_id', $dentistUserId)
-                ->whereDate('queue_date', $today)
                 ->where('status', 'current')
                 ->lockForUpdate()
-                ->first();
+                ->get();
 
-            if ($previousCurrent) {
+            foreach ($previousCurrentTickets as $previousCurrent) {
                 $previousCurrent->update([
                     'status' => 'done',
                     'completed_time' => now(),
@@ -72,10 +71,13 @@ class CallQueuePatientAction
                 ]);
 
                 if ($previousCurrent->visit_id) {
-                    PatientVisit::where('id', $previousCurrent->visit_id)->update([
-                        'status' => 'completed',
-                        'completed_at' => now(),
-                    ]);
+                    PatientVisit::withoutGlobalScopes()
+                        ->where('tenant_id', $previousCurrent->tenant_id)
+                        ->where('id', $previousCurrent->visit_id)
+                        ->update([
+                            'status' => 'completed',
+                            'completed_at' => now(),
+                        ]);
                 }
 
                 $this->calendarChangePublisher->record(
@@ -190,6 +192,8 @@ class CallQueuePatientAction
         int $dentistUserId,
         User $actor
     ): QueueTicket {
+        $this->assertVerifiedPractitioner((int) $ticket->tenant_id, (int) $ticket->branch_id, $dentistUserId);
+
         return DB::transaction(function () use ($ticket, $dentistUserId) {
             $ticket = QueueTicket::where('id', $ticket->id)
                 ->where('tenant_id', $ticket->tenant_id)
@@ -218,5 +222,52 @@ class CallQueuePatientAction
 
             return $ticket;
         });
+    }
+
+    /**
+     * Fail-closed verification that the target practitioner holds active clinic/branch membership
+     * and a verified active dentist profile.
+     */
+    private function assertVerifiedPractitioner(int $tenantId, int $branchId, int $dentistUserId): DentistProfile
+    {
+        $hasTenantMembership = TenantMembership::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('user_id', $dentistUserId)
+            ->where('status', 'active')
+            ->exists();
+
+        if (! $hasTenantMembership) {
+            throw new DomainException('Practitioner does not hold active membership in this clinic.');
+        }
+
+        $tenantTracksBranches = BranchMembership::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->exists();
+
+        if ($tenantTracksBranches) {
+            $hasBranchMembership = BranchMembership::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('branch_id', $branchId)
+                ->where('user_id', $dentistUserId)
+                ->where('status', 'active')
+                ->exists();
+
+            if (! $hasBranchMembership) {
+                throw new DomainException('Practitioner does not hold active membership in this branch.');
+            }
+        }
+
+        $profile = DentistProfile::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('user_id', $dentistUserId)
+            ->where('status', 'active')
+            ->where('verification_status', 'verified')
+            ->first();
+
+        if (! $profile) {
+            throw new DomainException('Verified active dentist profile is required to manage chair consultations.');
+        }
+
+        return $profile;
     }
 }

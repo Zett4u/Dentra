@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
 import { Head, router } from '@inertiajs/react';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
+import { ConfirmModal } from '@/Components/ui/Modal';
+import { safeJson } from '@/lib/httpErrors';
+import { getCsrfToken } from '@/lib/csrf';
 
 interface SettingsData {
     app_name: string;
@@ -99,6 +102,7 @@ export default function PlatformSettings({
     const [diagnostics, setDiagnostics] = useState<DiagnosticResult | null>(null);
     const [copiedKey, setCopiedKey] = useState<string | null>(null);
     const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+    const [showRotateConfirm, setShowRotateConfirm] = useState(false);
 
     // Pairing inputs
     const [issuerUrl, setIssuerUrl] = useState(trust?.central_issuer || defaultIssuer);
@@ -118,17 +122,17 @@ export default function PlatformSettings({
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    'Accept': 'application/json',
-                    'X-CSRF-TOKEN': (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement)?.content || '',
+                    Accept: 'application/json',
+                    'X-CSRF-TOKEN': getCsrfToken(),
                 },
                 body: JSON.stringify({
                     deployment_name: currentTrust?.deployment_name || 'DENTRA V2 Primary Deployment',
                     environment: appEnvironment,
                 }),
             });
-            const data = await resp.json();
-            if (resp.ok && data.status === 'success') {
-                setPairingRequest(data.data);
+            const parsed = await safeJson<{ status?: string; data?: any; message?: string }>(resp);
+            if (parsed.ok && parsed.data?.status === 'success') {
+                setPairingRequest(parsed.data.data);
                 setShowPairingBridge(true);
                 setFeedback({
                     type: 'success',
@@ -137,10 +141,16 @@ export default function PlatformSettings({
                         : 'Fresh Libsodium Ed25519 pairing request generated. Private key encrypted at rest.',
                 });
             } else {
-                setFeedback({ type: 'error', message: data.message || 'Failed to generate pairing request.' });
+                setFeedback({
+                    type: 'error',
+                    message: parsed.errorMessage || parsed.data?.message || 'Failed to generate pairing request.',
+                });
             }
-        } catch (err: any) {
-            setFeedback({ type: 'error', message: err.message || 'Network error occurred.' });
+        } catch (err: unknown) {
+            setFeedback({
+                type: 'error',
+                message: err instanceof Error && err.message ? err.message : 'Network error occurred.',
+            });
         } finally {
             setIsGenerating(false);
         }
@@ -152,20 +162,28 @@ export default function PlatformSettings({
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    'Accept': 'application/json',
-                    'X-CSRF-TOKEN': (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement)?.content || '',
+                    Accept: 'application/json',
+                    'X-CSRF-TOKEN': getCsrfToken(),
                 },
             });
-            await resp.json();
-            if (resp.ok) {
+            const parsed = await safeJson<{ status?: string; message?: string }>(resp);
+            if (parsed.ok) {
                 setPairingRequest(null);
                 setFeedback({
                     type: 'success',
                     message: 'Staged pairing candidate discarded. Active pairing remains authoritative.',
                 });
+            } else {
+                setFeedback({
+                    type: 'error',
+                    message: parsed.errorMessage || parsed.data?.message || 'Failed to cancel staged pairing.',
+                });
             }
-        } catch (err: any) {
-            setFeedback({ type: 'error', message: err.message || 'Failed to cancel staged pairing.' });
+        } catch (err: unknown) {
+            setFeedback({
+                type: 'error',
+                message: err instanceof Error && err.message ? err.message : 'Failed to cancel staged pairing.',
+            });
         }
     };
 
@@ -178,23 +196,29 @@ export default function PlatformSettings({
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    'Accept': 'application/json',
-                    'X-CSRF-TOKEN': (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement)?.content || '',
+                    Accept: 'application/json',
+                    'X-CSRF-TOKEN': getCsrfToken(),
                 },
                 body: JSON.stringify({
                     central_issuer: issuerUrl,
                     pairing_token: pairingToken || null,
                 }),
             });
-            const data = await resp.json();
-            if (resp.ok && data.status === 'success') {
+            const parsed = await safeJson<{ status?: string; message?: string }>(resp);
+            if (parsed.ok && parsed.data?.status === 'success') {
                 setFeedback({ type: 'success', message: 'Cryptographic pairing successful. Mutual trust established.' });
                 router.reload();
             } else {
-                setFeedback({ type: 'error', message: data.message || 'Pairing handshake failed.' });
+                setFeedback({
+                    type: 'error',
+                    message: parsed.errorMessage || parsed.data?.message || 'Pairing handshake failed.',
+                });
             }
-        } catch (err: any) {
-            setFeedback({ type: 'error', message: err.message || 'Pairing network error.' });
+        } catch (err: unknown) {
+            setFeedback({
+                type: 'error',
+                message: err instanceof Error && err.message ? err.message : 'Pairing network error.',
+            });
         } finally {
             setIsSubmittingPairing(false);
         }
@@ -208,28 +232,31 @@ export default function PlatformSettings({
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    'Accept': 'application/json',
-                    'X-CSRF-TOKEN': (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement)?.content || '',
+                    Accept: 'application/json',
+                    'X-CSRF-TOKEN': getCsrfToken(),
                 },
             });
-            const data = await resp.json();
-            if (resp.ok && data.status === 'success') {
-                setDiagnostics(data.data);
+            const parsed = await safeJson<{ status?: string; data?: DiagnosticResult; message?: string }>(resp);
+            if (parsed.ok && parsed.data?.status === 'success' && parsed.data.data) {
+                setDiagnostics(parsed.data.data);
                 setFeedback({ type: 'success', message: '9-Point Mutual Connection Diagnostics completed.' });
             } else {
-                setFeedback({ type: 'error', message: data.message || 'Diagnostics execution failed.' });
+                setFeedback({
+                    type: 'error',
+                    message: parsed.errorMessage || parsed.data?.message || 'Diagnostics execution failed.',
+                });
             }
-        } catch (err: any) {
-            setFeedback({ type: 'error', message: err.message || 'Diagnostics execution error.' });
+        } catch (err: unknown) {
+            setFeedback({
+                type: 'error',
+                message: err instanceof Error && err.message ? err.message : 'Diagnostics execution error.',
+            });
         } finally {
             setIsRunningDiagnostics(false);
         }
     };
 
-    const handleRotateKeys = async () => {
-        if (!confirm('Rotate Satellite Libsodium Ed25519 Keypair? Previous public keys will be retained in grace window.')) {
-            return;
-        }
+    const executeRotateKeys = async () => {
         setIsRotating(true);
         setFeedback(null);
         try {
@@ -237,19 +264,28 @@ export default function PlatformSettings({
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    'Accept': 'application/json',
-                    'X-CSRF-TOKEN': (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement)?.content || '',
+                    Accept: 'application/json',
+                    'X-CSRF-TOKEN': getCsrfToken(),
                 },
             });
-            const data = await resp.json();
-            if (resp.ok && data.status === 'success') {
+            const parsed = await safeJson<{ status?: string; message?: string }>(resp);
+            if (parsed.ok && parsed.data?.status === 'success') {
                 setFeedback({ type: 'success', message: 'Satellite keypair rotated successfully. New fingerprint active.' });
+                setShowRotateConfirm(false);
                 router.reload();
             } else {
-                setFeedback({ type: 'error', message: data.message || 'Key rotation failed.' });
+                setFeedback({
+                    type: 'error',
+                    message: parsed.errorMessage || parsed.data?.message || 'Key rotation failed.',
+                });
+                setShowRotateConfirm(false);
             }
-        } catch (err: any) {
-            setFeedback({ type: 'error', message: err.message || 'Key rotation error.' });
+        } catch (err: unknown) {
+            setFeedback({
+                type: 'error',
+                message: err instanceof Error && err.message ? err.message : 'Key rotation error.',
+            });
+            setShowRotateConfirm(false);
         } finally {
             setIsRotating(false);
         }
@@ -300,7 +336,7 @@ export default function PlatformSettings({
                     </div>
 
                     {/* Navigation Tabs */}
-                    <div className="flex items-center gap-1 border-b border-slate-200 mt-6 -mb-6 overflow-x-auto">
+                    <div className="flex items-center gap-1 border-b border-slate-200 mt-6 -mb-6 overflow-x-auto no-scrollbar -mx-2 px-2 sm:mx-0 sm:px-0">
                         {[
                             { id: 'general', label: 'General', icon: 'bi-gear' },
                             { id: 'connection', label: 'Xoftware X Connection', icon: 'bi-cpu' },
@@ -312,7 +348,7 @@ export default function PlatformSettings({
                                 key={t.id}
                                 type="button"
                                 onClick={() => setActiveTab(t.id as any)}
-                                className={`px-4 py-3 text-xs font-bold border-b-2 transition flex items-center gap-2 whitespace-nowrap ${
+                                className={`px-4 py-3 min-h-[44px] md:min-h-9 text-xs font-bold border-b-2 transition flex items-center gap-2 whitespace-nowrap shrink-0 ${
                                     activeTab === t.id
                                         ? 'border-[#122a50] text-[#122a50]'
                                         : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -329,10 +365,11 @@ export default function PlatformSettings({
                 {/* Feedback Alert */}
                 {feedback && (
                     <div
+                        role={feedback.type === 'error' ? 'alert' : 'status'}
                         className={`p-4 rounded-xl text-xs font-medium border flex items-center justify-between ${
                             feedback.type === 'success'
-                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                : 'bg-rose-50 text-rose-800 border-rose-200'
+                                ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                                : 'bg-rose-50 text-rose-900 border-rose-200'
                         }`}
                         data-testid="settings-feedback-alert"
                     >
@@ -340,7 +377,8 @@ export default function PlatformSettings({
                         <button
                             type="button"
                             onClick={() => setFeedback(null)}
-                            className="text-slate-400 hover:text-slate-600 font-bold ml-2"
+                            aria-label="Dismiss notification"
+                            className="text-slate-600 hover:text-slate-900 font-bold ml-2 cursor-pointer"
                         >
                             ✕
                         </button>
@@ -355,23 +393,23 @@ export default function PlatformSettings({
 
                             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
                                 <div className="p-4 rounded-xl bg-slate-50 border border-slate-100">
-                                    <div className="text-xs text-slate-500 font-bold uppercase">Application Environment</div>
+                                    <div className="text-xs text-slate-600 font-bold uppercase">Application Environment</div>
                                     <div className="text-base font-bold text-slate-900 mt-1 capitalize">{settings.app_env}</div>
-                                    <div className="text-xs text-slate-400 mt-0.5">Build version {settings.app_version}</div>
+                                    <div className="text-xs text-slate-600 mt-0.5">Build version {settings.app_version}</div>
                                 </div>
 
                                 <div className="p-4 rounded-xl bg-slate-50 border border-slate-100">
-                                    <div className="text-xs text-slate-500 font-bold uppercase">System Timezone</div>
+                                    <div className="text-xs text-slate-600 font-bold uppercase">System Timezone</div>
                                     <div className="text-base font-bold text-slate-900 mt-1">{settings.timezone}</div>
-                                    <div className="text-xs text-slate-400 mt-0.5">Enforced on all appointments & logs</div>
+                                    <div className="text-xs text-slate-600 mt-0.5">Enforced on all appointments & logs</div>
                                 </div>
 
                                 <div className="p-4 rounded-xl bg-slate-50 border border-slate-100">
-                                    <div className="text-xs text-slate-500 font-bold uppercase">Public Staging URL</div>
-                                    <div className="font-mono text-xs text-teal-700 mt-1 truncate">
+                                    <div className="text-xs text-slate-600 font-bold uppercase">Public Staging URL</div>
+                                    <div className="font-mono text-xs text-teal-800 mt-1 truncate">
                                         {settings.app_url || 'https://clinicstaging.xoftwarex.com'}
                                     </div>
-                                    <div className="text-xs text-slate-400 mt-0.5">TLS 1.3 / Strict HTTPS Enforced</div>
+                                    <div className="text-xs text-slate-600 mt-0.5">TLS 1.3 / Strict HTTPS Enforced</div>
                                 </div>
                             </div>
                         </div>
@@ -380,12 +418,12 @@ export default function PlatformSettings({
                             <h2 className="text-base font-bold text-slate-900">Deployment Identity</h2>
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
                                 <div className="p-4 rounded-xl bg-slate-50 border border-slate-100">
-                                    <div className="text-xs text-slate-500 font-bold uppercase">Deployment Name</div>
+                                    <div className="text-xs text-slate-600 font-bold uppercase">Deployment Name</div>
                                     <div className="text-sm font-bold text-slate-800 mt-1">{settings.deployment_name}</div>
                                 </div>
 
                                 <div className="p-4 rounded-xl bg-slate-50 border border-slate-100">
-                                    <div className="text-xs text-slate-500 font-bold uppercase">Deployment UUID</div>
+                                    <div className="text-xs text-slate-600 font-bold uppercase">Deployment UUID</div>
                                     <div className="font-mono text-xs text-slate-800 mt-1 break-all">{settings.deployment_uuid}</div>
                                 </div>
                             </div>
@@ -404,7 +442,7 @@ export default function PlatformSettings({
                                 </div>
                                 <div>
                                     <h2 className="text-base font-bold text-slate-900">Cryptographic Mutual Connection Console</h2>
-                                    <p className="text-xs text-slate-500">
+                                    <p className="text-xs text-slate-600">
                                         Libsodium Ed25519 detached signature pipeline & Central federation
                                     </p>
                                 </div>
@@ -415,7 +453,7 @@ export default function PlatformSettings({
                                     type="button"
                                     onClick={handleRunDiagnostics}
                                     disabled={isRunningDiagnostics}
-                                    className="px-3.5 py-2 rounded-xl bg-[#122a50] text-white text-xs font-bold hover:bg-[#1a3a6c] transition flex items-center gap-2 shadow-2xs disabled:opacity-50"
+                                    className="px-3.5 py-2 rounded-xl bg-[#122a50] text-white text-xs font-bold hover:bg-[#1a3a6c] transition flex items-center gap-2 shadow-2xs disabled:opacity-50 cursor-pointer"
                                     data-testid="btn-run-diagnostics"
                                 >
                                     <i className={`bi bi-activity ${isRunningDiagnostics ? 'animate-spin' : ''}`} />
@@ -424,9 +462,9 @@ export default function PlatformSettings({
 
                                 <button
                                     type="button"
-                                    onClick={handleRotateKeys}
+                                    onClick={() => setShowRotateConfirm(true)}
                                     disabled={isRotating || !isPaired}
-                                    className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold hover:bg-slate-50 transition flex items-center gap-2 disabled:opacity-50"
+                                    className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold hover:bg-slate-50 transition flex items-center gap-2 disabled:opacity-50 cursor-pointer"
                                     data-testid="btn-rotate-keys"
                                 >
                                     <i className="bi bi-arrow-repeat" />
@@ -827,6 +865,22 @@ export default function PlatformSettings({
                     </div>
                 )}
             </div>
+
+            <ConfirmModal
+                isOpen={showRotateConfirm}
+                onClose={() => {
+                    if (!isRotating) setShowRotateConfirm(false);
+                }}
+                onConfirm={executeRotateKeys}
+                title="Rotate Satellite Ed25519 Keypair"
+                message="Rotate Satellite Libsodium Ed25519 Keypair? Previous public keys will be retained in grace window."
+                confirmLabel="Rotate Keypair"
+                variant="warning"
+                isLoading={isRotating}
+                testId="confirm-modal-rotate-keys"
+                confirmTestId="btn-confirm-rotate-keys"
+                cancelTestId="btn-cancel-rotate-keys"
+            />
         </AppShellLayout>
     );
 }

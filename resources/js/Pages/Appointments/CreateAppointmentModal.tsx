@@ -3,6 +3,8 @@ import { router, usePage } from '@inertiajs/react';
 import { Button } from '@/Components/ui/Button';
 import { CalendarEventProps } from '@/Pages/Appointments/Components/AppointmentEvent';
 import type { SharedInertiaProps } from '@/types/inertia';
+import { getCsrfToken } from '@/lib/csrf';
+import { extractAxiosError, safeJson } from '@/lib/httpErrors';
 
 export interface DentistOption {
     id: number;
@@ -153,6 +155,10 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
 
     // Sync defaults when drawer opens & manage keyboard Escape / focus return
     const lastInitializedApptRef = useRef<string | null>(null);
+    const onCloseRef = useRef(onClose);
+    useEffect(() => {
+        onCloseRef.current = onClose;
+    }, [onClose]);
 
     useEffect(() => {
         if (!isOpen) {
@@ -170,7 +176,6 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
         }
         lastInitializedApptRef.current = apptKey;
 
-        previousFocusRef.current = document.activeElement as HTMLElement | null;
         setErrorMessage(null);
         setConflictWarning(null);
         setPatientSearch('');
@@ -210,9 +215,16 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
             setRequiresConfirmation(false);
             setNotes('');
         }
+    }, [isOpen, defaultDentistId, defaultDate, patients, patientId, rescheduleAppointment, duplicateFrom, isDoctor, currentUser?.id, today]);
 
+    useEffect(() => {
+        if (!isOpen) {
+            return;
+        }
+
+        previousFocusRef.current = document.activeElement as HTMLElement | null;
         const focusTimer = window.setTimeout(() => {
-            if (rescheduleAppointment) {
+            if (isReschedule) {
                 dateInputRef.current?.focus();
             } else {
                 patientSelectRef.current?.focus();
@@ -222,7 +234,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
         const handleKeyDown = (e: KeyboardEvent) => {
             if (e.key === 'Escape') {
                 e.preventDefault();
-                onClose();
+                onCloseRef.current();
             }
         };
 
@@ -234,7 +246,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                 previousFocusRef.current.focus();
             }
         };
-    }, [isOpen, defaultDentistId, defaultDate, patients, patientId, rescheduleAppointment, duplicateFrom, isDoctor, currentUser?.id, today, onClose]);
+    }, [isOpen, isReschedule]);
 
     // Debounced async patient search against /app/calendar/patients?q=...
     useEffect(() => {
@@ -256,12 +268,9 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                 },
             })
                 .then(async (res) => {
-                    if (!res?.ok) return null;
-                    try {
-                        return (await res.json()) as { success?: boolean; patients?: PatientOption[] };
-                    } catch {
-                        return null;
-                    }
+                    if (!res) return null;
+                    const parsed = await safeJson<{ success?: boolean; patients?: PatientOption[] }>(res);
+                    return parsed.ok ? parsed.data : null;
                 })
                 .then((json) => {
                     if (!isMounted) return;
@@ -305,12 +314,9 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
             },
         })
             .then(async (res) => {
-                if (!res?.ok) return null;
-                try {
-                    return (await res.json()) as { success?: boolean } & Partial<DayCountInfo>;
-                } catch {
-                    return null;
-                }
+                if (!res) return null;
+                const parsed = await safeJson<{ success?: boolean } & Partial<DayCountInfo>>(res);
+                return parsed.ok ? parsed.data : null;
             })
             .then((json) => {
                 if (!isMounted) return;
@@ -357,15 +363,12 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
             }
         )
             .then(async (res) => {
-                const status = res.status ?? 200;
-                const isOk = res.ok ?? true;
-                let json: Record<string, unknown> = {};
-                try {
-                    json = (await res.json()) as Record<string, unknown>;
-                } catch {
-                    json = {};
-                }
-                return { status, isOk, json };
+                const parsed = await safeJson<Record<string, unknown>>(res);
+                return {
+                    status: parsed.status,
+                    isOk: parsed.ok,
+                    json: parsed.data ?? {},
+                };
             })
             .then(({ status, isOk, json }) => {
                 if (!isMounted) return;
@@ -438,6 +441,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
+        if (isSubmitting) return;
         setErrorMessage(null);
         setConflictWarning(null);
 
@@ -448,8 +452,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
 
         if (schedulingType === 'walk_in') {
             setIsSubmitting(true);
-            const csrfToken =
-                (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement)?.content || '';
+            const csrfToken = getCsrfToken();
             const idempotencyKey =
                 typeof crypto !== 'undefined' && crypto.randomUUID
                     ? crypto.randomUUID()
@@ -472,28 +475,25 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                     }),
                 });
 
-                let data: Record<string, unknown> = {};
-                try {
-                    data = (await response.json()) as Record<string, unknown>;
-                } catch {
-                    data = {};
-                }
+                const parsed = await safeJson<Record<string, unknown>>(response);
+                const data = parsed.data ?? {};
 
-                if (!response.ok) {
+                if (!parsed.ok) {
                     setIsSubmitting(false);
-                    if (response.status === 409) {
+                    if (parsed.status === 409) {
                         setConflictWarning(
                             typeof data.message === 'string' && data.message
                                 ? data.message
                                 : 'Patient already recorded as arrived today.'
                         );
-                    } else if (response.status === 401 || response.status === 419) {
+                    } else if (parsed.status === 401 || parsed.status === 419) {
                         setErrorMessage('Your session has expired. Please refresh and sign in again.');
-                    } else if (response.status === 403) {
+                    } else if (parsed.status === 403) {
                         setErrorMessage('You are not authorized to record walk-in intake for this branch.');
                     } else {
                         setErrorMessage(
                             (typeof data.message === 'string' && data.message) ||
+                            parsed.errorMessage ||
                             'Failed to record walk-in arrival.'
                         );
                     }
@@ -506,7 +506,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                 return;
             } catch (err: unknown) {
                 setIsSubmitting(false);
-                setErrorMessage(err instanceof Error ? err.message : 'Network error recording walk-in.');
+                setErrorMessage(extractAxiosError(err, 'Network error recording walk-in.'));
                 return;
             }
         }
@@ -526,8 +526,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
 
         setIsSubmitting(true);
 
-        const csrfToken =
-            (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement)?.content || '';
+        const csrfToken = getCsrfToken();
 
         const endpoint =
             isReschedule && rescheduleAppointment
@@ -562,24 +561,20 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                 }),
             });
 
-            let data: Record<string, unknown> = {};
-            try {
-                data = (await response.json()) as Record<string, unknown>;
-            } catch {
-                data = {};
-            }
+            const parsed = await safeJson<Record<string, unknown>>(response);
+            const data = parsed.data ?? {};
 
-            if (!response.ok) {
+            if (!parsed.ok) {
                 setIsSubmitting(false);
-                if (response.status === 409) {
+                if (parsed.status === 409) {
                     setConflictWarning(
                         typeof data.message === 'string' && data.message
                             ? data.message
                             : 'Scheduling conflict: slot is already booked.'
                     );
-                } else if (response.status === 401 || response.status === 419) {
+                } else if (parsed.status === 401 || parsed.status === 419) {
                     setErrorMessage('Your session has expired. Please refresh and sign in again.');
-                } else if (response.status === 403) {
+                } else if (parsed.status === 403) {
                     setErrorMessage('You are not authorized to schedule appointments for this branch.');
                 } else {
                     const errorsMap = data.errors as Record<string, string[]> | undefined;
@@ -589,6 +584,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                     setErrorMessage(
                         firstValidationError ||
                             (typeof data.message === 'string' && data.message) ||
+                            parsed.errorMessage ||
                             'Failed to schedule appointment.'
                     );
                 }
@@ -632,11 +628,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
             router.reload({ only: ['appointments'] });
         } catch (err: unknown) {
             setIsSubmitting(false);
-            const msg =
-                err instanceof Error
-                    ? err.message
-                    : 'Network error occurred while scheduling appointment.';
-            setErrorMessage(msg);
+            setErrorMessage(extractAxiosError(err, 'Network error occurred while scheduling appointment.'));
         }
     };
 
@@ -651,7 +643,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
 
     return (
         <div
-            className="fixed inset-0 z-[1100] flex justify-end bg-slate-900/50 backdrop-blur-[2px] transition-opacity"
+            className="fixed inset-0 z-[1100] flex items-end justify-center sm:items-stretch sm:justify-end bg-slate-900/50 backdrop-blur-[2px] transition-opacity"
             id="staffCreateAppointmentModal"
             data-testid="appointment-editor-drawer"
             role="dialog"
@@ -659,11 +651,16 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
             aria-labelledby="staffCreateAppointmentLabel"
             onClick={onClose}
         >
-            {/* Right-Hand Slide-Over Drawer (Legacy V1 #editorDrawer: 760px on desktop, 100vw on mobile) */}
+            {/* Right-Hand Slide-Over / Mobile Bottom Sheet Drawer (Mobile: max-h-[92dvh], Desktop: 760px slide-over) */}
             <div
-                className="relative flex h-dvh w-full max-w-full flex-col overflow-hidden border-l border-[#e5e5ea] bg-white shadow-[-10px_0_40px_rgba(15,23,42,0.18)] md:w-[760px] md:max-w-[92vw]"
+                className="relative flex w-full max-w-full flex-col overflow-hidden bg-white shadow-[-10px_0_40px_rgba(15,23,42,0.18)] max-h-[92dvh] rounded-t-3xl border-t border-[#e5e5ea] sm:rounded-none sm:border-t-0 sm:border-l sm:h-dvh sm:max-h-none md:w-[760px] md:max-w-[92vw]"
                 onClick={(e) => e.stopPropagation()}
             >
+                {/* Mobile Drag Handle Indicator */}
+                <div className="flex justify-center pt-2.5 pb-1 sm:hidden cursor-grab active:cursor-grabbing bg-white rounded-t-3xl">
+                    <div className="h-1.5 w-12 rounded-full bg-slate-300" aria-hidden="true" />
+                </div>
+
                 {/* Drawer Header (Legacy V1 ~52px compact clinical header) */}
                 <div className="flex shrink-0 items-center justify-between border-b border-[#e5e5ea] bg-white px-4 py-3 sm:px-6">
                     <div className="flex min-w-0 items-center gap-2.5">
@@ -808,7 +805,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                         onChange={(e) => setPatientId(e.target.value)}
                                         disabled={isReschedule}
                                         required
-                                        className="min-h-9 w-full rounded-lg border border-slate-200 bg-[#f8fafc] px-3 py-1.5 text-sm font-medium text-[#1c1c1e] focus:border-[#122a50] focus:outline-none focus:ring-2 focus:ring-[#122a50] disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-600"
+                                        className="min-h-[44px] sm:min-h-9 w-full rounded-lg border border-slate-200 bg-[#f8fafc] px-3 py-2 text-base sm:text-sm font-medium text-[#1c1c1e] focus:border-[#122a50] focus:outline-none focus:ring-2 focus:ring-[#122a50] disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-600"
                                     >
                                         <option value="">Select a registered patient...</option>
                                         {filteredPatients.map((p) => (
@@ -869,7 +866,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                         onChange={(e) => setDentistId(e.target.value)}
                                         disabled={isReschedule || isDoctor}
                                         required={schedulingType !== 'walk_in'}
-                                        className="min-h-9 w-full rounded-lg border border-slate-200 bg-[#f8fafc] px-3 py-1.5 text-sm font-medium text-[#122a50] focus:border-[#122a50] focus:outline-none focus:ring-2 focus:ring-[#122a50] disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-600"
+                                        className="min-h-[44px] sm:min-h-9 w-full rounded-lg border border-slate-200 bg-[#f8fafc] px-3 py-2 text-base sm:text-sm font-medium text-[#122a50] focus:border-[#122a50] focus:outline-none focus:ring-2 focus:ring-[#122a50] disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-600"
                                     >
                                         <option value="">{schedulingType === 'walk_in' ? 'Any available dentist / Unassigned' : 'Select a verified dentist...'}</option>
                                         {dentists.map((d) => (
@@ -903,7 +900,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                                 onChange={(e) => setPurpose(e.target.value)}
                                                 maxLength={255}
                                                 placeholder="e.g., Consultation, Dental Prophylaxis, Extraction..."
-                                                className="min-h-9 w-full rounded-lg border border-slate-200 bg-[#f8fafc] px-3 py-1.5 text-sm font-medium text-[#1c1c1e] placeholder-slate-400 focus:border-[#122a50] focus:outline-none focus:ring-2 focus:ring-[#122a50]"
+                                                className="min-h-[44px] sm:min-h-9 w-full rounded-lg border border-slate-200 bg-[#f8fafc] px-3 py-2 text-base sm:text-sm font-medium text-[#1c1c1e] placeholder-slate-400 focus:border-[#122a50] focus:outline-none focus:ring-2 focus:ring-[#122a50]"
                                             />
                                             <datalist id="calendarProcedureSuggestions">
                                                 {procedureSuggestions.map((suggestion) => (
@@ -934,7 +931,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                         value={notes}
                                         onChange={(e) => setNotes(e.target.value)}
                                         placeholder="Add scheduling notes, treatment reminders, special instructions..."
-                                        className="w-full flex-1 resize-none rounded-lg border border-slate-200 bg-[#f8fafc] px-2.5 py-2 text-sm text-[#1c1c1e] focus:border-[#122a50] focus:outline-none focus:ring-2 focus:ring-[#122a50]"
+                                        className="w-full flex-1 resize-none rounded-lg border border-slate-200 bg-[#f8fafc] px-3 py-2 text-base sm:text-sm text-[#1c1c1e] focus:border-[#122a50] focus:outline-none focus:ring-2 focus:ring-[#122a50]"
                                     />
                                 </div>
                             </div>
@@ -1113,7 +1110,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                                 value={appointmentDay}
                                                 onChange={(e) => setAppointmentDay(e.target.value)}
                                                 required
-                                                className="min-h-9 w-full rounded-lg border border-slate-200 bg-[#f8fafc] px-3 py-1.5 text-sm font-semibold text-[#122a50] focus:border-[#122a50] focus:outline-none focus:ring-2 focus:ring-[#122a50]"
+                                                className="min-h-[44px] sm:min-h-9 w-full rounded-lg border border-slate-200 bg-[#f8fafc] px-3 py-2 text-base sm:text-sm font-semibold text-[#122a50] focus:border-[#122a50] focus:outline-none focus:ring-2 focus:ring-[#122a50]"
                                             />
                                         )}
                                     </div>
@@ -1160,7 +1157,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                                     onChange={(e) => setSelectedSlot(e.target.value)}
                                                     disabled={isLoadingSlots || slots.length === 0}
                                                     required={schedulingType === 'fixed_one_hour'}
-                                                    className="min-h-9 w-full rounded-lg border border-slate-200 bg-[#f8fafc] px-3 py-1.5 text-sm font-medium text-[#1c1c1e] focus:border-[#122a50] focus:outline-none focus:ring-2 focus:ring-[#122a50] disabled:bg-slate-100 disabled:text-slate-500"
+                                                    className="min-h-[44px] sm:min-h-9 w-full rounded-lg border border-slate-200 bg-[#f8fafc] px-3 py-2 text-base sm:text-sm font-medium text-[#1c1c1e] focus:border-[#122a50] focus:outline-none focus:ring-2 focus:ring-[#122a50] disabled:bg-slate-100 disabled:text-slate-500"
                                                 >
                                                     <option value="">
                                                         {slots.length === 0
@@ -1208,14 +1205,15 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                     </div>
                 </form>
 
-                {/* Drawer Footer */}
-                <div className="flex shrink-0 items-center justify-end gap-2 border-t border-[#e5e5ea] bg-white px-4 py-2.5 sm:gap-3 sm:px-6 sm:py-3">
+                {/* Drawer Footer (Sticky with safe-area padding and >= 44px buttons on mobile) */}
+                <div className="sticky bottom-0 z-10 flex shrink-0 items-center justify-end gap-2 border-t border-[#e5e5ea] bg-white px-4 py-2.5 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] sm:pb-3 sm:gap-3 sm:px-6 sm:py-3">
                     <Button
                         type="button"
                         variant="secondary"
                         size="sm"
                         onClick={onClose}
                         disabled={isSubmitting}
+                        className="min-h-[44px] sm:min-h-9 px-4 text-xs font-bold"
                     >
                         Cancel
                     </Button>
@@ -1227,7 +1225,8 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                         data-testid="btnSaveAppointment"
                         onClick={handleSubmit}
                         isLoading={isSubmitting}
-                        className="bg-[#122a50] px-3.5 text-white hover:bg-[#354a78] sm:px-5"
+                        disabled={isSubmitting}
+                        className="min-h-[44px] sm:min-h-9 bg-[#122a50] px-4 text-white hover:bg-[#354a78] sm:px-5 text-xs font-bold"
                     >
                         {isReschedule
                             ? 'Save Appointment'

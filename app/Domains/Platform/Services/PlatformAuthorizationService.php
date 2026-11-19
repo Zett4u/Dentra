@@ -244,24 +244,22 @@ class PlatformAuthorizationService
         ]);
 
         try {
-            SecurityAuditEvent::create([
-                'tenant_id' => 1,
-                'actor_type' => 'user',
-                'actor_id' => $user->id,
-                'action' => 'platform_operator.sso_authorized',
-                'resource_type' => 'platform_operations',
-                'resource_id' => (string) $user->id,
-                'ip_address' => $request->ip(),
-                'occurred_at' => now(),
-                'context' => [
+            app(\App\Services\Audit\SecurityAuditService::class)->logSecurityEvent(
+                actorType: 'user',
+                actorId: (int) $user->id,
+                action: 'platform_operator.sso_authorized',
+                tenantId: null,
+                resourceType: 'platform_operations',
+                resourceId: (string) $user->id,
+                context: [
                     'sub' => $sub,
                     'role' => $authResult->getRole(),
                     'capability' => $authResult->getCapability(),
                     'deployment_uuid' => $authResult->getDeploymentUuid(),
                     'permission_version' => $authResult->getPermissionVersion(),
                     'ip' => $request->ip(),
-                ],
-            ]);
+                ]
+            );
         } catch (\Throwable) {
             // Non-blocking fallback for audit events
         }
@@ -281,22 +279,20 @@ class PlatformAuthorizationService
         $request->session()->forget('platform_operator_auth');
 
         try {
-            SecurityAuditEvent::create([
-                'tenant_id' => 1,
-                'actor_type' => 'user',
-                'actor_id' => $user?->id,
-                'action' => 'platform_operator.session_revoked',
-                'resource_type' => 'platform_operations',
-                'resource_id' => (string) ($user?->id ?? 0),
-                'ip_address' => $request->ip(),
-                'occurred_at' => now(),
-                'context' => [
+            app(\App\Services\Audit\SecurityAuditService::class)->logSecurityEvent(
+                actorType: 'user',
+                actorId: $user?->id ? (int) $user->id : null,
+                action: 'platform_operator.session_revoked',
+                tenantId: null,
+                resourceType: 'platform_operations',
+                resourceId: (string) ($user?->id ?? 0),
+                context: [
                     'sub' => $auth['sub'] ?? 'unknown',
                     'denial_code' => $code,
                     'reason' => $reason,
                     'ip' => $request->ip(),
-                ],
-            ]);
+                ]
+            );
         } catch (\Throwable) {
             // Non-blocking fallback
         }

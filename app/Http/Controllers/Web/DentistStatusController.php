@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Web;
 use App\Context\BranchContext;
 use App\Context\TenantContext;
 use App\Domains\Queue\Services\DoctorStatusService;
+use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\UpdateDentistStatusRequest;
 use Illuminate\Http\JsonResponse;
@@ -18,10 +19,34 @@ class DentistStatusController extends Controller
         UpdateDentistStatusRequest $request,
         DoctorStatusService $service
     ): JsonResponse {
-        $tenantId = (int) TenantContext::current()->getTenantId();
-        $branchId = (int) BranchContext::current()->getBranchId();
+        $tenantContext = TenantContext::current();
+        $branchContext = BranchContext::current();
 
-        $dentistUserId = (int) ($request->input('dentist_user_id') ?: $request->user()->id);
+        if (! $tenantContext || ! $branchContext) {
+            abort(403, 'TENANT_OR_BRANCH_CONTEXT_REQUIRED');
+        }
+
+        $tenantId = (int) $tenantContext->getTenantId();
+        $branchId = (int) $branchContext->getBranchId();
+
+        $effectiveAccess = app(EntitlementResolver::class)->resolveForTenant($tenantId);
+        if ($effectiveAccess->isReadOnly()) {
+            abort(403, 'READ_ONLY_MODE: Practitioner status changes are disabled while the subscription is in read-only mode.');
+        }
+
+        $actor = $request->user();
+        $actorRole = strtolower((string) ($tenantContext->getRole() ?: ($actor?->role ?? '')));
+        $requestedDentistId = $request->input('dentist_user_id');
+
+        if ($actorRole === 'doctor') {
+            if ($requestedDentistId !== null && $requestedDentistId !== '' && (int) $requestedDentistId !== (int) $actor->id) {
+                abort(403, 'UNAUTHORIZED_DENTIST_IMPERSONATION: Doctors may only update their own chair status.');
+            }
+            $dentistUserId = (int) $actor->id;
+        } else {
+            $dentistUserId = (int) ($requestedDentistId ?: $actor->id);
+        }
+
         $newStatus = (string) $request->input('status');
         $notes = $request->input('notes');
 

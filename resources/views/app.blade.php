@@ -8,10 +8,11 @@
         <meta name="mobile-web-app-capable" content="yes">
         <meta name="apple-mobile-web-app-capable" content="yes">
         <meta name="apple-mobile-web-app-status-bar-style" content="default">
-        <meta name="apple-mobile-web-app-title" content="Dentra">
+        <meta name="apple-mobile-web-app-title" content="DENTRA">
+        <link rel="icon" type="image/x-icon" href="/favicon.ico">
         <link rel="manifest" href="/manifest.json">
         <link rel="apple-touch-icon" href="/images/brand/logo-192.png">
-        <title inertia>{{ config('app.name', 'DENTRA V2 Clinical Platform') }}</title>
+        <title inertia>{{ config('app.name', 'DENTRA Clinical Platform') }}</title>
         @viteReactRefresh
         @vite(['resources/css/app.css', 'resources/js/app.tsx'])
         @inertiaHead

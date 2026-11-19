@@ -917,19 +917,41 @@ class PlatformMonitoringService
     private function scrubAuditContext(array $context): array
     {
         $redactedKeys = [
-            'password', 'token', 'reset_url', 'secret', 'authorization',
-            'first_name', 'last_name', 'full_name', 'phone', 'dob', 'address',
-            'chief_complaint', 'clinical_notes', 'diagnosis',
+            'password', 'password_confirmation', 'token', 'access_token', 'refresh_token', 'id_token',
+            'reset_url', 'secret', 'api_key', 'authorization',
+            'first_name', 'last_name', 'middle_name', 'full_name',
+            'email', 'target_email', 'owner_email', 'recipient_email', 'patient_email', 'email_address', 'email_ciphertext',
+            'recipient_reference', 'phone', 'phone_number', 'mobile', 'emergency_contact', 'emergency_phone', 'phone_ciphertext', 'emergency_phone_ciphertext',
+            'dob', 'birth_date', 'date_of_birth', 'address',
+            'chief_complaint', 'clinical_notes', 'clinical_summary', 'diagnosis', 'finding', 'notes', 'medical_notes', 'prescription',
+            'subjective', 'objective', 'assessment', 'plan', 'allergies', 'medical_alerts', 'old_value', 'new_value',
+        ];
+
+        $safeMetadataKeys = [
+            'email_masked', 'target_email_masked', 'owner_email_masked', 'recipient_masked',
+            'phone_masked', 'email_domain', 'has_email', 'email_sent', 'email_verified',
+            'token_id', 'token_type', 'token_hash', 'webhook_verification_configured',
         ];
 
         $clean = [];
         foreach ($context as $key => $value) {
             $lowerKey = strtolower((string) $key);
+            $isSafeMeta = in_array($lowerKey, $safeMetadataKeys, true)
+                || str_ends_with($lowerKey, '_masked')
+                || str_ends_with($lowerKey, '_count')
+                || str_ends_with($lowerKey, '_configured');
+
             $shouldRedact = false;
-            foreach ($redactedKeys as $sensitive) {
-                if ($lowerKey === $sensitive || str_contains($lowerKey, 'token') || str_contains($lowerKey, 'password') || str_contains($lowerKey, 'secret') || str_contains($lowerKey, 'reset_url')) {
+            if (! $isSafeMeta) {
+                if (in_array($lowerKey, $redactedKeys, true)) {
                     $shouldRedact = true;
-                    break;
+                } else {
+                    foreach (['token', 'password', 'secret', 'reset_url', 'email', 'phone', 'ciphertext', 'allerg'] as $needle) {
+                        if (str_contains($lowerKey, $needle)) {
+                            $shouldRedact = true;
+                            break;
+                        }
+                    }
                 }
             }
 
@@ -1021,19 +1043,18 @@ class PlatformMonitoringService
             'message' => 'Incident reported: '.$incident->title,
         ]);
 
-        SecurityAuditEvent::create([
-            'tenant_id' => 1,
-            'actor_type' => 'platform_operator',
-            'actor_id' => $actor->id,
-            'action' => 'platform.incident.created',
-            'resource_type' => 'platform_incident',
-            'resource_id' => (string) $incident->id,
-            'context' => [
+        app(\App\Services\Audit\SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'platform_operator',
+            actorId: (int) $actor->id,
+            action: 'platform.incident.created',
+            tenantId: null,
+            resourceType: 'platform_incident',
+            resourceId: (string) $incident->id,
+            context: [
                 'incident_number' => $incident->incident_number,
                 'severity' => $incident->severity,
-            ],
-            'occurred_at' => now(),
-        ]);
+            ]
+        );
 
         return $incident;
     }
@@ -1074,20 +1095,19 @@ class PlatformMonitoringService
             ]);
         }
 
-        SecurityAuditEvent::create([
-            'tenant_id' => 1,
-            'actor_type' => 'platform_operator',
-            'actor_id' => $actor->id,
-            'action' => 'platform.incident.updated',
-            'resource_type' => 'platform_incident',
-            'resource_id' => (string) $incident->id,
-            'context' => [
+        app(\App\Services\Audit\SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'platform_operator',
+            actorId: (int) $actor->id,
+            action: 'platform.incident.updated',
+            tenantId: null,
+            resourceType: 'platform_incident',
+            resourceId: (string) $incident->id,
+            context: [
                 'incident_number' => $incident->incident_number,
                 'previous_status' => $prevStatus,
                 'new_status' => $newStatus,
-            ],
-            'occurred_at' => now(),
-        ]);
+            ]
+        );
 
         return $incident;
     }

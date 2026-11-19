@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from '@inertiajs/react';
 import axios from 'axios';
+import { extractAxiosError } from '@/lib/httpErrors';
 
 export interface VisitReceiptModalProps {
     isOpen: boolean;
@@ -44,10 +45,11 @@ export const VisitReceiptModal: React.FC<VisitReceiptModalProps> = ({
     followUpInfo,
 }) => {
     const [isSendingEmail, setIsSendingEmail] = useState(false);
-    const [emailStatus, setEmailStatus] = useState<string | null>(null);
+    const [emailStatus, setEmailStatus] = useState<{ ok: boolean; message: string } | null>(null);
 
     useEffect(() => {
         if (!isOpen) return;
+        setEmailStatus(null);
         const onKeyDown = (e: KeyboardEvent) => {
             if (e.key === 'Escape') {
                 onClose();
@@ -66,7 +68,7 @@ export const VisitReceiptModal: React.FC<VisitReceiptModalProps> = ({
     const handleEmailReceipt = async () => {
         const targetVisitId = receipt?.visit_id || visitId;
         if (!targetVisitId) {
-            setEmailStatus('Encounter visit ID not available.');
+            setEmailStatus({ ok: false, message: 'Encounter visit ID not available.' });
             return;
         }
 
@@ -74,9 +76,15 @@ export const VisitReceiptModal: React.FC<VisitReceiptModalProps> = ({
         setEmailStatus(null);
         try {
             const res = await axios.post(`/app/clinical/encounters/${targetVisitId}/receipt/send`);
-            setEmailStatus(res.data?.message || 'Official receipt emailed to registered patient.');
-        } catch (err: any) {
-            setEmailStatus(err.response?.data?.message || 'Failed to send receipt email.');
+            setEmailStatus({
+                ok: true,
+                message: res.data?.message || 'Official receipt emailed to registered patient.',
+            });
+        } catch (err: unknown) {
+            setEmailStatus({
+                ok: false,
+                message: extractAxiosError(err, 'Failed to send receipt email.'),
+            });
         } finally {
             setIsSendingEmail(false);
         }
@@ -88,17 +96,18 @@ export const VisitReceiptModal: React.FC<VisitReceiptModalProps> = ({
             className="fixed inset-0 z-[1110] flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 overflow-y-auto"
             role="dialog"
             aria-modal="true"
+            aria-labelledby="cwReceiptModalTitle"
         >
             <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-xl w-full overflow-y-auto max-h-[90vh] flex flex-col my-8 animate-in fade-in duration-200">
                 {/* Printable Receipt Section */}
                 <div id="printableReceiptArea" className="p-6 space-y-4">
                     {/* Header */}
                     <div className="text-center border-b border-slate-200 pb-4">
-                        <div className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-blue-50 text-blue-700 font-black text-sm mb-2">
+                        <div className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-teal-50 text-[#0d9488] font-black text-sm mb-2">
                             {(clinicName || 'D').charAt(0).toUpperCase()}
                         </div>
-                        <h2 className="text-base font-bold text-slate-900 tracking-tight">
-                            {clinicName || 'Dominguez Dental Aesthetics'}
+                        <h2 id="cwReceiptModalTitle" className="text-base font-bold text-slate-900 tracking-tight">
+                            {clinicName || 'Dental Clinic'}
                         </h2>
                         <p className="text-xs text-slate-500">Official Payment Receipt & Clinical Summary</p>
                         {receipt?.receipt_number && (
@@ -226,8 +235,16 @@ export const VisitReceiptModal: React.FC<VisitReceiptModalProps> = ({
                     </div>
 
                     {emailStatus && (
-                        <div className="w-full text-xs font-medium text-emerald-700 bg-emerald-50 px-3 py-1.5 rounded-lg border border-emerald-200">
-                            {emailStatus}
+                        <div
+                            role={emailStatus.ok ? 'status' : 'alert'}
+                            data-testid="visit-receipt-email-status"
+                            className={`w-full text-xs font-medium px-3 py-1.5 rounded-lg border ${
+                                emailStatus.ok
+                                    ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
+                                    : 'text-rose-700 bg-rose-50 border-rose-200'
+                            }`}
+                        >
+                            {emailStatus.message}
                         </div>
                     )}
 

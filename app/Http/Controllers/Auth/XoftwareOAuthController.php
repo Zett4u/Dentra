@@ -14,6 +14,7 @@ use App\Models\Tenant;
 use App\Models\TenantMembership;
 use App\Models\User;
 use App\Models\WorkforceInvitation;
+use App\Services\Audit\SecurityAuditService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -27,7 +28,8 @@ class XoftwareOAuthController extends Controller
     public function __construct(
         private readonly XoftwareJwtValidator $jwtValidator,
         private readonly ExternalIdentityService $identityService,
-        private readonly PlatformAuthorizationService $platformAuthService
+        private readonly PlatformAuthorizationService $platformAuthService,
+        private readonly SecurityAuditService $securityAudit
     ) {}
 
     /**
@@ -119,19 +121,30 @@ class XoftwareOAuthController extends Controller
 
         $storedAuth = $request->session()->get('xoftware_oauth');
         $state = (string) $request->query('state');
-        if (empty($state) || empty($storedAuth['state']) || ! hash_equals($storedAuth['state'], $state)) {
+        if (
+            ! is_array($storedAuth)
+            || empty($state)
+            || empty($storedAuth['state'])
+            || ! hash_equals((string) $storedAuth['state'], $state)
+            || empty($storedAuth['code_verifier'])
+            || empty($storedAuth['nonce'])
+        ) {
+            $request->session()->forget('xoftware_oauth');
+
             return redirect()->route('login')->with('error', 'INVALID_OAUTH_STATE')
-                ->with('error_description', 'Security verification failed: OAuth state mismatch or expired session.');
+                ->with('error_description', 'Security verification failed: OAuth state, PKCE verifier, or nonce mismatch.');
         }
 
         $code = (string) $request->query('code');
         if (empty($code)) {
+            $request->session()->forget('xoftware_oauth');
+
             return redirect()->route('login')->with('error', 'MISSING_AUTHORIZATION_CODE')
                 ->with('error_description', 'No authorization code was returned by the identity provider.');
         }
 
-        $codeVerifier = $storedAuth['code_verifier'] ?? '';
-        $expectedNonce = $storedAuth['nonce'] ?? '';
+        $codeVerifier = (string) $storedAuth['code_verifier'];
+        $expectedNonce = (string) $storedAuth['nonce'];
         $request->session()->forget('xoftware_oauth');
 
         // Backchannel Token Exchange (POST /oauth/token per RFC 7636 Public PKCE)
@@ -183,8 +196,8 @@ class XoftwareOAuthController extends Controller
                 ->with('error_description', 'Cryptographic verification of identity token failed: '.$e->getMessage());
         }
 
-        // Validate cryptographic nonce
-        if (! empty($expectedNonce) && ! empty($claims['nonce']) && ! hash_equals($expectedNonce, (string) $claims['nonce'])) {
+        // Validate cryptographic nonce (always fail closed)
+        if (empty($claims['nonce']) || ! hash_equals($expectedNonce, (string) $claims['nonce'])) {
             return redirect()->route('login')->with('error', 'NONCE_MISMATCH')
                 ->with('error_description', 'Cryptographic nonce mismatch in identity token.');
         }
@@ -320,14 +333,19 @@ class XoftwareOAuthController extends Controller
             $organizations = array_merge($organizations, $historicalOrgs);
         }
 
+        $deniedCentralOrgUuids = [];
+
         foreach ($organizations as $org) {
+            $orgUuid = (string) ($org['uuid'] ?? $org['id'] ?? '');
             $orgStatus = (string) ($org['status'] ?? ($org['subscription_status'] ?? 'active'));
             $hasContinuity = ! empty($org['historical_read_continuity']);
             if ($orgStatus !== 'active' && $orgStatus !== 'expired' && ! $hasContinuity) {
+                if ($orgUuid !== '') {
+                    $deniedCentralOrgUuids[] = $orgUuid;
+                }
                 continue;
             }
 
-            $orgUuid = (string) ($org['uuid'] ?? $org['id'] ?? '');
             // Section 2 Invariant: Central's emitted clinical_role must never independently confer local clinical privileges.
             // Only the authoritative organization role ('role') may be evaluated here.
             $orgRole = (string) ($org['role'] ?? '');
@@ -386,7 +404,13 @@ class XoftwareOAuthController extends Controller
                     ->where('user_id', $user->id)
                     ->first();
 
-                if ($existingMembership && in_array($existingMembership->status, ['suspended', 'inactive'], true)) {
+                if (
+                    $existingMembership
+                    && (
+                        in_array($existingMembership->status, ['suspended', 'inactive', 'on_leave'], true)
+                        || $existingMembership->revoked_at !== null
+                    )
+                ) {
                     continue;
                 }
 
@@ -465,12 +489,26 @@ class XoftwareOAuthController extends Controller
                             ->first();
                     }
                     if (! $branch) {
+                        // SEC-S7-P1-06: Never silently reactivate deactivated/suspended branch memberships.
+                        $hasAnyBranchMembership = $user->branchMemberships()
+                            ->where('tenant_id', $tenant->id)
+                            ->exists();
+
+                        if ($hasAnyBranchMembership) {
+                            $lastDenialCode = 'UNAUTHORIZED_TENANT';
+                            $lastDenialMessage = 'Your branch access in this clinic has been deactivated. Please contact your clinic administrator.';
+                            continue;
+                        }
+
                         $branch = Branch::withoutGlobalScopes()->where('tenant_id', $tenant->id)->where('status', 'active')->first();
                         if ($branch) {
-                            BranchMembership::updateOrCreate(
-                                ['tenant_id' => $tenant->id, 'branch_id' => $branch->id, 'user_id' => $user->id],
-                                ['role' => $branchRole, 'status' => 'active']
-                            );
+                            BranchMembership::create([
+                                'tenant_id' => $tenant->id,
+                                'branch_id' => $branch->id,
+                                'user_id' => $user->id,
+                                'role' => $branchRole,
+                                'status' => 'active',
+                            ]);
                         }
                     }
                 }
@@ -515,27 +553,45 @@ class XoftwareOAuthController extends Controller
             return $resolvedAuth;
         }
 
-        // 2. Fall back to existing active local TenantMembership
-        $membership = $user->tenantMemberships()->where('status', 'active')->first();
-        if ($membership) {
-            $tenant = Tenant::where('id', $membership->tenant_id)->where('status', '!=', 'closed')->first();
-            if ($tenant) {
-                $branchMembership = $user->branchMemberships()
-                    ->where('tenant_id', $tenant->id)
-                    ->where('status', 'active')
-                    ->first();
-                $branch = $branchMembership
-                    ? Branch::withoutGlobalScopes()->where('id', $branchMembership->branch_id)->where('tenant_id', $tenant->id)->first()
-                    : Branch::withoutGlobalScopes()->where('tenant_id', $tenant->id)->where('status', 'active')->first();
+        // 2. Fall back to existing active local TenantMembership (never override Central org suspension/revocation)
+        $activeMemberships = $user->tenantMemberships()
+            ->where('status', 'active')
+            ->whereNull('revoked_at')
+            ->get();
 
-                return [
-                    'authorized' => true,
-                    'tenant' => $tenant,
-                    'branch' => $branch,
-                    'branch_id' => $branch?->id,
-                    'role' => $membership->role,
-                ];
+        foreach ($activeMemberships as $membership) {
+            $tenant = Tenant::where('id', $membership->tenant_id)
+                ->whereNotIn('status', ['closed', 'suspended'])
+                ->first();
+
+            if (! $tenant) {
+                continue;
             }
+
+            if (! empty($tenant->xoftware_org_id) && in_array((string) $tenant->xoftware_org_id, $deniedCentralOrgUuids, true)) {
+                continue;
+            }
+
+            $branchMembership = $user->branchMemberships()
+                ->where('tenant_id', $tenant->id)
+                ->where('status', 'active')
+                ->first();
+
+            if (! $branchMembership && $user->branchMemberships()->where('tenant_id', $tenant->id)->exists()) {
+                continue;
+            }
+
+            $branch = $branchMembership
+                ? Branch::withoutGlobalScopes()->where('id', $branchMembership->branch_id)->where('tenant_id', $tenant->id)->where('status', 'active')->first()
+                : Branch::withoutGlobalScopes()->where('tenant_id', $tenant->id)->where('status', 'active')->first();
+
+            return [
+                'authorized' => true,
+                'tenant' => $tenant,
+                'branch' => $branch,
+                'branch_id' => $branch?->id,
+                'role' => $membership->role,
+            ];
         }
 
         // Strict Phase 3 Fail-Closed: Never automatically grant Staff access as a fallback
@@ -551,7 +607,8 @@ class XoftwareOAuthController extends Controller
 
     /**
      * Server-to-server exchange of one-time authorization code for Sanctum session (JSON API).
-     * Preserved for backward compatibility with programmatic callers.
+     * Enforces OIDC state, PKCE code_verifier, redirect_uri, client_id aud/azp, nonce,
+     * and authoritative tenant/role membership before issuing a Sanctum token (SEC-S6-01).
      */
     public function exchangeCode(Request $request): JsonResponse
     {
@@ -563,20 +620,15 @@ class XoftwareOAuthController extends Controller
             ], 503);
         }
 
-        $code = (string) $request->input('code');
-        $state = (string) $request->input('state');
-
-        if (empty($code)) {
-            return response()->json(['error' => 'Missing authorization code.'], 400);
-        }
-
         // 2. Fail-closed credentials verification
-        $tokenEndpoint = config('services.xoftware_x.token_url');
-        $clientId = config('services.xoftware_x.client_id');
-        $clientSecret = config('services.xoftware_x.client_secret');
+        $tokenEndpoint = (string) (config('services.xoftware_x.token_url') ?: config('services.xoftware_x.token_endpoint', ''));
+        $clientId = (string) config('services.xoftware_x.client_id', '');
+        $clientSecret = (string) config('services.xoftware_x.client_secret', '');
+        $redirectUri = (string) config('services.xoftware_x.redirect_uri', '');
 
-        if (empty($tokenEndpoint) || empty($clientId) || empty($clientSecret)) {
-            Log::error('Xoftware OAuth token exchange failed: missing required client credentials or token URL.');
+        if (empty($tokenEndpoint) || empty($clientId) || empty($clientSecret) || empty($redirectUri)) {
+            Log::error('Xoftware OAuth token exchange failed: missing required client credentials, redirect URI, or token URL.');
+            $this->securityAudit->logSecurityEvent('guest', null, 'oauth.exchange_code.misconfigured', null, 'oauth', null);
 
             return response()->json([
                 'error' => 'MISCONFIGURED_INTEGRATION',
@@ -584,57 +636,142 @@ class XoftwareOAuthController extends Controller
             ], 500);
         }
 
-        // 3. Server-to-server exchange: call Xoftware X token endpoint
+        // 3. Validate authorization code, session OAuth state, PKCE verifier, and nonce (fail closed)
+        $code = (string) $request->input('code');
+        $state = (string) $request->input('state');
+
+        if (empty($code)) {
+            return response()->json(['error' => 'Missing authorization code.'], 400);
+        }
+
+        $storedAuth = $request->hasSession() ? $request->session()->get('xoftware_oauth') : null;
+        if (
+            ! is_array($storedAuth)
+            || empty($state)
+            || empty($storedAuth['state'])
+            || ! hash_equals((string) $storedAuth['state'], $state)
+            || empty($storedAuth['code_verifier'])
+            || empty($storedAuth['nonce'])
+        ) {
+            if ($request->hasSession()) {
+                $request->session()->forget('xoftware_oauth');
+            }
+
+            $this->securityAudit->logSecurityEvent('guest', null, 'oauth.exchange_code.invalid_state', null, 'oauth', null, [
+                'has_session_state' => is_array($storedAuth) && ! empty($storedAuth['state']),
+            ]);
+
+            return response()->json([
+                'error' => 'INVALID_OAUTH_STATE',
+                'message' => 'Security verification failed: OAuth state, PKCE verifier, or nonce mismatch.',
+            ], 400);
+        }
+
+        $codeVerifier = (string) $storedAuth['code_verifier'];
+        $expectedNonce = (string) $storedAuth['nonce'];
+        $request->session()->forget('xoftware_oauth');
+
+        // 4. Server-to-server exchange: call Xoftware X token endpoint with PKCE & redirect_uri
         try {
-            $response = Http::post($tokenEndpoint, [
+            $response = Http::asForm()->post($tokenEndpoint, [
                 'grant_type' => 'authorization_code',
                 'code' => $code,
                 'client_id' => $clientId,
                 'client_secret' => $clientSecret,
+                'redirect_uri' => $redirectUri,
+                'code_verifier' => $codeVerifier,
             ]);
 
             if ($response->successful()) {
                 $idToken = $response->json('id_token');
             } else {
+                $this->securityAudit->logSecurityEvent('guest', null, 'oauth.exchange_code.token_exchange_failed', null, 'oauth', null, [
+                    'status' => $response->status(),
+                ]);
+
                 return response()->json(['error' => 'Token exchange failed.'], 401);
             }
         } catch (\Throwable $e) {
             Log::warning("Identity provider backchannel unreachable: {$e->getMessage()}");
+            $this->securityAudit->logSecurityEvent('guest', null, 'oauth.exchange_code.idp_unreachable', null, 'oauth', null);
 
             return response()->json(['error' => 'Identity provider unreachable.'], 502);
         }
 
         if (empty($idToken)) {
+            $this->securityAudit->logSecurityEvent('guest', null, 'oauth.exchange_code.missing_id_token', null, 'oauth', null);
+
             return response()->json(['error' => 'Invalid authorization code.'], 401);
         }
 
-        // 4. Validate JWS/JWT
+        // 5. Validate JWS/JWT bound strictly to expected client_id (aud + azp)
         try {
-            $claims = $this->jwtValidator->validate($idToken);
+            $claims = $this->jwtValidator->validate((string) $idToken, $clientId);
         } catch (\Throwable $e) {
             Log::warning("External JWT validation failed: {$e->getMessage()}");
+            $this->securityAudit->logSecurityEvent('guest', null, 'oauth.exchange_code.invalid_jwt', null, 'oauth', null, [
+                'reason' => $e->getMessage(),
+            ]);
 
             return response()->json(['error' => $e->getMessage()], 401);
         }
 
-        // 5. Resolve or provision user
+        // 6. Validate cryptographic nonce (fail closed)
+        if (empty($claims['nonce']) || ! hash_equals($expectedNonce, (string) $claims['nonce'])) {
+            $this->securityAudit->logSecurityEvent('guest', null, 'oauth.exchange_code.nonce_mismatch', null, 'oauth', null);
+
+            return response()->json([
+                'error' => 'NONCE_MISMATCH',
+                'message' => 'Cryptographic nonce mismatch in identity token.',
+            ], 401);
+        }
+
+        // 7. Resolve or provision user
         try {
             $result = $this->identityService->handleXoftwareLogin($claims);
         } catch (AccountLinkingRequiredException $e) {
+            $this->securityAudit->logSecurityEvent('guest', null, 'oauth.exchange_code.account_linking_required', null, 'oauth', null);
+
             return response()->json([
                 'error' => 'ACCOUNT_LINKING_REQUIRED',
                 'message' => $e->getMessage(),
             ], 409);
         } catch (\Throwable $e) {
             Log::warning("Identity resolution failed: {$e->getMessage()}");
+            $this->securityAudit->logSecurityEvent('guest', null, 'oauth.exchange_code.identity_resolution_failed', null, 'oauth', null);
 
             return response()->json(['error' => $e->getMessage()], 400);
         }
 
         $user = $result['user'];
 
-        // 6. Issue Sanctum token and discard JWT
+        // 8. Enforce authoritative platform or tenant/role membership (fail closed before minting Sanctum token)
+        $platformAuthResult = $this->platformAuthService->validatePlatformClaims($claims);
+        $resolvedTenantId = null;
+
+        if (! $platformAuthResult->isAuthorized()) {
+            $resolution = $this->resolveTenantAndRole($user, $claims);
+            if (! $resolution['authorized']) {
+                $this->securityAudit->logSecurityEvent('user', $user->id, 'oauth.exchange_code.unauthorized_tenant', null, 'user', $user->id, [
+                    'reason' => $resolution['reason'] ?? 'UNAUTHORIZED_TENANT',
+                ]);
+
+                return response()->json([
+                    'error' => 'UNAUTHORIZED_TENANT',
+                    'message' => $resolution['message'] ?? 'Your account does not hold an active authorized clinic membership.',
+                ], 403);
+            }
+
+            $resolvedTenantId = $resolution['tenant']?->id;
+        }
+
+        // 9. Issue Sanctum token and audit
         $sanctumToken = $user->createToken('clinic_session')->plainTextToken;
+
+        $this->securityAudit->logSecurityEvent('user', $user->id, 'oauth.exchange_code.succeeded', $resolvedTenantId, 'user', $user->id, [
+            'is_new' => (bool) ($result['is_new'] ?? false),
+            'platform_operator' => $platformAuthResult->isAuthorized(),
+        ]);
 
         return response()->json([
             'token' => $sanctumToken,

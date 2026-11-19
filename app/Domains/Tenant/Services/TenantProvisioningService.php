@@ -156,26 +156,25 @@ class TenantProvisioningService
                 $ownerUser->save();
             }
 
-            // Record security audit event
-            SecurityAuditEvent::create([
-                'tenant_id' => $tenant->id,
-                'actor_type' => 'platform_integration',
-                'actor_id' => $ownerUser->id,
-                'action' => $isNew ? 'tenant.central_provisioning_bootstrap' : 'tenant.central_provisioning_reconciled',
-                'resource_type' => 'tenant',
-                'resource_id' => (string) $tenant->id,
-                'context' => [
+            // Record security audit event via SecurityAuditService (no raw owner email PII)
+            app(\App\Services\Audit\SecurityAuditService::class)->logSecurityEvent(
+                actorType: 'platform_integration',
+                actorId: (int) $ownerUser->id,
+                action: $isNew ? 'tenant.central_provisioning_bootstrap' : 'tenant.central_provisioning_reconciled',
+                tenantId: (int) $tenant->id,
+                resourceType: 'tenant',
+                resourceId: (string) $tenant->id,
+                context: [
                     'organization_uuid' => $organizationUuid,
                     'organization_name' => $organizationName,
                     'plan_code' => $planCode,
                     'subscription_status' => $subState->value,
                     'is_legacy' => $assertionData['is_legacy'] ?? false,
                     'owner_user_id' => $ownerUser->id,
-                    'owner_email' => $ownerUser->email,
+                    'owner_email_masked' => \App\Domains\Notification\Services\TransactionalEmailService::maskEmail($ownerUser->email),
                     'is_new_tenant' => $isNew,
-                ],
-                'occurred_at' => now(),
-            ]);
+                ]
+            );
 
             return [
                 'success' => true,

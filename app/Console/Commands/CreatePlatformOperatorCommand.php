@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Console\Commands;
 
-use App\Models\SecurityAuditEvent;
 use App\Models\User;
+use App\Services\Audit\SecurityAuditService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
@@ -62,20 +62,20 @@ class CreatePlatformOperatorCommand extends Command
             $this->info("Platform Operator [{$email}] successfully created.");
         }
 
-        // Security Audit Log
+        // Security Audit Log via SecurityAuditService (platform-global: tenant_id = null, valid actor_id)
         try {
-            SecurityAuditEvent::create([
-                'tenant_id' => 1,
-                'actor_user_id' => $user->id,
-                'action' => 'platform_operator.provisioned',
-                'resource_type' => 'user',
-                'resource_id' => $user->id,
-                'context' => [
+            app(SecurityAuditService::class)->logSecurityEvent(
+                actorType: 'system',
+                actorId: (int) $user->id,
+                action: 'platform_operator.provisioned',
+                tenantId: null,
+                resourceType: 'user',
+                resourceId: (string) $user->id,
+                context: [
                     'email_domain' => explode('@', (string) $email)[1] ?? 'unknown',
                     'provisioned_via' => 'artisan_cli',
-                ],
-                'created_at' => now(),
-            ]);
+                ]
+            );
         } catch (\Throwable) {
             // Ignore audit fallback
         }

@@ -1,9 +1,31 @@
 import React, { useState, useEffect } from 'react';
-import { Head, router, Link } from '@inertiajs/react';
+import { Head, router, Link, usePage } from '@inertiajs/react';
 import axios from 'axios';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { AlertBanner } from '@/Components/ui/StateFeedback';
 import type { SharedInertiaProps } from '@/types/inertia';
+import { useIsMobile } from '@/hooks/useIsMobile';
+
+function formatScheduleTime(timeStr: string | null): string {
+    if (!timeStr) return '';
+    try {
+        const parts = timeStr.trim().split(':');
+        if (parts.length >= 2) {
+            let hours = parseInt(parts[0] ?? '0', 10);
+            const minutes = parseInt(parts[1] ?? '0', 10);
+            if (!isNaN(hours) && !isNaN(minutes)) {
+                const ampm = hours >= 12 ? 'PM' : 'AM';
+                hours = hours % 12;
+                if (hours === 0) hours = 12;
+                const minStr = `:${minutes.toString().padStart(2, '0')}`;
+                return `${hours}${minStr} ${ampm}`;
+            }
+        }
+        return timeStr;
+    } catch {
+        return timeStr;
+    }
+}
 
 interface PatientOption {
     id: number;
@@ -151,6 +173,7 @@ interface CommandCenterProps extends SharedInertiaProps {
         availableWalkInsCount: number;
     };
     currentDate?: string;
+    isReadOnly?: boolean;
 }
 
 type DCCApptFilter = 'all' | 'walkin' | 'waiting' | 'completed' | 'scheduled' | 'no_show';
@@ -175,7 +198,18 @@ export default function DoctorCommandCenter({
     followUpCases = [],
     counters,
     patientOptions = [],
+    isReadOnly: propIsReadOnly,
+    ...restProps
 }: CommandCenterProps) {
+    const { props: sharedProps } = usePage<SharedInertiaProps>();
+    const isReadOnly = Boolean(
+        propIsReadOnly ??
+        sharedProps?.navigation?.is_read_only ??
+        (restProps as any)?.navigation?.is_read_only ??
+        false
+    );
+    const isMobile = useIsMobile(768);
+
     const [currentPatient, setCurrentPatient] = useState<DCCPatient | null>(initialCurrentPatient);
     const [waitingQueue, setWaitingQueue] = useState<DCCPatient[]>(initialWaitingQueue);
     const [availableWalkIns, setAvailableWalkIns] = useState<WalkInItem[]>(initialWalkIns);
@@ -267,25 +301,33 @@ export default function DoctorCommandCenter({
     useEffect(() => {
         const eventSource = new EventSource(`/app/calendar/stream`);
 
+        const handleCalendarChanged = () => {
+            router.reload({
+                only: [
+                    'currentPatient',
+                    'waitingQueue',
+                    'availableWalkIns',
+                    'appointments',
+                    'stats',
+                    'doctor',
+                    'todaySchedule',
+                    'incompleteClinicalNotes',
+                    'pendingTreatmentPlans',
+                    'followUpCases',
+                    'counters',
+                ],
+            });
+        };
+
+        if (typeof eventSource.addEventListener === 'function') {
+            eventSource.addEventListener('calendar.changed', handleCalendarChanged);
+        }
+
         eventSource.onmessage = (event) => {
             try {
                 const data = JSON.parse(event.data);
                 if (data.type && data.type.startsWith('queue.')) {
-                    router.reload({
-                        only: [
-                            'currentPatient',
-                            'waitingQueue',
-                            'availableWalkIns',
-                            'appointments',
-                            'stats',
-                            'doctor',
-                            'todaySchedule',
-                            'incompleteClinicalNotes',
-                            'pendingTreatmentPlans',
-                            'followUpCases',
-                            'counters',
-                        ],
-                    });
+                    handleCalendarChanged();
                 }
             } catch {
                 // Ignore ping / malformed
@@ -293,6 +335,9 @@ export default function DoctorCommandCenter({
         };
 
         return () => {
+            if (typeof eventSource.removeEventListener === 'function') {
+                eventSource.removeEventListener('calendar.changed', handleCalendarChanged);
+            }
             eventSource.close();
         };
     }, []);
@@ -328,6 +373,7 @@ export default function DoctorCommandCenter({
 
     // Call Next Patient (Server-Authoritative Legacy V1 3-Tier Priority)
     const handleCallNext = async () => {
+        if (isActionLoading) return;
         setIsActionLoading(true);
         setActionMessage(null);
         setErrorMessage(null);
@@ -353,6 +399,7 @@ export default function DoctorCommandCenter({
 
     // Call specific ticket
     const handleCallTicket = async (ticketId: number) => {
+        if (isActionLoading) return;
         setIsActionLoading(true);
         setActionMessage(null);
         setErrorMessage(null);
@@ -375,6 +422,7 @@ export default function DoctorCommandCenter({
 
     // Revert Ticket back to Waiting (Legacy V1 doctor_revert_visit.php parity)
     const handleRevertTicket = async (ticketId: number) => {
+        if (isActionLoading) return;
         setIsActionLoading(true);
         setActionMessage(null);
         setErrorMessage(null);
@@ -402,6 +450,7 @@ export default function DoctorCommandCenter({
 
     // Mark Ticket as No Show (Legacy V1 doctor_revert_visit.php parity)
     const handleNoShowTicket = async (ticketId: number) => {
+        if (isActionLoading) return;
         setIsActionLoading(true);
         setActionMessage(null);
         setErrorMessage(null);
@@ -429,6 +478,7 @@ export default function DoctorCommandCenter({
 
     // Accept / Claim Unassigned Walk-In
     const handleAcceptWalkIn = async (walkInId: number) => {
+        if (isActionLoading) return;
         setIsActionLoading(true);
         setActionMessage(null);
         setErrorMessage(null);
@@ -452,7 +502,7 @@ export default function DoctorCommandCenter({
     // Add Walk-In from DCC Modal
     const handleAddWalkInSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (!walkInPatientId) return;
+        if (isActionLoading || !walkInPatientId) return;
 
         setIsActionLoading(true);
         setActionMessage(null);
@@ -495,6 +545,7 @@ export default function DoctorCommandCenter({
 
     // Doctor Direct Check-In for Scheduled Patient (Legacy V1 Manual pp. 62–65)
     const handleDoctorCheckInScheduled = async (appt: DCCAppointment) => {
+        if (isActionLoading) return;
         setIsActionLoading(true);
         setActionMessage(null);
         setErrorMessage(null);
@@ -541,7 +592,7 @@ export default function DoctorCommandCenter({
 
     const handleSubmitReschedule = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (!rescheduleTarget) return;
+        if (isActionLoading || !rescheduleTarget) return;
 
         setIsActionLoading(true);
         setActionMessage(null);
@@ -607,6 +658,19 @@ export default function DoctorCommandCenter({
             <Head title="Doctor Command Center (DCC)" />
 
             <div className="space-y-6 max-w-7xl mx-auto">
+                {/* DCC Readonly Banner (FE-S6-07) */}
+                {isReadOnly && (
+                    <div
+                        data-testid="dcc-readonly-banner"
+                        className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900"
+                    >
+                        <p className="font-semibold">Read-Only Mode</p>
+                        <p className="text-xs text-amber-800">
+                            Queue mutation controls and doctor actions are disabled because this clinic subscription is in read-only mode.
+                        </p>
+                    </div>
+                )}
+
                 {/* State Feedback Banners */}
                 {actionMessage && (
                     <AlertBanner
@@ -715,9 +779,9 @@ export default function DoctorCommandCenter({
                                     <span>On Leave ({todaySchedule.date})</span>
                                 ) : todaySchedule.is_working_day && todaySchedule.start_time && todaySchedule.end_time ? (
                                     <span>
-                                        {todaySchedule.day_label} {todaySchedule.start_time} – {todaySchedule.end_time}
+                                        {todaySchedule.day_label} {formatScheduleTime(todaySchedule.start_time)} – {formatScheduleTime(todaySchedule.end_time)}
                                         {todaySchedule.lunch_start && todaySchedule.lunch_end
-                                            ? ` (Lunch ${todaySchedule.lunch_start}–${todaySchedule.lunch_end})`
+                                            ? ` (Lunch ${formatScheduleTime(todaySchedule.lunch_start)}–${formatScheduleTime(todaySchedule.lunch_end)})`
                                             : ''}
                                     </span>
                                 ) : todaySchedule.has_configured_schedule ? (
@@ -764,12 +828,12 @@ export default function DoctorCommandCenter({
                         </div>
 
                         {/* Doctor Availability Status Segmented Toggle */}
-                        <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200/60">
+                        <div className="grid grid-cols-3 sm:flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200/60 w-full sm:w-auto">
                             <button
                                 type="button"
                                 disabled={isActionLoading}
                                 onClick={() => handleStatusChange('available')}
-                                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                                className={`min-h-[44px] sm:min-h-0 px-3 py-2 sm:py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center justify-center ${
                                     doctorStatus === 'available'
                                         ? 'bg-emerald-600 text-white shadow-xs'
                                         : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/50'
@@ -782,7 +846,7 @@ export default function DoctorCommandCenter({
                                 type="button"
                                 disabled={isActionLoading}
                                 onClick={() => handleStatusChange('idle')}
-                                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                                className={`min-h-[44px] sm:min-h-0 px-3 py-2 sm:py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center justify-center ${
                                     doctorStatus === 'idle'
                                         ? 'bg-slate-700 text-white shadow-xs'
                                         : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/50'
@@ -795,7 +859,7 @@ export default function DoctorCommandCenter({
                                 type="button"
                                 disabled={isActionLoading}
                                 onClick={() => handleStatusChange('break_time')}
-                                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                                className={`min-h-[44px] sm:min-h-0 px-3 py-2 sm:py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center justify-center ${
                                     doctorStatus === 'break_time'
                                         ? 'bg-amber-600 text-white shadow-xs'
                                         : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/50'
@@ -840,12 +904,12 @@ export default function DoctorCommandCenter({
                                         </div>
 
                                         {/* Action Buttons: Workspace, Revert, No Show, Refresh */}
-                                        <div className="flex items-center gap-2.5 flex-wrap">
+                                        <div className="flex items-center gap-2 flex-wrap">
                                             {currentPatient.visit_id ? (
                                                 <Link
                                                     href={`/app/clinical/encounters/${currentPatient.visit_id}`}
                                                     data-testid="btnDccWorkspace"
-                                                    className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-xs transition-all flex items-center justify-center hover:shadow-sm"
+                                                    className="px-5 py-2.5 min-h-[44px] bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-xs transition-all flex items-center justify-center hover:shadow-sm"
                                                 >
                                                     Workspace
                                                 </Link>
@@ -854,7 +918,7 @@ export default function DoctorCommandCenter({
                                                     type="button"
                                                     data-testid="btnDccWorkspace"
                                                     onClick={() => setIsWorkspaceOpen(true)}
-                                                    className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-xs transition-all flex items-center justify-center hover:shadow-sm"
+                                                    className="px-5 py-2.5 min-h-[44px] bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-xs transition-all flex items-center justify-center hover:shadow-sm"
                                                 >
                                                     Workspace
                                                 </button>
@@ -865,7 +929,7 @@ export default function DoctorCommandCenter({
                                                 data-testid="btnDccRevert"
                                                 disabled={isActionLoading}
                                                 onClick={() => handleRevertTicket(currentPatient.id)}
-                                                className="px-3.5 py-2.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-semibold rounded-xl text-xs transition-colors flex items-center justify-center disabled:opacity-50"
+                                                className="px-3.5 py-2.5 min-h-[44px] bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-semibold rounded-xl text-xs transition-colors flex items-center justify-center disabled:opacity-50"
                                             >
                                                 Revert
                                             </button>
@@ -875,15 +939,16 @@ export default function DoctorCommandCenter({
                                                 data-testid="btnDccNoShow"
                                                 disabled={isActionLoading}
                                                 onClick={() => handleNoShowTicket(currentPatient.id)}
-                                                className="px-3.5 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 font-semibold rounded-xl text-xs transition-colors flex items-center justify-center disabled:opacity-50"
+                                                className="px-3.5 py-2.5 min-h-[44px] bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 font-semibold rounded-xl text-xs transition-colors flex items-center justify-center disabled:opacity-50"
                                             >
                                                 No Show
                                             </button>
 
                                             <button
                                                 type="button"
-                                                onClick={() => handleCallTicket(currentPatient.id)}
-                                                className="px-3.5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs transition-colors flex items-center justify-center"
+                                                data-testid="btnDccRefresh"
+                                                onClick={() => router.reload()}
+                                                className="px-3.5 py-2.5 min-h-[44px] bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs transition-colors flex items-center justify-center"
                                             >
                                                 Refresh
                                             </button>
@@ -904,7 +969,7 @@ export default function DoctorCommandCenter({
                                             onClick={handleCallNext}
                                             data-testid="btnDccCallNext"
                                             title={`Call Next (${waitingQueue.length})`}
-                                            className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-xs transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center hover:shadow-sm"
+                                            className="w-full sm:w-auto px-6 py-3 min-h-[44px] bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs sm:text-sm shadow-xs transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center hover:shadow-sm cursor-pointer"
                                         >
                                             Next Patient
                                         </button>
@@ -924,62 +989,105 @@ export default function DoctorCommandCenter({
                                 </span>
                             </div>
 
-                            <div className="overflow-x-auto flex-grow">
-                                <table className="w-full text-left text-xs">
-                                    <thead>
-                                        <tr className="border-b border-slate-100 text-slate-400 font-bold uppercase text-[10px]">
-                                            <th className="py-2.5 px-2 w-10">#</th>
-                                            <th className="py-2.5 px-3">PATIENT</th>
-                                            <th className="py-2.5 px-3">TYPE</th>
-                                            <th className="py-2.5 px-3">TIME</th>
-                                            <th className="py-2.5 px-3 text-right">ACTION</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody className="divide-y divide-slate-50 text-slate-700">
-                                        {waitingQueue.length === 0 ? (
-                                            <tr>
-                                                <td colSpan={5} className="py-8 text-center text-slate-400 text-xs">
-                                                    Queue is empty. New patient arrivals will appear here automatically.
-                                                </td>
-                                            </tr>
-                                        ) : (
-                                            waitingQueue.slice(0, 5).map((w, idx) => (
-                                                <tr key={w.id} className="hover:bg-slate-50/70 transition-colors">
-                                                    <td className="py-2.5 px-2 font-mono font-bold text-slate-400">
-                                                        {idx + 1}
-                                                    </td>
-                                                    <td className="py-2.5 px-3">
-                                                        <div className="font-bold text-slate-900 truncate max-w-[140px]">
-                                                            {w.patient_name}
+                            {/* Waiting Queue: Conditional Mobile / Desktop Rendering (Eliminates DOM Duplication) */}
+                            {isMobile ? (
+                                <div className="divide-y divide-slate-100 flex-grow">
+                                    {waitingQueue.length === 0 ? (
+                                        <div className="py-8 text-center text-slate-400 text-xs">
+                                            Queue is empty. New patient arrivals will appear here automatically.
+                                        </div>
+                                    ) : (
+                                        waitingQueue.slice(0, 5).map((w, idx) => (
+                                            <div key={`m-dcc-queue-${w.id}`} className="p-3.5 space-y-2">
+                                                <div className="flex items-start justify-between gap-2">
+                                                    <div>
+                                                        <div className="flex items-center gap-2">
+                                                            <span className="font-mono text-xs font-bold text-slate-400">#{idx + 1}</span>
+                                                            <span className="text-xs font-mono font-bold text-blue-600">{w.queue_code}</span>
                                                         </div>
-                                                        <span className="text-[10px] text-blue-600 font-mono font-bold">
-                                                            {w.queue_code}
-                                                        </span>
-                                                    </td>
-                                                    <td className="py-2.5 px-3">
+                                                        <div className="font-bold text-slate-900 text-sm mt-0.5">{w.patient_name}</div>
+                                                    </div>
+                                                    <div className="text-right">
                                                         <span className="text-[11px] font-medium text-slate-500">
                                                             {w.is_walk_in ? 'Walk-in' : w.queue_type === 'open_time' ? 'Open Time' : 'Fixed'}
                                                         </span>
-                                                    </td>
-                                                    <td className="py-2.5 px-3 font-mono text-slate-500 whitespace-nowrap">
-                                                        {w.check_in_time || '—'}
-                                                    </td>
-                                                    <td className="py-2.5 px-3 text-right">
-                                                        <button
-                                                            type="button"
-                                                            disabled={isActionLoading}
-                                                            onClick={() => handleCallTicket(w.id)}
-                                                            className="px-3 py-1 bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white font-bold rounded-lg text-[11px] transition-colors border border-blue-200 hover:border-transparent"
-                                                        >
-                                                            Call
-                                                        </button>
+                                                        <div className="text-[11px] font-mono text-slate-400 mt-0.5">
+                                                            {w.check_in_time || '—'}
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                                <div className="pt-1 flex justify-end">
+                                                    <button
+                                                        type="button"
+                                                        disabled={isActionLoading}
+                                                        onClick={() => handleCallTicket(w.id)}
+                                                        className="w-full sm:w-auto min-h-[44px] px-4 py-2 bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white font-bold rounded-xl text-xs transition-colors border border-blue-200 hover:border-transparent flex items-center justify-center cursor-pointer"
+                                                    >
+                                                        Call
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        ))
+                                    )}
+                                </div>
+                            ) : (
+                                <div className="overflow-x-auto flex-grow">
+                                    <table className="w-full text-left text-xs">
+                                        <thead>
+                                            <tr className="border-b border-slate-100 text-slate-400 font-bold uppercase text-[10px]">
+                                                <th className="py-2.5 px-2 w-10">#</th>
+                                                <th className="py-2.5 px-3">PATIENT</th>
+                                                <th className="py-2.5 px-3">TYPE</th>
+                                                <th className="py-2.5 px-3">TIME</th>
+                                                <th className="py-2.5 px-3 text-right">ACTION</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-slate-50 text-slate-700">
+                                            {waitingQueue.length === 0 ? (
+                                                <tr>
+                                                    <td colSpan={5} className="py-8 text-center text-slate-400 text-xs">
+                                                        Queue is empty. New patient arrivals will appear here automatically.
                                                     </td>
                                                 </tr>
-                                            ))
-                                        )}
-                                    </tbody>
-                                </table>
-                            </div>
+                                            ) : (
+                                                waitingQueue.slice(0, 5).map((w, idx) => (
+                                                    <tr key={w.id} className="hover:bg-slate-50/70 transition-colors">
+                                                        <td className="py-2.5 px-2 font-mono font-bold text-slate-400">
+                                                            {idx + 1}
+                                                        </td>
+                                                        <td className="py-2.5 px-3">
+                                                            <div className="font-bold text-slate-900 truncate max-w-[140px]">
+                                                                {w.patient_name}
+                                                            </div>
+                                                            <span className="text-[10px] text-blue-600 font-mono font-bold">
+                                                                {w.queue_code}
+                                                            </span>
+                                                        </td>
+                                                        <td className="py-2.5 px-3">
+                                                            <span className="text-[11px] font-medium text-slate-500">
+                                                                {w.is_walk_in ? 'Walk-in' : w.queue_type === 'open_time' ? 'Open Time' : 'Fixed'}
+                                                            </span>
+                                                        </td>
+                                                        <td className="py-2.5 px-3 font-mono text-slate-500 whitespace-nowrap">
+                                                            {w.check_in_time || '—'}
+                                                        </td>
+                                                        <td className="py-2.5 px-3 text-right">
+                                                            <button
+                                                                type="button"
+                                                                disabled={isActionLoading}
+                                                                onClick={() => handleCallTicket(w.id)}
+                                                                className="px-3 py-1 bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white font-bold rounded-lg text-[11px] transition-colors border border-blue-200 hover:border-transparent"
+                                                            >
+                                                                Call
+                                                            </button>
+                                                        </td>
+                                                    </tr>
+                                                ))
+                                            )}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            )}
                         </div>
                     </div>
                 </div>
@@ -1096,7 +1204,8 @@ export default function DoctorCommandCenter({
                                 </div>
                             </div>
 
-                            {/* Table of Appointments */}
+                            {/* Table of Appointments: Desktop view */}
+                            {!isMobile && (
                             <div className="overflow-x-auto flex-grow">
                                 <table className="w-full text-left text-xs border-collapse">
                                     <thead className="bg-slate-50/90 text-slate-500 font-bold uppercase tracking-wider text-[11px] border-b border-slate-200/80">
@@ -1168,7 +1277,7 @@ export default function DoctorCommandCenter({
                                                             <Link
                                                                 href={`/app/clinical/encounters/${appt.visit_id || currentPatient?.visit_id}`}
                                                                 data-testid={`dcc-appt-workspace-${appt.id}`}
-                                                                className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-xs transition-colors inline-flex items-center justify-center"
+                                                                className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-xs transition-colors inline-flex items-center justify-center cursor-pointer"
                                                             >
                                                                 Workspace
                                                             </Link>
@@ -1178,7 +1287,7 @@ export default function DoctorCommandCenter({
                                                                 disabled={isActionLoading}
                                                                 data-testid={`dcc-appt-next-${appt.id}`}
                                                                 onClick={() => handleCallTicket(appt.queue_id!)}
-                                                                className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-xs transition-colors"
+                                                                className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-xs transition-colors cursor-pointer"
                                                             >
                                                                 Next Patient
                                                             </button>
@@ -1188,7 +1297,7 @@ export default function DoctorCommandCenter({
                                                                 disabled={isActionLoading}
                                                                 data-testid={`dcc-appt-checkin-${appt.id}`}
                                                                 onClick={() => handleDoctorCheckInScheduled(appt)}
-                                                                className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs shadow-xs transition-all inline-flex items-center justify-center hover:shadow-sm"
+                                                                className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs shadow-xs transition-all inline-flex items-center justify-center hover:shadow-sm cursor-pointer"
                                                             >
                                                                 Check In
                                                             </button>
@@ -1196,7 +1305,7 @@ export default function DoctorCommandCenter({
                                                             <Link
                                                                 href={`/app/patients?patient_id=${appt.patient_id}`}
                                                                 data-testid={`dcc-appt-view-record-${appt.id}`}
-                                                                className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition-colors inline-flex items-center justify-center"
+                                                                className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition-colors inline-flex items-center justify-center cursor-pointer"
                                                             >
                                                                 View Record
                                                             </Link>
@@ -1205,7 +1314,7 @@ export default function DoctorCommandCenter({
                                                                 type="button"
                                                                 data-testid={`dcc-appt-reschedule-${appt.id}`}
                                                                 onClick={() => openRescheduleModal(appt)}
-                                                                className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold rounded-xl text-xs transition-colors inline-flex items-center justify-center"
+                                                                className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold rounded-xl text-xs transition-colors inline-flex items-center justify-center cursor-pointer"
                                                             >
                                                                 Reschedule
                                                             </button>
@@ -1213,7 +1322,7 @@ export default function DoctorCommandCenter({
                                                             <Link
                                                                 href={`/app/patients?patient_id=${appt.patient_id}`}
                                                                 data-testid={`dcc-appt-view-record-${appt.id}`}
-                                                                className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition-colors inline-flex items-center justify-center"
+                                                                className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition-colors inline-flex items-center justify-center cursor-pointer"
                                                             >
                                                                 View Record
                                                             </Link>
@@ -1225,6 +1334,115 @@ export default function DoctorCommandCenter({
                                     </tbody>
                                 </table>
                             </div>
+                            )}
+
+                            {/* Stacked Mobile Appointments Cards: Mobile view */}
+                            {isMobile && (
+                            <div className="divide-y divide-slate-100 flex-grow">
+                                {filteredAppointments.length === 0 ? (
+                                    <div className="py-12 text-center text-slate-400 p-4">
+                                        <p className="font-semibold text-slate-700 text-sm">No Appointments Scheduled</p>
+                                        <p className="text-xs text-slate-400 mt-0.5">No appointments scheduled today</p>
+                                    </div>
+                                ) : (
+                                    filteredAppointments.map((appt) => (
+                                        <div key={`m-dcc-appt-${appt.id}`} className="p-3.5 space-y-2.5">
+                                            <div className="flex items-start justify-between gap-2">
+                                                <div>
+                                                    <div className="flex items-center gap-2">
+                                                        <span className="font-mono font-bold text-xs text-blue-700">
+                                                            {appt.queue_code || '—'}
+                                                        </span>
+                                                        <span className="text-xs font-semibold text-slate-500 tabular-nums">
+                                                            🕒 {appt.time}
+                                                        </span>
+                                                    </div>
+                                                    <div className="font-bold text-slate-900 text-sm mt-0.5">{appt.patient_name}</div>
+                                                    {appt.chart_number && (
+                                                        <span className="text-[10px] text-slate-400 font-mono font-medium">#{appt.chart_number}</span>
+                                                    )}
+                                                </div>
+                                                <div className="text-right flex flex-col items-end gap-1">
+                                                    <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200 uppercase">
+                                                        {appt.scheduling_type === 'open_time' ? 'Open Time' : appt.scheduling_type === 'walk_in' ? 'Walk-in' : 'Fixed'}
+                                                    </span>
+                                                    {appt.queue_status === 'current' ? (
+                                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
+                                                            <span className="h-1.5 w-1.5 rounded-full bg-blue-500 animate-pulse" />
+                                                            <span>Serving</span>
+                                                        </span>
+                                                    ) : appt.queue_status === 'waiting' ? (
+                                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
+                                                            <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" />
+                                                            <span>Waiting</span>
+                                                        </span>
+                                                    ) : appt.status === 'completed' || appt.queue_status === 'done' ? (
+                                                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                                            Done
+                                                        </span>
+                                                    ) : (
+                                                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-purple-50 text-purple-700 border border-purple-200">
+                                                            Scheduled
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            </div>
+
+                                            <div className="pt-1 flex items-center justify-end gap-2">
+                                                {appt.queue_status === 'current' && (appt.visit_id || currentPatient?.visit_id) ? (
+                                                    <Link
+                                                        href={`/app/clinical/encounters/${appt.visit_id || currentPatient?.visit_id}`}
+                                                        className="w-full sm:w-auto min-h-[44px] px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-xs transition-colors flex items-center justify-center cursor-pointer"
+                                                    >
+                                                        Workspace
+                                                    </Link>
+                                                ) : appt.queue_id && appt.queue_status === 'waiting' ? (
+                                                    <button
+                                                        type="button"
+                                                        disabled={isActionLoading}
+                                                        onClick={() => handleCallTicket(appt.queue_id!)}
+                                                        className="w-full sm:w-auto min-h-[44px] px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-xs transition-colors flex items-center justify-center cursor-pointer"
+                                                    >
+                                                        Next Patient
+                                                    </button>
+                                                ) : !appt.queue_id && ['scheduled', 'confirmed'].includes(appt.status) ? (
+                                                    <button
+                                                        type="button"
+                                                        disabled={isActionLoading}
+                                                        onClick={() => handleDoctorCheckInScheduled(appt)}
+                                                        className="w-full sm:w-auto min-h-[44px] px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs shadow-xs transition-all flex items-center justify-center hover:shadow-sm cursor-pointer"
+                                                    >
+                                                        Check In
+                                                    </button>
+                                                ) : appt.status === 'completed' || appt.queue_status === 'done' ? (
+                                                    <Link
+                                                        href={`/app/patients?patient_id=${appt.patient_id}`}
+                                                        className="w-full sm:w-auto min-h-[44px] px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition-colors flex items-center justify-center cursor-pointer"
+                                                    >
+                                                        View Record
+                                                    </Link>
+                                                ) : ['no_show', 'cancelled'].includes(appt.status) ? (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => openRescheduleModal(appt)}
+                                                        className="w-full sm:w-auto min-h-[44px] px-4 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold rounded-xl text-xs transition-colors flex items-center justify-center cursor-pointer"
+                                                    >
+                                                        Reschedule
+                                                    </button>
+                                                ) : (
+                                                    <Link
+                                                        href={`/app/patients?patient_id=${appt.patient_id}`}
+                                                        className="w-full sm:w-auto min-h-[44px] px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition-colors flex items-center justify-center cursor-pointer"
+                                                    >
+                                                        View Record
+                                                    </Link>
+                                                )}
+                                            </div>
+                                        </div>
+                                    ))
+                                )}
+                            </div>
+                            )}
 
                             {/* Card Footer (Exact Legacy V1 Parity) */}
                             <div className="p-3.5 px-5 border-t border-slate-100 text-xs text-slate-500 flex flex-wrap items-center justify-between gap-2 bg-slate-50/50">
@@ -1270,13 +1488,14 @@ export default function DoctorCommandCenter({
                                     type="button"
                                     data-testid="btn-dcc-add-walkin"
                                     onClick={() => setIsAddWalkInOpen(true)}
-                                    className="px-3.5 py-1.5 bg-[#122a50] hover:bg-[#1a3a6e] text-white font-bold rounded-xl text-xs shadow-xs transition-all inline-flex items-center gap-1.5 hover:shadow-sm"
+                                    className="px-3.5 py-1.5 min-h-[44px] sm:min-h-0 bg-[#122a50] hover:bg-[#1a3a6e] text-white font-bold rounded-xl text-xs shadow-xs transition-all inline-flex items-center justify-center gap-1.5 hover:shadow-sm cursor-pointer"
                                 >
                                     <span>+ Add Walk-In</span>
                                 </button>
                             </div>
 
-                            {/* Table of Walk-Ins */}
+                            {/* Table of Walk-Ins: Desktop */}
+                            {!isMobile && (
                             <div className="overflow-x-auto flex-grow">
                                 <table className="w-full text-left text-xs">
                                     <thead className="bg-slate-50/90 text-slate-500 font-bold uppercase tracking-wider text-[10px] border-b border-slate-200/80">
@@ -1339,6 +1558,48 @@ export default function DoctorCommandCenter({
                                     </tbody>
                                 </table>
                             </div>
+                            )}
+
+                            {/* Mobile Walk-Ins Cards: Mobile */}
+                            {isMobile && (
+                            <div className="divide-y divide-slate-100 flex-grow">
+                                {availableWalkIns.length === 0 ? (
+                                    <div className="py-12 text-center text-slate-400 p-4">
+                                        <p className="font-semibold text-slate-700 text-sm">No Pending Walk-ins</p>
+                                        <p className="text-xs text-slate-400 mt-0.5">Walk-in queue is currently clear</p>
+                                    </div>
+                                ) : (
+                                    availableWalkIns.map((wi, idx) => (
+                                        <div key={`m-dcc-wi-${wi.id}`} className="p-3.5 space-y-2.5">
+                                            <div className="flex items-start justify-between gap-2">
+                                                <div>
+                                                    <div className="flex items-center gap-2">
+                                                        <span className="font-mono text-xs font-bold text-slate-400">#{idx + 1}</span>
+                                                        <span className="text-xs font-mono font-bold text-blue-600">{wi.queue_code}</span>
+                                                    </div>
+                                                    <div className="font-bold text-slate-900 text-sm mt-0.5">{wi.patient_name}</div>
+                                                </div>
+                                                <div className="text-right">
+                                                    <span className="text-[11px] font-medium text-slate-500">Unassigned</span>
+                                                    <div className="text-[11px] font-mono text-slate-400 mt-0.5">{wi.check_in_time || '—'}</div>
+                                                </div>
+                                            </div>
+                                            <div className="pt-1 flex justify-end">
+                                                <button
+                                                    type="button"
+                                                    disabled={isActionLoading}
+                                                    title="Accept / Claim Walk-in"
+                                                    onClick={() => handleAcceptWalkIn(wi.id)}
+                                                    className="w-full sm:w-auto min-h-[44px] px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs shadow-xs transition-colors flex items-center justify-center cursor-pointer"
+                                                >
+                                                    Claim
+                                                </button>
+                                            </div>
+                                        </div>
+                                    ))
+                                )}
+                            </div>
+                            )}
 
                             {/* Card Footer (Exact Legacy V1 Parity) */}
                             <div className="p-3.5 px-5 border-t border-slate-100 text-xs text-slate-400 bg-slate-50/50">
@@ -1562,7 +1823,7 @@ export default function DoctorCommandCenter({
                                 <button
                                     type="button"
                                     onClick={() => setIsAddWalkInOpen(false)}
-                                    className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition-colors"
+                                    className="px-4 py-2 min-h-[44px] text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition-colors inline-flex items-center justify-center cursor-pointer"
                                 >
                                     Cancel
                                 </button>
@@ -1570,7 +1831,7 @@ export default function DoctorCommandCenter({
                                     type="submit"
                                     data-testid="btn-submit-dcc-walkin"
                                     disabled={isActionLoading || !walkInPatientId}
-                                    className="px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl shadow-xs transition-colors disabled:opacity-50"
+                                    className="px-4 py-2 min-h-[44px] text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl shadow-xs transition-colors disabled:opacity-50 inline-flex items-center justify-center cursor-pointer"
                                 >
                                     {isActionLoading ? 'Adding...' : 'Add Walk-in'}
                                 </button>
@@ -1726,7 +1987,7 @@ export default function DoctorCommandCenter({
                                 const list = appointments.filter((appt) => {
                                     if (modalStatusFilter === 'all') return true;
                                     if (modalStatusFilter === 'walkin') return appt.scheduling_type === 'walk_in';
-                                    if (modalStatusFilter === 'scheduled') return appt.status === 'scheduled';
+                                    if (modalStatusFilter === 'scheduled') return appt.status === 'scheduled' || appt.status === 'confirmed';
                                     if (modalStatusFilter === 'current') return appt.status === 'checked_in' || appt.queue_status === 'current' || appt.queue_status === 'waiting';
                                     if (modalStatusFilter === 'completed') return appt.status === 'completed' || appt.queue_status === 'done';
                                     if (modalStatusFilter === 'no_show') return appt.status === 'no_show';
@@ -1744,7 +2005,8 @@ export default function DoctorCommandCenter({
 
                                 return list.map((appt) => {
                                     const isCurrent = appt.queue_status === 'current' || (currentPatient && currentPatient.appointment_id === appt.id);
-                                    const isScheduled = appt.status === 'scheduled';
+                                    const isScheduled = appt.status === 'scheduled' || appt.status === 'confirmed';
+                                    const effectiveVisitId = appt.visit_id || (isCurrent ? currentPatient?.visit_id : null);
 
                                     return (
                                         <div
@@ -1809,10 +2071,10 @@ export default function DoctorCommandCenter({
                                             {/* Action Buttons Row */}
                                             <div className="pt-1 flex flex-col sm:flex-row items-center gap-2">
                                                 {isCurrent ? (
-                                                    currentPatient?.visit_id ? (
+                                                    effectiveVisitId ? (
                                                         <Link
-                                                            href={`/app/clinical/encounters/${currentPatient.visit_id}`}
-                                                            className="w-full sm:flex-1 py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-colors"
+                                                            href={`/app/clinical/encounters/${effectiveVisitId}`}
+                                                            className="w-full sm:flex-1 py-2 px-3 min-h-[44px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-colors cursor-pointer"
                                                         >
                                                             <span>📁</span> Open Workspace
                                                         </Link>
@@ -1823,7 +2085,7 @@ export default function DoctorCommandCenter({
                                                                 setIsTodaysAppointmentsModalOpen(false);
                                                                 setIsWorkspaceOpen(true);
                                                             }}
-                                                            className="w-full sm:flex-1 py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-colors"
+                                                            className="w-full sm:flex-1 py-2 px-3 min-h-[44px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-colors cursor-pointer"
                                                         >
                                                             <span>📁</span> View Active Visit
                                                         </button>
@@ -1836,7 +2098,7 @@ export default function DoctorCommandCenter({
                                                             handleDoctorCheckInScheduled(appt);
                                                         }}
                                                         disabled={isActionLoading}
-                                                        className="w-full sm:flex-1 py-2 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-colors disabled:opacity-50"
+                                                        className="w-full sm:flex-1 py-2 px-3 min-h-[44px] rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-colors disabled:opacity-50 cursor-pointer"
                                                     >
                                                         <span>📥</span> Check In
                                                     </button>
@@ -1846,7 +2108,7 @@ export default function DoctorCommandCenter({
                                                     <Link
                                                         href={`/app/patients?patient_id=${appt.patient_id}`}
                                                         data-testid={`dcc-modal-view-record-${appt.id}`}
-                                                        className="text-slate-600 hover:text-blue-600 font-semibold px-2 py-1 rounded-lg hover:bg-slate-100 transition-colors"
+                                                        className="text-slate-600 hover:text-blue-600 font-semibold px-2.5 py-1.5 min-h-[44px] rounded-lg hover:bg-slate-100 transition-colors inline-flex items-center justify-center cursor-pointer"
                                                     >
                                                         View Record
                                                     </Link>
@@ -1854,7 +2116,7 @@ export default function DoctorCommandCenter({
                                                         type="button"
                                                         data-testid={`dcc-modal-reschedule-${appt.id}`}
                                                         onClick={() => openRescheduleModal(appt)}
-                                                        className="text-slate-600 hover:text-blue-600 font-semibold px-2 py-1 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
+                                                        className="text-slate-600 hover:text-blue-600 font-semibold px-2.5 py-1.5 min-h-[44px] rounded-lg hover:bg-slate-100 transition-colors inline-flex items-center justify-center cursor-pointer"
                                                     >
                                                         Reschedule
                                                     </button>
@@ -1874,7 +2136,7 @@ export default function DoctorCommandCenter({
                             <button
                                 type="button"
                                 onClick={() => setIsTodaysAppointmentsModalOpen(false)}
-                                className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors"
+                                className="px-4 py-2 min-h-[44px] text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors inline-flex items-center justify-center cursor-pointer"
                             >
                                 Close
                             </button>
@@ -2059,7 +2321,7 @@ export default function DoctorCommandCenter({
                                 <button
                                     type="button"
                                     onClick={() => setRescheduleTarget(null)}
-                                    className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition-colors"
+                                    className="px-4 py-2 min-h-[44px] text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition-colors inline-flex items-center justify-center cursor-pointer"
                                 >
                                     Cancel
                                 </button>
@@ -2067,7 +2329,7 @@ export default function DoctorCommandCenter({
                                     type="submit"
                                     data-testid="btn-dcc-save-schedule"
                                     disabled={isActionLoading}
-                                    className="px-4 py-2 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-xl shadow-xs transition-colors disabled:opacity-50"
+                                    className="px-4 py-2 min-h-[44px] text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-xl shadow-xs transition-colors disabled:opacity-50 inline-flex items-center justify-center cursor-pointer"
                                 >
                                     {isActionLoading ? 'Saving...' : 'Save & Schedule'}
                                 </button>

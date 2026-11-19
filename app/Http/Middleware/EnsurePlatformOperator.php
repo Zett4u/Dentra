@@ -6,7 +6,7 @@ namespace App\Http\Middleware;
 
 use App\Domains\Platform\Services\PlatformAuthorizationService;
 use App\Models\SatellitePairingTrust;
-use App\Models\SecurityAuditEvent;
+use App\Services\Audit\SecurityAuditService;
 use Closure;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -15,7 +15,8 @@ use Symfony\Component\HttpFoundation\Response;
 class EnsurePlatformOperator
 {
     public function __construct(
-        private readonly PlatformAuthorizationService $platformAuthService
+        private readonly PlatformAuthorizationService $platformAuthService,
+        private readonly ?SecurityAuditService $auditService = null
     ) {}
 
     /**
@@ -42,9 +43,9 @@ class EnsurePlatformOperator
             $verifiedAt = (int) ($auth['verified_at'] ?? 0);
             $now = now()->timestamp;
 
-            // Re-verify backchannel if TTL expired (60s) or on sensitive mutating POST actions
+            // Re-verify backchannel if TTL expired (60s) or on any mutating request (POST/PATCH/PUT/DELETE)
             $needsReverification = ($now - $verifiedAt > PlatformAuthorizationService::VERIFICATION_TTL_SECONDS)
-                || $request->isMethod('post');
+                || ! in_array($request->method(), ['GET', 'HEAD'], true);
 
             if ($needsReverification && ! empty($sub)) {
                 $statusResult = $this->platformAuthService->verifyBackchannelStatus(
@@ -75,27 +76,23 @@ class EnsurePlatformOperator
             return $next($request);
         }
 
-        // 1b. Session recovery: a Central-linked user whose local session lacks operator state
-        // (e.g. signed in before pairing was repaired) is re-verified against Central's
-        // authoritative back-channel. Fails closed unless Central grants dentra.platform.manage.
-        if ($request->hasSession() && ! $request->isMethod('post') && (bool) ($user->is_platform_operator ?? false)) {
+        // 1b. Session recovery: strictly GET-only so state-changing PATCH/PUT/POST/DELETE never auto-recover.
+        if ($request->hasSession() && $request->isMethod('get') && (bool) ($user->is_platform_operator ?? false)) {
             $identity = $user->externalIdentities()->where('issuer', 'xoftware_x')->first();
             if ($identity && ! empty($identity->subject)) {
                 $recovered = $this->platformAuthService->verifyBackchannelStatus((string) $identity->subject);
                 if ($recovered->isAuthorized()) {
                     $this->platformAuthService->establishOperatorSession($request, $user, $recovered, (string) $identity->subject);
                     try {
-                        SecurityAuditEvent::create([
-                            'tenant_id' => 1,
-                            'actor_type' => 'user',
-                            'actor_id' => $user->id,
-                            'action' => 'platform_operator.session_recovered',
-                            'resource_type' => 'platform_operations',
-                            'resource_id' => (string) $user->id,
-                            'ip_address' => $request->ip(),
-                            'occurred_at' => now(),
-                            'context' => ['endpoint' => $request->path()],
-                        ]);
+                        ($this->auditService ?? app(SecurityAuditService::class))->logSecurityEvent(
+                            actorType: 'user',
+                            actorId: (int) $user->id,
+                            action: 'platform_operator.session_recovered',
+                            tenantId: null,
+                            resourceType: 'platform_operations',
+                            resourceId: (string) $user->id,
+                            context: ['endpoint' => $request->path()]
+                        );
                     } catch (\Throwable) {
                     }
 
@@ -137,23 +134,22 @@ class EnsurePlatformOperator
 
         // 3. Unauthorized access attempt (Clinical role or unverified operator)
         try {
-            SecurityAuditEvent::create([
-                'tenant_id' => $user->tenantMemberships()->value('tenant_id') ?? 1,
-                'actor_type' => 'user',
-                'actor_id' => $user->id,
-                'action' => 'platform_operations.unauthorized_access_attempt',
-                'resource_type' => 'platform_operations',
-                'resource_id' => '0',
-                'ip_address' => $request->ip(),
-                'occurred_at' => now(),
-                'context' => [
+            $activeTenantId = $user->tenantMemberships()->where('status', 'active')->value('tenant_id');
+            ($this->auditService ?? app(SecurityAuditService::class))->logSecurityEvent(
+                actorType: 'user',
+                actorId: (int) $user->id,
+                action: 'platform_operations.unauthorized_access_attempt',
+                tenantId: $activeTenantId !== null ? (int) $activeTenantId : null,
+                resourceType: 'platform_operations',
+                resourceId: '0',
+                context: [
                     'ip' => $request->ip(),
                     'endpoint' => $request->path(),
                     'method' => $request->method(),
                     'is_linked_to_central' => $isLinkedToCentral,
                     'is_platform_operator_db' => (bool) ($user->is_platform_operator ?? false),
-                ],
-            ]);
+                ]
+            );
         } catch (\Throwable) {
             // Non-blocking fallback
         }

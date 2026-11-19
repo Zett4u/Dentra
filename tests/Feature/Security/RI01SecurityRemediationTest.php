@@ -89,17 +89,19 @@ class RI01SecurityRemediationTest extends TestCase
     }
 
     // =========================================================================
-    // TI-13: Client-controlled tenant membership creation in login is eliminated (F1)
+    // TI-13: Client-controlled tenant membership creation in login is eliminated (F1 + SEC-S6-01)
     // =========================================================================
     public function test_ti_13_client_supplied_tenant_id_in_login_does_not_create_membership(): void
     {
         $authCode = 'code_' . Str::random(32);
+        $nonce = 'nonce_ti13_' . Str::random(12);
         $jwt = $this->createSignedJwt([
             'iss' => 'https://identity.xoftware.app',
-            'aud' => config('app.url'),
+            'aud' => 'clinic_test_client_id',
             'sub' => 'xoft_user_malicious_membership_attempt',
             'name' => 'Eve Attacker',
             'email' => 'eve@attacker.org',
+            'nonce' => $nonce,
             'exp' => now()->addMinutes(5)->timestamp,
             'iat' => now()->timestamp,
             'jti' => 'jti-ti13-' . Str::uuid(),
@@ -113,25 +115,26 @@ class RI01SecurityRemediationTest extends TestCase
             ], 200),
         ]);
 
-        // Attacker supplies a tenant_id in the callback request body
-        $response = $this->postJson('/auth/xoftware-callback', [
+        // Attacker supplies a tenant_id in the callback request body with no authorized org claims
+        $response = $this->withSession([
+            'xoftware_oauth' => [
+                'state' => 'csrf_state_13',
+                'code_verifier' => 'verifier_ti13_' . Str::random(24),
+                'nonce' => $nonce,
+            ],
+        ])->postJson('/auth/xoftware-callback', [
             'code' => $authCode,
             'state' => 'csrf_state_13',
             'tenant_id' => $this->tenant->id,
         ]);
 
-        $response->assertStatus(200);
-        $userId = $response->json('user.id');
+        // Fail closed before minting any Sanctum token (SEC-S6-01)
+        $response->assertStatus(403)
+            ->assertJsonPath('error', 'UNAUTHORIZED_TENANT');
+        $this->assertNull($response->json('token'));
 
-        // User and external identity were created, but NO membership for this tenant!
-        $user = User::find($userId);
-        $this->assertNotNull($user);
-        $this->assertEquals('eve@attacker.org', $user->getEmailAddress());
-
-        $this->assertDatabaseMissing('tenant_memberships', [
-            'tenant_id' => $this->tenant->id,
-            'user_id' => $userId,
-        ]);
+        // Zero tenant memberships created for Eve Attacker
+        $this->assertDatabaseCount('tenant_memberships', 0);
     }
 
     // =========================================================================
@@ -140,12 +143,14 @@ class RI01SecurityRemediationTest extends TestCase
     public function test_ti_35_mock_auth_code_in_cache_is_strictly_ignored_by_callback(): void
     {
         $backdoorCode = 'backdoor_auth_code_12345';
+        $nonce = 'nonce_ti35_' . Str::random(12);
         $backdoorJwt = $this->createSignedJwt([
             'iss' => 'https://identity.xoftware.app',
-            'aud' => config('app.url'),
+            'aud' => 'clinic_test_client_id',
             'sub' => 'xoft_user_backdoor_bypassed',
             'name' => 'Backdoor Infiltrator',
             'email' => 'infiltrator@attacker.org',
+            'nonce' => $nonce,
             'exp' => now()->addMinutes(10)->timestamp,
             'iat' => now()->timestamp,
             'jti' => 'jti-ti35-' . Str::uuid(),
@@ -162,7 +167,13 @@ class RI01SecurityRemediationTest extends TestCase
             ], 401),
         ]);
 
-        $response = $this->postJson('/auth/xoftware-callback', [
+        $response = $this->withSession([
+            'xoftware_oauth' => [
+                'state' => 'csrf_state_35',
+                'code_verifier' => 'verifier_ti35_' . Str::random(24),
+                'nonce' => $nonce,
+            ],
+        ])->postJson('/auth/xoftware-callback', [
             'code' => $backdoorCode,
             'state' => 'csrf_state_35',
         ]);
@@ -244,12 +255,14 @@ class RI01SecurityRemediationTest extends TestCase
         $localUser->save();
 
         $authCode = 'code_collision_' . Str::random(16);
+        $nonce = 'nonce_ti29_' . Str::random(12);
         $jwt = $this->createSignedJwt([
             'iss' => 'https://identity.xoftware.app',
-            'aud' => config('app.url'),
+            'aud' => 'clinic_test_client_id',
             'sub' => 'xoft_external_sub_9999',
             'name' => 'Impersonating Doctor',
             'email' => 'doctor@clinic.com', // Matches existing local user!
+            'nonce' => $nonce,
             'exp' => now()->addMinutes(5)->timestamp,
             'iat' => now()->timestamp,
             'jti' => 'jti-ti29-' . Str::uuid(),
@@ -263,7 +276,13 @@ class RI01SecurityRemediationTest extends TestCase
             ], 200),
         ]);
 
-        $response = $this->postJson('/auth/xoftware-callback', [
+        $response = $this->withSession([
+            'xoftware_oauth' => [
+                'state' => 'csrf_state_29',
+                'code_verifier' => 'verifier_ti29_' . Str::random(24),
+                'nonce' => $nonce,
+            ],
+        ])->postJson('/auth/xoftware-callback', [
             'code' => $authCode,
             'state' => 'csrf_state_29',
         ]);

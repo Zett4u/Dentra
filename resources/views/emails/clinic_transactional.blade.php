@@ -8,9 +8,9 @@
 <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 24px; color: #1e293b;">
     <table width="100%" border="0" cellpadding="0" cellspacing="0" style="max-width: 600px; margin: 0 auto; background-color: #ffffff; border-radius: 16px; border: 1px solid #e2e8f0; overflow: hidden; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);">
         <tr>
-            <td style="padding: 28px 32px; background-color: #122a50; color: #ffffff;">
+            <td style="padding: 28px 32px; background-color: #122a50; border-bottom: 3px solid #0d9488; color: #ffffff;">
                 <div style="font-size: 20px; font-weight: 800; letter-spacing: -0.5px;">{{ $clinicName }}</div>
-                <div style="font-size: 13px; color: #94a3b8; margin-top: 4px;">{{ $branchName }}</div>
+                <div style="font-size: 13px; color: #cbd5e1; margin-top: 4px;">{{ $branchName }}</div>
             </td>
         </tr>
         <tr>
@@ -47,7 +47,7 @@
 
                 @if(!empty($actionUrl) && !empty($actionLabel))
                 <div style="text-align: center; margin-bottom: 28px;">
-                    <a href="{{ $actionUrl }}" target="_blank" style="display: inline-block; padding: 14px 36px; background-color: #2563eb; color: #ffffff; text-decoration: none; border-radius: 10px; font-weight: 700; font-size: 15px;">
+                    <a href="{{ $actionUrl }}" target="_blank" style="display: inline-block; padding: 14px 36px; background-color: #0d9488; color: #ffffff; text-decoration: none; border-radius: 10px; font-weight: 700; font-size: 15px; box-shadow: 0 2px 4px rgba(13, 148, 136, 0.25);">
                         {{ $actionLabel }}
                     </a>
                 </div>

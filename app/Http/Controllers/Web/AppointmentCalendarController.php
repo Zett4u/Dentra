@@ -8,6 +8,7 @@ use App\Domains\Appointment\Actions\CreateAppointmentAction;
 use App\Domains\Appointment\Actions\RescheduleAppointmentAction;
 use App\Domains\Appointment\Services\CalendarChangePublisher;
 use App\Domains\Appointment\Services\DentistAvailabilityService;
+use App\Domains\Clinical\Support\ClinicalPlanGate;
 use App\Domains\Queue\Actions\CallQueuePatientAction;
 use App\Domains\Queue\Actions\CheckInQueueTicketAction;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
@@ -384,6 +385,16 @@ class AppointmentCalendarController extends Controller
             return response()->json(['success' => false, 'message' => 'Context missing.'], 403);
         }
 
+        $user = $request->user();
+        $canViewSlots = $user && (
+            $this->capabilityResolver->can($user, 'appointments.view', $tenantContext, $branchContext)
+            || $this->capabilityResolver->can($user, 'appointments.create', $tenantContext, $branchContext)
+        );
+
+        if (! $canViewSlots) {
+            return response()->json(['success' => false, 'message' => 'Unauthorized to view appointment slots.'], 403);
+        }
+
         $dentistUserId = (int) $request->input('dentist_user_id');
         $appointmentDay = (string) $request->input('appointment_day');
         $excludeAppointmentId = $request->filled('exclude_appointment_id')
@@ -664,7 +675,7 @@ class AppointmentCalendarController extends Controller
         $baseQuery = Appointment::where('tenant_id', $tenantId)
             ->where('branch_id', $branchId)
             ->active()
-            ->whereDate('appointment_day', $date);
+            ->where('appointment_day', $date);
 
         if ($excludeAppointmentId > 0) {
             $baseQuery->where('id', '!=', $excludeAppointmentId);
@@ -720,14 +731,7 @@ class AppointmentCalendarController extends Controller
         }
 
         $effectiveAccess = $this->entitlementResolver->resolveForTenant($tenantId);
-        $entitlements = $effectiveAccess->getEntitlements();
-        $hasBillingPlan = $effectiveAccess->getPlanCode() !== 'clinic-starter'
-            && (
-                ! is_array($entitlements)
-                || ! isset($entitlements[0])
-                || in_array('clinic_billing', $entitlements, true)
-                || in_array('billing', $entitlements, true)
-            );
+        $hasBillingPlan = $effectiveAccess->hasFeature('clinic_billing') || $effectiveAccess->hasFeature('billing');
 
         $hasBillingCap = $this->capabilityResolver->can($user, 'billing.view', $tenantContext, $branchContext)
             || $this->capabilityResolver->can($user, 'billing.write', $tenantContext, $branchContext)
@@ -852,6 +856,8 @@ class AppointmentCalendarController extends Controller
                 'message' => 'Your subscription is in Read-Only mode. Clinical encounters cannot be started.',
             ], 403);
         }
+
+        ClinicalPlanGate::assertAllowed($effectiveAccess, true);
 
         $actorRole = $tenantContext->getRole() ?: $user->role;
         if ($actorRole !== 'doctor' || ! $this->capabilityResolver->can($user, 'visits.open', $tenantContext, $branchContext)) {

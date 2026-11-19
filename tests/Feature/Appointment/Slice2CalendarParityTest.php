@@ -933,4 +933,81 @@ class Slice2CalendarParityTest extends TestCase
             ->postJson("/app/appointments/{$appt->id}/start-visit");
         $expiredStart->assertStatus(403)->assertJson(['error' => 'SUBSCRIPTION_EXPIRED_READ_ONLY']);
     }
+
+    public function test_mark_elapsed_appointments_no_show_command_transitions_past_unarrived_appointments_with_history(): void
+    {
+        $yesterday = CarbonImmutable::now('Asia/Manila')->subDay()->toDateString();
+        $tomorrow = $this->getFutureWorkingDay(2);
+
+        $elapsedPending = Appointment::create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $this->patientA1->id,
+            'dentist_user_id' => $this->dentistA1->id,
+            'scheduling_type' => 'fixed_one_hour',
+            'appointment_day' => $yesterday,
+            'scheduled_start_at' => "{$yesterday} 09:00:00",
+            'scheduled_end_at' => "{$yesterday} 10:00:00",
+            'status' => 'pending_confirmation',
+            'purpose' => 'Elapsed Pending',
+            'revision' => 1,
+        ]);
+
+        $elapsedConfirmedWithVisit = Appointment::create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $this->patientA2SameBranch->id,
+            'dentist_user_id' => $this->dentistA1->id,
+            'scheduling_type' => 'fixed_one_hour',
+            'appointment_day' => $yesterday,
+            'scheduled_start_at' => "{$yesterday} 11:00:00",
+            'scheduled_end_at' => "{$yesterday} 12:00:00",
+            'status' => 'confirmed',
+            'purpose' => 'Had Visit',
+            'revision' => 1,
+        ]);
+
+        PatientVisit::create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $this->patientA2SameBranch->id,
+            'doctor_id' => $this->dentistA1->id,
+            'treating_doctor_id' => $this->dentistA1->id,
+            'appointment_id' => $elapsedConfirmedWithVisit->id,
+            'status' => 'completed',
+            'visit_type' => 'consultation',
+            'started_at' => now()->subDay(),
+            'completed_at' => now()->subDay()->addHour(),
+        ]);
+
+        $futureConfirmed = Appointment::create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $this->patientA1->id,
+            'dentist_user_id' => $this->dentistA1->id,
+            'scheduling_type' => 'fixed_one_hour',
+            'appointment_day' => $tomorrow,
+            'scheduled_start_at' => "{$tomorrow} 09:00:00",
+            'scheduled_end_at' => "{$tomorrow} 10:00:00",
+            'status' => 'confirmed',
+            'purpose' => 'Future Confirmed',
+            'revision' => 1,
+        ]);
+
+        $this->artisan('appointments:mark-elapsed-no-show', [
+            '--tenant' => $this->tenantA->id,
+        ])->assertExitCode(0);
+
+        $this->assertEquals('no_show', $elapsedPending->fresh()->status);
+        $this->assertDatabaseHas('appointment_status_histories', [
+            'appointment_id' => $elapsedPending->id,
+            'from_status' => 'pending_confirmation',
+            'to_status' => 'no_show',
+            'reason_code' => 'ELAPSED_DAY_AUTO_NO_SHOW',
+        ]);
+
+        // Past appointment with completed visit and future appointment remain untouched
+        $this->assertEquals('confirmed', $elapsedConfirmedWithVisit->fresh()->status);
+        $this->assertEquals('confirmed', $futureConfirmed->fresh()->status);
+    }
 }

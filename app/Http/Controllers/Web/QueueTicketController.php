@@ -11,12 +11,15 @@ use App\Domains\Queue\Actions\CheckInQueueTicketAction;
 use App\Domains\Queue\Actions\ClaimNextQueuePatientAction;
 use App\Domains\Queue\Actions\MarkQueueNoShowAction;
 use App\Domains\Queue\Actions\RevertQueueTicketAction;
+use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\AssignQueueDentistRequest;
 use App\Http\Requests\StoreQueueTicketRequest;
 use App\Models\BranchMembership;
+use App\Models\DentistProfile;
 use App\Models\QueueTicket;
+use App\Models\TenantMembership;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
@@ -44,13 +47,17 @@ class QueueTicketController extends Controller
     }
 
     /**
-     * Enforce non-read-only subscription before any queue mutation.
+     * Enforce non-read-only subscription and active queue entitlement before any queue mutation.
      */
     private function assertQueueWriteAllowed(int $tenantId): void
     {
         $effectiveAccess = app(EntitlementResolver::class)->resolveForTenant($tenantId);
         if ($effectiveAccess->isReadOnly()) {
             abort(403, 'READ_ONLY_MODE: Queue operations are disabled while the subscription is in read-only mode.');
+        }
+
+        if (! $effectiveAccess->hasFeature('queue')) {
+            abort(403, 'PLAN_UPGRADE_REQUIRED: Live queue operations require a Growth or higher subscription plan.');
         }
     }
 
@@ -76,6 +83,71 @@ class QueueTicketController extends Controller
                 abort(403, 'BRANCH_ACCESS_DENIED: Doctor does not hold active membership in the selected branch.');
             }
         }
+    }
+
+    /**
+     * Enforce doctor self-lock and validate target practitioner standing in tenant and branch.
+     */
+    private function resolveAuthorizedChairDentistId(Request $request, int $tenantId, int $branchId): int
+    {
+        $actor = $request->user();
+        $tenantContext = TenantContext::current();
+        $actorRole = strtolower((string) ($tenantContext?->getRole() ?: ($actor?->role ?? '')));
+        $requestedDentistId = $request->input('dentist_user_id');
+
+        if ($actorRole === 'doctor') {
+            if ($requestedDentistId !== null && $requestedDentistId !== '' && (int) $requestedDentistId !== (int) $actor->id) {
+                abort(403, 'UNAUTHORIZED_DENTIST_IMPERSONATION: A doctor may only call or claim patients for their own chair.');
+            }
+
+            $dentistUserId = (int) $actor->id;
+        } else {
+            $dentistUserId = (int) ($requestedDentistId ?: $actor->id);
+        }
+
+        if ($dentistUserId <= 0) {
+            abort(422, 'INVALID_DENTIST: Target practitioner is invalid.');
+        }
+
+        $hasTenantMembership = TenantMembership::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('user_id', $dentistUserId)
+            ->where('status', 'active')
+            ->exists();
+
+        if (! $hasTenantMembership) {
+            abort(403, 'TENANT_ACCESS_DENIED: Target practitioner does not hold active membership in this clinic.');
+        }
+
+        $tenantTracksBranches = BranchMembership::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->exists();
+
+        if ($tenantTracksBranches) {
+            $hasBranchMembership = BranchMembership::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('branch_id', $branchId)
+                ->where('user_id', $dentistUserId)
+                ->where('status', 'active')
+                ->exists();
+
+            if (! $hasBranchMembership) {
+                abort(403, 'BRANCH_ACCESS_DENIED: Target practitioner does not hold active membership in the selected branch.');
+            }
+        }
+
+        $hasVerifiedProfile = DentistProfile::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('user_id', $dentistUserId)
+            ->where('status', 'active')
+            ->where('verification_status', 'verified')
+            ->exists();
+
+        if (! $hasVerifiedProfile) {
+            abort(403, 'UNVERIFIED_DENTIST: Target practitioner must hold an active verified dentist profile.');
+        }
+
+        return $dentistUserId;
     }
 
     /**
@@ -176,6 +248,10 @@ class QueueTicketController extends Controller
         [$tenantId, $branchId] = $this->requireTenantAndBranch();
         $this->assertQueueWriteAllowed($tenantId);
 
+        if (! app(CapabilityResolver::class)->can($request->user(), 'queue.manage', TenantContext::current(), BranchContext::current())) {
+            abort(403, 'UNAUTHORIZED_QUEUE_ACTION: queue.manage capability is required to cancel queue tickets.');
+        }
+
         $ticket = QueueTicket::where('id', (int) $ticketId)
             ->where('tenant_id', $tenantId)
             ->first();
@@ -222,7 +298,7 @@ class QueueTicketController extends Controller
         [$tenantId, $branchId] = $this->requireTenantAndBranch();
         $this->assertVerifiedChairOperator($request, $tenantId, $branchId);
 
-        $dentistUserId = (int) ($request->input('dentist_user_id') ?: $request->user()->id);
+        $dentistUserId = $this->resolveAuthorizedChairDentistId($request, $tenantId, $branchId);
 
         try {
             $result = $action->execute(
@@ -283,7 +359,7 @@ class QueueTicketController extends Controller
             abort(403, 'Cross-branch queue ticket modification is forbidden.');
         }
 
-        $dentistUserId = (int) ($request->input('dentist_user_id') ?: $request->user()->id);
+        $dentistUserId = $this->resolveAuthorizedChairDentistId($request, $tenantId, $branchId);
 
         try {
             $calledTicket = $action->execute(
@@ -328,7 +404,7 @@ class QueueTicketController extends Controller
             abort(403, 'Cross-branch queue ticket modification is forbidden.');
         }
 
-        $dentistUserId = (int) ($request->input('dentist_user_id') ?: $request->user()->id);
+        $dentistUserId = $this->resolveAuthorizedChairDentistId($request, $tenantId, $branchId);
 
         try {
             $acceptedTicket = $action->acceptWalkIn(

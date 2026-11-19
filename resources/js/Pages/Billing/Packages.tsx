@@ -3,6 +3,10 @@ import * as InertiaReact from '@inertiajs/react';
 import { Head, router } from '@inertiajs/react';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import type { SharedInertiaProps } from '@/types/inertia';
+import { extractAxiosError, safeJson } from '@/lib/httpErrors';
+import { getCsrfToken } from '@/lib/csrf';
+import { formatPeso } from '@/lib/formatPeso';
+import { useIsMobile } from '@/hooks/useIsMobile';
 
 export interface ClinicPackageItem {
     id: number;
@@ -55,6 +59,7 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
               ? Boolean(effectiveAccess.actions?.packages_manage)
               : true);
     const [search, setSearch] = useState(filters?.search || '');
+    const isMobile = useIsMobile(768);
     const [statusFilter, setStatusFilter] = useState(filters?.status || 'ALL');
     const [paymentTypeFilter, setPaymentTypeFilter] = useState(filters?.payment_type || 'ALL');
 
@@ -69,6 +74,7 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
     const [formDiscount, setFormDiscount] = useState<number | string>(0);
     const [formAmount, setFormAmount] = useState<number | string>('');
     const [formError, setFormError] = useState<string | null>(null);
+    const [archiveError, setArchiveError] = useState<string | null>(null);
     const [isSubmitting, setIsSubmitting] = useState(false);
 
     React.useEffect(() => {
@@ -77,6 +83,7 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
             if (e.key !== 'Escape' || isSubmitting) return;
             if (archivingPackage) {
                 setArchivingPackage(null);
+                setArchiveError(null);
                 return;
             }
             if (editingPackage) {
@@ -147,7 +154,7 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                 headers: {
                     'Content-Type': 'application/json',
                     Accept: 'application/json',
-                    'X-CSRF-TOKEN': (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement)?.content || '',
+                    'X-CSRF-TOKEN': getCsrfToken(),
                 },
                 body: JSON.stringify({
                     package_name: formName,
@@ -157,17 +164,16 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                 }),
             });
 
-            const data = await res.json();
-            if (!res.ok) {
-                setFormError(data.message || data.errors?.package_name?.[0] || 'Failed to create package.');
-                setIsSubmitting(false);
+            const parsed = await safeJson<{ message?: string; errors?: Record<string, string[]> }>(res);
+            if (!parsed.ok) {
+                setFormError(parsed.errorMessage || 'Failed to create package.');
                 return;
             }
 
             setIsCreateModalOpen(false);
             router.reload({ only: ['packages'] });
-        } catch (err: any) {
-            setFormError(err.message || 'Network error.');
+        } catch (err: unknown) {
+            setFormError(extractAxiosError(err, 'Network error while creating package.'));
         } finally {
             setIsSubmitting(false);
         }
@@ -185,7 +191,7 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                 headers: {
                     'Content-Type': 'application/json',
                     Accept: 'application/json',
-                    'X-CSRF-TOKEN': (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement)?.content || '',
+                    'X-CSRF-TOKEN': getCsrfToken(),
                 },
                 body: JSON.stringify({
                     package_name: formName,
@@ -195,17 +201,16 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                 }),
             });
 
-            const data = await res.json();
-            if (!res.ok) {
-                setFormError(data.message || data.errors?.package_id?.[0] || data.errors?.package_name?.[0] || 'Failed to update package.');
-                setIsSubmitting(false);
+            const parsed = await safeJson<{ message?: string; errors?: Record<string, string[]> }>(res);
+            if (!parsed.ok) {
+                setFormError(parsed.errorMessage || 'Failed to update package.');
                 return;
             }
 
             setEditingPackage(null);
             router.reload({ only: ['packages'] });
-        } catch (err: any) {
-            setFormError(err.message || 'Network error.');
+        } catch (err: unknown) {
+            setFormError(extractAxiosError(err, 'Network error while updating package.'));
         } finally {
             setIsSubmitting(false);
         }
@@ -213,6 +218,7 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
 
     const handleArchiveSubmit = async () => {
         if (!archivingPackage) return;
+        setArchiveError(null);
         setIsSubmitting(true);
 
         try {
@@ -221,14 +227,21 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                 headers: {
                     'Content-Type': 'application/json',
                     Accept: 'application/json',
-                    'X-CSRF-TOKEN': (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement)?.content || '',
+                    'X-CSRF-TOKEN': getCsrfToken(),
                 },
             });
 
-            if (res.ok) {
-                setArchivingPackage(null);
-                router.reload({ only: ['packages'] });
+            const parsed = await safeJson<{ message?: string; errors?: Record<string, string[]> }>(res);
+            if (!parsed.ok) {
+                setArchiveError(parsed.errorMessage || 'Failed to archive package.');
+                return;
             }
+
+            setArchivingPackage(null);
+            setArchiveError(null);
+            router.reload({ only: ['packages'] });
+        } catch (err: unknown) {
+            setArchiveError(extractAxiosError(err, 'Network error while archiving package.'));
         } finally {
             setIsSubmitting(false);
         }
@@ -239,32 +252,32 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
             <Head title="Clinic Packages & Amortization Plans — DENTRA" />
 
             {/* Header */}
-            <div className="bg-slate-900 rounded-2xl border border-slate-800 text-white mb-6">
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs text-[#122a50] mb-6">
                 <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
                     <div>
                         <div className="flex items-center gap-2">
-                            <span className="text-amber-400 font-bold tracking-widest text-xs uppercase">Billing & Financial Operations</span>
-                            <span className="text-slate-500">•</span>
-                            <span className="text-slate-400 text-xs">Multi-Visit Treatment Contracts</span>
+                            <span className="text-[#0d9488] font-bold tracking-widest text-xs uppercase">Billing &amp; Financial Operations</span>
+                            <span className="text-slate-300">•</span>
+                            <span className="text-slate-600 text-xs">Multi-Visit Treatment Contracts</span>
                         </div>
-                        <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white mt-1">
+                        <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#122a50] mt-1">
                             Clinic Packages & Installment Plans
                         </h1>
-                        <p className="text-slate-400 text-xs mt-0.5">
+                        <p className="text-slate-600 text-xs mt-0.5">
                             Reusable orthodontic, cosmetic, and multi-visit treatment packages with structured installment plans.
                         </p>
                     </div>
 
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-3 w-full sm:w-auto">
                         {canMutate ? (
                             <button
                                 type="button"
                                 data-testid="btn-create-clinic-package"
                                 data-sidebar-action="create-package-btn"
                                 onClick={openCreateModal}
-                                className="inline-flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 font-bold text-xs rounded-xl shadow-md transition-all active:scale-95"
+                                className="inline-flex items-center justify-center gap-2 px-4 py-2 min-h-[44px] md:min-h-9 w-full sm:w-auto bg-[#0d9488] hover:bg-[#0f766e] text-white font-bold text-xs rounded-xl shadow-xs transition-all active:scale-95 cursor-pointer"
                             >
-                                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
                                 </svg>
                                 <span>Create Package</span>
@@ -272,7 +285,7 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                         ) : (
                             <span
                                 data-testid="packages-readonly-badge"
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 border border-slate-700 text-slate-300 text-xs font-semibold"
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 border border-slate-200 text-slate-700 text-xs font-semibold"
                             >
                                 Historical Read-Only View
                             </span>
@@ -291,9 +304,9 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                             value={search}
                             onChange={(e) => setSearch(e.target.value)}
                             placeholder="Search package name..."
-                            className="w-full bg-slate-50 border border-slate-300 rounded-xl py-2 pl-9 pr-4 text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white"
+                            className="w-full bg-slate-50 border border-slate-300 rounded-xl py-2.5 pl-9 pr-4 text-base sm:text-xs min-h-[44px] text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white"
                         />
-                        <svg className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <svg className="w-4 h-4 text-slate-400 absolute left-3 top-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
                         </svg>
                     </form>
@@ -307,7 +320,7 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                                     key={s}
                                     type="button"
                                     onClick={() => handleFilterChange(s, paymentTypeFilter)}
-                                    className={`px-3 py-1.5 rounded-lg font-medium transition-colors ${
+                                    className={`px-3 py-1.5 min-h-[44px] md:min-h-8 rounded-lg font-medium transition-colors flex items-center justify-center ${
                                         statusFilter === s
                                             ? 'bg-white text-slate-900 shadow-xs font-bold'
                                             : 'text-slate-600 hover:text-slate-900'
@@ -325,7 +338,7 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                                     key={t}
                                     type="button"
                                     onClick={() => handleFilterChange(statusFilter, t)}
-                                    className={`px-3 py-1.5 rounded-lg font-medium transition-colors ${
+                                    className={`px-3 py-1.5 min-h-[44px] md:min-h-8 rounded-lg font-medium transition-colors flex items-center justify-center ${
                                         paymentTypeFilter === t
                                             ? 'bg-white text-slate-900 shadow-xs font-bold'
                                             : 'text-slate-600 hover:text-slate-900'
@@ -340,8 +353,10 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
             </div>
 
             {/* Main Content */}
-            <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 w-full flex-1">
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 w-full flex-1">
                 <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+                    {/* Desktop Table View */}
+                    {!isMobile && (
                     <div className="overflow-x-auto">
                         <table className="w-full text-left text-xs text-slate-700">
                             <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold uppercase tracking-wider text-[11px]">
@@ -399,15 +414,15 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                                                         className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-bold text-[11px] ${
                                                             pkg.payment_type === 'Installment'
                                                                 ? 'bg-amber-100 text-amber-900 border border-amber-200'
-                                                                : 'bg-blue-100 text-blue-900 border border-blue-200'
+                                                                : 'bg-teal-50 text-teal-900 border border-teal-200'
                                                         }`}
                                                     >
-                                                        <span className={`w-1.5 h-1.5 rounded-full ${pkg.payment_type === 'Installment' ? 'bg-amber-600' : 'bg-blue-600'}`} />
+                                                        <span className={`w-1.5 h-1.5 rounded-full ${pkg.payment_type === 'Installment' ? 'bg-amber-600' : 'bg-[#0d9488]'}`} />
                                                         {pkg.payment_type}
                                                     </span>
                                                 </td>
                                                 <td className="py-3.5 px-4 text-right font-mono font-bold text-slate-900 text-sm">
-                                                    ₱{Number(pkg.contract_amount).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                                    {formatPeso(pkg.contract_amount)}
                                                 </td>
                                                 <td className="py-3.5 px-4 text-center">
                                                     {Number(pkg.discount_percent) > 0 ? (
@@ -466,7 +481,10 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                                                                 <button
                                                                     type="button"
                                                                     data-testid={`btn-archive-package-${pkg.id}`}
-                                                                    onClick={() => setArchivingPackage(pkg)}
+                                                                    onClick={() => {
+                                                                        setArchiveError(null);
+                                                                        setArchivingPackage(pkg);
+                                                                    }}
                                                                     className="px-2.5 py-1.5 text-slate-700 hover:text-amber-700 hover:bg-amber-50 border border-slate-200 rounded-lg transition-colors cursor-pointer inline-flex items-center gap-1 text-xs font-semibold"
                                                                     title="Archive Package"
                                                                 >
@@ -488,20 +506,163 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                             </tbody>
                         </table>
                     </div>
+                    )}
+
+                    {/* Mobile Stacked Cards (< 768px, Fixes 84.2% Touch-Target Failure Rate) */}
+                    {isMobile && (
+                    <div className="divide-y divide-slate-100" data-testid="packages-mobile-cards-list">
+                        {packages.data.length === 0 ? (
+                            <div className="py-12 text-center text-slate-400 p-4">
+                                <svg className="w-10 h-10 mx-auto text-slate-300 mb-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
+                                </svg>
+                                <p className="font-medium text-xs">No clinic packages found matching the selected filters.</p>
+                                {canMutate && (
+                                    <button
+                                        type="button"
+                                        onClick={openCreateModal}
+                                        className="mt-3 text-blue-600 hover:text-blue-700 font-bold underline text-xs"
+                                    >
+                                        Create your first clinic package
+                                    </button>
+                                )}
+                            </div>
+                        ) : (
+                            packages.data.map((pkg) => {
+                                const isApplied = (pkg.patient_packages_count ?? 0) > 0;
+                                const isArchived = pkg.status === 'ARCHIVED';
+
+                                return (
+                                    <div
+                                        key={pkg.id}
+                                        data-testid={`package-card-${pkg.id}`}
+                                        className="p-4 space-y-3"
+                                    >
+                                        <div className="flex items-start justify-between gap-2">
+                                            <div>
+                                                <div className="font-bold text-slate-900 text-sm">{pkg.package_name}</div>
+                                                <div className="text-[11px] text-slate-400 font-mono">ID: #{pkg.id}</div>
+                                            </div>
+                                            <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                                                <span
+                                                    className={`inline-flex px-2 py-0.5 rounded-full font-bold text-[10px] uppercase tracking-wide ${
+                                                        isArchived
+                                                            ? 'bg-slate-200 text-slate-600'
+                                                            : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                                                    }`}
+                                                >
+                                                    {pkg.status}
+                                                </span>
+                                            </div>
+                                        </div>
+
+                                        <div className="grid grid-cols-2 gap-2 text-xs bg-slate-50 p-2.5 rounded-xl border border-slate-100">
+                                            <div>
+                                                <div className="text-[10px] text-slate-500 font-bold uppercase">Structure</div>
+                                                <span
+                                                    className={`inline-flex items-center gap-1.5 mt-0.5 px-2 py-0.5 rounded-full font-bold text-[10px] ${
+                                                        pkg.payment_type === 'Installment'
+                                                            ? 'bg-amber-100 text-amber-900 border border-amber-200'
+                                                            : 'bg-teal-50 text-teal-900 border border-teal-200'
+                                                    }`}
+                                                >
+                                                    <span className={`w-1.5 h-1.5 rounded-full ${pkg.payment_type === 'Installment' ? 'bg-amber-600' : 'bg-[#0d9488]'}`} />
+                                                    {pkg.payment_type}
+                                                </span>
+                                            </div>
+                                            <div className="text-right">
+                                                <div className="text-[10px] text-slate-500 font-bold uppercase">Contract Amount</div>
+                                                <div className="font-mono font-bold text-slate-900 text-sm mt-0.5 tabular-nums">
+                                                    {formatPeso(pkg.contract_amount)}
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <div className="flex items-center justify-between text-xs text-slate-600">
+                                            <div className="flex items-center gap-2">
+                                                {Number(pkg.discount_percent) > 0 ? (
+                                                    <span className="font-mono font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 text-[10px]">
+                                                        {Number(pkg.discount_percent)}% OFF
+                                                    </span>
+                                                ) : (
+                                                    <span className="text-[11px] text-slate-400">Standard Pricing</span>
+                                                )}
+                                                <span
+                                                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
+                                                        isApplied
+                                                            ? 'bg-purple-50 text-purple-700 border border-purple-200'
+                                                            : 'bg-slate-100 text-slate-500'
+                                                    }`}
+                                                >
+                                                    {pkg.patient_packages_count ?? 0} {isApplied ? 'Enrolled' : 'Enrollees'}
+                                                </span>
+                                            </div>
+                                            <div className="text-[10px] text-slate-400 font-mono">
+                                                {pkg.created_at ? new Date(pkg.created_at).toLocaleDateString() : '—'}
+                                            </div>
+                                        </div>
+
+                                        {canMutate && (
+                                            <div className="flex items-center gap-2 pt-1">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => openEditModal(pkg)}
+                                                    className="flex-1 min-h-[44px] px-3.5 py-2.5 text-slate-700 hover:text-blue-600 hover:bg-blue-50 border border-slate-200 rounded-xl transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 text-xs font-bold bg-white"
+                                                >
+                                                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                                                    </svg>
+                                                    <span>Edit</span>
+                                                </button>
+
+                                                {!isArchived && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            setArchiveError(null);
+                                                            setArchivingPackage(pkg);
+                                                        }}
+                                                        className="flex-1 min-h-[44px] px-3.5 py-2.5 text-slate-700 hover:text-amber-700 hover:bg-amber-50 border border-slate-200 rounded-xl transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 text-xs font-bold bg-white"
+                                                    >
+                                                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4" />
+                                                        </svg>
+                                                        <span>Archive</span>
+                                                    </button>
+                                                )}
+                                            </div>
+                                        )}
+                                    </div>
+                                );
+                            })
+                        )}
+                    </div>
+                    )}
 
                     {/* Pagination Footer */}
                     {packages.last_page > 1 && (
-                        <div className="px-4 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-xs text-slate-600">
+                        <div className="px-4 py-3 bg-slate-50 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-600">
                             <div>
                                 Showing page <span className="font-bold">{packages.current_page}</span> of{' '}
                                 <span className="font-bold">{packages.last_page}</span> ({packages.total} total)
                             </div>
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-2 w-full sm:w-auto">
                                 {packages.current_page > 1 && (
                                     <button
                                         type="button"
-                                        onClick={() => router.get('/app/billing/packages', { page: packages.current_page - 1 })}
-                                        className="px-3 py-1 bg-white border border-slate-200 rounded-lg hover:bg-slate-100"
+                                        onClick={() =>
+                                            router.get(
+                                                '/app/billing/packages',
+                                                {
+                                                    search: search || undefined,
+                                                    status: statusFilter !== 'ALL' ? statusFilter : undefined,
+                                                    payment_type: paymentTypeFilter !== 'ALL' ? paymentTypeFilter : undefined,
+                                                    page: packages.current_page - 1,
+                                                },
+                                                { preserveState: true, replace: true }
+                                            )
+                                        }
+                                        className="flex-1 sm:flex-none px-4 py-2 min-h-[44px] md:min-h-8 bg-white border border-slate-200 rounded-xl hover:bg-slate-100 font-bold flex items-center justify-center"
                                     >
                                         Previous
                                     </button>
@@ -509,8 +670,19 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                                 {packages.current_page < packages.last_page && (
                                     <button
                                         type="button"
-                                        onClick={() => router.get('/app/billing/packages', { page: packages.current_page + 1 })}
-                                        className="px-3 py-1 bg-white border border-slate-200 rounded-lg hover:bg-slate-100"
+                                        onClick={() =>
+                                            router.get(
+                                                '/app/billing/packages',
+                                                {
+                                                    search: search || undefined,
+                                                    status: statusFilter !== 'ALL' ? statusFilter : undefined,
+                                                    payment_type: paymentTypeFilter !== 'ALL' ? paymentTypeFilter : undefined,
+                                                    page: packages.current_page + 1,
+                                                },
+                                                { preserveState: true, replace: true }
+                                            )
+                                        }
+                                        className="flex-1 sm:flex-none px-4 py-2 min-h-[44px] md:min-h-8 bg-white border border-slate-200 rounded-xl hover:bg-slate-100 font-bold flex items-center justify-center"
                                     >
                                         Next
                                     </button>
@@ -519,11 +691,16 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                         </div>
                     )}
                 </div>
-            </main>
+            </div>
 
             {/* Create Package Modal */}
             {isCreateModalOpen && (
-                <div className="fixed inset-0 z-[1100] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4" role="dialog" aria-modal="true">
+                <div
+                    className="fixed inset-0 z-[1100] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label="Create New Clinic Package"
+                >
                     <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-150 max-h-[90vh] overflow-y-auto">
                         <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-4">
                             <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
@@ -531,6 +708,7 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                             </h2>
                             <button
                                 type="button"
+                                aria-label="Close modal"
                                 onClick={() => setIsCreateModalOpen(false)}
                                 className="text-slate-400 hover:text-slate-600 text-lg"
                             >
@@ -611,11 +789,11 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                                 />
                             </div>
 
-                            <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
+                            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-3 pt-3 border-t border-slate-100">
                                 <button
                                     type="button"
                                     onClick={() => setIsCreateModalOpen(false)}
-                                    className="px-4 py-2 border border-slate-300 rounded-xl text-slate-700 hover:bg-slate-50 font-medium cursor-pointer"
+                                    className="px-4 py-2.5 min-h-[44px] md:min-h-9 border border-slate-300 rounded-xl text-slate-700 hover:bg-slate-50 font-medium cursor-pointer flex items-center justify-center"
                                 >
                                     Cancel
                                 </button>
@@ -623,7 +801,7 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                                     type="submit"
                                     data-testid="btn-submit-create-package"
                                     disabled={isSubmitting}
-                                    className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow-xs disabled:opacity-50 cursor-pointer"
+                                    className="px-5 py-2.5 min-h-[44px] md:min-h-9 bg-[#0d9488] hover:bg-[#0f766e] text-white font-bold rounded-xl shadow-xs disabled:opacity-50 cursor-pointer flex items-center justify-center"
                                 >
                                     {isSubmitting ? 'Saving...' : 'Save Package'}
                                 </button>
@@ -635,7 +813,12 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
 
             {/* Edit Package Modal (With Page 119 Contractual Edit-Lock Enforcement) */}
             {editingPackage && (
-                <div className="fixed inset-0 z-[1100] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4" role="dialog" aria-modal="true">
+                <div
+                    className="fixed inset-0 z-[1100] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label="Edit Clinic Package"
+                >
                     <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-150 max-h-[90vh] overflow-y-auto">
                         <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-4">
                             <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
@@ -643,6 +826,7 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                             </h2>
                             <button
                                 type="button"
+                                aria-label="Close modal"
                                 onClick={() => setEditingPackage(null)}
                                 className="text-slate-400 hover:text-slate-600 text-lg"
                             >
@@ -731,18 +915,18 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                                 />
                             </div>
 
-                            <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
+                            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-3 pt-3 border-t border-slate-100">
                                 <button
                                     type="button"
                                     onClick={() => setEditingPackage(null)}
-                                    className="px-4 py-2 border border-slate-300 rounded-xl text-slate-700 hover:bg-slate-50 font-medium"
+                                    className="px-4 py-2.5 min-h-[44px] md:min-h-9 border border-slate-300 rounded-xl text-slate-700 hover:bg-slate-50 font-medium flex items-center justify-center"
                                 >
                                     Cancel
                                 </button>
                                 <button
                                     type="submit"
                                     disabled={isSubmitting}
-                                    className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow-xs disabled:opacity-50"
+                                    className="px-5 py-2.5 min-h-[44px] md:min-h-9 bg-[#0d9488] hover:bg-[#0f766e] text-white font-bold rounded-xl shadow-xs disabled:opacity-50 cursor-pointer flex items-center justify-center"
                                 >
                                     {isSubmitting ? 'Saving...' : 'Save Changes'}
                                 </button>
@@ -754,27 +938,44 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
 
             {/* Archive Confirmation Dialog */}
             {archivingPackage && (
-                <div className="fixed inset-0 z-[1100] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4" role="dialog" aria-modal="true">
+                <div
+                    className="fixed inset-0 z-[1100] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label="Archive Clinic Package"
+                >
                     <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto">
                         <h3 className="text-base font-bold text-slate-900 mb-2">
                             Archive Clinic Package?
                         </h3>
-                        <p className="text-xs text-slate-600 mb-5 leading-relaxed">
+                        <p className="text-xs text-slate-600 mb-4 leading-relaxed">
                             Are you sure you want to archive <strong>"{archivingPackage.package_name}"</strong>? Active patient enrollments will remain valid, but this package will no longer be available for new enrollments.
                         </p>
-                        <div className="flex items-center justify-end gap-3">
+                        {archiveError && (
+                            <div
+                                data-testid="archive-package-error"
+                                className="mb-4 p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-xs font-medium"
+                            >
+                                {archiveError}
+                            </div>
+                        )}
+                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-3">
                             <button
                                 type="button"
-                                onClick={() => setArchivingPackage(null)}
-                                className="px-4 py-2 border border-slate-300 rounded-xl text-slate-700 hover:bg-slate-50 text-xs font-medium"
+                                onClick={() => {
+                                    setArchiveError(null);
+                                    setArchivingPackage(null);
+                                }}
+                                className="px-4 py-2.5 min-h-[44px] md:min-h-9 border border-slate-300 rounded-xl text-slate-700 hover:bg-slate-50 text-xs font-medium flex items-center justify-center"
                             >
                                 Cancel
                             </button>
                             <button
                                 type="button"
+                                data-testid="btn-confirm-archive-package"
                                 onClick={handleArchiveSubmit}
                                 disabled={isSubmitting}
-                                className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white font-bold text-xs rounded-xl shadow-xs disabled:opacity-50"
+                                className="px-4 py-2.5 min-h-[44px] md:min-h-9 bg-red-600 hover:bg-red-700 text-white font-bold text-xs rounded-xl shadow-xs disabled:opacity-50 flex items-center justify-center cursor-pointer"
                             >
                                 {isSubmitting ? 'Archiving...' : 'Yes, Archive Package'}
                             </button>

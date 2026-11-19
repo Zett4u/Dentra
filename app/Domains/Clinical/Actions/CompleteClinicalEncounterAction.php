@@ -8,10 +8,13 @@ use App\Domains\Appointment\Services\CalendarChangePublisher;
 use App\Domains\Billing\Actions\CreateInvoiceFromVisitAction;
 use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Models\Appointment;
+use App\Models\AppointmentStatusHistory;
 use App\Models\Branch;
 use App\Models\BranchMembership;
 use App\Models\ClinicalNote;
 use App\Models\DentistChairSession;
+use App\Models\DentistProfile;
+use App\Models\LedgerEditLog;
 use App\Models\PatientVisit;
 use App\Models\QueueTicket;
 use App\Models\TenantMembership;
@@ -103,7 +106,7 @@ class CompleteClinicalEncounterAction
             throw new ConflictHttpException('This clinical encounter has already been completed.');
         }
 
-        return DB::transaction(function () use ($visit, $actor, $data) {
+        return DB::transaction(function () use ($visit, $actor, $data, $tenantTracksBranches) {
             // Re-fetch and lock visit row to prevent concurrent checkout races
             $lockedVisit = PatientVisit::where('id', $visit->id)
                 ->lockForUpdate()
@@ -133,21 +136,40 @@ class CompleteClinicalEncounterAction
             $totalPaid = (float) $ledgerRows->sum('paid_amount');
 
             // Apply checkout payment if recorded directly in completion modal
-            if (!empty($data['payment_amount']) && (float) $data['payment_amount'] > 0) {
+            if (! empty($data['payment_amount']) && (float) $data['payment_amount'] > 0) {
                 $checkoutPay = round((float) $data['payment_amount'], 2);
                 $unpaid = max(0, $totalBilled - $totalPaid);
                 $toApply = min($checkoutPay, $unpaid);
                 if ($toApply > 0) {
                     $remainingToApply = $toApply;
                     foreach ($ledgerRows as $row) {
-                        if ($remainingToApply <= 0) break;
+                        if ($remainingToApply <= 0) {
+                            break;
+                        }
                         $rowNet = max(0, (float) $row->fee - (float) $row->discount_amount);
                         $rowDue = max(0, $rowNet - (float) $row->paid_amount);
                         if ($rowDue > 0) {
+                            $oldPaid = number_format((float) $row->paid_amount, 2, '.', '');
                             $payThis = min($rowDue, $remainingToApply);
-                            $row->paid_amount = (float) $row->paid_amount + $payThis;
+                            $newPaid = round((float) $row->paid_amount + $payThis, 2);
+                            $row->paid_amount = $newPaid;
                             $row->save();
-                            $remainingToApply -= $payThis;
+
+                            LedgerEditLog::create([
+                                'tenant_id' => $visit->tenant_id,
+                                'branch_id' => (int) ($row->branch_id ?: $visit->branch_id),
+                                'ledger_id' => (int) $row->id,
+                                'visit_id' => (int) $visit->id,
+                                'patient_id' => (int) $visit->patient_id,
+                                'doctor_id' => (int) ($row->doctor_id ?: $visit->treating_doctor_id ?: $actor->id),
+                                'field_changed' => 'paid_amount',
+                                'old_value' => $oldPaid,
+                                'new_value' => number_format($newPaid, 2, '.', ''),
+                                'edit_reason' => 'Doctor Chair Visit Checkout Payment',
+                                'edited_by_user_id' => (int) $actor->id,
+                            ]);
+
+                            $remainingToApply = round($remainingToApply - $payThis, 2);
                         }
                     }
                     $totalPaid += $toApply;
@@ -164,16 +186,52 @@ class CompleteClinicalEncounterAction
 
             // 5. Explicit Follow-Up Decision (Manual pp. 89–95) & ClinicalFollowUp persistence
             $followUpDecision = $data['follow_up_decision'] ?? 'none';
-            if (!in_array($followUpDecision, ['none', 'scheduled', 'recall'], true)) {
+            if (! in_array($followUpDecision, ['none', 'scheduled', 'recall'], true)) {
                 $followUpDecision = 'none';
             }
 
             $followUpAppointment = null;
             $followUpDate = null;
             $followUpNotes = $data['follow_up_notes'] ?? null;
-            $targetDentistId = !empty($data['follow_up_dentist_id'])
+            $targetDentistId = ! empty($data['follow_up_dentist_id'])
                 ? (int) $data['follow_up_dentist_id']
                 : (int) $visit->treating_doctor_id;
+
+            if ($followUpDecision === 'scheduled' || ($followUpDecision === 'recall' && ! empty($data['follow_up_dentist_id']))) {
+                $hasTargetTenantMembership = TenantMembership::withoutGlobalScopes()
+                    ->where('tenant_id', $visit->tenant_id)
+                    ->where('user_id', $targetDentistId)
+                    ->where('status', 'active')
+                    ->exists();
+
+                if (! $hasTargetTenantMembership) {
+                    throw new DomainException('Selected follow-up dentist does not belong to this clinic.');
+                }
+
+                if ($tenantTracksBranches) {
+                    $hasTargetBranchMembership = BranchMembership::withoutGlobalScopes()
+                        ->where('tenant_id', $visit->tenant_id)
+                        ->where('branch_id', $visit->branch_id)
+                        ->where('user_id', $targetDentistId)
+                        ->where('status', 'active')
+                        ->exists();
+
+                    if (! $hasTargetBranchMembership) {
+                        throw new DomainException('Selected follow-up dentist is not active in this branch.');
+                    }
+                }
+
+                $hasVerifiedTargetProfile = DentistProfile::withoutGlobalScopes()
+                    ->where('tenant_id', $visit->tenant_id)
+                    ->where('user_id', $targetDentistId)
+                    ->where('status', 'active')
+                    ->where('verification_status', 'verified')
+                    ->exists();
+
+                if (! $hasVerifiedTargetProfile) {
+                    throw new DomainException('Selected follow-up dentist must hold an active verified profile.');
+                }
+            }
 
             if ($followUpDecision === 'scheduled') {
                 if (empty($data['follow_up_date'])) {
@@ -182,7 +240,7 @@ class CompleteClinicalEncounterAction
 
                 $followUpDate = $data['follow_up_date'];
                 $schedulingType = $data['follow_up_scheduling_type'] ?? 'fixed_one_hour';
-                if (!in_array($schedulingType, ['fixed_one_hour', 'open_time'], true)) {
+                if (! in_array($schedulingType, ['fixed_one_hour', 'open_time'], true)) {
                     $schedulingType = 'fixed_one_hour';
                 }
 
@@ -190,9 +248,26 @@ class CompleteClinicalEncounterAction
                 $endAt = null;
 
                 if ($schedulingType === 'fixed_one_hour') {
-                    $timeStr = !empty($data['follow_up_time']) ? $data['follow_up_time'] : '09:00';
-                    $startAt = Carbon::parse("{$followUpDate} {$timeStr}:00");
-                    $endAt = (clone $startAt)->addHour();
+                    $timeStr = ! empty($data['follow_up_time']) ? trim((string) $data['follow_up_time']) : '09:00';
+                    $normalizedTime = strlen($timeStr) === 5 ? "{$timeStr}:00" : $timeStr;
+                    $startAt = CarbonImmutable::parse("{$followUpDate} {$normalizedTime}", $branchTimezone);
+                    $endAt = $startAt->addHour();
+
+                    $hasOverlap = Appointment::withoutGlobalScopes()
+                        ->where('tenant_id', $visit->tenant_id)
+                        ->where('branch_id', $visit->branch_id)
+                        ->where('dentist_user_id', $targetDentistId)
+                        ->where('scheduling_type', 'fixed_one_hour')
+                        ->where('appointment_day', $followUpDate)
+                        ->whereNotIn('status', ['cancelled', 'no_show', 'rescheduled', 'completed'])
+                        ->where('scheduled_start_at', '<', $endAt->format('Y-m-d H:i:s'))
+                        ->where('scheduled_end_at', '>', $startAt->format('Y-m-d H:i:s'))
+                        ->lockForUpdate()
+                        ->exists();
+
+                    if ($hasOverlap) {
+                        throw new DomainException('Selected follow-up time slot conflicts with an existing appointment for this dentist.');
+                    }
                 }
 
                 $followUpAppointment = Appointment::create([
@@ -202,10 +277,10 @@ class CompleteClinicalEncounterAction
                     'dentist_user_id' => $targetDentistId,
                     'scheduling_type' => $schedulingType,
                     'appointment_day' => $followUpDate,
-                    'scheduled_start_at' => $startAt,
-                    'scheduled_end_at' => $endAt,
+                    'scheduled_start_at' => $startAt?->format('Y-m-d H:i:s'),
+                    'scheduled_end_at' => $endAt?->format('Y-m-d H:i:s'),
                     'status' => 'confirmed',
-                    'notes' => 'Follow-up consultation: ' . ($followUpNotes ?? 'Routine dental follow-up'),
+                    'notes' => 'Follow-up consultation: '.($followUpNotes ?? 'Routine dental follow-up'),
                     'booked_by_user_id' => $actor->id,
                 ]);
 
@@ -357,14 +432,32 @@ class CompleteClinicalEncounterAction
             }
 
             // 10. Advance Appointment to 'completed' (if linked)
+            $completedApptRevision = 1;
             if ($lockedVisit->appointment_id) {
                 $appt = Appointment::where('tenant_id', $visit->tenant_id)
                     ->where('id', $lockedVisit->appointment_id)
+                    ->lockForUpdate()
                     ->first();
 
                 if ($appt && in_array($appt->status, ['checked_in', 'seated', 'confirmed'], true)) {
+                    $fromStatus = (string) $appt->status;
+                    $completedApptRevision = (int) $appt->revision + 1;
                     $appt->status = 'completed';
+                    $appt->revision = $completedApptRevision;
                     $appt->save();
+
+                    AppointmentStatusHistory::create([
+                        'tenant_id' => $visit->tenant_id,
+                        'branch_id' => (int) ($appt->branch_id ?: $visit->branch_id),
+                        'appointment_id' => $appt->id,
+                        'from_status' => $fromStatus,
+                        'to_status' => 'completed',
+                        'actor_user_id' => $actor->id,
+                        'revision' => $completedApptRevision,
+                        'reason_code' => 'VISIT_COMPLETED',
+                        'notes' => "Clinical encounter #{$lockedVisit->id} completed.",
+                        'created_at' => now(),
+                    ]);
                 }
             }
 
@@ -404,7 +497,7 @@ class CompleteClinicalEncounterAction
                 branchId: $visit->branch_id,
                 changeType: CalendarChangePublisher::VISIT_COMPLETED,
                 appointmentId: $lockedVisit->appointment_id,
-                revision: 1,
+                revision: $completedApptRevision,
                 changeDate: $today,
                 dentistUserId: $visit->treating_doctor_id,
                 queueTicketId: $lockedVisit->queue_ticket_id
@@ -451,7 +544,7 @@ class CompleteClinicalEncounterAction
                 $receipt = [
                     'receipt_number' => $invoice->invoice_number,
                     'invoice_id' => (int) $invoice->id,
-                    'receipt_date' => now()->format('M j, Y, g:i A'),
+                    'receipt_date' => $nowBranch->format('M j, Y, g:i A'),
                     'patient_id' => $lockedVisit->patient_id,
                     'patient_name' => $patient ? "{$patient->first_name} {$patient->last_name}" : 'Patient',
                     'doctor_name' => $doctor ? $doctor->name : 'Attending Dentist',

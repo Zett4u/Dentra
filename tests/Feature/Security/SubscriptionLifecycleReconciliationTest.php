@@ -813,7 +813,9 @@ class SubscriptionLifecycleReconciliationTest extends TestCase
             'HTTP_X_XOFTWARE_EVENT' => 'entitlement.updated',
             'HTTP_X_XOFTWARE_SIGNATURE' => "t={$tUnknown},v1={$unknownHmac}",
             'HTTP_X_WEBHOOK_ISSUER' => 'xoftware_x',
-        ], $unknownRaw)->assertStatus(200);
+        ], $unknownRaw)
+            ->assertStatus(422)
+            ->assertJsonPath('error', 'UNRESOLVED_TENANT_BINDING');
 
         $this->assertSame($initialTenantCount, Tenant::count());
     }

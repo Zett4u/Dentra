@@ -32,14 +32,11 @@ class PatientAppointmentConfirmationController extends Controller
         $validation = $tokenService->validateConfirmationToken($rawToken);
 
         if (! $validation['valid']) {
-            $token = $validation['token'];
-            $clinicName = $token?->tenant?->name ?? 'Dentra Dental Aesthetics';
-
             return Inertia::render('Appointments/PatientConfirmation', [
                 'viewState' => 'notice',
                 'status' => $validation['error'] ?? 'INVALID',
                 'message' => $validation['message'],
-                'clinicName' => $clinicName,
+                'clinicName' => 'Dental Clinic',
                 'appointment' => null,
             ]);
         }
@@ -51,7 +48,7 @@ class PatientAppointmentConfirmationController extends Controller
 
         $dentist = $appointment->dentist;
         $doctorName = User::formatDoctorName($dentist, 'Attending Dentist');
-        $clinicName = $appointment->tenant?->name ?? 'Dentra Dental Aesthetics';
+        $clinicName = $appointment->tenant?->name ?? 'Dental Clinic';
         $branchName = $appointment->branch?->name ?? 'Main Branch';
         $branchAddress = $appointment->branch?->address ?? 'Clinic Branch';
 
@@ -78,7 +75,7 @@ class PatientAppointmentConfirmationController extends Controller
                 'branchName' => $branchName,
                 'branchAddress' => $branchAddress,
                 'dateLabel' => $dateLabel,
-                'purpose' => $appointment->purpose ?: ($appointment->notes ?: 'Dental Consultation & Assessment'),
+                'purpose' => $appointment->purpose ?: 'Dental Consultation & Assessment',
                 'schedulingType' => $appointment->scheduling_type,
                 'rawToken' => $rawToken,
                 'expiresAt' => $token->expires_at?->toIso8601String(),
@@ -208,12 +205,22 @@ class PatientAppointmentConfirmationController extends Controller
                     ], 422);
                 }
 
-                if ($appointment->scheduled_start_at && CarbonImmutable::parse($appointment->scheduled_start_at)->isPast()) {
-                    return response()->json([
-                        'success' => false,
-                        'error' => 'APPOINTMENT_ALREADY_STARTED',
-                        'message' => 'This appointment has already passed its scheduled start time and can no longer be confirmed online.',
-                    ], 410);
+                if ($appointment->scheduled_start_at) {
+                    $branchTimezone = $appointment->branch?->getTimezone()
+                        ?? $appointment->tenant?->timezone
+                        ?? 'Asia/Manila';
+                    $rawStart = $appointment->getRawOriginal('scheduled_start_at');
+                    $scheduledStartInBranchTz = is_string($rawStart) && $rawStart !== ''
+                        ? CarbonImmutable::parse($rawStart, $branchTimezone)
+                        : CarbonImmutable::parse($appointment->scheduled_start_at->format('Y-m-d H:i:s'), $branchTimezone);
+
+                    if ($scheduledStartInBranchTz->isPast()) {
+                        return response()->json([
+                            'success' => false,
+                            'error' => 'APPOINTMENT_ALREADY_STARTED',
+                            'message' => 'This appointment has already passed its scheduled start time and can no longer be confirmed online.',
+                        ], 410);
+                    }
                 }
 
                 $fromRevision = (int) $appointment->revision;
@@ -307,18 +314,29 @@ class PatientAppointmentConfirmationController extends Controller
 
     private function buildGoogleCalendarUrl(Appointment $appointment): string
     {
-        $clinicName = $appointment->tenant?->name ?? 'Dominguez Dental Aesthetics';
+        $clinicName = $appointment->tenant?->name ?? 'Dental Clinic';
         $branchName = $appointment->branch?->name ?? 'Main Clinic';
+        $branchTimezone = $appointment->branch?->getTimezone()
+            ?? $appointment->tenant?->timezone
+            ?? 'Asia/Manila';
         $title = rawurlencode("Dental Appointment - {$clinicName}");
-        $details = rawurlencode("Dental visit at {$clinicName} ({$branchName}).\n\nAttending: " . User::formatDoctorName($appointment->dentist, 'Attending Dentist') . "\nPurpose: " . ($appointment->purpose ?: ($appointment->notes ?? 'Dental Consultation')));
+        $details = rawurlencode("Dental visit at {$clinicName} ({$branchName}).\n\nAttending: " . User::formatDoctorName($appointment->dentist, 'Attending Dentist') . "\nPurpose: " . ($appointment->purpose ?: 'Dental Consultation & Assessment'));
         $location = rawurlencode($branchName . ', ' . ($appointment->branch?->address ?? 'Dental Clinic'));
 
         if ($appointment->scheduled_start_at && $appointment->scheduled_end_at) {
-            $start = Carbon::parse($appointment->scheduled_start_at)->utc()->format('Ymd\THis\Z');
-            $end = Carbon::parse($appointment->scheduled_end_at)->utc()->format('Ymd\THis\Z');
+            $rawStart = $appointment->getRawOriginal('scheduled_start_at');
+            $rawEnd = $appointment->getRawOriginal('scheduled_end_at');
+            $start = Carbon::parse(
+                is_string($rawStart) && $rawStart !== '' ? $rawStart : $appointment->scheduled_start_at->format('Y-m-d H:i:s'),
+                $branchTimezone
+            )->utc()->format('Ymd\THis\Z');
+            $end = Carbon::parse(
+                is_string($rawEnd) && $rawEnd !== '' ? $rawEnd : $appointment->scheduled_end_at->format('Y-m-d H:i:s'),
+                $branchTimezone
+            )->utc()->format('Ymd\THis\Z');
             $dates = "{$start}/{$end}";
         } else {
-            $day = $appointment->appointment_day?->format('Ymd') ?? date('Ymd');
+            $day = $appointment->appointment_day?->format('Ymd') ?? CarbonImmutable::now($branchTimezone)->format('Ymd');
             $dates = "{$day}/{$day}";
         }
 

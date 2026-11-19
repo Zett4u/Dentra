@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Web;
 
 use App\Context\BranchContext;
 use App\Context\TenantContext;
+use App\Domains\Clinical\Support\ClinicalPlanGate;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Http\Controllers\Controller;
@@ -63,7 +64,7 @@ class ClinicalAttachmentController extends Controller
         $originalName = $file->getClientOriginalName();
         $fileSize = $file->getSize();
         $mimeType = $file->getMimeType();
-        $extension = $file->getClientOriginalExtension() ?: 'jpg';
+        $extension = $file->extension() ?: 'jpg';
 
         $safeFilename = sprintf('%s_%s_%d.%s', $attachmentType, Str::random(12), $patientVisit->id, $extension);
         $storageDir = sprintf('tenants/%d/encounters/%d', $tenantId, $patientVisit->id);
@@ -164,10 +165,15 @@ class ClinicalAttachmentController extends Controller
         }
 
         // Confidentiality & capability check
+        $effectiveAccess = app(EntitlementResolver::class)->resolveForTenant($tenantId);
+        ClinicalPlanGate::assertAllowed($effectiveAccess, false);
+
         $actor = $request->user();
         $capabilityResolver = app(CapabilityResolver::class);
-        $canRead = $capabilityResolver->can($actor, 'clinical_records.read', $tenantContext, $branchContext)
-            || in_array($tenantContext->getRole() ?: $actor->role, ['org_owner', 'admin', 'doctor'], true);
+        $canRead = $actor && (
+            $capabilityResolver->can($actor, 'clinical_records.read', $tenantContext, $branchContext)
+            || ($actor->isVerifiedDentist($tenantId) && (! ($branchContext->isOrgAdminBypass() ?? false)))
+        );
 
         if (! $canRead) {
             abort(403, 'UNAUTHORIZED_CLINICAL_ACCESS: Caller lacks clinical authorization to access medical images.');
@@ -193,9 +199,11 @@ class ClinicalAttachmentController extends Controller
             ]
         );
 
+        $safeDownloadName = preg_replace('/[^A-Za-z0-9._-]/', '_', basename((string) ($record->file_name ?: 'attachment.jpg'))) ?: 'attachment.jpg';
+
         return response()->file($fullPath, [
             'Content-Type' => $record->mime_type ?: 'image/jpeg',
-            'Content-Disposition' => 'inline; filename="'.$record->file_name.'"',
+            'Content-Disposition' => 'inline; filename="'.$safeDownloadName.'"',
             'X-Content-Type-Options' => 'nosniff',
             'Cache-Control' => 'private, no-store, max-age=0',
         ]);
@@ -313,8 +321,6 @@ class ClinicalAttachmentController extends Controller
     private function assertClinicalWriteAllowed(int $tenantId): void
     {
         $effectiveAccess = app(EntitlementResolver::class)->resolveForTenant($tenantId);
-        if ($effectiveAccess->isReadOnly()) {
-            abort(403, 'READ_ONLY_MODE: Clinical record modifications are disabled while the subscription is in read-only mode.');
-        }
+        ClinicalPlanGate::assertAllowed($effectiveAccess, true);
     }
 }

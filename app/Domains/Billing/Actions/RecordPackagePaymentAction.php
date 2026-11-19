@@ -10,6 +10,7 @@ use App\Models\Invoice;
 use App\Models\InvoiceItem;
 use App\Models\PackagePayment;
 use App\Models\PatientPackage;
+use App\Models\PatientVisit;
 use App\Models\PaymentTransaction;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
@@ -68,6 +69,18 @@ class RecordPackagePaymentAction
                 ]);
             }
 
+            if ($visitId !== null) {
+                $visitExists = PatientVisit::where('tenant_id', $tenantId)
+                    ->where('id', $visitId)
+                    ->where('patient_id', $patientPackage->patient_id)
+                    ->exists();
+                if (! $visitExists) {
+                    throw ValidationException::withMessages([
+                        'visit_id' => 'The referenced clinical visit does not exist for this patient in the active clinic.',
+                    ]);
+                }
+            }
+
             $branch = Branch::withoutGlobalScopes()
                 ->where('tenant_id', $tenantId)
                 ->find($branchId);
@@ -75,6 +88,7 @@ class RecordPackagePaymentAction
             $newBalance = max(0.00, round($currentBalance - $amount, 2));
             $paymentDate = CarbonImmutable::now($timezone)->toDateString();
             $remarksClean = trim($remarks) !== '' ? trim($remarks) : 'Installment';
+            $packageName = $patientPackage->package?->package_name ?? 'Treatment Package';
 
             // 1. Generate sequential formal invoice and payment records
             $invoiceNumber = $this->sequenceService->generateNextInvoiceNumber($tenantId);
@@ -95,7 +109,7 @@ class RecordPackagePaymentAction
                 'total_amount' => $amount,
                 'amount_paid' => $amount,
                 'balance_due' => 0.00,
-                'notes' => "Package Installment: {$patientPackage->package->package_name} ({$remarksClean})",
+                'notes' => "Package Installment: {$packageName} ({$remarksClean})",
                 'created_by_user_id' => $userId,
                 'finalized_at' => now(),
             ]);
@@ -105,7 +119,7 @@ class RecordPackagePaymentAction
                 'invoice_id' => $invoice->id,
                 'source_type' => 'package',
                 'source_id' => $patientPackage->id,
-                'service_name_snapshot' => "{$patientPackage->package->package_name} Installment - {$remarksClean}",
+                'service_name_snapshot' => "{$packageName} Installment - {$remarksClean}",
                 'unit_price_snapshot' => $amount,
                 'quantity' => 1,
                 'discount_amount' => 0.00,

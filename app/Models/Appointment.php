@@ -129,7 +129,7 @@ class Appointment extends Model
 
     public function scopeForDay(Builder $query, string $day): Builder
     {
-        return $query->whereDate('appointment_day', $day);
+        return $query->where('appointment_day', $day);
     }
 
     public function isActive(): bool

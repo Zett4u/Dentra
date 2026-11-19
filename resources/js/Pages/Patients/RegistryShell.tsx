@@ -16,6 +16,11 @@ import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { InputField, SelectField } from '@/Components/ui/InputField';
 import { AlertBanner } from '@/Components/ui/StateFeedback';
 import PatientPackageTab from '@/Components/Clinical/PatientPackageTab';
+import { MobilePatientCard } from '@/Pages/Patients/Components/MobilePatientCard';
+import { useIsMobile } from '@/hooks/useIsMobile';
+import { getCsrfToken } from '@/lib/csrf';
+import { formatPeso } from '@/lib/formatPeso';
+import { safeJson } from '@/lib/httpErrors';
 
 export interface RegistryShellPageProps extends SharedInertiaProps {
     shellMetadata: {
@@ -113,9 +118,7 @@ type ActivityFilter = 'all' | 'services' | 'transfers' | 'visits';
 type TablePatientRow = (DirectoryPatientRecord & { __type: 'live' }) | (SyntheticPatientRecord & { __type: 'synthetic' });
 
 function getCsrfHeaders(): Record<string, string> {
-    const csrfMeta = typeof document !== 'undefined' ? (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement | null) : null;
-    const xsrfMatch = typeof document !== 'undefined' ? document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]*)/) : null;
-    const token = csrfMeta?.content || (xsrfMatch && xsrfMatch[1] ? decodeURIComponent(xsrfMatch[1]) : '');
+    const token = getCsrfToken();
     const headers: Record<string, string> = {
         'Content-Type': 'application/json',
         Accept: 'application/json',
@@ -128,11 +131,22 @@ function getCsrfHeaders(): Record<string, string> {
     return headers;
 }
 
+const formatPaginationLabel = (rawLabel: string): string =>
+    rawLabel
+        .replace(/&laquo;/gi, '«')
+        .replace(/&raquo;/gi, '»')
+        .replace(/&hellip;/gi, '…')
+        .replace(/&amp;/gi, '&')
+        .replace(/<[^>]*>/g, '')
+        .trim();
+
 export default function RegistryShell({
     auth,
     tenant,
     branch,
+    capabilities: directCapabilities,
     navigation,
+    effectiveAccess: directEffectiveAccess,
     shellMetadata,
     permissions,
     patients,
@@ -144,10 +158,14 @@ export default function RegistryShell({
 }: RegistryShellPageProps) {
     const page = usePage<RegistryShellPageProps>();
     const flash = directFlash ?? page?.props?.flash;
+    const resolvedEffectiveAccess =
+        directEffectiveAccess ?? page?.props?.effectiveAccess ?? navigation?.effective_access ?? null;
+    const resolvedCapabilities = directCapabilities ?? page?.props?.capabilities ?? {};
 
     const isLiveMode = Boolean(patients && !shellMetadata?.isSyntheticShell);
     const effectiveRole = actorRole ?? tenant?.role ?? auth?.user?.role ?? 'staff';
     const currentUserId = auth?.user?.id ?? 0;
+    const isMobile = useIsMobile(768);
 
     const [searchQuery, setSearchQuery] = useState(filters?.search ?? '');
     const [assignmentTab, setAssignmentTab] = useState<AssignmentTab>(
@@ -271,12 +289,26 @@ export default function RegistryShell({
         }
     }, [formErrors, formData.duplicate_candidate_hash, setFormData]);
 
-    const isReadOnly = navigation?.is_read_only ?? false;
+    const isReadOnly = Boolean(
+        resolvedEffectiveAccess?.is_read_only ?? navigation?.is_read_only ?? false
+    );
     const canCreatePatient = permissions.canCreatePatient && !isReadOnly;
     const canModifyAssignments = isLiveMode && !isReadOnly && permissions.canEditPatient;
     const canEditMedicalAlerts = Boolean(permissions.canEditMedicalAlerts) && !isReadOnly && isLiveMode;
-    const canUsePackagesModule =
-        !isReadOnly && (navigation?.effective_access?.modules?.packages ?? true);
+    const hasPackagesModuleAccess = resolvedEffectiveAccess?.modules?.packages ?? true;
+    const canUsePackagesModule = !isReadOnly && hasPackagesModuleAccess;
+    const canAccessClinical = resolvedEffectiveAccess
+        ? Boolean(resolvedEffectiveAccess.modules?.dcc && resolvedEffectiveAccess.actions?.clinical_read)
+        : Boolean(resolvedCapabilities['clinical_records.read']);
+    const canAccessBilling = resolvedEffectiveAccess
+        ? Boolean(resolvedEffectiveAccess.modules?.billing)
+        : Object.keys(resolvedCapabilities).length > 0
+          ? Boolean(
+                resolvedCapabilities['billing.view'] ||
+                    resolvedCapabilities['billing.write'] ||
+                    resolvedCapabilities['billing.process_payment']
+            )
+          : true;
 
     const navigateDirectoryFilters = useCallback(
         (nextSearch: string, nextAssignment: AssignmentTab, nextDoctorId: string) => {
@@ -368,13 +400,12 @@ export default function RegistryShell({
                 },
             });
 
-            if (!response.ok) {
-                const errJson = await response.json().catch(() => ({}));
-                throw new Error(errJson.message || `Unable to load patient profile (HTTP ${response.status})`);
+            const parsed = await safeJson<{ patient?: PatientProfileRecord; message?: string }>(response);
+            if (!parsed.ok || !parsed.data?.patient) {
+                throw new Error(parsed.errorMessage || `Unable to load patient profile (HTTP ${parsed.status})`);
             }
 
-            const resData = await response.json();
-            setSelectedLiveProfile(resData.patient);
+            setSelectedLiveProfile(parsed.data.patient);
         } catch (err: unknown) {
             setProfileError(err instanceof Error ? err.message : 'Error fetching patient profile.');
         } finally {
@@ -457,12 +488,11 @@ export default function RegistryShell({
                     'X-Requested-With': 'XMLHttpRequest',
                 },
             });
-            if (!res.ok) {
-                const err = await res.json().catch(() => ({}));
-                throw new Error(err.message || `Unable to load patient activity (HTTP ${res.status})`);
+            const parsed = await safeJson<{ activity?: PatientActivityTimelineEvent[]; message?: string }>(res);
+            if (!parsed.ok) {
+                throw new Error(parsed.errorMessage || `Unable to load patient activity (HTTP ${parsed.status})`);
             }
-            const data = await res.json();
-            setPatientTimeline(Array.isArray(data.activity) ? data.activity : []);
+            setPatientTimeline(Array.isArray(parsed.data?.activity) ? parsed.data.activity : []);
         } catch (err: unknown) {
             setPatientTimelineError(err instanceof Error ? err.message : 'Error loading timeline.');
         } finally {
@@ -490,12 +520,11 @@ export default function RegistryShell({
                     'X-Requested-With': 'XMLHttpRequest',
                 },
             });
-            if (!res.ok) {
-                const err = await res.json().catch(() => ({}));
-                throw new Error(err.message || `Unable to load clinic activity feed (HTTP ${res.status})`);
+            const parsed = await safeJson<{ events?: MasterActivityFeedEvent[]; message?: string }>(res);
+            if (!parsed.ok) {
+                throw new Error(parsed.errorMessage || `Unable to load clinic activity feed (HTTP ${parsed.status})`);
             }
-            const data = await res.json();
-            setMasterFeedEvents(Array.isArray(data.events) ? data.events : []);
+            setMasterFeedEvents(Array.isArray(parsed.data?.events) ? parsed.data.events : []);
         } catch (err: unknown) {
             setMasterFeedError(err instanceof Error ? err.message : 'Error fetching activity feed.');
         } finally {
@@ -613,16 +642,13 @@ export default function RegistryShell({
                 body: JSON.stringify(payload),
             });
 
-            const data = await res.json().catch(() => ({}));
-            if (!res.ok) {
-                const firstFieldError = data.errors
-                    ? (Object.values(data.errors).flat()[0] as string | undefined)
-                    : undefined;
-                setDoctorActionError(firstFieldError || data.message || `Action failed (HTTP ${res.status}).`);
+            const parsed = await safeJson<{ message?: string; errors?: Record<string, string[] | string> }>(res);
+            if (!parsed.ok) {
+                setDoctorActionError(parsed.errorMessage || `Action failed (HTTP ${parsed.status}).`);
                 return;
             }
 
-            const msg = data.message || 'Doctor assignment updated.';
+            const msg = parsed.data?.message || 'Doctor assignment updated.';
             setDirectoryActionNotice(msg);
             if (selectedLiveProfile && selectedLiveProfile.id === doctorActionTarget.id) {
                 setEditSuccessNotice(msg);
@@ -677,32 +703,36 @@ export default function RegistryShell({
                 body: JSON.stringify(editFormData),
             });
 
-            const data = await res.json().catch(() => ({}));
+            const parsed = await safeJson<{
+                patient?: PatientProfileRecord;
+                message?: string;
+                errors?: Record<string, string[] | string>;
+            }>(res);
 
-            if (res.status === 409) {
+            if (parsed.status === 409) {
                 setEditConflictError(
-                    data.message || 'CONCURRENCY_CONFLICT: This patient profile was modified by another staff member while you were editing. Please refresh to see the latest information before applying your changes.'
+                    parsed.errorMessage || 'CONCURRENCY_CONFLICT: This patient profile was modified by another staff member while you were editing. Please refresh to see the latest information before applying your changes.'
                 );
                 return;
             }
 
-            if (!res.ok) {
-                if (data.errors) {
+            if (!parsed.ok) {
+                if (parsed.data?.errors) {
                     setEditErrors(
                         Object.fromEntries(
-                            Object.entries(data.errors).map(([k, v]) => [k, Array.isArray(v) ? v[0] : String(v)])
+                            Object.entries(parsed.data.errors).map(([k, v]) => [k, Array.isArray(v) ? (v[0] ?? '') : String(v)])
                         )
                     );
                 } else {
-                    setEditConflictError(data.message || 'Failed to update patient demographic record.');
+                    setEditConflictError(parsed.errorMessage || 'Failed to update patient demographic record.');
                 }
                 return;
             }
 
-            if (data.patient) {
-                setSelectedLiveProfile(data.patient);
+            if (parsed.data?.patient) {
+                setSelectedLiveProfile(parsed.data.patient);
             }
-            const successMsg = data.message || 'Patient profile updated successfully.';
+            const successMsg = parsed.data?.message || 'Patient profile updated successfully.';
             setEditSuccessNotice(successMsg);
             setIsEditModalOpen(false);
 
@@ -729,15 +759,15 @@ export default function RegistryShell({
                 headers: getCsrfHeaders(),
                 body: JSON.stringify(medicalAlertsForm),
             });
-            const data = await res.json().catch(() => ({}));
-            if (!res.ok) {
-                setMedicalAlertsError(data.message || `Unable to save medical alerts (HTTP ${res.status}).`);
+            const parsed = await safeJson<{ patient?: PatientProfileRecord; message?: string }>(res);
+            if (!parsed.ok) {
+                setMedicalAlertsError(parsed.errorMessage || `Unable to save medical alerts (HTTP ${parsed.status}).`);
                 return;
             }
-            if (data.patient) {
-                setSelectedLiveProfile(data.patient);
+            if (parsed.data?.patient) {
+                setSelectedLiveProfile(parsed.data.patient);
             }
-            setEditSuccessNotice(data.message || 'Medical alerts updated cleanly.');
+            setEditSuccessNotice(parsed.data?.message || 'Medical alerts updated cleanly.');
             setIsMedicalAlertsModalOpen(false);
         } catch (err: unknown) {
             setMedicalAlertsError(err instanceof Error ? err.message : 'Network error saving medical alerts.');
@@ -782,7 +812,7 @@ export default function RegistryShell({
             navigation={navigation}
             activeSection="patients"
         >
-            <Head title="Patient Registry · Dominguez Dental Aesthetics" />
+            <Head title={`Patient Registry · ${tenant?.name || 'Dental Clinic'}`} />
 
             {/* Test Compatibility Anchor */}
             <div className="sr-only">
@@ -897,20 +927,21 @@ export default function RegistryShell({
                             </p>
                         </div>
 
-                        {/* Search Input & Actions Toolbar */}
-                        <div className="flex flex-wrap items-center gap-2">
-                            <div className="relative flex items-center min-w-[210px] max-w-[300px]">
-                                <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400">
-                                    <i className="bi bi-search text-xs" />
+                        {/* Search Input & Actions Toolbar (Stacks cleanly on 360px mobile with >= 44px touch targets) */}
+                        <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2 w-full sm:w-auto">
+                            <div className="relative flex items-center w-full sm:w-64 md:w-72">
+                                <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-slate-400">
+                                    <i className="bi bi-search text-sm" />
                                 </span>
                                 <input
                                     type="search"
                                     role="searchbox"
                                     aria-label="Search patient directory"
+                                    data-testid="patient-search-input"
                                     value={searchQuery}
                                     onChange={(e) => setSearchQuery(e.target.value)}
                                     placeholder="Search name, chart #, phone..."
-                                    className="block w-full rounded-full border border-[#dfe6e8] bg-white py-1.5 pl-8 pr-3 text-xs text-[#122a50] placeholder:text-slate-400 focus:border-[#2897b3] focus:outline-none focus:ring-2 focus:ring-[#2897b3]/30 transition"
+                                    className="block w-full rounded-full border border-[#dfe6e8] bg-white py-2 pl-9 pr-3 text-base sm:text-sm min-h-[44px] sm:min-h-9 text-[#122a50] placeholder:text-slate-400 focus:border-[#2897b3] focus:outline-none focus:ring-2 focus:ring-[#2897b3]/30 transition"
                                 />
                             </div>
 
@@ -926,7 +957,7 @@ export default function RegistryShell({
                                             setAssignmentTab('assigned');
                                         }
                                     }}
-                                    className="rounded-full border border-[#dfe6e8] bg-white py-1.5 px-3 text-xs text-[#122a50] focus:border-[#2897b3] focus:outline-none"
+                                    className="w-full sm:w-auto rounded-full border border-[#dfe6e8] bg-white py-2 px-3 text-base sm:text-sm min-h-[44px] sm:min-h-9 text-[#122a50] focus:border-[#2897b3] focus:outline-none"
                                 >
                                     <option value="">All Doctors</option>
                                     {eligibleDoctors.map((doc) => (
@@ -937,62 +968,65 @@ export default function RegistryShell({
                                 </select>
                             )}
 
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    if (isLiveMode) {
-                                        navigateDirectoryFilters(searchQuery, assignmentTab, doctorFilterId);
-                                    }
-                                }}
-                                className="inline-flex items-center justify-center rounded-full bg-[#354a78] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#122a50] transition shadow-xs cursor-pointer"
-                            >
-                                Filter
-                            </button>
-
-                            {(searchQuery !== '' || doctorFilterId !== '' || assignmentTab !== 'all') && (
+                            <div className="flex items-center gap-2 flex-wrap">
                                 <button
                                     type="button"
                                     onClick={() => {
-                                        setSearchQuery('');
-                                        setDoctorFilterId('');
-                                        setAssignmentTab('all');
                                         if (isLiveMode) {
-                                            navigateDirectoryFilters('', 'all', '');
+                                            navigateDirectoryFilters(searchQuery, assignmentTab, doctorFilterId);
                                         }
                                     }}
-                                    className="inline-flex items-center justify-center rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
+                                    className="inline-flex min-h-[44px] sm:min-h-9 items-center justify-center rounded-full bg-[#354a78] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#122a50] transition shadow-xs cursor-pointer"
                                 >
-                                    Clear
+                                    Filter
                                 </button>
-                            )}
 
-                            {isLiveMode && (
+                                {(searchQuery !== '' || doctorFilterId !== '' || assignmentTab !== 'all') && (
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setSearchQuery('');
+                                            setDoctorFilterId('');
+                                            setAssignmentTab('all');
+                                            if (isLiveMode) {
+                                                navigateDirectoryFilters('', 'all', '');
+                                            }
+                                        }}
+                                        className="inline-flex min-h-[44px] sm:min-h-9 items-center justify-center rounded-full border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
+                                    >
+                                        Clear
+                                    </button>
+                                )}
+
+                                {isLiveMode && (
+                                    <button
+                                        type="button"
+                                        data-testid="open-master-activity-feed-button"
+                                        onClick={() => setIsActivityModalOpen(true)}
+                                        className="inline-flex min-h-[44px] sm:min-h-9 items-center gap-1.5 rounded-full border border-[#354a78] bg-white px-3.5 py-1.5 text-xs font-bold text-[#354a78] hover:bg-slate-50 transition shadow-2xs cursor-pointer"
+                                    >
+                                        <i className="bi bi-clock-history" />
+                                        <span>All Activity Logs</span>
+                                    </button>
+                                )}
+
+                                {/* + Patient Registration Button (Legacy Pill Button Mirror) */}
                                 <button
                                     type="button"
-                                    data-testid="open-master-activity-feed-button"
-                                    onClick={() => setIsActivityModalOpen(true)}
-                                    className="inline-flex items-center gap-1.5 rounded-full border border-[#354a78] bg-white px-3.5 py-1.5 text-xs font-bold text-[#354a78] hover:bg-slate-50 transition shadow-2xs cursor-pointer"
+                                    disabled={!canCreatePatient}
+                                    title="Add Patient"
+                                    onClick={() => {
+                                        clearErrors();
+                                        setRegistrationModalOpen(true);
+                                    }}
+                                    data-testid="add-patient-button"
+                                    className="inline-flex min-h-[44px] sm:min-h-9 items-center gap-1.5 rounded-full bg-[#354a78] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#122a50] transition shadow-xs disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                                 >
-                                    <i className="bi bi-clock-history" />
-                                    <span>All Activity Logs</span>
+                                    <span data-testid="btn-register-patient" className="sr-only">Register Patient</span>
+                                    <i className="bi bi-person-plus-fill" />
+                                    <span>Patient Registration</span>
                                 </button>
-                            )}
-
-                            {/* + Patient Registration Button (Legacy Pill Button Mirror) */}
-                            <button
-                                type="button"
-                                disabled={!canCreatePatient}
-                                title="Add Patient"
-                                onClick={() => {
-                                    clearErrors();
-                                    setRegistrationModalOpen(true);
-                                }}
-                                data-testid="add-patient-button"
-                                className="inline-flex items-center gap-1.5 rounded-full bg-[#354a78] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#122a50] transition shadow-xs disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-                            >
-                                <i className="bi bi-person-plus-fill" />
-                                <span>Patient Registration</span>
-                            </button>
+                            </div>
                         </div>
                     </div>
 
@@ -1085,8 +1119,55 @@ export default function RegistryShell({
                         </div>
                     )}
 
-                    {/* RESPONSIVE PATIENT DIRECTORY TABLE */}
-                    {viewMode !== 'error' && (
+                    {/* Mobile Stacked Patient Cards (< 768px) - QC-VIS-02, QC-RESP-02 */}
+                    {viewMode !== 'error' && isMobile && (
+                        <div
+                            data-testid="mobile-patient-cards-list"
+                            className="flex flex-col gap-3"
+                        >
+                            {tableData.length === 0 ? (
+                                <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center shadow-2xs">
+                                    <div className="flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-slate-400 mb-2">
+                                        <i className="bi bi-person-x text-2xl" aria-hidden="true" />
+                                    </div>
+                                    <p className="text-sm font-bold text-slate-700">
+                                        No patient records found matching the active filter.
+                                    </p>
+                                </div>
+                            ) : (
+                                tableData.map((pt) => {
+                                    const assignedDocId = pt.__type === 'live' ? (pt.assigned_doctor_id ?? null) : null;
+                                    const isOwnPatient = assignedDocId !== null && assignedDocId === currentUserId;
+                                    const canAssignThisRow =
+                                        canModifyAssignments &&
+                                        assignedDocId === null &&
+                                        (effectiveRole !== 'doctor' || eligibleDoctors.some((d) => d.id === currentUserId));
+                                    const canTransferOrReleaseThisRow =
+                                        canModifyAssignments &&
+                                        assignedDocId !== null &&
+                                        (effectiveRole !== 'doctor' || isOwnPatient);
+
+                                    return (
+                                        <MobilePatientCard
+                                            key={pt.id}
+                                            patient={pt}
+                                            onOpenProfile={handleOpenProfile}
+                                            isLiveMode={isLiveMode}
+                                            isReadOnly={isReadOnly}
+                                            canModifyAssignments={canModifyAssignments}
+                                            canAssignThisRow={canAssignThisRow}
+                                            canTransferOrReleaseThisRow={canTransferOrReleaseThisRow}
+                                            effectiveRole={effectiveRole}
+                                            onOpenDoctorActionModal={openDoctorActionModal}
+                                        />
+                                    );
+                                })
+                            )}
+                        </div>
+                    )}
+
+                    {/* Desktop Patient Directory Table (>= 768px) - 100% Intact */}
+                    {viewMode !== 'error' && !isMobile && (
                         <div className="overflow-x-auto rounded-xl border border-[#dfe6e8]">
                             <table className="min-w-full divide-y divide-[#dfe6e8] text-left text-sm" id="assignedPatientsTable">
                                 <thead className="bg-[#f8fafc] text-xs font-bold uppercase tracking-wider text-slate-600">
@@ -1382,13 +1463,13 @@ export default function RegistryShell({
                             <nav aria-label="Page navigation">
                                 <ul className="flex items-center gap-1 mb-0 list-none p-0">
                                     {patients.links.map((link, index) => {
+                                        const labelText = formatPaginationLabel(link.label);
                                         if (!link.url) {
                                             return (
                                                 <li key={index} className="opacity-50">
-                                                    <span
-                                                        className="px-2.5 py-1 rounded-md border border-slate-200 bg-slate-50 text-slate-400 text-xs"
-                                                        dangerouslySetInnerHTML={{ __html: link.label }}
-                                                    />
+                                                    <span className="px-2.5 py-1 rounded-md border border-slate-200 bg-slate-50 text-slate-400 text-xs">
+                                                        {labelText}
+                                                    </span>
                                                 </li>
                                             );
                                         }
@@ -1404,8 +1485,9 @@ export default function RegistryShell({
                                                             ? 'bg-[#354a78] text-white shadow-xs'
                                                             : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50',
                                                     ].join(' ')}
-                                                    dangerouslySetInnerHTML={{ __html: link.label }}
-                                                />
+                                                >
+                                                    {labelText}
+                                                </button>
                                             </li>
                                         );
                                     })}
@@ -1780,6 +1862,17 @@ export default function RegistryShell({
                                                     <span>Avail Package</span>
                                                 </button>
                                             )}
+                                        {selectedLiveProfile.active_package && canUsePackagesModule && (
+                                            <button
+                                                type="button"
+                                                data-testid="profile-record-package-payment-btn"
+                                                onClick={() => setActiveProfileTab('package')}
+                                                className="rounded-full bg-emerald-600 px-3 py-1 text-xs font-bold text-white hover:bg-emerald-700 transition inline-flex items-center gap-1 cursor-pointer"
+                                            >
+                                                <i className="bi bi-cash-coin" />
+                                                <span>Record Package Payment</span>
+                                            </button>
+                                        )}
                                     </>
                                 )}
                                 <span className="rounded-full bg-slate-100 border border-slate-200 px-3 py-0.5 text-xs font-bold text-slate-600 font-mono">
@@ -2049,8 +2142,12 @@ export default function RegistryShell({
                                         )}
                                     </div>
 
-                                    {/* 7 Clean Section Navigation Tabs (Legacy Parity) */}
-                                    <div className="flex flex-wrap border-b border-slate-200 gap-3 text-xs font-semibold">
+                                    {/* 7 Clean Section Navigation Tabs (Legacy Parity with mobile-friendly horizontal touch rail) */}
+                                    <div
+                                        role="tablist"
+                                        aria-label="Patient Profile Sections"
+                                        className="flex items-center overflow-x-auto no-scrollbar border-b border-slate-200 gap-2 sm:gap-3 text-xs font-semibold -mx-5 px-5 sm:mx-0 sm:px-0"
+                                    >
                                         {[
                                             { id: 'overview' as ProfileTab, label: 'Overview' },
                                             { id: 'appointments' as ProfileTab, label: 'Appointments' },
@@ -2066,13 +2163,15 @@ export default function RegistryShell({
                                             <button
                                                 key={tab.id}
                                                 type="button"
+                                                role="tab"
+                                                aria-selected={activeProfileTab === tab.id}
                                                 data-testid={`profile-tab-${tab.id}`}
                                                 onClick={() => setActiveProfileTab(tab.id)}
                                                 className={[
-                                                    'pb-2 px-1 transition-all border-b-2 cursor-pointer',
+                                                    'shrink-0 whitespace-nowrap min-h-[44px] inline-flex items-center pb-2 pt-2 px-2.5 transition-all border-b-2 cursor-pointer',
                                                     activeProfileTab === tab.id
                                                         ? 'border-[#354a78] text-[#354a78] font-bold'
-                                                        : 'border-transparent text-slate-400 hover:text-slate-600',
+                                                        : 'border-transparent text-slate-500 hover:text-slate-800',
                                                 ].join(' ')}
                                             >
                                                 {tab.label}
@@ -2106,7 +2205,7 @@ export default function RegistryShell({
                                                     <div className="p-2.5 rounded-xl border border-rose-200 bg-rose-50/70">
                                                         <span className="text-[10px] uppercase text-rose-700 block">Total Outstanding</span>
                                                         <span className="font-bold text-sm text-rose-800 font-mono">
-                                                            ₱{(selectedLiveProfile.total_outstanding ?? 0).toFixed(2)}
+                                                            {formatPeso(selectedLiveProfile.total_outstanding ?? 0)}
                                                         </span>
                                                     </div>
                                                 </div>
@@ -2186,6 +2285,17 @@ export default function RegistryShell({
                                                     </span>
                                                 </div>
                                             </div>
+
+                                            <div className="flex justify-end pt-1">
+                                                <button
+                                                    type="button"
+                                                    data-testid="profile-overview-view-timeline-btn"
+                                                    onClick={() => setActiveProfileTab('timeline')}
+                                                    className="inline-flex items-center gap-1.5 rounded-full border border-[#354a78] bg-white px-3.5 py-1.5 text-xs font-bold text-[#354a78] hover:bg-slate-50 transition cursor-pointer"
+                                                >
+                                                    <span>View Full Timeline →</span>
+                                                </button>
+                                            </div>
                                         </div>
                                     )}
 
@@ -2257,7 +2367,16 @@ export default function RegistryShell({
                                     {/* Tab 3: Treatment Package */}
                                     {activeProfileTab === 'package' && (
                                         <div className="space-y-4 text-xs" data-testid="profile-package-tab">
-                                            {selectedLiveProfile ? (
+                                            {!hasPackagesModuleAccess ? (
+                                                <div data-testid="profile-packages-unavailable-banner">
+                                                    <AlertBanner
+                                                        tone="info"
+                                                        title="Treatment Packages Unavailable on Current Plan"
+                                                    >
+                                                        Clinic package contracts and installment schedules are not enabled for your current subscription plan or role.
+                                                    </AlertBanner>
+                                                </div>
+                                            ) : selectedLiveProfile ? (
                                                 <PatientPackageTab
                                                     patientId={selectedLiveProfile.id}
                                                     patientName={selectedLiveProfile.full_name_formatted}
@@ -2282,7 +2401,7 @@ export default function RegistryShell({
                                                     <h5 className="font-bold text-[#122a50] uppercase tracking-wider text-[11px]">
                                                         Clinical Encounters & SOAP Workspace
                                                     </h5>
-                                                    {selectedLiveProfile?.latest_visit_id && (
+                                                    {canAccessClinical && selectedLiveProfile?.latest_visit_id && (
                                                         <a
                                                             href={`/app/clinical/encounters/${selectedLiveProfile.latest_visit_id}`}
                                                             className="inline-flex items-center gap-1 rounded-full bg-cyan-700 px-3 py-1 text-[11px] font-bold text-white hover:bg-cyan-800 transition"
@@ -2308,12 +2427,14 @@ export default function RegistryShell({
                                                                         <span className="font-semibold uppercase">{enc.status}</span>
                                                                     </p>
                                                                 </div>
-                                                                <a
-                                                                    href={enc.workspace_url}
-                                                                    className="rounded-full border border-[#354a78] bg-white px-3 py-1 text-[11px] font-bold text-[#354a78] hover:bg-slate-100 transition"
-                                                                >
-                                                                    Open Encounter
-                                                                </a>
+                                                                {canAccessClinical && (
+                                                                    <a
+                                                                        href={enc.workspace_url}
+                                                                        className="rounded-full border border-[#354a78] bg-white px-3 py-1 text-[11px] font-bold text-[#354a78] hover:bg-slate-100 transition"
+                                                                    >
+                                                                        Open Encounter
+                                                                    </a>
+                                                                )}
                                                             </div>
                                                         ))}
                                                     </div>
@@ -2369,9 +2490,9 @@ export default function RegistryShell({
                                                                         <td className="p-2 font-mono font-bold">{row.tooth_number}</td>
                                                                         <td className="p-2 font-medium text-slate-800">{row.finding}</td>
                                                                         <td className="p-2 text-slate-600">{row.doctor_name}</td>
-                                                                        <td className="p-2 text-right font-mono">₱{row.net_fee.toFixed(2)}</td>
-                                                                        <td className="p-2 text-right font-mono text-emerald-700">₱{row.paid_amount.toFixed(2)}</td>
-                                                                        <td className="p-2 text-right font-mono font-bold text-rose-700">₱{row.balance.toFixed(2)}</td>
+                                                                        <td className="p-2 text-right font-mono">{formatPeso(row.net_fee)}</td>
+                                                                        <td className="p-2 text-right font-mono text-emerald-700">{formatPeso(row.paid_amount)}</td>
+                                                                        <td className="p-2 text-right font-mono font-bold text-rose-700">{formatPeso(row.balance)}</td>
                                                                     </tr>
                                                                 ))}
                                                             </tbody>
@@ -2393,25 +2514,25 @@ export default function RegistryShell({
                                                 <div className="p-2.5 rounded-xl border border-slate-200 bg-slate-50">
                                                     <span className="text-[10px] uppercase text-slate-400 block">Total Billed</span>
                                                     <span className="font-bold text-sm text-[#122a50] font-mono">
-                                                        ₱{(selectedLiveProfile?.billing_totals?.total ?? selectedLiveProfile?.index_card_totals?.net ?? 0).toFixed(2)}
+                                                        {formatPeso(selectedLiveProfile?.billing_totals?.total ?? selectedLiveProfile?.index_card_totals?.net ?? 0)}
                                                     </span>
                                                 </div>
                                                 <div className="p-2.5 rounded-xl border border-emerald-200 bg-emerald-50/60">
                                                     <span className="text-[10px] uppercase text-emerald-700 block">Total Paid</span>
                                                     <span className="font-bold text-sm text-emerald-800 font-mono">
-                                                        ₱{(selectedLiveProfile?.billing_totals?.paid ?? selectedLiveProfile?.index_card_totals?.paid ?? 0).toFixed(2)}
+                                                        {formatPeso(selectedLiveProfile?.billing_totals?.paid ?? selectedLiveProfile?.index_card_totals?.paid ?? 0)}
                                                     </span>
                                                 </div>
                                                 <div className="p-2.5 rounded-xl border border-amber-200 bg-amber-50/60">
                                                     <span className="text-[10px] uppercase text-amber-800 block">Package Balance</span>
                                                     <span className="font-bold text-sm text-amber-900 font-mono">
-                                                        ₱{(selectedLiveProfile?.package_remaining_balance ?? 0).toFixed(2)}
+                                                        {formatPeso(selectedLiveProfile?.package_remaining_balance ?? 0)}
                                                     </span>
                                                 </div>
                                                 <div className="p-2.5 rounded-xl border border-rose-200 bg-rose-50/60">
                                                     <span className="text-[10px] uppercase text-rose-700 block">Total Outstanding</span>
                                                     <span className="font-bold text-sm text-rose-800 font-mono">
-                                                        ₱{(selectedLiveProfile?.total_outstanding ?? selectedLiveProfile?.billing_totals?.balance_due ?? 0).toFixed(2)}
+                                                        {formatPeso(selectedLiveProfile?.total_outstanding ?? selectedLiveProfile?.billing_totals?.balance_due ?? 0)}
                                                     </span>
                                                 </div>
                                             </div>
@@ -2434,16 +2555,25 @@ export default function RegistryShell({
                                                                 <tr key={inv.id}>
                                                                     <td className="p-2.5 font-mono font-bold text-[#122a50]">{inv.invoice_number}</td>
                                                                     <td className="p-2.5 uppercase text-[10px] font-bold">{inv.payment_status}</td>
-                                                                    <td className="p-2.5 text-right font-mono">₱{inv.total_amount.toFixed(2)}</td>
-                                                                    <td className="p-2.5 text-right font-mono text-emerald-700">₱{inv.amount_paid.toFixed(2)}</td>
-                                                                    <td className="p-2.5 text-right font-mono font-bold text-rose-700">₱{inv.balance_due.toFixed(2)}</td>
+                                                                    <td className="p-2.5 text-right font-mono">{formatPeso(inv.total_amount)}</td>
+                                                                    <td className="p-2.5 text-right font-mono text-emerald-700">{formatPeso(inv.amount_paid)}</td>
+                                                                    <td className="p-2.5 text-right font-mono font-bold text-rose-700">{formatPeso(inv.balance_due)}</td>
                                                                     <td className="p-2.5 text-right">
-                                                                        <a
-                                                                            href={inv.invoice_url}
-                                                                            className="rounded-full border border-[#354a78] px-2.5 py-0.5 text-[10px] font-bold text-[#354a78] hover:bg-slate-100"
-                                                                        >
-                                                                            {isReadOnly ? 'View Receipt' : 'View / Pay'}
-                                                                        </a>
+                                                                        {canAccessBilling ? (
+                                                                            <a
+                                                                                href={inv.invoice_url}
+                                                                                className="rounded-full border border-[#354a78] px-2.5 py-0.5 text-[10px] font-bold text-[#354a78] hover:bg-slate-100"
+                                                                            >
+                                                                                {isReadOnly ? 'View Receipt' : 'View / Pay'}
+                                                                            </a>
+                                                                        ) : (
+                                                                            <span
+                                                                                data-testid={`invoice-restricted-badge-${inv.id}`}
+                                                                                className="inline-flex rounded-full bg-slate-100 border border-slate-200 px-2.5 py-0.5 text-[10px] font-semibold text-slate-500"
+                                                                            >
+                                                                                Billing Access Required
+                                                                            </span>
+                                                                        )}
                                                                     </td>
                                                                 </tr>
                                                             ))}
@@ -2482,14 +2612,24 @@ export default function RegistryShell({
                                                                     {Math.max(1, Math.round(doc.file_size / 1024))} KB
                                                                 </p>
                                                             </div>
-                                                            <a
-                                                                href={doc.view_url}
-                                                                target="_blank"
-                                                                rel="noreferrer"
-                                                                className="rounded-full border border-[#354a78] bg-white px-3 py-1 text-[11px] font-bold text-[#354a78] hover:bg-slate-100"
-                                                            >
-                                                                View File
-                                                            </a>
+                                                            {canAccessClinical ? (
+                                                                <a
+                                                                    href={doc.view_url}
+                                                                    target="_blank"
+                                                                    rel="noreferrer"
+                                                                    className="rounded-full border border-[#354a78] bg-white px-3 py-1 text-[11px] font-bold text-[#354a78] hover:bg-slate-100"
+                                                                >
+                                                                    View File
+                                                                </a>
+                                                            ) : (
+                                                                <span
+                                                                    data-testid={`doc-clinician-only-badge-${doc.id}`}
+                                                                    className="inline-flex items-center gap-1 rounded-full bg-slate-200/80 border border-slate-300 px-3 py-1 text-[11px] font-semibold text-slate-600"
+                                                                >
+                                                                    <i className="bi bi-lock-fill text-[10px]" aria-hidden="true" />
+                                                                    <span>Clinician Only</span>
+                                                                </span>
+                                                            )}
                                                         </div>
                                                     ))}
                                                 </div>

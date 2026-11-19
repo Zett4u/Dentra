@@ -393,6 +393,13 @@ class Slice4ClinicalWorkspaceParityTest extends TestCase
             'fee' => 2000.00,
             'is_deleted' => false,
         ]);
+
+        // BE-T1 (GAP-02): Verify edit_logs are recorded and returned in ledger response even for open visits
+        $editLogs = $response->json('edit_logs');
+        $this->assertIsArray($editLogs);
+        $this->assertCount(2, $editLogs);
+        $this->assertSame('PROCEDURE ADDED', $editLogs[0]['action']);
+        $this->assertStringContainsString('Initial consultation procedures', $editLogs[0]['change_summary']);
     }
 
     /**
@@ -574,6 +581,25 @@ class Slice4ClinicalWorkspaceParityTest extends TestCase
             'paid_amount' => 1200.00,
             'is_deleted' => false,
         ]);
+
+        // 4. SEC-FIN-02: Staff overpayment exceeding net fee (fee - discount) is rejected with 422
+        $overpaymentPayload = [
+            'rows' => [
+                [
+                    'id' => $existingRow->id,
+                    'ledger_date' => date('Y-m-d'),
+                    'tooth_number' => '16',
+                    'finding' => 'Oral Prophylaxis',
+                    'fee' => 1200.00,
+                    'discount_amount' => 0.00,
+                    'paid_amount' => 1500.00,
+                    'status' => 'in_progress',
+                    'tdy' => true,
+                ],
+            ],
+        ];
+        $this->postJson("/app/clinical/encounters/{$this->visitA->id}/ledger", $overpaymentPayload)
+            ->assertStatus(422);
     }
 
     /**

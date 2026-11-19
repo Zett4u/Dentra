@@ -3,7 +3,7 @@ import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { createInertiaApp } from '@inertiajs/react';
 import { createRoot } from 'react-dom/client';
 
-const appName = import.meta.env.VITE_APP_NAME || 'DENTRA V2 Clinical Platform';
+const appName = import.meta.env.VITE_APP_NAME || 'DENTRA Clinical Platform';
 
 interface ErrorBoundaryProps {
     children: ReactNode;
@@ -47,10 +47,10 @@ class AppErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState>
                         )}
                         <div className="flex flex-wrap gap-2 pt-2">
                             <a
-                                href="/app/platform"
+                                href="/app/foundation"
                                 className="px-4 py-2 bg-[#122a50] hover:bg-slate-800 text-white font-bold text-xs rounded-xl no-underline"
                             >
-                                Platform Control
+                                Return to Workspace
                             </a>
                             <button
                                 type="button"
@@ -69,15 +69,16 @@ class AppErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState>
     }
 }
 
+const pages = import.meta.glob('./Pages/**/*.tsx');
+
 createInertiaApp({
     title: (title) => (title ? `${title} — ${appName}` : appName),
-    resolve: (name) => {
-        const pages = import.meta.glob('./Pages/**/*.tsx', { eager: true });
-        const page = pages[`./Pages/${name}.tsx`];
-        if (!page) {
+    resolve: async (name) => {
+        const loader = pages[`./Pages/${name}.tsx`];
+        if (!loader) {
             throw new Error(`Inertia page component not found: ./Pages/${name}.tsx`);
         }
-        return page;
+        return await loader();
     },
     setup({ el, App, props }) {
         createRoot(el).render(

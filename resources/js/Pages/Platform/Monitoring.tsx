@@ -4,6 +4,9 @@ import axios from 'axios';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { Drawer } from '@/Components/ui/Drawer';
 import { Pagination } from '@/Components/ui/Pagination';
+import { Modal } from '@/Components/ui/Modal';
+import { AlertBanner } from '@/Components/ui/StateFeedback';
+import { extractAxiosError, safeJson } from '@/lib/httpErrors';
 
 interface SubsystemHealthCheck {
     name?: string;
@@ -213,6 +216,8 @@ export default function PlatformMonitoring({
 
     // Toast action messages
     const [actionMsg, setActionMsg] = useState<string | null>(null);
+    const [actionError, setActionError] = useState<string | null>(null);
+    const [createFormError, setCreateFormError] = useState<string | null>(null);
     const [isRefreshing, setIsRefreshing] = useState(false);
 
     // --- HEALTH TAB STATE ---
@@ -227,6 +232,13 @@ export default function PlatformMonitoring({
     const satelliteStatus = isNewHealthFormat ? (health as any).satellite_integration_status ?? 'healthy' : 'healthy';
     const overallEcosystemStatus = isNewHealthFormat ? (health as any).overall_ecosystem_status ?? 'healthy' : 'healthy';
 
+    const subsystemEntries = Object.entries(subsystems).filter(
+        (entry): entry is [string, SubsystemHealthCheck] =>
+            Boolean(entry[1]) && typeof entry[1] === 'object' && 'status' in (entry[1] as object)
+    );
+    const totalServiceCount = subsystemEntries.length;
+    const healthyServiceCount = subsystemEntries.filter(([, c]) => c.status === 'operational').length;
+
     // --- HTTP TELEMETRY STATE ---
     const [httpRange, setHttpRange] = useState<'today' | '7d' | '30d' | '90d' | 'custom'>('today');
     const [httpStatusFilter, setHttpStatusFilter] = useState<string>('all');
@@ -237,22 +249,23 @@ export default function PlatformMonitoring({
     const [httpPage, setHttpPage] = useState<number>(1);
     const httpPerPage = 10;
 
+    const telemetryLoaded = Boolean(httpTelemetry.summary) || typeof httpTelemetry.total_volume_24h === 'number';
     const summary = httpTelemetry.summary || {
-        total_matching: httpTelemetry.total_volume_24h || 480,
-        count_2xx: httpTelemetry.status_distribution?.['2xx'] || 462,
-        count_3xx: httpTelemetry.status_distribution?.['3xx'] || 0,
-        count_4xx: httpTelemetry.status_distribution?.['4xx'] || 14,
-        count_5xx: httpTelemetry.status_distribution?.['5xx'] || 4,
-        error_count: (httpTelemetry.status_distribution?.['4xx'] || 0) + (httpTelemetry.status_distribution?.['5xx'] || 0),
-        auth_failures_count: 2,
-        error_rate_pct: httpTelemetry.error_rate_percent || 0.8,
-        requests_last_hour: 42,
-        requests_per_minute: 0.7,
-        latency_p50_ms: httpTelemetry.latency?.p50_ms || 14.2,
-        latency_p95_ms: httpTelemetry.latency?.p95_ms || 48.6,
-        latency_p99_ms: httpTelemetry.latency?.p99_ms || 92.1,
-        latency_avg_ms: 22.4,
-        available_services: ['all', 'web', 'api', 'satellite', 'auth', 'health'],
+        total_matching: httpTelemetry.total_volume_24h ?? 0,
+        count_2xx: httpTelemetry.status_distribution?.['2xx'] ?? 0,
+        count_3xx: httpTelemetry.status_distribution?.['3xx'] ?? 0,
+        count_4xx: httpTelemetry.status_distribution?.['4xx'] ?? 0,
+        count_5xx: httpTelemetry.status_distribution?.['5xx'] ?? 0,
+        error_count: (httpTelemetry.status_distribution?.['4xx'] ?? 0) + (httpTelemetry.status_distribution?.['5xx'] ?? 0),
+        auth_failures_count: 0,
+        error_rate_pct: httpTelemetry.error_rate_percent ?? 0,
+        requests_last_hour: 0,
+        requests_per_minute: 0,
+        latency_p50_ms: httpTelemetry.latency?.p50_ms ?? 0,
+        latency_p95_ms: httpTelemetry.latency?.p95_ms ?? 0,
+        latency_p99_ms: httpTelemetry.latency?.p99_ms ?? 0,
+        latency_avg_ms: 0,
+        available_services: [] as string[],
     };
 
     const filteredHttpEvents = useMemo(() => {
@@ -266,9 +279,9 @@ export default function PlatformMonitoring({
                 path: e.path || e.endpoint || '/api/v1/health',
                 status_code: statusCode,
                 status_group: statusCode >= 500 ? '5xx' : (statusCode >= 400 ? '4xx' : (statusCode >= 300 ? '3xx' : '2xx')),
-                duration_ms: e.duration_ms ?? e.latency_ms ?? 14.0,
-                db_duration_ms: e.db_duration_ms ?? 4.2,
-                query_count: e.query_count ?? 3,
+                duration_ms: e.duration_ms ?? e.latency_ms ?? 0,
+                db_duration_ms: e.db_duration_ms ?? 0,
+                query_count: e.query_count ?? 0,
                 correlation_id: e.correlation_id || `req_trace_${idx + 1}`,
                 service_name: e.service_name || 'api',
                 actor_type: e.actor_type || 'platform_operator',
@@ -400,9 +413,11 @@ export default function PlatformMonitoring({
             const res = await fetch(`/app/platform/monitoring/audit?${query.toString()}`, {
                 headers: { Accept: 'application/json' },
             });
-            if (res.ok) {
-                const payload = await res.json();
-                setAuditData(payload);
+            const parsed = await safeJson<Props['auditTrail']>(res);
+            if (parsed.ok && parsed.data) {
+                setAuditData(parsed.data);
+            } else if (!parsed.ok) {
+                setActionError(parsed.errorMessage || 'Failed to load audit trail page.');
             }
         } catch {
             // Preserve current view on transient network error
@@ -519,6 +534,7 @@ export default function PlatformMonitoring({
     const handleCreateIncident = async (e: React.FormEvent) => {
         e.preventDefault();
         setIsSubmitting(true);
+        setCreateFormError(null);
         try {
             await axios.post('/app/platform/incidents', {
                 title: createTitle,
@@ -536,8 +552,8 @@ export default function PlatformMonitoring({
             setCreateAssignedUserId('');
             setActionMsg('Platform incident reported successfully.');
             router.reload({ only: ['incidents'] });
-        } catch (err: any) {
-            alert(err.response?.data?.message || 'Failed to report incident.');
+        } catch (err: unknown) {
+            setCreateFormError(extractAxiosError(err, 'Failed to report incident.'));
         } finally {
             setIsSubmitting(false);
         }
@@ -560,8 +576,8 @@ export default function PlatformMonitoring({
             setUpdateMessage('');
             setActionMsg(`Incident ${selectedIncident.incident_number} updated.`);
             router.reload({ only: ['incidents'] });
-        } catch (err: any) {
-            alert(err.response?.data?.message || 'Failed to update incident.');
+        } catch (err: unknown) {
+            setActionError(extractAxiosError(err, 'Failed to update incident.'));
         } finally {
             setIsSubmitting(false);
         }
@@ -586,9 +602,29 @@ export default function PlatformMonitoring({
                     </div>
                 )}
 
+                {actionError && (
+                    <AlertBanner
+                        tone="danger"
+                        title="Monitoring action failed"
+                        role="alert"
+                        action={
+                            <button
+                                type="button"
+                                onClick={() => setActionError(null)}
+                                aria-label="Dismiss error"
+                                className="rounded-lg border border-red-300 bg-white px-2.5 py-1 text-xs font-bold text-red-900 hover:bg-red-100 cursor-pointer"
+                            >
+                                Dismiss
+                            </button>
+                        }
+                    >
+                        {actionError}
+                    </AlertBanner>
+                )}
+
                 {/* Unified Enterprise Tab Strip */}
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3" data-testid="monitoring-tab-strip">
-                    <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-3" data-testid="monitoring-tab-strip">
+                    <div className="flex items-center gap-2 overflow-x-auto no-scrollbar w-full sm:w-auto pb-1 -mx-2 px-2 sm:mx-0 sm:px-0">
                         {[
                             { id: 'health', label: 'Health', icon: 'bi-activity' },
                             { id: 'http', label: 'HTTP Requests', icon: 'bi-hdd-network' },
@@ -601,7 +637,7 @@ export default function PlatformMonitoring({
                                 type="button"
                                 data-testid={`monitoring-tab-${tab.id}`}
                                 onClick={() => setActiveTab(tab.id as any)}
-                                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition shadow-2xs ${
+                                className={`flex items-center gap-2 px-4 py-2 min-h-[44px] md:min-h-9 whitespace-nowrap shrink-0 rounded-xl text-xs font-bold transition shadow-2xs ${
                                     activeTab === tab.id
                                         ? 'bg-[#122a50] text-white shadow-2xs'
                                         : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
@@ -613,12 +649,12 @@ export default function PlatformMonitoring({
                         ))}
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 shrink-0">
                         <button
                             type="button"
                             onClick={handleRefreshTelemetry}
                             disabled={isRefreshing}
-                            className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 transition shadow-2xs disabled:opacity-60"
+                            className="flex items-center justify-center gap-2 px-3.5 py-2 min-h-[44px] md:min-h-9 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 transition shadow-2xs disabled:opacity-60 w-full sm:w-auto"
                         >
                             <i className={`bi bi-arrow-repeat ${isRefreshing ? 'animate-spin' : ''}`} />
                             <span>{isRefreshing ? 'Probing...' : 'Refresh Telemetry'}</span>
@@ -659,7 +695,11 @@ export default function PlatformMonitoring({
                                 <div>
                                     <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Overall Platform Ecosystem</span>
                                     <div className="text-lg font-bold text-slate-900 mt-1 capitalize">{overallEcosystemStatus.replace('_', ' ')}</div>
-                                    <span className="text-xs text-slate-500">11 of 11 Services Operating Nominally</span>
+                                    <span className="text-xs text-slate-600" data-testid="ecosystem-service-summary">
+                                        {totalServiceCount === 0
+                                            ? 'Telemetry Unavailable'
+                                            : `${healthyServiceCount} of ${totalServiceCount} Services Operating Nominally`}
+                                    </span>
                                 </div>
                                 <span className={`flex h-10 w-10 items-center justify-center rounded-xl text-lg ${overallEcosystemStatus === 'healthy' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
                                     <i className={`bi ${overallEcosystemStatus === 'healthy' ? 'bi-speedometer2' : 'bi-exclamation-octagon'}`} />
@@ -667,45 +707,65 @@ export default function PlatformMonitoring({
                             </div>
                         </div>
 
-                        {/* 11 Subsystem Cards Grid */}
-                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                            {Object.entries(subsystems).map(([key, check]) => {
-                                const isOp = check.status === 'operational';
-                                const isWarn = check.status === 'warning';
-                                const displayName = check.name || key.replace(/_/g, ' ');
+                        {/* Subsystem Cards Grid */}
+                        {subsystemEntries.length === 0 ? (
+                            <div
+                                className="bg-white rounded-2xl border border-dashed border-slate-300 p-8 text-center"
+                                data-testid="empty-subsystem-health"
+                            >
+                                <div className="text-sm font-bold text-slate-800">Telemetry Unavailable</div>
+                                <p className="text-xs text-slate-600 mt-1">
+                                    No subsystem health checks were reported by the platform probe.
+                                </p>
+                            </div>
+                        ) : (
+                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                                {subsystemEntries.map(([key, check]) => {
+                                    const isOp = check.status === 'operational';
+                                    const isWarn = check.status === 'warning';
+                                    const displayName = check.name || key.replace(/_/g, ' ');
 
-                                return (
-                                    <div
-                                        key={key}
-                                        onClick={() => setSelectedSubsystem({ key, check })}
-                                        className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs hover:border-[#122a50] transition cursor-pointer space-y-3"
-                                    >
-                                        <div className="flex items-center justify-between">
-                                            <span className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
-                                                <i className="bi bi-cpu text-slate-400" />
-                                                <span>{displayName}</span>
-                                            </span>
-                                            <span
-                                                className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                                                    isOp
-                                                        ? 'bg-emerald-100 text-emerald-800'
-                                                        : isWarn
-                                                        ? 'bg-amber-100 text-amber-800'
-                                                        : 'bg-rose-100 text-rose-800'
-                                                }`}
-                                            >
-                                                {check.status}
-                                            </span>
+                                    return (
+                                        <div
+                                            key={key}
+                                            role="button"
+                                            tabIndex={0}
+                                            onClick={() => setSelectedSubsystem({ key, check })}
+                                            onKeyDown={(e) => {
+                                                if (e.key === 'Enter' || e.key === ' ') {
+                                                    e.preventDefault();
+                                                    setSelectedSubsystem({ key, check });
+                                                }
+                                            }}
+                                            className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs hover:border-[#122a50] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488] transition cursor-pointer space-y-3"
+                                        >
+                                            <div className="flex items-center justify-between">
+                                                <span className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
+                                                    <i className="bi bi-cpu text-slate-500" aria-hidden="true" />
+                                                    <span>{displayName}</span>
+                                                </span>
+                                                <span
+                                                    className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                                        isOp
+                                                            ? 'bg-emerald-100 text-emerald-800'
+                                                            : isWarn
+                                                            ? 'bg-amber-100 text-amber-800'
+                                                            : 'bg-rose-100 text-rose-800'
+                                                    }`}
+                                                >
+                                                    {check.status}
+                                                </span>
+                                            </div>
+                                            <p className="text-xs text-slate-600 line-clamp-2">{check.message}</p>
+                                            <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-600 font-mono">
+                                                <span>Latency: {check.latency_ms}ms</span>
+                                                <span className="text-[#122a50] font-bold hover:underline">Inspect Details →</span>
+                                            </div>
                                         </div>
-                                        <p className="text-xs text-slate-600 line-clamp-2">{check.message}</p>
-                                        <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400 font-mono">
-                                            <span>Latency: {check.latency_ms}ms</span>
-                                            <span className="text-[#122a50] font-bold hover:underline">Inspect Details →</span>
-                                        </div>
-                                    </div>
-                                );
-                            })}
-                        </div>
+                                    );
+                                })}
+                            </div>
+                        )}
                     </div>
                 )}
 
@@ -714,10 +774,16 @@ export default function PlatformMonitoring({
                 {/* ============================================================== */}
                 {activeTab === 'http' && (
                     <div className="space-y-6" data-testid="monitoring-http-section">
+                        {!telemetryLoaded && (
+                            <AlertBanner tone="warning" title="Telemetry Unavailable" role="status">
+                                HTTP request telemetry has not been reported yet. Metrics below reflect zero live samples rather than placeholder estimates.
+                            </AlertBanner>
+                        )}
+
                         {/* Time Window Presets Bar */}
                         <div className="bg-white rounded-2xl border border-slate-200 p-3 shadow-2xs flex flex-wrap items-center justify-between gap-3">
                             <div className="flex items-center gap-1.5">
-                                <span className="text-xs font-bold text-slate-500 mr-2 uppercase tracking-wider">Window:</span>
+                                <span className="text-xs font-bold text-slate-600 mr-2 uppercase tracking-wider">Window:</span>
                                 {[
                                     { id: 'today', label: 'Today' },
                                     { id: '7d', label: '7 Days' },
@@ -753,35 +819,35 @@ export default function PlatformMonitoring({
                         {/* Top KPI Summary Cards */}
                         <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-3">
                             <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs">
-                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Total Requests</span>
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-600">Total Requests</span>
                                 <div className="text-xl font-bold font-mono text-slate-900 mt-1">{summary.total_matching}</div>
                             </div>
                             <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs">
-                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Error Rate</span>
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-600">Error Rate</span>
                                 <div className="text-xl font-bold font-mono text-emerald-700 mt-1">{summary.error_rate_pct}%</div>
                             </div>
                             <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs">
-                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">RPM</span>
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-600">RPM</span>
                                 <div className="text-xl font-bold font-mono text-slate-900 mt-1">{summary.requests_per_minute}</div>
                             </div>
                             <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs">
-                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">4xx Errors</span>
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-600">4xx Errors</span>
                                 <div className="text-xl font-bold font-mono text-amber-700 mt-1">{summary.count_4xx}</div>
                             </div>
                             <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs">
-                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">5xx Errors</span>
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-600">5xx Errors</span>
                                 <div className="text-xl font-bold font-mono text-rose-700 mt-1">{summary.count_5xx}</div>
                             </div>
                             <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs">
-                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Auth Denials</span>
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-600">Auth Denials</span>
                                 <div className="text-xl font-bold font-mono text-slate-800 mt-1">{summary.auth_failures_count}</div>
                             </div>
                             <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs">
-                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">p50 Latency</span>
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-600">p50 Latency</span>
                                 <div className="text-xl font-bold font-mono text-slate-900 mt-1">{summary.latency_p50_ms}ms</div>
                             </div>
                             <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs">
-                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">p99 Latency</span>
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-600">p99 Latency</span>
                                 <div className="text-xl font-bold font-mono text-slate-900 mt-1">{summary.latency_p99_ms}ms</div>
                             </div>
                         </div>
@@ -790,13 +856,13 @@ export default function PlatformMonitoring({
                         <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs space-y-3">
                             <div className="flex items-center justify-between text-xs font-bold text-slate-700">
                                 <span>HTTP Status Code Distribution</span>
-                                <span className="font-mono text-slate-500">2xx: {summary.count_2xx} | 3xx: {summary.count_3xx} | 4xx: {summary.count_4xx} | 5xx: {summary.count_5xx}</span>
+                                <span className="font-mono text-slate-600">2xx: {summary.count_2xx} | 3xx: {summary.count_3xx} | 4xx: {summary.count_4xx} | 5xx: {summary.count_5xx}</span>
                             </div>
                             <div className="w-full h-3 rounded-full overflow-hidden flex bg-slate-100">
-                                <div style={{ width: `${Math.max(5, (summary.count_2xx / Math.max(1, summary.total_matching)) * 100)}%` }} className="bg-emerald-500 h-full" title="2xx Success" />
-                                <div style={{ width: `${(summary.count_3xx / Math.max(1, summary.total_matching)) * 100}%` }} className="bg-sky-500 h-full" title="3xx Redirect" />
-                                <div style={{ width: `${(summary.count_4xx / Math.max(1, summary.total_matching)) * 100}%` }} className="bg-amber-500 h-full" title="4xx Client Error" />
-                                <div style={{ width: `${(summary.count_5xx / Math.max(1, summary.total_matching)) * 100}%` }} className="bg-rose-500 h-full" title="5xx Server Error" />
+                                <div style={{ width: `${summary.total_matching > 0 ? (summary.count_2xx / summary.total_matching) * 100 : 0}%` }} className="bg-emerald-500 h-full" title="2xx Success" />
+                                <div style={{ width: `${summary.total_matching > 0 ? (summary.count_3xx / summary.total_matching) * 100 : 0}%` }} className="bg-sky-500 h-full" title="3xx Redirect" />
+                                <div style={{ width: `${summary.total_matching > 0 ? (summary.count_4xx / summary.total_matching) * 100 : 0}%` }} className="bg-amber-500 h-full" title="4xx Client Error" />
+                                <div style={{ width: `${summary.total_matching > 0 ? (summary.count_5xx / summary.total_matching) * 100 : 0}%` }} className="bg-rose-500 h-full" title="5xx Server Error" />
                             </div>
                         </div>
 
@@ -848,52 +914,54 @@ export default function PlatformMonitoring({
                                 <span className="text-xs font-bold text-slate-700 uppercase tracking-wider">Sanitized Request Telemetry (Zero PHI)</span>
                                 <span className="text-[11px] text-slate-500">Showing {filteredHttpEvents.length} records</span>
                             </div>
-                            <table className="w-full text-left text-xs border-collapse">
-                                <thead>
-                                    <tr className="border-b border-slate-200 text-slate-500 font-bold uppercase text-[10px] bg-slate-50/50">
-                                        <th className="py-3 px-4">Timestamp</th>
-                                        <th className="py-3 px-4">Method</th>
-                                        <th className="py-3 px-4">Sanitized Path</th>
-                                        <th className="py-3 px-4 text-center">Status</th>
-                                        <th className="py-3 px-4 text-right">Duration</th>
-                                        <th className="py-3 px-4 text-right">DB Time</th>
-                                        <th className="py-3 px-4 text-center">Queries</th>
-                                        <th className="py-3 px-4">Service</th>
-                                    </tr>
-                                </thead>
-                                <tbody className="divide-y divide-slate-100 font-mono">
-                                    {paginatedHttpEvents.map((evt) => (
-                                        <tr
-                                            key={evt.id}
-                                            onClick={() => setSelectedHttpEvent(evt)}
-                                            className="hover:bg-slate-50/80 cursor-pointer transition"
-                                        >
-                                            <td className="py-2.5 px-4 text-slate-500">{new Date(evt.created_at).toLocaleTimeString()}</td>
-                                            <td className="py-2.5 px-4 font-bold text-slate-800">{evt.method}</td>
-                                            <td className="py-2.5 px-4 text-slate-700 truncate max-w-xs">{evt.path}</td>
-                                            <td className="py-2.5 px-4 text-center">
-                                                <span
-                                                    className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                                        evt.status_code >= 500
-                                                            ? 'bg-rose-100 text-rose-800 border border-rose-200'
-                                                            : evt.status_code >= 400
-                                                            ? 'bg-amber-100 text-amber-800 border border-amber-200'
-                                                            : evt.status_code >= 300
-                                                            ? 'bg-sky-100 text-sky-800 border border-sky-200'
-                                                            : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                                                    }`}
-                                                >
-                                                    HTTP {evt.status_code}
-                                                </span>
-                                            </td>
-                                            <td className="py-2.5 px-4 text-right text-slate-700">{evt.duration_ms}ms</td>
-                                            <td className="py-2.5 px-4 text-right text-slate-500">{evt.db_duration_ms}ms</td>
-                                            <td className="py-2.5 px-4 text-center text-slate-600">{evt.query_count}</td>
-                                            <td className="py-2.5 px-4 text-slate-500 capitalize">{evt.service_name}</td>
+                            <div className="overflow-x-auto">
+                                <table className="w-full text-left text-xs border-collapse">
+                                    <thead>
+                                        <tr className="border-b border-slate-200 text-slate-500 font-bold uppercase text-[10px] bg-slate-50/50">
+                                            <th className="py-3 px-4">Timestamp</th>
+                                            <th className="py-3 px-4">Method</th>
+                                            <th className="py-3 px-4">Sanitized Path</th>
+                                            <th className="py-3 px-4 text-center">Status</th>
+                                            <th className="py-3 px-4 text-right">Duration</th>
+                                            <th className="py-3 px-4 text-right">DB Time</th>
+                                            <th className="py-3 px-4 text-center">Queries</th>
+                                            <th className="py-3 px-4">Service</th>
                                         </tr>
-                                    ))}
-                                </tbody>
-                            </table>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-100 font-mono">
+                                        {paginatedHttpEvents.map((evt) => (
+                                            <tr
+                                                key={evt.id}
+                                                onClick={() => setSelectedHttpEvent(evt)}
+                                                className="hover:bg-slate-50/80 cursor-pointer transition"
+                                            >
+                                                <td className="py-2.5 px-4 text-slate-500">{new Date(evt.created_at).toLocaleTimeString()}</td>
+                                                <td className="py-2.5 px-4 font-bold text-slate-800">{evt.method}</td>
+                                                <td className="py-2.5 px-4 text-slate-700 truncate max-w-xs">{evt.path}</td>
+                                                <td className="py-2.5 px-4 text-center">
+                                                    <span
+                                                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                                            evt.status_code >= 500
+                                                                ? 'bg-rose-100 text-rose-800 border border-rose-200'
+                                                                : evt.status_code >= 400
+                                                                ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                                                                : evt.status_code >= 300
+                                                                ? 'bg-sky-100 text-sky-800 border border-sky-200'
+                                                                : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                                                        }`}
+                                                    >
+                                                        HTTP {evt.status_code}
+                                                    </span>
+                                                </td>
+                                                <td className="py-2.5 px-4 text-right text-slate-700">{evt.duration_ms}ms</td>
+                                                <td className="py-2.5 px-4 text-right text-slate-500">{evt.db_duration_ms}ms</td>
+                                                <td className="py-2.5 px-4 text-center text-slate-600">{evt.query_count}</td>
+                                                <td className="py-2.5 px-4 text-slate-500 capitalize">{evt.service_name}</td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
 
                             {/* Pagination */}
                             <div className="p-3 border-t border-slate-200 flex items-center justify-between text-xs text-slate-600">
@@ -934,7 +1002,7 @@ export default function PlatformMonitoring({
                             </div>
                             <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs">
                                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Passed</span>
-                                <div className="text-xl font-bold font-mono text-emerald-700 mt-1">{securityChecks.passed_checks || 9}</div>
+                                <div className="text-xl font-bold font-mono text-emerald-700 mt-1">{securityChecks.passed_checks ?? 0}</div>
                             </div>
                             <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs">
                                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Failed</span>
@@ -942,7 +1010,7 @@ export default function PlatformMonitoring({
                             </div>
                             <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs">
                                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Warnings</span>
-                                <div className="text-xl font-bold font-mono text-amber-700 mt-1">{securityChecks.warning_checks || 1}</div>
+                                <div className="text-xl font-bold font-mono text-amber-700 mt-1">{securityChecks.warning_checks ?? 0}</div>
                             </div>
                             <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs">
                                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Critical Findings</span>
@@ -990,74 +1058,76 @@ export default function PlatformMonitoring({
 
                         {/* Controls Registry Table */}
                         <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs">
-                            <table className="w-full text-left text-xs border-collapse">
-                                <thead>
-                                    <tr className="border-b border-slate-200 text-slate-500 font-bold uppercase text-[10px] bg-slate-50">
-                                        <th className="py-3 px-4">Control ID</th>
-                                        <th className="py-3 px-4">Control Name</th>
-                                        <th className="py-3 px-4">Category</th>
-                                        <th className="py-3 px-4">Verification Method</th>
-                                        <th className="py-3 px-4 text-center">Severity</th>
-                                        <th className="py-3 px-4 text-center">Status</th>
-                                        <th className="py-3 px-4 text-right">Action</th>
-                                    </tr>
-                                </thead>
-                                <tbody className="divide-y divide-slate-100">
-                                    {filteredSecurityControls.map((ctrl) => (
-                                        <tr
-                                            key={ctrl.check_id}
-                                            onClick={() => setSelectedSecurityCheck(ctrl)}
-                                            className="hover:bg-slate-50/80 cursor-pointer transition"
-                                        >
-                                            <td className="py-3 px-4 font-mono font-bold text-slate-900">{ctrl.check_id}</td>
-                                            <td className="py-3 px-4">
-                                                <div className="font-bold text-slate-900">{ctrl.check_name}</div>
-                                                <div className="text-[11px] text-slate-500 truncate max-w-sm">{ctrl.summary}</div>
-                                            </td>
-                                            <td className="py-3 px-4 text-slate-600">{ctrl.category}</td>
-                                            <td className="py-3 px-4 text-slate-500 text-[11px]">{ctrl.verification_method}</td>
-                                            <td className="py-3 px-4 text-center">
-                                                <span
-                                                    className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase ${
-                                                        ctrl.severity === 'CRITICAL'
-                                                            ? 'bg-rose-100 text-rose-800'
-                                                            : ctrl.severity === 'HIGH'
-                                                            ? 'bg-amber-100 text-amber-800'
-                                                            : 'bg-slate-100 text-slate-700'
-                                                    }`}
-                                                >
-                                                    {ctrl.severity}
-                                                </span>
-                                            </td>
-                                            <td className="py-3 px-4 text-center">
-                                                <span
-                                                    className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                                                        ctrl.status === 'PASS'
-                                                            ? 'bg-emerald-100 text-emerald-800'
-                                                            : ctrl.status === 'WARNING'
-                                                            ? 'bg-amber-100 text-amber-800'
-                                                            : 'bg-rose-100 text-rose-800'
-                                                    }`}
-                                                >
-                                                    {ctrl.status}
-                                                </span>
-                                            </td>
-                                            <td className="py-3 px-4 text-right">
-                                                <button
-                                                    type="button"
-                                                    onClick={(e) => {
-                                                        e.stopPropagation();
-                                                        setSelectedSecurityCheck(ctrl);
-                                                    }}
-                                                    className="px-2.5 py-1 rounded-lg border border-slate-200 text-slate-700 text-xs font-bold hover:bg-slate-50 transition"
-                                                >
-                                                    Inspect
-                                                </button>
-                                            </td>
+                            <div className="overflow-x-auto">
+                                <table className="w-full text-left text-xs border-collapse">
+                                    <thead>
+                                        <tr className="border-b border-slate-200 text-slate-500 font-bold uppercase text-[10px] bg-slate-50">
+                                            <th className="py-3 px-4">Control ID</th>
+                                            <th className="py-3 px-4">Control Name</th>
+                                            <th className="py-3 px-4">Category</th>
+                                            <th className="py-3 px-4">Verification Method</th>
+                                            <th className="py-3 px-4 text-center">Severity</th>
+                                            <th className="py-3 px-4 text-center">Status</th>
+                                            <th className="py-3 px-4 text-right">Action</th>
                                         </tr>
-                                    ))}
-                                </tbody>
-                            </table>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-100">
+                                        {filteredSecurityControls.map((ctrl) => (
+                                            <tr
+                                                key={ctrl.check_id}
+                                                onClick={() => setSelectedSecurityCheck(ctrl)}
+                                                className="hover:bg-slate-50/80 cursor-pointer transition"
+                                            >
+                                                <td className="py-3 px-4 font-mono font-bold text-slate-900">{ctrl.check_id}</td>
+                                                <td className="py-3 px-4">
+                                                    <div className="font-bold text-slate-900">{ctrl.check_name}</div>
+                                                    <div className="text-[11px] text-slate-500 truncate max-w-sm">{ctrl.summary}</div>
+                                                </td>
+                                                <td className="py-3 px-4 text-slate-600">{ctrl.category}</td>
+                                                <td className="py-3 px-4 text-slate-500 text-[11px]">{ctrl.verification_method}</td>
+                                                <td className="py-3 px-4 text-center">
+                                                    <span
+                                                        className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase ${
+                                                            ctrl.severity === 'CRITICAL'
+                                                                ? 'bg-rose-100 text-rose-800'
+                                                                : ctrl.severity === 'HIGH'
+                                                                ? 'bg-amber-100 text-amber-800'
+                                                                : 'bg-slate-100 text-slate-700'
+                                                        }`}
+                                                    >
+                                                        {ctrl.severity}
+                                                    </span>
+                                                </td>
+                                                <td className="py-3 px-4 text-center">
+                                                    <span
+                                                        className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                                            ctrl.status === 'PASS'
+                                                                ? 'bg-emerald-100 text-emerald-800'
+                                                                : ctrl.status === 'WARNING'
+                                                                ? 'bg-amber-100 text-amber-800'
+                                                                : 'bg-rose-100 text-rose-800'
+                                                        }`}
+                                                    >
+                                                        {ctrl.status}
+                                                    </span>
+                                                </td>
+                                                <td className="py-3 px-4 text-right">
+                                                    <button
+                                                        type="button"
+                                                        onClick={(e) => {
+                                                            e.stopPropagation();
+                                                            setSelectedSecurityCheck(ctrl);
+                                                        }}
+                                                        className="px-2.5 py-1 rounded-lg border border-slate-200 text-slate-700 text-xs font-bold hover:bg-slate-50 transition"
+                                                    >
+                                                        Inspect
+                                                    </button>
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
                         </div>
                     </div>
                 )}
@@ -2149,21 +2219,58 @@ export default function PlatformMonitoring({
             {/* ============================================================== */}
             {/* MODAL: REPORT NEW INCIDENT                                     */}
             {/* ============================================================== */}
-            {showCreateModal && (
-                <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
-                    <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-lg w-full p-6 space-y-4">
-                        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                            <h3 className="text-base font-bold text-slate-900">Report Platform Incident</h3>
-                            <button
-                                type="button"
-                                onClick={() => setShowCreateModal(false)}
-                                className="text-slate-400 hover:text-slate-700 font-bold"
-                            >
-                                ✕
-                            </button>
-                        </div>
-
-                        <form onSubmit={handleCreateIncident} className="space-y-4 text-xs font-sans">
+            <Modal
+                isOpen={showCreateModal}
+                onClose={() => {
+                    if (!isSubmitting) {
+                        setShowCreateModal(false);
+                        setCreateFormError(null);
+                    }
+                }}
+                title="Report Platform Incident"
+                size="lg"
+                testId="modal-report-incident"
+                closeOnBackdropClick={!isSubmitting}
+                closeOnEscape={!isSubmitting}
+                secondaryAction={{
+                    label: 'Cancel',
+                    onClick: () => {
+                        setShowCreateModal(false);
+                        setCreateFormError(null);
+                    },
+                    disabled: isSubmitting,
+                }}
+                primaryAction={{
+                    label: 'Submit Incident Report',
+                    type: 'submit',
+                    form: 'form-report-incident',
+                    variant: 'primary',
+                    isLoading: isSubmitting,
+                    loadingLabel: 'Reporting...',
+                    testId: 'btn-submit-incident-report',
+                }}
+            >
+                <div className="space-y-4">
+                    {createFormError && (
+                        <AlertBanner
+                            tone="danger"
+                            title="Unable to report incident"
+                            role="alert"
+                            action={
+                                <button
+                                    type="button"
+                                    onClick={() => setCreateFormError(null)}
+                                    aria-label="Dismiss error"
+                                    className="rounded-lg border border-red-300 bg-white px-2 py-1 text-xs font-bold text-red-900 hover:bg-red-100 cursor-pointer"
+                                >
+                                    Dismiss
+                                </button>
+                            }
+                        >
+                            {createFormError}
+                        </AlertBanner>
+                    )}
+                    <form id="form-report-incident" onSubmit={handleCreateIncident} className="space-y-4 text-xs font-sans">
                             <div>
                                 <label className="font-bold text-slate-700 block mb-1">Incident Title *</label>
                                 <input
@@ -2245,27 +2352,9 @@ export default function PlatformMonitoring({
                                     className="w-full text-xs rounded-xl border border-slate-200 p-2.5"
                                 />
                             </div>
-
-                            <div className="pt-3 border-t border-slate-100 flex justify-end gap-2">
-                                <button
-                                    type="button"
-                                    onClick={() => setShowCreateModal(false)}
-                                    className="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 font-bold hover:bg-slate-50"
-                                >
-                                    Cancel
-                                </button>
-                                <button
-                                    type="submit"
-                                    disabled={isSubmitting}
-                                    className="px-4 py-2 rounded-xl bg-[#122a50] text-white font-bold hover:bg-[#1a3a6c] disabled:opacity-50"
-                                >
-                                    {isSubmitting ? 'Reporting...' : 'Submit Incident Report'}
-                                </button>
-                            </div>
-                        </form>
-                    </div>
+                    </form>
                 </div>
-            )}
+            </Modal>
         </AppShellLayout>
     );
 }

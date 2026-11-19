@@ -42,40 +42,57 @@ class PublicQueueDisplayController extends Controller
      */
     public function display(string $tenantSlug, string $branchSlug, Request $request): Response|JsonResponse
     {
-        $tenant = Tenant::where('slug', $tenantSlug)->where('status', 'active')->firstOrFail();
+        $previousTenantContext = TenantContext::current();
+        $previousBranchContext = BranchContext::current();
 
-        TenantContext::set(new TenantContext(
-            tenantId: (int) $tenant->id,
-            tenantSlug: (string) $tenant->slug,
-            tenantName: (string) $tenant->name,
-            status: (string) $tenant->status,
-            userId: 0,
-            role: 'public',
-            timezone: (string) ($tenant->timezone ?? 'Asia/Manila'),
-            currency: (string) ($tenant->currency ?? 'PHP'),
-            tenant: $tenant
-        ));
+        try {
+            $tenant = Tenant::where('slug', $tenantSlug)->where('status', 'active')->firstOrFail();
 
-        $branch = Branch::where('tenant_id', $tenant->id)->where('slug', $branchSlug)->where('status', 'active')->firstOrFail();
+            TenantContext::set(new TenantContext(
+                tenantId: (int) $tenant->id,
+                tenantSlug: (string) $tenant->slug,
+                tenantName: (string) $tenant->name,
+                status: (string) $tenant->status,
+                userId: 0,
+                role: 'public',
+                timezone: (string) ($tenant->timezone ?? 'Asia/Manila'),
+                currency: (string) ($tenant->currency ?? 'PHP'),
+                tenant: $tenant
+            ));
 
-        BranchContext::set(new BranchContext(
-            branchId: (int) $branch->id,
-            tenantId: (int) $tenant->id,
-            branchName: (string) $branch->name,
-            status: (string) $branch->status,
-            userId: 0,
-            role: 'public',
-            isOrgAdminBypass: false,
-            branch: $branch
-        ));
+            $branch = Branch::where('tenant_id', $tenant->id)->where('slug', $branchSlug)->where('status', 'active')->firstOrFail();
 
-        $state = $this->buildQueueState((int) $tenant->id, (int) $branch->id, $tenant->name, $branch->name);
+            BranchContext::set(new BranchContext(
+                branchId: (int) $branch->id,
+                tenantId: (int) $tenant->id,
+                branchName: (string) $branch->name,
+                status: (string) $branch->status,
+                userId: 0,
+                role: 'public',
+                isOrgAdminBypass: false,
+                branch: $branch
+            ));
 
-        if ($request->wantsJson()) {
-            return response()->json(array_merge(['success' => true], $state));
+            $state = $this->buildQueueState((int) $tenant->id, (int) $branch->id, $tenant->name, $branch->name);
+
+            if ($request->wantsJson()) {
+                return response()->json(array_merge(['success' => true], $state));
+            }
+
+            return Inertia::render('Queue/PublicDisplay', $state);
+        } finally {
+            if ($previousBranchContext !== null) {
+                BranchContext::set($previousBranchContext);
+            } else {
+                BranchContext::clear();
+            }
+
+            if ($previousTenantContext !== null) {
+                TenantContext::set($previousTenantContext);
+            } else {
+                TenantContext::clear();
+            }
         }
-
-        return Inertia::render('Queue/PublicDisplay', $state);
     }
 
     /**
@@ -99,36 +116,53 @@ class PublicQueueDisplayController extends Controller
      */
     public function publicState(string $tenantSlug, string $branchSlug): JsonResponse
     {
-        $tenant = Tenant::where('slug', $tenantSlug)->where('status', 'active')->firstOrFail();
+        $previousTenantContext = TenantContext::current();
+        $previousBranchContext = BranchContext::current();
 
-        TenantContext::set(new TenantContext(
-            tenantId: (int) $tenant->id,
-            tenantSlug: (string) $tenant->slug,
-            tenantName: (string) $tenant->name,
-            status: (string) $tenant->status,
-            userId: 0,
-            role: 'public',
-            timezone: (string) ($tenant->timezone ?? 'Asia/Manila'),
-            currency: (string) ($tenant->currency ?? 'PHP'),
-            tenant: $tenant
-        ));
+        try {
+            $tenant = Tenant::where('slug', $tenantSlug)->where('status', 'active')->firstOrFail();
 
-        $branch = Branch::where('tenant_id', $tenant->id)->where('slug', $branchSlug)->where('status', 'active')->firstOrFail();
+            TenantContext::set(new TenantContext(
+                tenantId: (int) $tenant->id,
+                tenantSlug: (string) $tenant->slug,
+                tenantName: (string) $tenant->name,
+                status: (string) $tenant->status,
+                userId: 0,
+                role: 'public',
+                timezone: (string) ($tenant->timezone ?? 'Asia/Manila'),
+                currency: (string) ($tenant->currency ?? 'PHP'),
+                tenant: $tenant
+            ));
 
-        BranchContext::set(new BranchContext(
-            branchId: (int) $branch->id,
-            tenantId: (int) $tenant->id,
-            branchName: (string) $branch->name,
-            status: (string) $branch->status,
-            userId: 0,
-            role: 'public',
-            isOrgAdminBypass: false,
-            branch: $branch
-        ));
+            $branch = Branch::where('tenant_id', $tenant->id)->where('slug', $branchSlug)->where('status', 'active')->firstOrFail();
 
-        $state = $this->buildQueueState((int) $tenant->id, (int) $branch->id, $tenant->name, $branch->name);
+            BranchContext::set(new BranchContext(
+                branchId: (int) $branch->id,
+                tenantId: (int) $tenant->id,
+                branchName: (string) $branch->name,
+                status: (string) $branch->status,
+                userId: 0,
+                role: 'public',
+                isOrgAdminBypass: false,
+                branch: $branch
+            ));
 
-        return response()->json(array_merge(['success' => true], $state));
+            $state = $this->buildQueueState((int) $tenant->id, (int) $branch->id, $tenant->name, $branch->name);
+
+            return response()->json(array_merge(['success' => true], $state));
+        } finally {
+            if ($previousBranchContext !== null) {
+                BranchContext::set($previousBranchContext);
+            } else {
+                BranchContext::clear();
+            }
+
+            if ($previousTenantContext !== null) {
+                TenantContext::set($previousTenantContext);
+            } else {
+                TenantContext::clear();
+            }
+        }
     }
 
     /**
@@ -144,7 +178,7 @@ class PublicQueueDisplayController extends Controller
         // 1. Serving Tickets (Now Serving in Consultation Chairs)
         $servingTickets = QueueTicket::where('tenant_id', $tenantId)
             ->where('branch_id', $branchId)
-            ->whereDate('queue_date', $today)
+            ->where('queue_date', $today)
             ->where('status', 'current')
             ->with(['dentist'])
             ->orderBy('started_at', 'desc')
@@ -168,7 +202,7 @@ class PublicQueueDisplayController extends Controller
         // 2. Waiting Tickets (In Order of Queue Sequence)
         $waitingTickets = QueueTicket::where('tenant_id', $tenantId)
             ->where('branch_id', $branchId)
-            ->whereDate('queue_date', $today)
+            ->where('queue_date', $today)
             ->where('status', 'waiting')
             ->with(['dentist'])
             ->orderBy('queue_number', 'asc')
@@ -192,7 +226,7 @@ class PublicQueueDisplayController extends Controller
 
         $completedCount = QueueTicket::where('tenant_id', $tenantId)
             ->where('branch_id', $branchId)
-            ->whereDate('queue_date', $today)
+            ->where('queue_date', $today)
             ->where('status', 'done')
             ->count();
 

@@ -129,7 +129,7 @@ class DentistAvailabilityService
         // 5. Query existing active appointments for interval conflict evaluation
         $existingAppointmentsQuery = Appointment::where('tenant_id', $tenantId)
             ->where('dentist_user_id', $dentistUserId)
-            ->whereDate('appointment_day', $appointmentDay)
+            ->where('appointment_day', $appointmentDay)
             ->active();
 
         if ($excludeAppointmentId !== null && $excludeAppointmentId > 0) {

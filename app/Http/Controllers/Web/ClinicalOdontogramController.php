@@ -6,6 +6,7 @@ use App\Context\BranchContext;
 use App\Context\TenantContext;
 use App\Domains\Clinical\Actions\GetPatientOdontogramAction;
 use App\Domains\Clinical\Actions\SaveToothConditionAction;
+use App\Domains\Clinical\Support\ClinicalPlanGate;
 use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Http\Controllers\Controller;
 use App\Models\BranchMembership;
@@ -54,6 +55,21 @@ class ClinicalOdontogramController extends Controller
             abort(403, 'Cross-branch clinical encounter access is forbidden.');
         }
 
+        $effectiveAccess = app(EntitlementResolver::class)->resolveForTenant($tenantId);
+        ClinicalPlanGate::assertAllowed($effectiveAccess, false);
+
+        $actor = $request->user();
+        $capabilityResolver = app(\App\Domains\Subscription\Contracts\CapabilityResolver::class);
+        $canReadOdontogram = $actor && (
+            $actor->isVerifiedDentist($tenantId)
+            || $capabilityResolver->can($actor, 'odontogram.read', $tenantContext, $branchContext)
+            || $capabilityResolver->can($actor, 'clinical_records.read', $tenantContext, $branchContext)
+            || $capabilityResolver->can($actor, 'clinical_records.read_limited', $tenantContext, $branchContext)
+        );
+        if (! $canReadOdontogram) {
+            abort(403, 'UNAUTHORIZED_ODONTOGRAM_READ: Caller is not authorized to view the clinical odontogram.');
+        }
+
         $odontogram = $this->getOdontogramAction->execute($patientVisit->patient_id, $tenantId);
 
         return response()->json([
@@ -97,10 +113,11 @@ class ClinicalOdontogramController extends Controller
 
         $validSurfaces = ['whole', 'M', 'D', 'O', 'I', 'B', 'F', 'L', 'P', 'mesial', 'distal', 'occlusal', 'incisal', 'buccal', 'facial', 'lingual', 'palatal'];
 
-        $request->validate([
+        $validated = $request->validate([
             'tooth_numbers' => 'required|array|min:1',
             'tooth_numbers.*' => ['required', 'integer', Rule::in(SaveToothConditionAction::VALID_TEETH)],
-            'condition' => 'required|string',
+            'condition' => ['required', 'string', Rule::in(SaveToothConditionAction::VALID_CONDITIONS)],
+            'treatment_status' => ['nullable', 'string', Rule::in(SaveToothConditionAction::VALID_TREATMENT_STATUSES)],
             'surfaces' => [
                 'nullable',
                 function (string $attribute, mixed $value, \Closure $fail) use ($validSurfaces): void {
@@ -116,6 +133,9 @@ class ClinicalOdontogramController extends Controller
             ],
             'severity' => 'nullable|string|max:30',
             'notes' => 'nullable|string|max:1000',
+            'procedure_name' => 'nullable|string|max:255',
+            'sync_to_ledger' => 'nullable|boolean',
+            'fee' => 'nullable|numeric|min:0',
         ]);
 
         $patientVisit = PatientVisit::where('id', $visit)
@@ -142,7 +162,7 @@ class ClinicalOdontogramController extends Controller
             $patientVisit->patient_id,
             $patientVisit->id,
             $actor,
-            $request->all()
+            $validated
         );
 
         app(SecurityAuditService::class)->logSecurityEvent(
@@ -264,8 +284,6 @@ class ClinicalOdontogramController extends Controller
     private function assertClinicalWriteAllowed(int $tenantId): void
     {
         $effectiveAccess = app(EntitlementResolver::class)->resolveForTenant($tenantId);
-        if ($effectiveAccess->isReadOnly()) {
-            abort(403, 'READ_ONLY_MODE: Clinical record modifications are disabled while the subscription is in read-only mode.');
-        }
+        ClinicalPlanGate::assertAllowed($effectiveAccess, true);
     }
 }

@@ -160,7 +160,7 @@ class PatientDoctorAssignmentService
             $tickets = QueueTicket::withoutGlobalScopes()
                 ->where('tenant_id', $tenantId)
                 ->where('patient_id', $patient->id)
-                ->whereDate('queue_date', $today)
+                ->where('queue_date', $today)
                 ->whereNull('dentist_user_id')
                 ->whereIn('status', ['pending', 'waiting'])
                 ->lockForUpdate()
@@ -296,7 +296,7 @@ class PatientDoctorAssignmentService
                 ->where('tenant_id', $tenantId)
                 ->where('patient_id', $patient->id)
                 ->where('dentist_user_id', $fromDoctorId)
-                ->whereDate('appointment_day', '>=', $today)
+                ->where('appointment_day', '>=', $today)
                 ->whereIn('status', ['pending_confirmation', 'confirmed', 'needs_reschedule'])
                 ->lockForUpdate()
                 ->get();
@@ -336,7 +336,7 @@ class PatientDoctorAssignmentService
                 ->where('tenant_id', $tenantId)
                 ->where('patient_id', $patient->id)
                 ->where('dentist_user_id', $fromDoctorId)
-                ->whereDate('queue_date', $today)
+                ->where('queue_date', $today)
                 ->whereIn('status', ['pending', 'waiting'])
                 ->lockForUpdate()
                 ->get();
@@ -473,7 +473,7 @@ class PatientDoctorAssignmentService
                 ->where('tenant_id', $tenantId)
                 ->where('patient_id', $patient->id)
                 ->where('dentist_user_id', $fromDoctorId)
-                ->whereDate('queue_date', $today)
+                ->where('queue_date', $today)
                 ->whereIn('status', ['pending', 'waiting'])
                 ->lockForUpdate()
                 ->get();
@@ -634,7 +634,7 @@ class PatientDoctorAssignmentService
         $currentTicket = QueueTicket::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->where('patient_id', $patientId)
-            ->whereDate('queue_date', $today)
+            ->where('queue_date', $today)
             ->where('status', 'current')
             ->exists();
 
@@ -660,7 +660,7 @@ class PatientDoctorAssignmentService
         $activeAppointments = Appointment::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->where('patient_id', $patientId)
-            ->whereDate('appointment_day', '>=', $today)
+            ->where('appointment_day', '>=', $today)
             ->whereIn('status', ['pending_confirmation', 'confirmed', 'needs_reschedule'])
             ->lockForUpdate()
             ->get();

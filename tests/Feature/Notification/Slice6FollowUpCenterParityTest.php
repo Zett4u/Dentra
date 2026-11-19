@@ -377,6 +377,45 @@ class Slice6FollowUpCenterParityTest extends TestCase
         $this->assertEquals(1, $indexRes->json('tabCounts.with_balance'));
         $this->assertEquals(1, $indexRes->json('tabCounts.ready_to_schedule'));
 
+        // BE-T2 (GAP-03): Verify date_filter ('upcoming' vs 'past_due') and invoice_balance breakdown
+        $upcomingRes = $this->actingAs($this->staffA1)->getJson('/app/follow-ups?tab=all&date_filter=upcoming');
+        $upcomingRes->assertStatus(200)->assertJsonPath('filters.date_filter', 'upcoming');
+        $this->assertCount(4, $upcomingRes->json('appointmentFollowUps'));
+
+        $pastDueRes = $this->actingAs($this->staffA1)->getJson('/app/follow-ups?tab=all&date_filter=past_due');
+        $pastDueRes->assertStatus(200);
+        $this->assertCount(1, $pastDueRes->json('appointmentFollowUps'));
+        $this->assertEquals($apptMissed->id, $pastDueRes->json('appointmentFollowUps.0.id'));
+
+        $withBalRes = $this->actingAs($this->staffA1)->getJson('/app/follow-ups?tab=with_balance');
+        $withBalRes->assertStatus(200);
+        $this->assertEquals(3500.00, (float) $withBalRes->json('appointmentFollowUps.0.invoice_balance'));
+        $this->assertEquals(0.00, (float) $withBalRes->json('appointmentFollowUps.0.package_balance'));
+
+        // BE-T2 (GAP-03): Appointment-less debtor with unpaid invoice appears in with_balance tab
+        $pDebtorNoAppt = $this->createPatient($this->tenantA->id, 'Debtor', 'NoAppt', 'debtor.noappt@fup.test');
+        Invoice::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $pDebtorNoAppt->id,
+            'invoice_number' => 'INV-FUP-NOAPPT',
+            'invoice_status' => 'finalized',
+            'payment_status' => 'unpaid',
+            'subtotal' => 2000.00,
+            'discount_amount' => 0.00,
+            'total_amount' => 2000.00,
+            'amount_paid' => 0.00,
+            'balance_due' => 2000.00,
+            'created_by_user_id' => $this->staffA1->id,
+            'issued_at' => now(),
+        ]);
+
+        $withBalWithSyntheticRes = $this->actingAs($this->staffA1)->getJson('/app/follow-ups?tab=with_balance');
+        $withBalWithSyntheticRes->assertStatus(200);
+        $this->assertEquals(2, $withBalWithSyntheticRes->json('tabCounts.with_balance'));
+        $debtorPatientIdsInTab = collect($withBalWithSyntheticRes->json('appointmentFollowUps'))->pluck('patient_id')->all();
+        $this->assertContains($pDebtorNoAppt->id, $debtorPatientIdsInTab);
+
         // Verify Bulk Resend requires confirm_bulk flag
         $missingFlagRes = $this->actingAs($this->staffA1)->postJson('/app/follow-ups/bulk-resend', []);
         $missingFlagRes->assertStatus(422);

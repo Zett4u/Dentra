@@ -8,15 +8,25 @@ use App\Domains\Billing\Actions\CreateInvoiceFromVisitAction;
 use App\Domains\Billing\Actions\RecordPaymentTransactionAction;
 use App\Domains\Billing\Services\TenantSequenceService;
 use App\Domains\Notification\Services\TransactionalEmailService;
+use App\Domains\Subscription\Contracts\CapabilityResolver;
+use App\Domains\Subscription\Contracts\EffectiveAccess;
+use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Http\Controllers\Controller;
 use App\Models\Branch;
 use App\Models\Invoice;
+use App\Models\LedgerEditLog;
 use App\Models\PackagePayment;
+use App\Models\PatientBranchAssignment;
 use App\Models\PatientPackage;
 use App\Models\PatientVisit;
 use App\Models\PaymentTransaction;
 use App\Models\Tenant;
+use App\Models\User;
+use App\Models\VisitTreatmentLedger;
 use App\Services\Audit\SecurityAuditService;
+use App\Support\CsvSanitizer;
+use DomainException;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -34,6 +44,8 @@ class BillingInvoiceController extends Controller
         protected TransactionalEmailService $emailService,
         protected SecurityAuditService $auditService,
         protected TenantSequenceService $sequenceService,
+        protected CapabilityResolver $capabilityResolver,
+        protected EntitlementResolver $entitlementResolver,
     ) {}
 
     /**
@@ -41,35 +53,45 @@ class BillingInvoiceController extends Controller
      */
     public function index(Request $request): InertiaResponse|JsonResponse|StreamedResponse
     {
-        $tenantId = (int) TenantContext::current()->getTenantId();
+        $tenantContext = TenantContext::require();
+        $branchContext = BranchContext::current();
+        $tenantId = (int) $tenantContext->getTenantId();
 
         // Enforce plan entitlement gating: Billing hub requires clinic_billing
-        $effectiveAccess = app(\App\Domains\Subscription\Contracts\EntitlementResolver::class)->resolveForTenant($tenantId);
-        $entitlements = $effectiveAccess->getEntitlements();
-        if ($effectiveAccess->getPlanCode() === 'clinic-starter' || (is_array($entitlements) && isset($entitlements[0]) && ! in_array('clinic_billing', $entitlements, true) && ! in_array('billing', $entitlements, true))) {
-            abort(403, 'PLAN_UPGRADE_REQUIRED: Clinic billing and invoicing require a Pro subscription.');
-        }
+        $effectiveAccess = $this->entitlementResolver->resolveForTenant($tenantId);
+        $this->assertBillingFeatureAllowed($effectiveAccess);
 
-        $branchId = (int) (BranchContext::current()?->getBranchId() ?? 0);
-        $user = $request->user();
+        $user = $this->assertBillingCapability(
+            $request,
+            'billing.view',
+            'Insufficient capability to view clinic billing.',
+            $tenantContext,
+            $branchContext
+        );
 
-        $tenant = Tenant::findOrFail($tenantId);
+        $validatedDates = $request->validate([
+            'from_date' => ['nullable', 'date_format:Y-m-d'],
+            'to_date' => ['nullable', 'date_format:Y-m-d'],
+        ]);
+
+        $branchId = (int) ($branchContext?->getBranchId() ?? 0);
+
+        Tenant::findOrFail($tenantId);
         $branch = $branchId > 0
             ? Branch::where('tenant_id', $tenantId)->where('id', $branchId)->first()
             : Branch::where('tenant_id', $tenantId)->orderBy('id')->first();
-        $resolvedBranchId = (int) ($branch?->id ?? 1);
+        $resolvedBranchId = (int) ($branch?->id ?? 0);
 
         $statusFilter = (string) $request->query('status', 'all');
         $sourceFilter = (string) $request->query('source', 'all');
         $searchQuery = trim((string) $request->query('search', ''));
-        $fromDate = $request->query('from_date');
-        $toDate = $request->query('to_date');
+        $fromDate = $validatedDates['from_date'] ?? null;
+        $toDate = $validatedDates['to_date'] ?? null;
+        $perPage = max(1, min(100, (int) $request->query('per_page', 100)));
 
         $invoicesQuery = Invoice::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
-            ->where('branch_id', $resolvedBranchId)
-            ->with(['items', 'payments.recordedBy', 'patient', 'doctor', 'branch'])
-            ->orderByDesc('id');
+            ->where('branch_id', $resolvedBranchId);
 
         if ($statusFilter === 'unpaid') {
             $invoicesQuery->where('invoice_status', '!=', 'void')->whereIn('payment_status', ['unpaid', 'partial']);
@@ -82,87 +104,225 @@ class BillingInvoiceController extends Controller
         if ($sourceFilter === 'clinical') {
             $invoicesQuery->where(function ($q) {
                 $q->whereNotNull('visit_id')
-                  ->orWhereHas('items', fn ($iq) => $iq->where('source_type', '!=', 'package'));
+                    ->orWhereHas('items', fn ($iq) => $iq->where('source_type', '!=', 'package'));
             });
         } elseif ($sourceFilter === 'package') {
             $invoicesQuery->whereHas('items', fn ($iq) => $iq->where('source_type', 'package'));
         }
 
-        if (!empty($fromDate)) {
-            $invoicesQuery->whereDate('created_at', '>=', $fromDate);
+        if ($fromDate !== null && $fromDate !== '') {
+            $invoicesQuery->where('created_at', '>=', "{$fromDate} 00:00:00");
         }
-        if (!empty($toDate)) {
-            $invoicesQuery->whereDate('created_at', '<=', $toDate);
+        if ($toDate !== null && $toDate !== '') {
+            $invoicesQuery->where('created_at', '<=', "{$toDate} 23:59:59");
+        }
+
+        if ($searchQuery !== '') {
+            $escaped = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], mb_strtolower($searchQuery));
+            $like = "%{$escaped}%";
+            $invoicesQuery->where(function ($sq) use ($like) {
+                $sq->whereRaw("LOWER(invoice_number) LIKE ? ESCAPE '!'", [$like])
+                    ->orWhereHas('patient', function ($pq) use ($like) {
+                        $pq->withoutGlobalScopes()
+                            ->where(function ($pq2) use ($like) {
+                                $pq2->whereRaw("LOWER(first_name) LIKE ? ESCAPE '!'", [$like])
+                                    ->orWhereRaw("LOWER(last_name) LIKE ? ESCAPE '!'", [$like])
+                                    ->orWhereRaw("LOWER(chart_number) LIKE ? ESCAPE '!'", [$like])
+                                    ->orWhereRaw("LOWER(CONCAT(first_name, ' ', last_name)) LIKE ? ESCAPE '!'", [$like]);
+                            });
+                    })
+                    ->orWhereHas('doctor', function ($dq) use ($like) {
+                        $dq->where(function ($dq2) use ($like) {
+                            $dq2->whereRaw("LOWER(first_name) LIKE ? ESCAPE '!'", [$like])
+                                ->orWhereRaw("LOWER(last_name) LIKE ? ESCAPE '!'", [$like])
+                                ->orWhereRaw("LOWER(CONCAT(first_name, ' ', last_name)) LIKE ? ESCAPE '!'", [$like]);
+                        });
+                    });
+            });
         }
 
         if ($request->query('export') === 'csv') {
-            $exportInvoices = $invoicesQuery->get()->map(fn (Invoice $inv) => $this->transformInvoice($inv));
+            $csvQuery = (clone $invoicesQuery)
+                ->with([
+                    'patient' => fn ($q) => $q->withoutGlobalScopes()
+                        ->where('tenant_id', $tenantId)
+                        ->select(['id', 'first_name', 'last_name', 'chart_number']),
+                    'items' => fn ($q) => $q->withoutGlobalScopes()
+                        ->where('tenant_id', $tenantId)
+                        ->select(['id', 'invoice_id', 'source_type']),
+                ]);
+
             $headers = [
                 'Content-Type' => 'text/csv',
-                'Content-Disposition' => 'attachment; filename="billing-invoices-export-' . now()->format('Y-m-d') . '.csv"',
+                'Content-Disposition' => 'attachment; filename="billing-invoices-export-'.now()->format('Y-m-d').'.csv"',
             ];
-            $callback = function () use ($exportInvoices) {
-                $sanitizeCell = static function (mixed $value): string {
-                    $str = (string) $value;
-                    if ($str !== '' && in_array($str[0], ['=', '+', '-', '@', "\t", "\r"], true)) {
-                        return "'" . $str;
-                    }
-                    return $str;
-                };
+            $callback = function () use ($csvQuery, $tenantContext, $branchContext) {
+                $previousTenantContext = TenantContext::current();
+                $previousBranchContext = BranchContext::current();
+                TenantContext::set($tenantContext);
+                if ($branchContext !== null) {
+                    BranchContext::set($branchContext);
+                }
 
                 $file = fopen('php://output', 'w');
-                fputcsv($file, ['Invoice Number', 'Patient', 'Chart #', 'Date', 'Total', 'Paid', 'Balance', 'Status', 'Source']);
-                foreach ($exportInvoices as $inv) {
-                    fputcsv($file, [
-                        $sanitizeCell($inv['invoice_number']),
-                        $sanitizeCell($inv['patient_name']),
-                        $sanitizeCell($inv['patient_chart_number']),
-                        $sanitizeCell($inv['issued_at'] ?? ''),
-                        $sanitizeCell(number_format($inv['total'], 2, '.', '')),
-                        $sanitizeCell(number_format($inv['total_paid'], 2, '.', '')),
-                        $sanitizeCell(number_format($inv['balance_due'], 2, '.', '')),
-                        $sanitizeCell($inv['invoice_status'] === 'void' ? 'VOID' : strtoupper($inv['payment_status'])),
-                        $sanitizeCell(strtoupper($inv['source'] ?? 'CLINICAL')),
-                    ]);
+                if ($file === false) {
+                    $previousTenantContext ? TenantContext::set($previousTenantContext) : TenantContext::clear();
+                    $previousBranchContext ? BranchContext::set($previousBranchContext) : BranchContext::clear();
+
+                    return;
                 }
-                fclose($file);
+
+                try {
+                    fputcsv($file, ['Invoice Number', 'Patient', 'Chart #', 'Date', 'Total', 'Paid', 'Balance', 'Status', 'Source']);
+
+                    foreach ($csvQuery->lazyById(500) as $inv) {
+                        /** @var Invoice $inv */
+                        $isPackage = $inv->items->contains(fn ($item) => $item->source_type === 'package');
+                        $source = $isPackage ? 'PACKAGE' : 'CLINICAL';
+                        $patientName = $inv->patient ? trim("{$inv->patient->first_name} {$inv->patient->last_name}") : 'Patient';
+                        $issuedAt = $inv->issued_at?->toIso8601String() ?? $inv->created_at?->toIso8601String() ?? '';
+
+                        fputcsv($file, [
+                            CsvSanitizer::escapeCell($inv->invoice_number),
+                            CsvSanitizer::escapeCell($patientName),
+                            CsvSanitizer::escapeCell($inv->patient?->chart_number ?? 'N/A'),
+                            CsvSanitizer::escapeCell($issuedAt),
+                            CsvSanitizer::escapeCell(number_format((float) $inv->total_amount, 2, '.', '')),
+                            CsvSanitizer::escapeCell(number_format((float) $inv->amount_paid, 2, '.', '')),
+                            CsvSanitizer::escapeCell(number_format((float) $inv->balance_due, 2, '.', '')),
+                            CsvSanitizer::escapeCell($inv->invoice_status === 'void' ? 'VOID' : strtoupper((string) $inv->payment_status)),
+                            CsvSanitizer::escapeCell($source),
+                        ]);
+                    }
+                } finally {
+                    fclose($file);
+                    $previousTenantContext ? TenantContext::set($previousTenantContext) : TenantContext::clear();
+                    $previousBranchContext ? BranchContext::set($previousBranchContext) : BranchContext::clear();
+                }
             };
+
             return response()->stream($callback, 200, $headers);
         }
 
-        $invoices = $invoicesQuery->limit(150)->get()->map(fn (Invoice $inv) => $this->transformInvoice($inv))->values();
+        $invoices = (clone $invoicesQuery)
+            ->with(['items', 'payments.recordedBy', 'patient', 'doctor', 'branch'])
+            ->orderByDesc('id')
+            ->limit($perPage)
+            ->get()
+            ->map(fn (Invoice $inv) => $this->transformInvoice($inv))
+            ->values();
 
-        if ($searchQuery !== '') {
-            $needle = mb_strtolower($searchQuery);
-            $invoices = $invoices->filter(function (array $inv) use ($needle) {
-                return str_contains(mb_strtolower($inv['invoice_number']), $needle)
-                    || str_contains(mb_strtolower($inv['patient_name']), $needle)
-                    || str_contains(mb_strtolower($inv['doctor_name']), $needle);
-            })->values();
-        }
-
-        $allBranchInvoices = Invoice::withoutGlobalScopes()
+        $kpiRow = Invoice::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->where('branch_id', $resolvedBranchId)
-            ->get();
+            ->selectRaw("
+                COALESCE(SUM(CASE WHEN invoice_status != 'void' THEN total_amount ELSE 0 END), 0) as total_billed,
+                COALESCE(SUM(CASE WHEN invoice_status != 'void' THEN amount_paid ELSE 0 END), 0) as total_collected,
+                COALESCE(SUM(CASE WHEN invoice_status != 'void' THEN balance_due ELSE 0 END), 0) as total_outstanding,
+                COALESCE(SUM(CASE WHEN invoice_status != 'void' AND payment_status IN ('unpaid', 'partial') THEN 1 ELSE 0 END), 0) as unpaid_count,
+                COALESCE(SUM(CASE WHEN invoice_status != 'void' AND payment_status = 'paid' THEN 1 ELSE 0 END), 0) as paid_count,
+                COALESCE(SUM(CASE WHEN invoice_status = 'void' THEN 1 ELSE 0 END), 0) as void_count
+            ")
+            ->first();
 
-        $activeInvoices = $allBranchInvoices->where('invoice_status', '!=', 'void');
         $summary = [
-            'total_billed' => round((float) $activeInvoices->sum('total_amount'), 2),
-            'total_collected' => round((float) $activeInvoices->sum('amount_paid'), 2),
-            'total_outstanding' => round((float) $activeInvoices->sum('balance_due'), 2),
-            'unpaid_count' => $activeInvoices->whereIn('payment_status', ['unpaid', 'partial'])->count(),
-            'paid_count' => $activeInvoices->where('payment_status', 'paid')->count(),
-            'void_count' => $allBranchInvoices->where('invoice_status', 'void')->count(),
+            'total_billed' => round((float) ($kpiRow->total_billed ?? 0), 2),
+            'total_collected' => round((float) ($kpiRow->total_collected ?? 0), 2),
+            'total_outstanding' => round((float) ($kpiRow->total_outstanding ?? 0), 2),
+            'unpaid_count' => (int) ($kpiRow->unpaid_count ?? 0),
+            'paid_count' => (int) ($kpiRow->paid_count ?? 0),
+            'void_count' => (int) ($kpiRow->void_count ?? 0),
         ];
 
-        $membership = $user?->getActiveTenantMembership($tenantId);
-        $role = $membership?->role ?? $user?->role ?? 'staff';
+        $packagesQuery = PatientPackage::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where(function ($q) use ($resolvedBranchId, $tenantId) {
+                $q->where('branch_id', $resolvedBranchId)
+                    ->orWhere(function ($q2) use ($resolvedBranchId, $tenantId) {
+                        $q2->whereNull('branch_id')
+                            ->whereHas('patient', function ($pq) use ($resolvedBranchId, $tenantId) {
+                                $pq->withoutGlobalScopes()
+                                    ->where(function ($pq2) use ($resolvedBranchId, $tenantId) {
+                                        $pq2->whereHas('branchAssignments', fn ($ba) => $ba->withoutGlobalScopes()->where('tenant_id', $tenantId)->where('branch_id', $resolvedBranchId))
+                                            ->orWhereDoesntHave('branchAssignments', fn ($ba) => $ba->withoutGlobalScopes()->where('tenant_id', $tenantId));
+                                    });
+                            });
+                    });
+            });
+
+        if ($searchQuery !== '') {
+            $escaped = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], mb_strtolower($searchQuery));
+            $like = "%{$escaped}%";
+            $packagesQuery->where(function ($sq) use ($like) {
+                $sq->whereHas('patient', function ($pq) use ($like) {
+                    $pq->withoutGlobalScopes()
+                        ->where(function ($pq2) use ($like) {
+                            $pq2->whereRaw("LOWER(first_name) LIKE ? ESCAPE '!'", [$like])
+                                ->orWhereRaw("LOWER(last_name) LIKE ? ESCAPE '!'", [$like])
+                                ->orWhereRaw("LOWER(chart_number) LIKE ? ESCAPE '!'", [$like])
+                                ->orWhereRaw("LOWER(CONCAT(first_name, ' ', last_name)) LIKE ? ESCAPE '!'", [$like]);
+                        });
+                })->orWhereHas('package', function ($pkq) use ($like) {
+                    $pkq->withoutGlobalScopes()
+                        ->whereRaw("LOWER(package_name) LIKE ? ESCAPE '!'", [$like]);
+                });
+            });
+        }
+
+        $pkgSummaryRow = (clone $packagesQuery)
+            ->selectRaw("
+                COUNT(*) as showing_count,
+                COALESCE(SUM(CASE WHEN status = 'ACTIVE' THEN remaining_balance ELSE 0 END), 0) as active_balance
+            ")
+            ->first();
+
+        $packageSummary = [
+            'showing_count' => (int) ($pkgSummaryRow->showing_count ?? 0),
+            'active_balance' => round((float) ($pkgSummaryRow->active_balance ?? 0), 2),
+        ];
+
+        $enrolledPackages = (clone $packagesQuery)
+            ->with([
+                'patient:id,first_name,last_name,chart_number',
+                'package:id,package_name',
+            ])
+            ->withMax(['payments as last_payment_date_max' => fn ($q) => $q->withoutGlobalScopes()->where('tenant_id', $tenantId)->where('status', '!=', 'voided')], 'payment_date')
+            ->withMax(['payments as last_payment_created_max' => fn ($q) => $q->withoutGlobalScopes()->where('tenant_id', $tenantId)->where('status', '!=', 'voided')], 'created_at')
+            ->orderByDesc('id')
+            ->limit($perPage)
+            ->get()
+            ->map(function (PatientPackage $pp) {
+                $contractAmount = round((float) $pp->contract_amount, 2);
+                $totalPayable = round((float) ($pp->total_payable ?: $pp->contract_amount), 2);
+                $remaining = round((float) $pp->remaining_balance, 2);
+                $paidTotal = round((float) ($pp->amount_paid ?? max(0.0, $totalPayable - $remaining)), 2);
+
+                $lastPayDate = $pp->last_payment_date_max
+                    ? substr((string) $pp->last_payment_date_max, 0, 10)
+                    : ($pp->last_payment_created_max ? substr((string) $pp->last_payment_created_max, 0, 10) : null);
+
+                return [
+                    'id' => (int) $pp->id,
+                    'patient_id' => (int) $pp->patient_id,
+                    'patient_name' => $pp->patient ? trim("{$pp->patient->first_name} {$pp->patient->last_name}") : 'Patient',
+                    'patient_chart_number' => $pp->patient?->chart_number ?? 'N/A',
+                    'package_name' => (string) ($pp->package?->package_name ?? 'Treatment Package'),
+                    'discount_percent' => round((float) $pp->discount_percent, 2),
+                    'contract_amount' => $contractAmount,
+                    'paid_total' => $paidTotal,
+                    'remaining_balance' => $remaining,
+                    'status' => (string) $pp->status,
+                    'last_payment_date' => $lastPayDate,
+                ];
+            })
+            ->values();
+
+        $membership = $user->getActiveTenantMembership($tenantId);
+        $role = $membership?->role ?? $user->role ?? 'staff';
         $isAdmin = in_array($role, ['org_owner', 'admin', 'branch_admin'], true);
         $isReadOnly = $effectiveAccess->isReadOnly();
-        $capabilityResolver = app(\App\Domains\Subscription\Contracts\CapabilityResolver::class);
-        $canRecordPayment = ! $isReadOnly && ($user ? $capabilityResolver->can($user, 'billing.process_payment', TenantContext::current(), BranchContext::current()) : false);
-        $canSendReceipt = ! $isReadOnly && ($canRecordPayment || ($user ? $capabilityResolver->can($user, 'billing.write', TenantContext::current(), BranchContext::current()) : false));
+        $canRecordPayment = ! $isReadOnly && $this->capabilityResolver->can($user, 'billing.process_payment', $tenantContext, $branchContext);
+        $canSendReceipt = ! $isReadOnly && ($canRecordPayment || $this->capabilityResolver->can($user, 'billing.write', $tenantContext, $branchContext));
         $canVoidInvoice = ! $isReadOnly && $isAdmin;
 
         if ($request->wantsJson()) {
@@ -170,6 +330,8 @@ class BillingInvoiceController extends Controller
                 'success' => true,
                 'summary' => $summary,
                 'invoices' => $invoices,
+                'enrolledPackages' => $enrolledPackages,
+                'packageSummary' => $packageSummary,
                 'statusFilter' => $statusFilter,
                 'sourceFilter' => $sourceFilter,
                 'fromDate' => $fromDate,
@@ -184,6 +346,8 @@ class BillingInvoiceController extends Controller
         return Inertia::render('Billing/Index', [
             'summary' => $summary,
             'invoices' => $invoices,
+            'enrolledPackages' => $enrolledPackages,
+            'packageSummary' => $packageSummary,
             'statusFilter' => $statusFilter,
             'sourceFilter' => $sourceFilter,
             'searchQuery' => $searchQuery,
@@ -202,12 +366,19 @@ class BillingInvoiceController extends Controller
      */
     public function show(Request $request, int $invoiceId): JsonResponse|InertiaResponse
     {
-        $tenantId = (int) TenantContext::current()->getTenantId();
-        $effectiveAccess = app(\App\Domains\Subscription\Contracts\EntitlementResolver::class)->resolveForTenant($tenantId);
-        $entitlements = $effectiveAccess->getEntitlements();
-        if ($effectiveAccess->getPlanCode() === 'clinic-starter' || (is_array($entitlements) && isset($entitlements[0]) && ! in_array('clinic_billing', $entitlements, true) && ! in_array('billing', $entitlements, true))) {
-            abort(403, 'PLAN_UPGRADE_REQUIRED: Clinic billing and invoicing require a Pro subscription.');
-        }
+        $tenantContext = TenantContext::require();
+        $branchContext = BranchContext::current();
+        $tenantId = (int) $tenantContext->getTenantId();
+        $effectiveAccess = $this->entitlementResolver->resolveForTenant($tenantId);
+        $this->assertBillingFeatureAllowed($effectiveAccess);
+
+        $this->assertBillingCapability(
+            $request,
+            'billing.view',
+            'Insufficient capability to view invoices.',
+            $tenantContext,
+            $branchContext
+        );
 
         $invoice = Invoice::where('tenant_id', $tenantId)
             ->where('id', $invoiceId)
@@ -217,6 +388,8 @@ class BillingInvoiceController extends Controller
         if (! $invoice) {
             throw new NotFoundHttpException('Invoice not found.');
         }
+
+        $this->assertInvoiceBranchAccess($invoice->branch_id, (int) $invoice->patient_id);
 
         $transformed = $this->transformInvoice($invoice);
         $isReadOnly = $effectiveAccess->isReadOnly();
@@ -240,8 +413,18 @@ class BillingInvoiceController extends Controller
      */
     public function generateFromVisit(Request $request, int $visitId): JsonResponse
     {
-        $tenantId = (int) TenantContext::current()->getTenantId();
+        $tenantContext = TenantContext::require();
+        $branchContext = BranchContext::current();
+        $tenantId = (int) $tenantContext->getTenantId();
         $this->assertBillingWriteAllowed($tenantId);
+
+        $user = $this->assertBillingCapability(
+            $request,
+            'billing.write',
+            'Insufficient capability to generate or update clinic invoices.',
+            $tenantContext,
+            $branchContext
+        );
 
         $visit = PatientVisit::where('tenant_id', $tenantId)
             ->where('id', $visitId)
@@ -251,10 +434,7 @@ class BillingInvoiceController extends Controller
             throw new NotFoundHttpException('Patient visit encounter not found.');
         }
 
-        $user = $request->user();
-        if (! $user) {
-            throw new AccessDeniedHttpException('Unauthenticated.');
-        }
+        $this->assertInvoiceBranchAccess($visit->branch_id, (int) $visit->patient_id);
 
         $invoice = $this->createInvoiceAction->execute($visit, $user, [
             'notes' => $request->input('notes'),
@@ -274,8 +454,18 @@ class BillingInvoiceController extends Controller
      */
     public function recordPayment(Request $request, int $invoiceId): JsonResponse
     {
-        $tenantId = (int) TenantContext::current()->getTenantId();
+        $tenantContext = TenantContext::require();
+        $branchContext = BranchContext::current();
+        $tenantId = (int) $tenantContext->getTenantId();
         $this->assertBillingWriteAllowed($tenantId);
+
+        $user = $this->assertBillingCapability(
+            $request,
+            'billing.process_payment',
+            'Insufficient capability to record invoice payments.',
+            $tenantContext,
+            $branchContext
+        );
 
         $invoice = Invoice::where('tenant_id', $tenantId)
             ->where('id', $invoiceId)
@@ -285,27 +475,40 @@ class BillingInvoiceController extends Controller
             throw new NotFoundHttpException('Invoice not found.');
         }
 
-        $user = $request->user();
-        if (! $user) {
-            throw new AccessDeniedHttpException('Unauthenticated.');
-        }
+        $this->assertInvoiceBranchAccess($invoice->branch_id, (int) $invoice->patient_id);
 
         $request->validate([
             'amount' => 'required|numeric|min:0.01',
-            'payment_method' => 'required|string|in:cash,card,gcash,bank_transfer,other',
+            'payment_method' => 'required|string|in:cash,card,credit_card,debit_card,maya,gcash,bank_transfer,check,other',
             'reference_number' => 'nullable|string|max:100',
             'reason' => 'nullable|string|max:255',
             'notes' => 'nullable|string',
         ]);
 
-        $result = $this->recordPaymentAction->execute($invoice, $user, [
-            'amount' => (float) $request->input('amount'),
-            'payment_method' => (string) $request->input('payment_method'),
-            'reference_number' => $request->input('reference_number'),
-            'reason' => $request->input('reason', 'Front Desk POS Settlement'),
-            'notes' => $request->input('notes'),
-            'idempotency_key' => $request->input('idempotency_key') ?? $request->header('Idempotency-Key'),
-        ]);
+        $rawMethod = strtolower(trim((string) $request->input('payment_method')));
+        $normalizedMethod = match ($rawMethod) {
+            'card', 'credit_card', 'debit_card' => 'card',
+            'gcash' => 'gcash',
+            'bank_transfer' => 'bank_transfer',
+            'maya', 'check', 'other' => 'other',
+            default => 'cash',
+        };
+
+        try {
+            $result = $this->recordPaymentAction->execute($invoice, $user, [
+                'amount' => (float) $request->input('amount'),
+                'payment_method' => $normalizedMethod,
+                'reference_number' => $request->input('reference_number'),
+                'reason' => $request->input('reason', 'Front Desk POS Settlement'),
+                'notes' => $request->input('notes'),
+                'idempotency_key' => $request->input('idempotency_key') ?? $request->header('Idempotency-Key'),
+            ]);
+        } catch (DomainException $e) {
+            return response()->json([
+                'success' => false,
+                'message' => $e->getMessage(),
+            ], 422);
+        }
 
         $emailDeliveryStatus = null;
         if ($request->boolean('send_receipt_email') && $result['invoice']->patient) {
@@ -334,17 +537,19 @@ class BillingInvoiceController extends Controller
                 'recorded_at' => $result['payment']->recorded_at?->toIso8601String(),
                 'email_delivery_status' => $emailDeliveryStatus,
             ],
-            'message' => "Payment of ₱" . number_format((float) $result['payment']->amount, 2) . " recorded successfully.",
+            'message' => 'Payment of ₱'.number_format((float) $result['payment']->amount, 2).' recorded successfully.',
         ]);
     }
 
     /**
-     * Void or refund an invoice (Admin / Org Owner authorization required).
+     * Void or refund an invoice (Admin / Org Owner authorization required — DEC-08).
      * Records an immutable void/refund audit trail entry and prevents silent destructive edits.
      */
     public function voidInvoice(Request $request, int $invoiceId): JsonResponse
     {
-        $tenantId = (int) TenantContext::current()->getTenantId();
+        $tenantContext = TenantContext::require();
+        $branchContext = BranchContext::current();
+        $tenantId = (int) $tenantContext->getTenantId();
         $this->assertBillingWriteAllowed($tenantId);
         $user = $request->user();
 
@@ -356,6 +561,10 @@ class BillingInvoiceController extends Controller
         $role = $membership?->role ?? $user->role ?? 'staff';
         if (! in_array($role, ['org_owner', 'admin', 'branch_admin'], true)) {
             abort(403, 'ADMINISTRATIVE_APPROVAL_REQUIRED: Only Clinic Administrators or Organization Owners can void or refund an official invoice.');
+        }
+
+        if (! $this->capabilityResolver->can($user, 'billing.void_invoice', $tenantContext, $branchContext)) {
+            abort(403, 'ADMINISTRATIVE_APPROVAL_REQUIRED: Insufficient capability to void or refund an official invoice.');
         }
 
         $validated = $request->validate([
@@ -371,6 +580,8 @@ class BillingInvoiceController extends Controller
             throw new NotFoundHttpException('Invoice not found.');
         }
 
+        $this->assertInvoiceBranchAccess($invoice->branch_id, (int) $invoice->patient_id);
+
         if ($invoice->invoice_status === 'void') {
             return response()->json([
                 'success' => false,
@@ -378,14 +589,21 @@ class BillingInvoiceController extends Controller
             ], 422);
         }
 
-        $actionType = $validated['action_type'] ?? ((float) $invoice->amount_paid > 0 ? 'refund' : 'void');
-
-        $updatedInvoice = DB::transaction(function () use ($invoice, $tenantId, $user, $validated, $actionType) {
+        $updatedInvoice = DB::transaction(function () use ($invoice, $tenantId, $user, $validated) {
             $lockedInvoice = Invoice::where('tenant_id', $tenantId)
                 ->where('id', $invoice->id)
                 ->lockForUpdate()
                 ->firstOrFail();
 
+            // DB-02: Re-check void state under row lock to prevent concurrent double-void & double package restoration
+            if ($lockedInvoice->invoice_status === 'void') {
+                throw new HttpResponseException(response()->json([
+                    'success' => false,
+                    'message' => 'Invoice is already voided.',
+                ], 422));
+            }
+
+            $actionType = $validated['action_type'] ?? ((float) $lockedInvoice->amount_paid > 0 ? 'refund' : 'void');
             $prevPaymentStatus = $lockedInvoice->payment_status;
             $refundAmount = (float) $lockedInvoice->amount_paid;
 
@@ -398,7 +616,7 @@ class BillingInvoiceController extends Controller
                 'action' => $actionType,
                 'amount' => $refundAmount,
                 'payment_method' => 'other',
-                'reference_number' => 'VOID-' . $lockedInvoice->invoice_number,
+                'reference_number' => 'VOID-'.$lockedInvoice->invoice_number,
                 'previous_payment_status' => $prevPaymentStatus,
                 'new_payment_status' => 'void',
                 'recorded_by_user_id' => $user->id,
@@ -412,12 +630,43 @@ class BillingInvoiceController extends Controller
                 'payment_status' => 'void',
                 'balance_due' => 0.00,
                 'voided_at' => now(),
-                'notes' => trim(($lockedInvoice->notes ? $lockedInvoice->notes . "\n" : '') . "[VOIDED by {$user->name}: {$validated['reason']}]"),
+                'notes' => trim(($lockedInvoice->notes ? $lockedInvoice->notes."\n" : '')."[VOIDED by {$user->name}: {$validated['reason']}]"),
             ]);
+
+            // BE-DB-P0-03: Reset visit treatment ledger paid amounts when refunding/voiding a paid visit invoice
+            // so re-generating an invoice via CreateInvoiceFromVisitAction cannot fabricate a phantom paid invoice.
+            if ($lockedInvoice->visit_id && ($actionType === 'refund' || $refundAmount > 0)) {
+                $paidLedgers = VisitTreatmentLedger::where('tenant_id', $tenantId)
+                    ->where('visit_id', $lockedInvoice->visit_id)
+                    ->where('is_deleted', false)
+                    ->where('paid_amount', '>', 0)
+                    ->lockForUpdate()
+                    ->get();
+
+                foreach ($paidLedgers as $ledger) {
+                    $oldPaid = number_format((float) $ledger->paid_amount, 2, '.', '');
+                    $ledger->update(['paid_amount' => 0.00]);
+
+                    LedgerEditLog::create([
+                        'tenant_id' => $tenantId,
+                        'branch_id' => (int) ($ledger->branch_id ?: $lockedInvoice->branch_id),
+                        'ledger_id' => (int) $ledger->id,
+                        'visit_id' => (int) $lockedInvoice->visit_id,
+                        'patient_id' => (int) $lockedInvoice->patient_id,
+                        'doctor_id' => (int) ($ledger->doctor_id ?: $lockedInvoice->doctor_id ?: $user->id),
+                        'field_changed' => 'paid_amount',
+                        'old_value' => $oldPaid,
+                        'new_value' => '0.00',
+                        'edit_reason' => "Invoice {$lockedInvoice->invoice_number} {$actionType}: {$validated['reason']}",
+                        'edited_by_user_id' => (int) $user->id,
+                    ]);
+                }
+            }
 
             // If this invoice was linked to a package payment, void the package payment and restore the package balance
             $packagePayment = PackagePayment::where('tenant_id', $tenantId)
                 ->where('invoice_id', $lockedInvoice->id)
+                ->lockForUpdate()
                 ->first();
             if ($packagePayment && $packagePayment->status !== 'voided') {
                 $packagePayment->update([
@@ -473,9 +722,18 @@ class BillingInvoiceController extends Controller
      */
     public function emailReceipt(Request $request, int $invoiceId): JsonResponse
     {
-        $tenantId = (int) TenantContext::current()->getTenantId();
+        $tenantContext = TenantContext::require();
+        $branchContext = BranchContext::current();
+        $tenantId = (int) $tenantContext->getTenantId();
         $this->assertBillingWriteAllowed($tenantId);
-        $user = $request->user();
+
+        $user = $this->assertBillingCapability(
+            $request,
+            'billing.process_payment',
+            'Insufficient capability to email billing receipts.',
+            $tenantContext,
+            $branchContext
+        );
 
         $invoice = Invoice::where('tenant_id', $tenantId)
             ->where('id', $invoiceId)
@@ -486,17 +744,21 @@ class BillingInvoiceController extends Controller
             throw new NotFoundHttpException('Invoice not found.');
         }
 
+        $this->assertInvoiceBranchAccess($invoice->branch_id, (int) $invoice->patient_id);
+
         $latestPayment = $invoice->payments->first();
         $delivery = $this->emailService->dispatchPaymentReceiptEmail(
             $invoice,
             $latestPayment,
-            $user ? (int) $user->id : null
+            (int) $user->id
         );
 
-        if (! $delivery) {
+        if ($delivery->status === 'failed_terminal') {
             return response()->json([
                 'success' => false,
-                'message' => 'Patient does not have a valid email address on file.',
+                'delivery_id' => $delivery->id,
+                'delivery_status' => $delivery->status,
+                'message' => $delivery->last_error ?: 'Patient does not have a valid email address on file.',
             ], 422);
         }
 
@@ -513,7 +775,20 @@ class BillingInvoiceController extends Controller
      */
     public function getVisitBillingSummary(Request $request, int $visitId): JsonResponse
     {
-        $tenantId = (int) TenantContext::current()->getTenantId();
+        $tenantContext = TenantContext::require();
+        $branchContext = BranchContext::current();
+        $tenantId = (int) $tenantContext->getTenantId();
+
+        $effectiveAccess = $this->entitlementResolver->resolveForTenant($tenantId);
+        $this->assertBillingFeatureAllowed($effectiveAccess);
+
+        $this->assertBillingCapability(
+            $request,
+            'billing.view',
+            'Insufficient capability to view visit billing summary.',
+            $tenantContext,
+            $branchContext
+        );
 
         $visit = PatientVisit::where('tenant_id', $tenantId)
             ->where('id', $visitId)
@@ -523,9 +798,13 @@ class BillingInvoiceController extends Controller
             throw new NotFoundHttpException('Patient visit encounter not found.');
         }
 
+        $this->assertInvoiceBranchAccess($visit->branch_id, (int) $visit->patient_id);
+
         $invoice = Invoice::where('tenant_id', $tenantId)
             ->where('visit_id', $visitId)
             ->with(['items', 'payments', 'patient', 'doctor'])
+            ->orderByRaw("CASE WHEN invoice_status NOT IN ('void', 'voided') THEN 0 ELSE 1 END")
+            ->orderByDesc('id')
             ->first();
 
         return response()->json([
@@ -535,20 +814,70 @@ class BillingInvoiceController extends Controller
         ]);
     }
 
+    private function assertInvoiceBranchAccess(?int $resourceBranchId, ?int $patientId = null): void
+    {
+        $branchCtx = BranchContext::current();
+        $activeBranchId = (int) ($branchCtx?->getBranchId() ?? 0);
+        $bypass = $branchCtx?->isOrgAdminBypass() ?? false;
+
+        if (! $resourceBranchId) {
+            // Fallback: when the resource carries no branch, enforce the patient's branch assignment.
+            if ($patientId && $activeBranchId > 0 && ! $bypass) {
+                $tenantId = (int) TenantContext::require()->getTenantId();
+                $assignedBranchIds = PatientBranchAssignment::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('patient_id', $patientId)
+                    ->pluck('branch_id')
+                    ->map(fn ($id) => (int) $id)
+                    ->all();
+
+                if (! empty($assignedBranchIds) && ! in_array($activeBranchId, $assignedBranchIds, true)) {
+                    abort(403, 'Cross-branch invoice access is forbidden.');
+                }
+            }
+
+            return;
+        }
+
+        if ($activeBranchId > 0 && ! $bypass && (int) $resourceBranchId !== $activeBranchId) {
+            abort(403, 'Cross-branch invoice access is forbidden.');
+        }
+    }
+
+    private function assertBillingFeatureAllowed(EffectiveAccess $effectiveAccess): void
+    {
+        if (! $effectiveAccess->hasFeature('clinic_billing') && ! $effectiveAccess->hasFeature('billing')) {
+            abort(403, 'PLAN_UPGRADE_REQUIRED: Clinic billing and invoicing require a Pro subscription.');
+        }
+    }
+
+    private function assertBillingCapability(
+        Request $request,
+        string $capability,
+        string $message,
+        TenantContext $tenantContext,
+        ?BranchContext $branchContext
+    ): User {
+        $user = $request->user();
+        if (! $user) {
+            throw new AccessDeniedHttpException('Unauthenticated.');
+        }
+
+        if (! $this->capabilityResolver->can($user, $capability, $tenantContext, $branchContext)) {
+            abort(403, $message);
+        }
+
+        return $user;
+    }
+
     private function assertBillingWriteAllowed(int $tenantId): void
     {
-        $effectiveAccess = app(\App\Domains\Subscription\Contracts\EntitlementResolver::class)->resolveForTenant($tenantId);
+        $effectiveAccess = $this->entitlementResolver->resolveForTenant($tenantId);
         if ($effectiveAccess->isReadOnly()) {
             abort(403, 'READ_ONLY_MODE: Billing mutations and transactional emails are disabled while the subscription is in read-only mode.');
         }
 
-        $entitlements = $effectiveAccess->getEntitlements();
-        if (
-            $effectiveAccess->getPlanCode() === 'clinic-starter'
-            || (is_array($entitlements) && isset($entitlements[0]) && ! in_array('clinic_billing', $entitlements, true) && ! in_array('billing', $entitlements, true))
-        ) {
-            abort(403, 'PLAN_UPGRADE_REQUIRED: Clinic billing and invoicing require a Pro subscription.');
-        }
+        $this->assertBillingFeatureAllowed($effectiveAccess);
     }
 
     private function transformInvoice(Invoice $inv): array

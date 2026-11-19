@@ -234,19 +234,18 @@ class PlatformClinicDirectoryService
         $tenant = Tenant::withoutGlobalScopes()->findOrFail($tenantId);
         $tenant->update(['status' => $status]);
 
-        SecurityAuditEvent::create([
-            'tenant_id' => $tenant->id,
-            'actor_type' => 'platform_operator',
-            'actor_id' => $actor->id,
-            'action' => 'platform.clinic.status_updated',
-            'resource_type' => 'tenant',
-            'resource_id' => (string) $tenant->id,
-            'context' => [
+        app(\App\Services\Audit\SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'platform_operator',
+            actorId: (int) $actor->id,
+            action: 'platform.clinic.status_updated',
+            tenantId: (int) $tenant->id,
+            resourceType: 'tenant',
+            resourceId: (string) $tenant->id,
+            context: [
                 'tenant_name' => $tenant->name,
                 'new_status' => $status,
-            ],
-            'occurred_at' => now(),
-        ]);
+            ]
+        );
 
         return $tenant;
     }

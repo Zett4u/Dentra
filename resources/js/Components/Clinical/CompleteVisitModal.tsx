@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
+import { extractAxiosError } from '@/lib/httpErrors';
 import { TreatmentLedgerRow, LedgerTotals } from './TreatmentLedger';
 
 export interface CompleteVisitModalProps {
@@ -119,9 +120,8 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
             } else {
                 setErrorMessage(response.data?.message || 'Failed to complete visit.');
             }
-        } catch (err: any) {
-            const msg = err.response?.data?.message || err.message || 'Error completing clinical visit.';
-            setErrorMessage(msg);
+        } catch (err: unknown) {
+            setErrorMessage(extractAxiosError(err, 'Error completing clinical visit.'));
         } finally {
             setIsSubmitting(false);
         }
@@ -133,6 +133,7 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
             className="fixed inset-0 z-[1100] flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 overflow-y-auto"
             role="dialog"
             aria-modal="true"
+            aria-labelledby="cwCompleteVisitTitle"
         >
             <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-2xl w-full overflow-hidden flex flex-col my-8 animate-in fade-in duration-200">
                 {/* Header */}
@@ -144,7 +145,7 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
                                 </svg>
                             </span>
-                            <h2 className="text-base font-bold text-slate-900">
+                            <h2 id="cwCompleteVisitTitle" className="text-base font-bold text-slate-900">
                                 Complete Visit & Discharge Patient
                             </h2>
                         </div>
@@ -157,8 +158,8 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
                         type="button"
                         onClick={onClose}
                         disabled={isSubmitting}
-                        className="text-slate-400 hover:text-slate-600 text-lg leading-none p-1 rounded-lg hover:bg-slate-100 transition-colors"
-                        aria-label="Close modal"
+                        className="text-slate-400 hover:text-slate-600 text-lg leading-none p-1 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
+                        aria-label="Close"
                     >
                         &times;
                     </button>
@@ -166,7 +167,7 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
 
                 <form onSubmit={handleSubmit} className="p-6 space-y-6 overflow-y-auto max-h-[80vh]">
                     {errorMessage && (
-                        <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl flex items-center gap-2">
+                        <div role="alert" className="p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl flex items-center gap-2">
                             <svg className="w-4 h-4 shrink-0 text-rose-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                             </svg>
@@ -456,7 +457,7 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
                                 </div>
 
                                 {schedulingType === 'fixed_one_hour' && (
-                                    <div className="w-1/2 text-xs">
+                                    <div className="w-full sm:w-1/2 text-xs">
                                         <label className="font-semibold text-slate-700 block mb-1">
                                             Preferred Start Time
                                         </label>

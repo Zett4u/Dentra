@@ -4,11 +4,13 @@ namespace App\Domains\Queue\Services;
 
 use App\Domains\Appointment\Services\CalendarChangePublisher;
 use App\Models\Branch;
+use App\Models\BranchMembership;
 use App\Models\DentistChairSession;
 use App\Models\DentistProfile;
 use App\Models\DentistStatusLog;
 use App\Models\PatientVisit;
 use App\Models\QueueTicket;
+use App\Models\TenantMembership;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use DomainException;
@@ -54,14 +56,43 @@ class DoctorStatusService
         }
 
         return DB::transaction(function () use ($tenantId, $branchId, $dentistUserId, $newStatus, $actor, $notes) {
-            $profile = DentistProfile::where('tenant_id', $tenantId)
+            $hasTenantMembership = TenantMembership::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
                 ->where('user_id', $dentistUserId)
                 ->where('status', 'active')
+                ->exists();
+
+            if (! $hasTenantMembership) {
+                throw new DomainException('Practitioner does not hold active membership in this clinic.');
+            }
+
+            $tenantTracksBranches = BranchMembership::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->exists();
+
+            if ($tenantTracksBranches) {
+                $hasBranchMembership = BranchMembership::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('branch_id', $branchId)
+                    ->where('user_id', $dentistUserId)
+                    ->where('status', 'active')
+                    ->exists();
+
+                if (! $hasBranchMembership) {
+                    throw new DomainException('Practitioner does not hold active membership in this branch.');
+                }
+            }
+
+            $profile = DentistProfile::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('user_id', $dentistUserId)
+                ->where('status', 'active')
+                ->where('verification_status', 'verified')
                 ->lockForUpdate()
                 ->first();
 
             if (! $profile) {
-                throw new DomainException('Dentist profile not found or inactive.');
+                throw new DomainException('Verified active dentist profile not found.');
             }
 
             $oldStatus = $profile->queue_status ?? 'available';
@@ -91,7 +122,7 @@ class DoctorStatusService
                 $hasActiveConsultation = QueueTicket::where('tenant_id', $tenantId)
                     ->where('branch_id', $branchId)
                     ->where('dentist_user_id', $dentistUserId)
-                    ->whereDate('queue_date', $today)
+                    ->where('queue_date', $today)
                     ->where('status', 'current')
                     ->exists();
 
@@ -116,17 +147,20 @@ class DoctorStatusService
                 $currentTickets = QueueTicket::where('tenant_id', $tenantId)
                     ->where('branch_id', $branchId)
                     ->where('dentist_user_id', $dentistUserId)
-                    ->whereDate('queue_date', $today)
+                    ->where('queue_date', $today)
                     ->where('status', 'current')
                     ->lockForUpdate()
                     ->get();
 
                 foreach ($currentTickets as $ticket) {
                     if ($ticket->visit_id) {
-                        PatientVisit::where('id', $ticket->visit_id)->update([
-                            'status' => 'interrupted',
-                            'notes' => trim(($ticket->notes ?? '')." [Interrupted: Doctor transitioned to {$newStatus}]"),
-                        ]);
+                        PatientVisit::withoutGlobalScopes()
+                            ->where('tenant_id', $tenantId)
+                            ->where('id', $ticket->visit_id)
+                            ->update([
+                                'status' => 'interrupted',
+                                'notes' => trim(($ticket->notes ?? '')." [Interrupted: Doctor transitioned to {$newStatus}]"),
+                            ]);
                     }
 
                     $ticket->update([

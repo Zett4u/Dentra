@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
+import { Modal } from '@/Components/ui/Modal';
+import { extractAxiosError } from '@/lib/httpErrors';
 import { DEFAULT_SCHEDULE, type DentistBranchSchedule, type FoundationBranch, type FoundationDentist } from './types';
 
 interface DentistScheduleModalProps {
@@ -33,9 +35,8 @@ export const DentistScheduleModal: React.FC<DentistScheduleModalProps> = ({
         setLocalError(null);
     }, [dentist, branches]);
 
-    if (!dentist) return null;
-
     const handleBranchChange = (newBranchId: number) => {
+        if (!dentist) return;
         setScheduleBranchId(newBranchId);
         const existing = dentist.schedules?.find((s) => s.branch_id === newBranchId);
         setScheduleForm(existing ? { ...existing } : DEFAULT_SCHEDULE(newBranchId));
@@ -44,6 +45,7 @@ export const DentistScheduleModal: React.FC<DentistScheduleModalProps> = ({
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
+        if (!dentist) return;
         setLocalError(null);
 
         const dayCodes = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
@@ -85,38 +87,28 @@ export const DentistScheduleModal: React.FC<DentistScheduleModalProps> = ({
                 onClose();
             }
         } catch (err: unknown) {
-            const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
-            setLocalError(msg || 'Failed to save doctor schedule.');
-            onError(msg || 'Failed to save doctor schedule.');
+            const msg = extractAxiosError(err, 'Failed to save doctor schedule.');
+            setLocalError(msg);
+            onError(msg);
         } finally {
             setIsSubmitting(false);
         }
     };
 
     return (
-        <div
-            data-testid="dentist-schedule-modal"
-            className="fixed inset-0 z-[1100] flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="dentist-schedule-title"
+        <Modal
+            isOpen={Boolean(dentist)}
+            onClose={onClose}
+            title={dentist ? `Branch Weekly Working Hours · ${dentist.name}` : 'Branch Weekly Working Hours'}
+            subtitle="Configure working days, shift hours, lunch break, and appointment slot duration per branch."
+            size="xl"
+            testId="dentist-schedule-modal"
+            closeOnBackdropClick={!isSubmitting}
+            closeOnEscape={!isSubmitting}
+            panelClassName="max-h-[90vh] overflow-y-auto"
         >
-            <div className="bg-white rounded-2xl max-w-xl w-full p-6 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto">
-                <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                    <div>
-                        <h3 id="dentist-schedule-title" className="text-base font-bold text-slate-900">
-                            Branch Weekly Working Hours · {dentist.name}
-                        </h3>
-                        <p className="text-xs text-slate-500">
-                            Configure working days, shift hours, lunch break, and appointment slot duration per branch.
-                        </p>
-                    </div>
-                    <button type="button" onClick={onClose} className="text-slate-400 hover:text-slate-600" aria-label="Close modal">
-                        <i className="bi bi-x-lg" />
-                    </button>
-                </div>
-
-                <form onSubmit={handleSubmit} className="space-y-4 mt-4 text-xs">
+            {dentist && (
+                <form onSubmit={handleSubmit} className="space-y-4 text-xs">
                     {localError && (
                         <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
                             {localError}
@@ -328,8 +320,8 @@ export const DentistScheduleModal: React.FC<DentistScheduleModalProps> = ({
                         </button>
                     </div>
                 </form>
-            </div>
-        </div>
+            )}
+        </Modal>
     );
 };
 

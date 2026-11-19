@@ -17,6 +17,8 @@ interface EffectiveAccess
 
     public function hasEntitlement(string $featureKey): bool;
 
+    public function hasFeature(string $feature): bool;
+
     public function getEntitlements(): array;
 
     public function getPlanCode(): string;

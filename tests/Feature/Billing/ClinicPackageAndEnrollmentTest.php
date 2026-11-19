@@ -33,6 +33,7 @@ class ClinicPackageAndEnrollmentTest extends TestCase
     private User $dentistA;
     private User $staffA;
     private User $dentistB;
+    private User $staffB;
     private Patient $patientA;
     private PatientCryptoService $cryptoService;
 
@@ -144,6 +145,30 @@ class ClinicPackageAndEnrollmentTest extends TestCase
             'branch_id' => $this->branchB->id,
             'user_id' => $this->dentistB->id,
             'role' => 'doctor',
+            'status' => 'active',
+        ]);
+
+        $this->staffB = User::create([
+            'first_name' => 'Bianca',
+            'last_name' => 'Staff',
+            'email' => 'bianca.staff.' . uniqid() . '@example.com',
+            'password' => bcrypt('password'),
+            'role' => 'staff',
+            'status' => 'active',
+        ]);
+
+        TenantMembership::create([
+            'tenant_id' => $this->tenantB->id,
+            'user_id' => $this->staffB->id,
+            'role' => 'staff',
+            'status' => 'active',
+        ]);
+
+        BranchMembership::create([
+            'tenant_id' => $this->tenantB->id,
+            'branch_id' => $this->branchB->id,
+            'user_id' => $this->staffB->id,
+            'role' => 'staff',
             'status' => 'active',
         ]);
 
@@ -268,8 +293,19 @@ class ClinicPackageAndEnrollmentTest extends TestCase
             ])
             ->assertStatus(201);
 
+        // Doctor without billing.write is rejected with 403 (SEC-FIN-01 / S6-P0-01)
         $this->setTenantContext($this->tenantB, $this->branchB, $this->dentistB);
         $this->actingAs($this->dentistB)
+            ->postJson('/app/billing/packages', [
+                'package_name' => 'Standard Cleaning Package',
+                'payment_type' => 'Full Payment',
+                'contract_amount' => 3500.00,
+            ])
+            ->assertStatus(403);
+
+        // Tenant B billing-authorized staff can create same package name in Tenant B
+        $this->setTenantContext($this->tenantB, $this->branchB, $this->staffB);
+        $this->actingAs($this->staffB)
             ->postJson('/app/billing/packages', [
                 'package_name' => 'Standard Cleaning Package',
                 'payment_type' => 'Full Payment',
@@ -582,7 +618,7 @@ class ClinicPackageAndEnrollmentTest extends TestCase
             'created_by' => $this->staffA->id,
         ]);
 
-        // Tenant B dentist attempts to view or modify Tenant A package
+        // Tenant B doctor without billing.write is blocked with 403 (SEC-FIN-01 / S6-P0-05)
         $this->setTenantContext($this->tenantB, $this->branchB, $this->dentistB);
 
         $this->actingAs($this->dentistB)
@@ -591,10 +627,26 @@ class ClinicPackageAndEnrollmentTest extends TestCase
                 'payment_type' => 'Installment',
                 'contract_amount' => 1000.00,
             ])
+            ->assertStatus(403);
+
+        $this->actingAs($this->dentistB)
+            ->postJson("/app/patients/{$this->patientA->id}/packages/enroll", [
+                'package_id' => $packageA->id,
+            ])
+            ->assertStatus(403);
+
+        // Tenant B billing-authorized staff still fails closed with 404 across tenant boundaries
+        $this->setTenantContext($this->tenantB, $this->branchB, $this->staffB);
+
+        $this->actingAs($this->staffB)
+            ->putJson("/app/billing/packages/{$packageA->id}", [
+                'package_name' => 'Hacked Package Name',
+                'payment_type' => 'Installment',
+                'contract_amount' => 1000.00,
+            ])
             ->assertStatus(404);
 
-        // Tenant B cannot enroll Tenant A patient
-        $this->actingAs($this->dentistB)
+        $this->actingAs($this->staffB)
             ->postJson("/app/patients/{$this->patientA->id}/packages/enroll", [
                 'package_id' => $packageA->id,
             ])

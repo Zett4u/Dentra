@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
+import { Modal } from '@/Components/ui/Modal';
+import { extractAxiosError } from '@/lib/httpErrors';
 import type { FoundationDentist } from './types';
 
 interface DentistCredentialsModalProps {
@@ -37,10 +39,9 @@ export const DentistCredentialsModal: React.FC<DentistCredentialsModalProps> = (
         setLeaveDatesInput((dentist.leave_dates ?? []).join(', '));
     }, [dentist]);
 
-    if (!dentist) return null;
-
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
+        if (!dentist) return;
         setIsSubmitting(true);
         const parsedLeaveDates = leaveDatesInput
             .split(',')
@@ -63,51 +64,44 @@ export const DentistCredentialsModal: React.FC<DentistCredentialsModalProps> = (
                 onClose();
             }
         } catch (err: unknown) {
-            const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
-            onError(msg || 'Failed to update dentist credentials.');
+            onError(extractAxiosError(err, 'Failed to update dentist credentials.'));
         } finally {
             setIsSubmitting(false);
         }
     };
 
     return (
-        <div
-            data-testid="dentist-credentials-modal"
-            className="fixed inset-0 z-[1100] flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="dentist-credentials-title"
+        <Modal
+            isOpen={Boolean(dentist)}
+            onClose={onClose}
+            title="Doctor Credentials (PRC) & Leave"
+            subtitle={dentist?.name}
+            size="md"
+            testId="dentist-credentials-modal"
+            closeOnBackdropClick={!isSubmitting}
+            closeOnEscape={!isSubmitting}
+            panelClassName="max-h-[90vh] overflow-y-auto"
+            bodyClassName="space-y-4"
         >
-            <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto">
-                <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                    <div>
-                        <h3 id="dentist-credentials-title" className="text-base font-bold text-slate-900">
-                            Doctor Credentials (PRC) &amp; Leave
-                        </h3>
-                        <p className="text-xs text-slate-500">{dentist.name}</p>
+            {dentist && (
+                <>
+                    <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 px-3 py-2 text-[11px] text-indigo-950 flex items-start gap-2">
+                        <i className="bi bi-shield-check text-indigo-600 mt-0.5 shrink-0" />
+                        <span>
+                            Credential verification records internal Clinic Owner / Administrator review of the practitioner&apos;s submitted PRC license and PTR evidence (not a live external PRC registry query).
+                        </span>
                     </div>
-                    <button type="button" onClick={onClose} className="text-slate-400 hover:text-slate-600" aria-label="Close modal">
-                        <i className="bi bi-x-lg" />
-                    </button>
-                </div>
 
-                <div className="mt-3 rounded-xl border border-indigo-200 bg-indigo-50/70 px-3 py-2 text-[11px] text-indigo-950 flex items-start gap-2">
-                    <i className="bi bi-shield-check text-indigo-600 mt-0.5 shrink-0" />
-                    <span>
-                        Credential verification records internal Clinic Owner / Administrator review of the practitioner&apos;s submitted PRC license and PTR evidence (not a live external PRC registry query).
-                    </span>
-                </div>
+                    {dentist.verification_status === 'rejected' && dentist.rejection_reason && (
+                        <div
+                            data-testid="modal-dentist-rejection-reason"
+                            className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] text-rose-900"
+                        >
+                            <strong>Prior Rejection Reason:</strong> {dentist.rejection_reason}
+                        </div>
+                    )}
 
-                {dentist.verification_status === 'rejected' && dentist.rejection_reason && (
-                    <div
-                        data-testid="modal-dentist-rejection-reason"
-                        className="mt-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] text-rose-900"
-                    >
-                        <strong>Prior Rejection Reason:</strong> {dentist.rejection_reason}
-                    </div>
-                )}
-
-                <form onSubmit={handleSubmit} className="space-y-4 mt-4">
+                    <form onSubmit={handleSubmit} className="space-y-4">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
                             <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
@@ -237,8 +231,9 @@ export const DentistCredentialsModal: React.FC<DentistCredentialsModalProps> = (
                         </button>
                     </div>
                 </form>
-            </div>
-        </div>
+                </>
+            )}
+        </Modal>
     );
 };
 

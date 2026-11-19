@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, router, usePage } from '@inertiajs/react';
 import { CalendarEventProps, getStatusColorClasses } from './AppointmentEvent';
 import type { SharedInertiaProps } from '@/types/inertia';
+import { getCsrfToken } from '@/lib/csrf';
+import { extractAxiosError, safeJson } from '@/lib/httpErrors';
 
 interface AppointmentQuickViewProps {
     isOpen: boolean;
@@ -109,6 +111,22 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
     const [showNoShowModal, setShowNoShowModal] = useState(false);
     const [noShowNotes, setNoShowNotes] = useState('');
 
+    const showCancelModalRef = useRef(showCancelModal);
+    const showNoShowModalRef = useRef(showNoShowModal);
+    const onCloseRef = useRef(onClose);
+
+    useEffect(() => {
+        showCancelModalRef.current = showCancelModal;
+    }, [showCancelModal]);
+
+    useEffect(() => {
+        showNoShowModalRef.current = showNoShowModal;
+    }, [showNoShowModal]);
+
+    useEffect(() => {
+        onCloseRef.current = onClose;
+    }, [onClose]);
+
     useEffect(() => {
         setActiveTab('details');
         setBillingData(null);
@@ -136,18 +154,18 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
 
         const handleKeyDown = (e: KeyboardEvent) => {
             if (e.key === 'Escape') {
-                if (showCancelModal) {
+                if (showCancelModalRef.current) {
                     e.preventDefault();
                     setShowCancelModal(false);
                     return;
                 }
-                if (showNoShowModal) {
+                if (showNoShowModalRef.current) {
                     e.preventDefault();
                     setShowNoShowModal(false);
                     return;
                 }
                 e.preventDefault();
-                onClose();
+                onCloseRef.current();
             }
         };
 
@@ -159,7 +177,7 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                 previousFocusRef.current.focus();
             }
         };
-    }, [isOpen, showCancelModal, showNoShowModal, onClose]);
+    }, [isOpen]);
 
     // Check if appointment is in the past for No-Show eligibility
     const isPastAppointment = useMemo(() => {
@@ -204,11 +222,14 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
             },
         })
             .then(async (res) => {
-                const json = (await res.json().catch(() => ({}))) as BillingSummaryResponse & { message?: string };
-                if (!res.ok) {
-                    throw new Error(json.message || 'Unable to load billing summary.');
+                const parsed = await safeJson<BillingSummaryResponse & { message?: string }>(res);
+                if (!parsed.ok) {
+                    throw new Error(parsed.data?.message || parsed.errorMessage || 'Unable to load billing summary.');
                 }
-                return json;
+                if (!parsed.data) {
+                    throw new Error('Unable to load billing summary.');
+                }
+                return parsed.data;
             })
             .then((json) => {
                 if (!isMounted) return;
@@ -218,7 +239,7 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
             .catch((err: unknown) => {
                 if (!isMounted) return;
                 setBillingLoading(false);
-                setBillingError(err instanceof Error ? err.message : 'Unable to load billing summary.');
+                setBillingError(extractAxiosError(err, 'Unable to load billing summary.'));
             });
 
         return () => {
@@ -300,13 +321,6 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
         .map((part) => part.charAt(0).toUpperCase())
         .join('');
 
-    const getCsrfToken = (): string => {
-        const meta = document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement | null;
-        if (meta?.content) return meta.content;
-        const match = document.cookie.match(/XSRF-TOKEN=([^;]+)/);
-        return match && match[1] ? decodeURIComponent(match[1]) : '';
-    };
-
     // Action Handlers
     const handleConfirm = async () => {
         if (isSubmitting) return;
@@ -329,20 +343,20 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                 }),
             });
 
-            const data = await res.json();
-            if (!res.ok) {
-                if (res.status === 409) {
+            const parsed = await safeJson<{ message?: string; appointment?: CalendarEventProps }>(res);
+            if (!parsed.ok) {
+                if (parsed.status === 409) {
                     throw new Error('Appointment was modified by another staff member. Please refresh.');
                 }
-                throw new Error(data.message || 'Failed to confirm appointment.');
+                throw new Error(parsed.data?.message || parsed.errorMessage || 'Failed to confirm appointment.');
             }
 
             setActionSuccess('Appointment confirmed successfully.');
-            if (onStatusChanged && data.appointment) {
-                onStatusChanged(data.appointment);
+            if (onStatusChanged && parsed.data?.appointment) {
+                onStatusChanged(parsed.data.appointment);
             }
         } catch (err: unknown) {
-            setActionError(err instanceof Error ? err.message : 'An unexpected error occurred.');
+            setActionError(extractAxiosError(err, 'An unexpected error occurred.'));
         } finally {
             setIsSubmitting(false);
         }
@@ -371,21 +385,21 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                 }),
             });
 
-            const data = await res.json();
-            if (!res.ok) {
-                if (res.status === 409) {
+            const parsed = await safeJson<{ message?: string; appointment?: CalendarEventProps }>(res);
+            if (!parsed.ok) {
+                if (parsed.status === 409) {
                     throw new Error('Appointment was modified by another staff member. Please refresh.');
                 }
-                throw new Error(data.message || 'Failed to cancel appointment.');
+                throw new Error(parsed.data?.message || parsed.errorMessage || 'Failed to cancel appointment.');
             }
 
             setShowCancelModal(false);
             setActionSuccess('Appointment cancelled successfully.');
-            if (onStatusChanged && data.appointment) {
-                onStatusChanged(data.appointment);
+            if (onStatusChanged && parsed.data?.appointment) {
+                onStatusChanged(parsed.data.appointment);
             }
         } catch (err: unknown) {
-            setActionError(err instanceof Error ? err.message : 'An unexpected error occurred.');
+            setActionError(extractAxiosError(err, 'An unexpected error occurred.'));
         } finally {
             setIsSubmitting(false);
         }
@@ -413,21 +427,21 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                 }),
             });
 
-            const data = await res.json();
-            if (!res.ok) {
-                if (res.status === 409) {
+            const parsed = await safeJson<{ message?: string; appointment?: CalendarEventProps }>(res);
+            if (!parsed.ok) {
+                if (parsed.status === 409) {
                     throw new Error('Appointment was modified by another staff member. Please refresh.');
                 }
-                throw new Error(data.message || 'Failed to mark appointment as no-show.');
+                throw new Error(parsed.data?.message || parsed.errorMessage || 'Failed to mark appointment as no-show.');
             }
 
             setShowNoShowModal(false);
             setActionSuccess('Appointment marked as no-show.');
-            if (onStatusChanged && data.appointment) {
-                onStatusChanged(data.appointment);
+            if (onStatusChanged && parsed.data?.appointment) {
+                onStatusChanged(parsed.data.appointment);
             }
         } catch (err: unknown) {
-            setActionError(err instanceof Error ? err.message : 'An unexpected error occurred.');
+            setActionError(extractAxiosError(err, 'An unexpected error occurred.'));
         } finally {
             setIsSubmitting(false);
         }
@@ -451,14 +465,14 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                 },
             });
 
-            const data = await res.json().catch(() => ({}));
-            if (!res.ok) {
-                throw new Error(data.message || 'Unable to queue appointment reminder email.');
+            const parsed = await safeJson<{ message?: string }>(res);
+            if (!parsed.ok) {
+                throw new Error(parsed.data?.message || parsed.errorMessage || 'Unable to queue appointment reminder email.');
             }
 
-            setActionSuccess(data.message || 'Appointment reminder email queued successfully.');
+            setActionSuccess(parsed.data?.message || 'Appointment reminder email queued successfully.');
         } catch (err: unknown) {
-            setActionError(err instanceof Error ? err.message : 'Failed to send appointment reminder.');
+            setActionError(extractAxiosError(err, 'Failed to send appointment reminder.'));
         } finally {
             setIsSubmitting(false);
         }
@@ -495,9 +509,10 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                 }),
             });
 
-            const data = await res.json().catch(() => ({}));
-            if (!res.ok) {
-                throw new Error(data.error || data.message || 'Failed to check patient into queue.');
+            const parsed = await safeJson<Record<string, unknown> & { error?: string; message?: string; queue_code?: string }>(res);
+            const data = parsed.data ?? {};
+            if (!parsed.ok) {
+                throw new Error(data.error || data.message || parsed.errorMessage || 'Failed to check patient into queue.');
             }
 
             setActionSuccess(
@@ -515,7 +530,7 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
             }
             onCheckedIn?.(data);
         } catch (err: unknown) {
-            setActionError(err instanceof Error ? err.message : 'Unable to check in patient.');
+            setActionError(extractAxiosError(err, 'Unable to check in patient.'));
         } finally {
             setIsSubmitting(false);
         }
@@ -539,22 +554,22 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                 },
             });
 
-            const data = await res.json().catch(() => ({}));
-            if (!res.ok) {
-                throw new Error(data.message || 'Failed to start clinical encounter.');
+            const parsed = await safeJson<{ message?: string; appointment?: CalendarEventProps; redirect_url?: string }>(res);
+            if (!parsed.ok) {
+                throw new Error(parsed.data?.message || parsed.errorMessage || 'Failed to start clinical encounter.');
             }
 
-            if (onStatusChanged && data.appointment) {
-                onStatusChanged(data.appointment);
+            if (onStatusChanged && parsed.data?.appointment) {
+                onStatusChanged(parsed.data.appointment);
             }
 
-            if (typeof data.redirect_url === 'string' && data.redirect_url) {
-                router.visit(data.redirect_url);
+            if (typeof parsed.data?.redirect_url === 'string' && parsed.data.redirect_url) {
+                router.visit(parsed.data.redirect_url);
                 return;
             }
             setActionSuccess('Clinical encounter started.');
         } catch (err: unknown) {
-            setActionError(err instanceof Error ? err.message : 'Unable to start clinical encounter.');
+            setActionError(extractAxiosError(err, 'Unable to start clinical encounter.'));
         } finally {
             setIsSubmitting(false);
         }
@@ -579,17 +594,22 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
     return (
         <div
             data-testid="appointmentQuickViewModal"
-            className="fixed inset-0 z-[1100] flex justify-end bg-slate-900/50 backdrop-blur-[2px] transition-opacity"
+            className="fixed inset-0 z-[1100] flex items-end justify-center sm:items-stretch sm:justify-end bg-slate-900/50 backdrop-blur-[2px] transition-opacity"
             role="dialog"
             aria-modal="true"
             aria-labelledby="quickViewTitle"
             onClick={onClose}
         >
-            {/* Right-Hand Slide-Over Details Drawer (Legacy V1 #detailsDrawer: 520px on desktop, 100vw on mobile) */}
+            {/* Right-Hand Slide-Over Details Drawer (Mobile: max-h-[90dvh] Bottom Sheet, Desktop: 480-540px slide-over) */}
             <div
-                className="relative flex h-dvh w-full max-w-full flex-col overflow-hidden border-l border-slate-200 bg-white shadow-[-10px_0_40px_rgba(15,23,42,0.18)] sm:w-[480px] md:w-[540px]"
+                className="relative flex w-full max-w-full flex-col overflow-hidden bg-white shadow-[-10px_0_40px_rgba(15,23,42,0.18)] max-h-[90dvh] rounded-t-3xl border-t border-slate-200 sm:rounded-none sm:border-t-0 sm:border-l sm:h-dvh sm:max-h-none sm:w-[480px] md:w-[540px]"
                 onClick={(e) => e.stopPropagation()}
             >
+                {/* Mobile Drag Handle Indicator */}
+                <div className="flex justify-center pt-2.5 pb-1 sm:hidden cursor-grab active:cursor-grabbing bg-[#0e2238] rounded-t-3xl">
+                    <div className="h-1.5 w-12 rounded-full bg-slate-400/60" aria-hidden="true" />
+                </div>
+
                 {/* Header with Deep Navy Background */}
                 <div className="flex shrink-0 items-center justify-between bg-[#0e2238] px-4 py-3.5 text-white sm:px-6">
                     <div className="flex min-w-0 items-center gap-2.5">
@@ -627,6 +647,7 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                             <button
                                 type="button"
                                 onClick={() => setActionError(null)}
+                                aria-label="Dismiss error"
                                 className="text-rose-500 hover:text-rose-700"
                             >
                                 <i className="bi bi-x" aria-hidden="true" />
@@ -908,13 +929,13 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                     )}
                 </div>
 
-                {/* Sticky Footer Actions */}
-                <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-4 py-3 sm:px-6">
+                {/* Sticky Footer Actions (Safe-area aware with >= 44px touch targets on mobile) */}
+                <div className="sticky bottom-0 z-10 flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50/95 px-4 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] sm:pb-3 sm:px-6">
                     <div className="flex items-center gap-2">
                         {appointment.patient_id ? (
                             <Link
                                 href={`/app/patients?patient_id=${appointment.patient_id}`}
-                                className="inline-flex min-h-8 items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold text-[#122a50] transition hover:bg-slate-200/60"
+                                className="inline-flex min-h-[44px] sm:min-h-8 items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold text-[#122a50] transition hover:bg-slate-200/60"
                             >
                                 <i className="bi bi-folder2-open" aria-hidden="true" />
                                 <span>View Patient Record</span>
@@ -939,7 +960,7 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                                 data-testid="btnQuickViewStartVisit"
                                 disabled={isSubmitting}
                                 onClick={handleStartVisit}
-                                className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-[#2897b3] px-3 py-1.5 text-xs font-bold text-white shadow-2xs transition hover:bg-[#1f7d95] disabled:opacity-50"
+                                className="inline-flex min-h-[44px] sm:min-h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-[#2897b3] px-3 py-1.5 text-xs font-bold text-white shadow-2xs transition hover:bg-[#1f7d95] disabled:opacity-50"
                             >
                                 <i className="bi bi-play-circle-fill text-[12px]" aria-hidden="true" />
                                 <span>{isSubmitting ? 'Opening...' : 'Start Visit'}</span>
@@ -953,7 +974,7 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                                 data-testid="btnQuickViewCheckIn"
                                 disabled={isSubmitting}
                                 onClick={handleCheckIn}
-                                className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white shadow-2xs transition hover:bg-indigo-700 disabled:opacity-50"
+                                className="inline-flex min-h-[44px] sm:min-h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white shadow-2xs transition hover:bg-indigo-700 disabled:opacity-50"
                             >
                                 <i className="bi bi-person-check-fill text-[12px]" aria-hidden="true" />
                                 <span>{isSubmitting ? 'Checking In...' : 'Check In'}</span>
@@ -967,7 +988,7 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                                 data-testid="btnQuickViewConfirm"
                                 disabled={isSubmitting}
                                 onClick={handleConfirm}
-                                className="inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-bold text-white shadow-2xs transition hover:bg-teal-700 disabled:opacity-50"
+                                className="inline-flex min-h-[44px] sm:min-h-8 items-center gap-1.5 rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-bold text-white shadow-2xs transition hover:bg-teal-700 disabled:opacity-50"
                             >
                                 <i className="bi bi-check2-circle text-[12px]" aria-hidden="true" />
                                 <span>{isSubmitting ? 'Confirming...' : 'Confirm'}</span>
@@ -981,7 +1002,7 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                                 data-testid="btnQuickViewSendReminder"
                                 disabled={isSubmitting}
                                 onClick={handleSendReminder}
-                                className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-sky-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-sky-800 shadow-2xs transition hover:border-sky-400 hover:bg-sky-50 disabled:opacity-50"
+                                className="inline-flex min-h-[44px] sm:min-h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-sky-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-sky-800 shadow-2xs transition hover:border-sky-400 hover:bg-sky-50 disabled:opacity-50"
                             >
                                 <i className="bi bi-envelope-paper text-[11px]" aria-hidden="true" />
                                 <span>Send Reminder</span>
@@ -994,8 +1015,11 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                                 type="button"
                                 data-testid="btnQuickViewCancel"
                                 disabled={isSubmitting}
-                                onClick={() => setShowCancelModal(true)}
-                                className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-rose-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-rose-700 shadow-2xs transition hover:border-rose-400 hover:bg-rose-50 disabled:opacity-50"
+                                onClick={() => {
+                                    if (isSubmitting) return;
+                                    setShowCancelModal(true);
+                                }}
+                                className="inline-flex min-h-[44px] sm:min-h-8 items-center gap-1.5 rounded-lg border border-rose-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-rose-700 shadow-2xs transition hover:border-rose-400 hover:bg-rose-50 disabled:opacity-50"
                             >
                                 <i className="bi bi-x-circle text-[11px]" aria-hidden="true" />
                                 <span>Cancel</span>
@@ -1008,8 +1032,11 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                                 type="button"
                                 data-testid="btnQuickViewNoShow"
                                 disabled={isSubmitting}
-                                onClick={() => setShowNoShowModal(true)}
-                                className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-amber-800 shadow-2xs transition hover:border-amber-400 hover:bg-amber-50 disabled:opacity-50"
+                                onClick={() => {
+                                    if (isSubmitting) return;
+                                    setShowNoShowModal(true);
+                                }}
+                                className="inline-flex min-h-[44px] sm:min-h-8 items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-amber-800 shadow-2xs transition hover:border-amber-400 hover:bg-amber-50 disabled:opacity-50"
                             >
                                 <i className="bi bi-person-x text-[11px]" aria-hidden="true" />
                                 <span>No-Show</span>
@@ -1022,6 +1049,7 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                             data-testid="btnQuickViewReschedule"
                             disabled={!isEligibleForReschedule || isSubmitting}
                             onClick={() => {
+                                if (isSubmitting) return;
                                 if (isEligibleForReschedule && onReschedule) {
                                     onReschedule(appointment);
                                 }
@@ -1036,7 +1064,7 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                                     : `Cannot reschedule ${styling.label.toLowerCase()} appointments`
                             }
                             className={[
-                                'inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition',
+                                'inline-flex min-h-[44px] sm:min-h-8 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition',
                                 isEligibleForReschedule && !isSubmitting
                                     ? 'cursor-pointer border-slate-300 bg-white text-[#122a50] shadow-2xs hover:border-[#122a50] hover:bg-slate-100'
                                     : 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400',
@@ -1052,7 +1080,7 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                                 type="button"
                                 data-testid="btnQuickViewMore"
                                 onClick={() => setShowMoreMenu((prev) => !prev)}
-                                className="inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-100"
+                                className="inline-flex min-h-[44px] sm:min-h-8 cursor-pointer items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-100"
                                 aria-expanded={showMoreMenu}
                                 aria-label="More Options"
                             >
@@ -1063,13 +1091,13 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                             {showMoreMenu && (
                                 <div
                                     data-testid="quickViewMoreMenu"
-                                    className="absolute right-0 bottom-10 z-20 w-48 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 shadow-xl"
+                                    className="absolute right-0 bottom-12 sm:bottom-10 z-20 w-48 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 shadow-xl"
                                 >
                                     <button
                                         type="button"
                                         data-testid="btnQuickViewCopyLink"
                                         onClick={handleCopyLink}
-                                        className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                                        className="flex w-full cursor-pointer items-center gap-2 px-3 py-2.5 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[44px] sm:min-h-8"
                                     >
                                         <i className="bi bi-link-45deg text-sm text-[#122a50]" aria-hidden="true" />
                                         <span>Copy Link</span>
@@ -1082,7 +1110,7 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                                                 setShowMoreMenu(false);
                                                 onDuplicate(appointment);
                                             }}
-                                            className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                                            className="flex w-full cursor-pointer items-center gap-2 px-3 py-2.5 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[44px] sm:min-h-8"
                                         >
                                             <i className="bi bi-copy text-xs text-[#c5a059]" aria-hidden="true" />
                                             <span>Duplicate</span>
@@ -1097,7 +1125,7 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                             ref={closeBtnRef}
                             type="button"
                             onClick={onClose}
-                            className="min-h-8 cursor-pointer rounded-lg bg-[#122a50] px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#0e2238]"
+                            className="min-h-[44px] sm:min-h-8 cursor-pointer rounded-lg bg-[#122a50] px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#0e2238]"
                         >
                             Close
                         </button>
@@ -1122,18 +1150,29 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                         className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl sm:p-6"
                         onClick={(e) => e.stopPropagation()}
                     >
-                        <div className="flex items-center gap-3">
-                            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-100 text-rose-600">
-                                <i className="bi bi-exclamation-octagon text-lg" aria-hidden="true" />
-                            </span>
-                            <div>
-                                <h3 id="cancelModalTitle" className="text-base font-bold text-slate-900">
-                                    Cancel Appointment
-                                </h3>
-                                <p className="text-xs text-slate-500">
-                                    {appointment.patient_name} — {appointment.time_label} ({scheduleDate})
-                                </p>
+                        <div className="flex items-start justify-between gap-3">
+                            <div className="flex items-center gap-3">
+                                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-100 text-rose-600">
+                                    <i className="bi bi-exclamation-octagon text-lg" aria-hidden="true" />
+                                </span>
+                                <div>
+                                    <h3 id="cancelModalTitle" className="text-base font-bold text-slate-900">
+                                        Cancel Appointment
+                                    </h3>
+                                    <p className="text-xs text-slate-500">
+                                        {appointment.patient_name} — {appointment.time_label} ({scheduleDate})
+                                    </p>
+                                </div>
                             </div>
+                            <button
+                                type="button"
+                                onClick={() => setShowCancelModal(false)}
+                                disabled={isSubmitting}
+                                aria-label="Close"
+                                className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-600 disabled:opacity-50"
+                            >
+                                <i className="bi bi-x-lg text-xs" aria-hidden="true" />
+                            </button>
                         </div>
 
                         <div className="mt-4 space-y-3">
@@ -1219,18 +1258,29 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                         className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl sm:p-6"
                         onClick={(e) => e.stopPropagation()}
                     >
-                        <div className="flex items-center gap-3">
-                            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-700">
-                                <i className="bi bi-person-x text-lg" aria-hidden="true" />
-                            </span>
-                            <div>
-                                <h3 id="noShowModalTitle" className="text-base font-bold text-slate-900">
-                                    Mark as No-Show
-                                </h3>
-                                <p className="text-xs text-slate-500">
-                                    {appointment.patient_name} — {appointment.time_label} ({scheduleDate})
-                                </p>
+                        <div className="flex items-start justify-between gap-3">
+                            <div className="flex items-center gap-3">
+                                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-700">
+                                    <i className="bi bi-person-x text-lg" aria-hidden="true" />
+                                </span>
+                                <div>
+                                    <h3 id="noShowModalTitle" className="text-base font-bold text-slate-900">
+                                        Mark as No-Show
+                                    </h3>
+                                    <p className="text-xs text-slate-500">
+                                        {appointment.patient_name} — {appointment.time_label} ({scheduleDate})
+                                    </p>
+                                </div>
                             </div>
+                            <button
+                                type="button"
+                                onClick={() => setShowNoShowModal(false)}
+                                disabled={isSubmitting}
+                                aria-label="Close"
+                                className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-600 disabled:opacity-50"
+                            >
+                                <i className="bi bi-x-lg text-xs" aria-hidden="true" />
+                            </button>
                         </div>
 
                         <p className="mt-3 text-xs leading-relaxed text-slate-600">

@@ -747,13 +747,26 @@ class Gate5CommunicationAndIntegrationTest extends TestCase
     // =========================================================================
     public function test_g5_19_server_side_code_exchange_flow_issues_sanctum_token(): void
     {
+        $this->tenant->update(['xoftware_org_id' => 'org_uuid_g5_19']);
         $authCode = 'xoft_code_'.Str::random(32);
+        $nonce = 'nonce_g5_19_'.Str::random(16);
+        $state = 'csrf_state_xyz';
+        $codeVerifier = 'pkce_verifier_g5_19_'.Str::random(32);
+
         $jwt = $this->createSignedJwt([
             'iss' => 'https://identity.xoftware.app',
-            'aud' => config('app.url'),
+            'aud' => 'clinic_test_client',
             'sub' => 'xoft_user_universal_42',
             'name' => 'Alice Universal',
             'email' => 'alice@xoftware.app',
+            'nonce' => $nonce,
+            'organizations' => [
+                [
+                    'uuid' => 'org_uuid_g5_19',
+                    'role' => 'staff',
+                    'status' => 'active',
+                ],
+            ],
             'exp' => now()->addMinutes(5)->timestamp,
             'iat' => now()->timestamp,
             'jti' => 'jti-exchange-1',
@@ -776,10 +789,22 @@ class Gate5CommunicationAndIntegrationTest extends TestCase
             ], 200),
         ]);
 
-        // POST /auth/xoftware-callback with authorization code (no client-controlled tenant_id)
-        $response = $this->postJson('/auth/xoftware-callback', [
+        // Unauthenticated CSRF-exempt API route was removed (SEC-S6-01)
+        $this->postJson('/api/auth/xoftware-callback', [
             'code' => $authCode,
-            'state' => 'csrf_state_xyz',
+            'state' => $state,
+        ])->assertStatus(404);
+
+        // POST /auth/xoftware-callback with valid session OAuth state, PKCE verifier, and nonce
+        $response = $this->withSession([
+            'xoftware_oauth' => [
+                'state' => $state,
+                'code_verifier' => $codeVerifier,
+                'nonce' => $nonce,
+            ],
+        ])->postJson('/auth/xoftware-callback', [
+            'code' => $authCode,
+            'state' => $state,
         ]);
 
         $response->assertStatus(200);

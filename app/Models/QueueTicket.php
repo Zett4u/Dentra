@@ -121,7 +121,7 @@ class QueueTicket extends Model
 
     public function scopeForDay(Builder $query, string $day): Builder
     {
-        return $query->whereDate('queue_date', $day);
+        return $query->where('queue_date', $day);
     }
 
     public function scopeForDentist(Builder $query, int $dentistUserId): Builder

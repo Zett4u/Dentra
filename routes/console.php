@@ -19,3 +19,8 @@ Artisan::command('inspire', function () {
 \Illuminate\Support\Facades\Schedule::command('exports:prune-expired')
     ->daily()
     ->withoutOverlapping();
+
+\Illuminate\Support\Facades\Schedule::command('appointments:mark-elapsed-no-show')
+    ->hourly()
+    ->withoutOverlapping();
+

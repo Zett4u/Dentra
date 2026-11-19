@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
 import { Head, router } from '@inertiajs/react';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
+import { ConfirmModal } from '@/Components/ui/Modal';
+import { safeJson } from '@/lib/httpErrors';
+import { getCsrfToken } from '@/lib/csrf';
 
 interface TrustData {
     id?: number;
@@ -75,6 +78,7 @@ export default function XoftwareConnection({ trust, recentLogs, defaultIssuer, a
     const [pairingMode, setPairingMode] = useState<'token' | 'json'>('token');
     const [pinnedFingerprint, setPinnedFingerprint] = useState('');
     const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+    const [pendingConfirmAction, setPendingConfirmAction] = useState<'rotate' | 'disconnect' | null>(null);
 
     const copyToClipboard = (text: string, label: string) => {
         navigator.clipboard.writeText(text);
@@ -90,33 +94,40 @@ export default function XoftwareConnection({ trust, recentLogs, defaultIssuer, a
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    'Accept': 'application/json',
-                    'X-CSRF-TOKEN': (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement)?.content || '',
+                    Accept: 'application/json',
+                    'X-CSRF-TOKEN': getCsrfToken(),
                 },
                 body: JSON.stringify({
                     deployment_name: currentTrust?.deployment_name || 'DENTRA V2 Clinic',
                     environment: appEnvironment,
                 }),
             });
-            const data = await resp.json();
-            if (data.status === 'success') {
-                setPairingRequest(data.data);
+            const parsed = await safeJson<{ status?: string; data?: any; message?: string }>(resp);
+            if (parsed.ok && parsed.data?.status === 'success' && parsed.data.data) {
+                const payloadData = parsed.data.data;
+                setPairingRequest(payloadData);
                 setCurrentTrust((prev) => ({
                     ...prev,
-                    deployment_uuid: data.data.deployment_uuid,
-                    deployment_name: data.data.deployment_name,
-                    environment: data.data.environment,
-                    satellite_public_key: data.data.satellite_public_key,
-                    satellite_fingerprint: data.data.satellite_fingerprint,
+                    deployment_uuid: payloadData.deployment_uuid,
+                    deployment_name: payloadData.deployment_name,
+                    environment: payloadData.environment,
+                    satellite_public_key: payloadData.satellite_public_key,
+                    satellite_fingerprint: payloadData.satellite_fingerprint,
                     has_private_key: true,
                     pairing_status: 'pending',
                 }));
                 setFeedback({ type: 'success', message: 'Ed25519 pairing request generated. Copy the payload below to Central.' });
             } else {
-                setFeedback({ type: 'error', message: data.message || 'Failed to generate request.' });
+                setFeedback({
+                    type: 'error',
+                    message: parsed.errorMessage || parsed.data?.message || 'Failed to generate request.',
+                });
             }
-        } catch (e: any) {
-            setFeedback({ type: 'error', message: 'Request failed: ' + e.message });
+        } catch (e: unknown) {
+            setFeedback({
+                type: 'error',
+                message: 'Request failed: ' + (e instanceof Error ? e.message : 'Unknown error'),
+            });
         } finally {
             setIsGenerating(false);
         }
@@ -128,7 +139,7 @@ export default function XoftwareConnection({ trust, recentLogs, defaultIssuer, a
         setFeedback(null);
 
         try {
-            const payload: any = {
+            const payload: Record<string, unknown> = {
                 central_issuer: issuerUrl,
                 trusted_fingerprint: pinnedFingerprint.trim() || undefined,
             };
@@ -153,24 +164,30 @@ export default function XoftwareConnection({ trust, recentLogs, defaultIssuer, a
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    'Accept': 'application/json',
-                    'X-CSRF-TOKEN': (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement)?.content || '',
+                    Accept: 'application/json',
+                    'X-CSRF-TOKEN': getCsrfToken(),
                 },
                 body: JSON.stringify(payload),
             });
-            const data = await resp.json();
+            const parsed = await safeJson<{ status?: string; message?: string }>(resp);
 
-            if (data.status === 'success') {
-                setFeedback({ type: 'success', message: data.message });
+            if (parsed.ok && parsed.data?.status === 'success') {
+                setFeedback({ type: 'success', message: parsed.data.message || 'Pairing completed.' });
                 setPairingToken('');
                 setPairingResponseJson('');
                 // Refresh full page data via Inertia reload
                 router.reload();
             } else {
-                setFeedback({ type: 'error', message: data.message || 'Pairing completion failed.' });
+                setFeedback({
+                    type: 'error',
+                    message: parsed.errorMessage || parsed.data?.message || 'Pairing completion failed.',
+                });
             }
-        } catch (e: any) {
-            setFeedback({ type: 'error', message: 'Pairing failed: ' + e.message });
+        } catch (e: unknown) {
+            setFeedback({
+                type: 'error',
+                message: 'Pairing failed: ' + (e instanceof Error ? e.message : 'Unknown error'),
+            });
         } finally {
             setIsSubmittingPairing(false);
         }
@@ -183,74 +200,92 @@ export default function XoftwareConnection({ trust, recentLogs, defaultIssuer, a
             const resp = await fetch('/app/platform/integrations/xoftware/test-connection', {
                 method: 'POST',
                 headers: {
-                    'Accept': 'application/json',
-                    'X-CSRF-TOKEN': (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement)?.content || '',
+                    Accept: 'application/json',
+                    'X-CSRF-TOKEN': getCsrfToken(),
                 },
             });
-            const data = await resp.json();
-            if (data.status === 'success') {
-                setDiagnostics(data.data);
+            const parsed = await safeJson<{ status?: string; data?: DiagnosticResult; message?: string }>(resp);
+            if (parsed.ok && parsed.data?.status === 'success' && parsed.data.data) {
+                setDiagnostics(parsed.data.data);
             } else {
-                setFeedback({ type: 'error', message: data.message || 'Diagnostics failed.' });
+                setFeedback({
+                    type: 'error',
+                    message: parsed.errorMessage || parsed.data?.message || 'Diagnostics failed.',
+                });
             }
-        } catch (e: any) {
-            setFeedback({ type: 'error', message: 'Diagnostics failed: ' + e.message });
+        } catch (e: unknown) {
+            setFeedback({
+                type: 'error',
+                message: 'Diagnostics failed: ' + (e instanceof Error ? e.message : 'Unknown error'),
+            });
         } finally {
             setIsRunningDiagnostics(false);
         }
     };
 
-    const handleRotateKeys = async () => {
-        if (!confirm('Are you sure you want to rotate the satellite Ed25519 keypair? A new public key will be registered.')) {
-            return;
-        }
+    const executeRotateKeys = async () => {
         setIsRotating(true);
         setFeedback(null);
         try {
             const resp = await fetch('/app/platform/integrations/xoftware/rotate-keys', {
                 method: 'POST',
                 headers: {
-                    'Accept': 'application/json',
-                    'X-CSRF-TOKEN': (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement)?.content || '',
+                    Accept: 'application/json',
+                    'X-CSRF-TOKEN': getCsrfToken(),
                 },
             });
-            const data = await resp.json();
-            if (data.status === 'success') {
-                setFeedback({ type: 'success', message: data.message });
+            const parsed = await safeJson<{ status?: string; message?: string }>(resp);
+            if (parsed.ok && parsed.data?.status === 'success') {
+                setFeedback({ type: 'success', message: parsed.data.message || 'Keypair rotated successfully.' });
+                setPendingConfirmAction(null);
                 router.reload();
             } else {
-                setFeedback({ type: 'error', message: data.message || 'Key rotation failed.' });
+                setFeedback({
+                    type: 'error',
+                    message: parsed.errorMessage || parsed.data?.message || 'Key rotation failed.',
+                });
+                setPendingConfirmAction(null);
             }
-        } catch (e: any) {
-            setFeedback({ type: 'error', message: 'Rotation failed: ' + e.message });
+        } catch (e: unknown) {
+            setFeedback({
+                type: 'error',
+                message: 'Rotation failed: ' + (e instanceof Error ? e.message : 'Unknown error'),
+            });
+            setPendingConfirmAction(null);
         } finally {
             setIsRotating(false);
         }
     };
 
-    const handleDisconnect = async () => {
-        if (!confirm('CRITICAL: Revoking pairing trust will disconnect this clinic from Central SaaS. Are you sure?')) {
-            return;
-        }
+    const executeDisconnect = async () => {
         setIsDisconnecting(true);
         setFeedback(null);
         try {
             const resp = await fetch('/app/platform/integrations/xoftware/disconnect', {
                 method: 'POST',
                 headers: {
-                    'Accept': 'application/json',
-                    'X-CSRF-TOKEN': (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement)?.content || '',
+                    Accept: 'application/json',
+                    'X-CSRF-TOKEN': getCsrfToken(),
                 },
             });
-            const data = await resp.json();
-            if (data.status === 'success') {
-                setFeedback({ type: 'success', message: data.message });
+            const parsed = await safeJson<{ status?: string; message?: string }>(resp);
+            if (parsed.ok && parsed.data?.status === 'success') {
+                setFeedback({ type: 'success', message: parsed.data.message || 'Pairing trust revoked.' });
+                setPendingConfirmAction(null);
                 router.reload();
             } else {
-                setFeedback({ type: 'error', message: data.message || 'Disconnect failed.' });
+                setFeedback({
+                    type: 'error',
+                    message: parsed.errorMessage || parsed.data?.message || 'Disconnect failed.',
+                });
+                setPendingConfirmAction(null);
             }
-        } catch (e: any) {
-            setFeedback({ type: 'error', message: 'Disconnect failed: ' + e.message });
+        } catch (e: unknown) {
+            setFeedback({
+                type: 'error',
+                message: 'Disconnect failed: ' + (e instanceof Error ? e.message : 'Unknown error'),
+            });
+            setPendingConfirmAction(null);
         } finally {
             setIsDisconnecting(false);
         }
@@ -344,7 +379,8 @@ export default function XoftwareConnection({ trust, recentLogs, defaultIssuer, a
 
                     {feedback && (
                         <div
-                            className={`mt-4 p-4 rounded-lg text-sm border ${
+                            role={feedback.type === 'error' ? 'alert' : 'status'}
+                            className={`mt-4 p-4 rounded-lg text-sm border flex items-center justify-between gap-3 ${
                                 feedback.type === 'success'
                                     ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
                                     : 'bg-rose-50 text-rose-900 border-rose-200'
@@ -358,6 +394,14 @@ export default function XoftwareConnection({ trust, recentLogs, defaultIssuer, a
                                 ></i>
                                 <span>{feedback.message}</span>
                             </div>
+                            <button
+                                type="button"
+                                onClick={() => setFeedback(null)}
+                                aria-label="Dismiss notification"
+                                className="text-slate-600 hover:text-slate-900 font-bold cursor-pointer"
+                            >
+                                ✕
+                            </button>
                         </div>
                     )}
                 </div>
@@ -518,16 +562,18 @@ export default function XoftwareConnection({ trust, recentLogs, defaultIssuer, a
                         {currentTrust?.pairing_status === 'paired' && (
                             <div className="pt-4 border-t border-slate-100 flex items-center justify-end space-x-3">
                                 <button
-                                    onClick={handleRotateKeys}
+                                    type="button"
+                                    onClick={() => setPendingConfirmAction('rotate')}
                                     disabled={isRotating}
-                                    className="px-3 py-1.5 border border-slate-300 text-xs font-medium rounded-lg text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                                    className="px-3 py-1.5 border border-slate-300 text-xs font-medium rounded-lg text-slate-700 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
                                 >
                                     {isRotating ? 'Rotating...' : 'Rotate Keypair'}
                                 </button>
                                 <button
-                                    onClick={handleDisconnect}
+                                    type="button"
+                                    onClick={() => setPendingConfirmAction('disconnect')}
                                     disabled={isDisconnecting}
-                                    className="px-3 py-1.5 border border-rose-300 text-xs font-medium rounded-lg text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                                    className="px-3 py-1.5 border border-rose-300 text-xs font-medium rounded-lg text-rose-700 hover:bg-rose-50 disabled:opacity-50 cursor-pointer"
                                 >
                                     {isDisconnecting ? 'Revoking...' : 'Revoke Trust'}
                                 </button>
@@ -687,12 +733,12 @@ export default function XoftwareConnection({ trust, recentLogs, defaultIssuer, a
                                 Recent Machine-to-Machine Connection Logs
                             </h3>
                         </div>
-                        <span className="text-xs text-slate-400">Zero secrets or PHI recorded</span>
+                        <span className="text-xs text-slate-600">Zero secrets or PHI recorded</span>
                     </div>
 
                     <div className="overflow-x-auto">
                         <table className="min-w-full divide-y divide-slate-200 text-xs">
-                            <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider font-semibold">
+                            <thead className="bg-slate-50 text-slate-600 uppercase tracking-wider font-semibold">
                                 <tr>
                                     <th className="px-6 py-3 text-left">Timestamp</th>
                                     <th className="px-6 py-3 text-left">Event</th>
@@ -706,7 +752,7 @@ export default function XoftwareConnection({ trust, recentLogs, defaultIssuer, a
                             <tbody className="bg-white divide-y divide-slate-100">
                                 {recentLogs.length === 0 ? (
                                     <tr>
-                                        <td colSpan={7} className="px-6 py-8 text-center text-slate-400">
+                                        <td colSpan={7} className="px-6 py-8 text-center text-slate-600">
                                             No connection events recorded yet. Run diagnostics or generate a pairing request.
                                         </td>
                                     </tr>
@@ -762,6 +808,32 @@ export default function XoftwareConnection({ trust, recentLogs, defaultIssuer, a
                     </div>
                 </div>
             </div>
+
+            <ConfirmModal
+                isOpen={pendingConfirmAction !== null}
+                onClose={() => {
+                    if (!isRotating && !isDisconnecting) {
+                        setPendingConfirmAction(null);
+                    }
+                }}
+                onConfirm={pendingConfirmAction === 'disconnect' ? executeDisconnect : executeRotateKeys}
+                title={
+                    pendingConfirmAction === 'disconnect'
+                        ? 'Revoke Central Pairing Trust'
+                        : 'Rotate Satellite Ed25519 Keypair'
+                }
+                message={
+                    pendingConfirmAction === 'disconnect'
+                        ? 'CRITICAL: Revoking pairing trust will disconnect this clinic from Central SaaS. Are you sure?'
+                        : 'Are you sure you want to rotate the satellite Ed25519 keypair? A new public key will be registered.'
+                }
+                confirmLabel={pendingConfirmAction === 'disconnect' ? 'Revoke Trust' : 'Rotate Keypair'}
+                variant={pendingConfirmAction === 'disconnect' ? 'danger' : 'warning'}
+                isLoading={pendingConfirmAction === 'disconnect' ? isDisconnecting : isRotating}
+                testId="confirm-modal-xoftware-action"
+                confirmTestId="btn-confirm-xoftware-action"
+                cancelTestId="btn-cancel-xoftware-action"
+            />
         </AppShellLayout>
     );
 }

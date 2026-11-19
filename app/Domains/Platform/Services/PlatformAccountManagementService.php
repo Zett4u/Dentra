@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Domains\Platform\Services;
 
+use App\Domains\Notification\Services\TransactionalEmailService;
+use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Mail\ClinicTransactionalMail;
 use App\Models\Branch;
 use App\Models\DentistProfile;
@@ -11,16 +13,20 @@ use App\Models\SatellitePairingTrust;
 use App\Models\SecurityAuditEvent;
 use App\Models\Tenant;
 use App\Models\TenantMembership;
+use App\Models\TenantSubscription;
 use App\Models\User;
 use App\Models\WorkforceInvitation;
+use App\Services\Audit\SecurityAuditService;
 use App\Services\Crypto\CryptoService;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\Redis;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use RuntimeException;
 
@@ -162,19 +168,18 @@ class PlatformAccountManagementService
         // Also synchronize tenant memberships
         TenantMembership::where('user_id', $targetUser->id)->update(['status' => $newStatus]);
 
-        SecurityAuditEvent::create([
-            'tenant_id' => 1,
-            'actor_type' => 'platform_operator',
-            'actor_id' => $actor->id,
-            'action' => 'platform.account.status_updated',
-            'resource_type' => 'user',
-            'resource_id' => (string) $targetUser->id,
-            'context' => [
-                'target_email' => $targetUser->email,
+        app(SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'platform_operator',
+            actorId: (int) $actor->id,
+            action: 'platform.account.status_updated',
+            tenantId: null,
+            resourceType: 'user',
+            resourceId: (string) $targetUser->id,
+            context: [
+                'target_email_masked' => TransactionalEmailService::maskEmail($targetUser->email),
                 'new_status' => $newStatus,
-            ],
-            'occurred_at' => now(),
-        ]);
+            ]
+        );
 
         return $targetUser;
     }
@@ -189,37 +194,101 @@ class PlatformAccountManagementService
         $tenantId = (int) $data['tenant_id'];
         $branchId = (int) $data['branch_id'];
         $role = (string) $data['role'];
-        $email = strtolower(trim((string) $data['email']));
+        $email = WorkforceInvitation::normalizeEmail((string) $data['email']);
 
-        $tenant = Tenant::findOrFail($tenantId);
-        $branch = Branch::where('tenant_id', $tenantId)->findOrFail($branchId);
+        $tenant = Tenant::withoutGlobalScopes()->findOrFail($tenantId);
+        $branch = Branch::withoutGlobalScopes()->where('tenant_id', $tenantId)->findOrFail($branchId);
+
+        $emailHmac = WorkforceInvitation::computeEmailHmac($email);
+
+        // Prevent duplicate active membership or pending invitation collisions
+        $existingUser = User::withoutGlobalScopes()->where('email_lookup_hmac', $emailHmac)->first();
+        if ($existingUser) {
+            $alreadyActiveMember = TenantMembership::where('tenant_id', $tenant->id)
+                ->where('user_id', $existingUser->id)
+                ->where('status', 'active')
+                ->whereNull('revoked_at')
+                ->exists();
+            if ($alreadyActiveMember) {
+                throw new RuntimeException('MEMBER_ALREADY_EXISTS: This user already holds an active membership in this clinic.');
+            }
+        }
+
+        $existingPendingInvite = WorkforceInvitation::where('tenant_id', $tenant->id)
+            ->where('email_lookup_hmac', $emailHmac)
+            ->where('status', 'pending')
+            ->where('expires_at', '>', now())
+            ->exists();
+        if ($existingPendingInvite) {
+            throw new RuntimeException('INVITATION_ALREADY_PENDING: A valid pending invitation already exists for this email address.');
+        }
+
+        // Enforce plan seat quotas when subscription entitlements define limits
+        $subscription = TenantSubscription::where('tenant_id', $tenant->id)->latest('id')->first();
+        $entitlements = is_array($subscription?->entitlements) ? $subscription->entitlements : [];
+        $maxUsers = isset($entitlements['max_users']) ? (int) $entitlements['max_users'] : null;
+        $maxDoctors = isset($entitlements['max_doctors']) ? (int) $entitlements['max_doctors'] : null;
+
+        if ($maxUsers !== null && $maxUsers > 0) {
+            $activeMembers = TenantMembership::where('tenant_id', $tenant->id)->where('status', 'active')->count();
+            $pendingInvites = WorkforceInvitation::where('tenant_id', $tenant->id)->where('status', 'pending')->where('expires_at', '>', now())->count();
+            if (($activeMembers + $pendingInvites) >= $maxUsers) {
+                throw new RuntimeException("SEAT_QUOTA_EXCEEDED: Clinic seat quota ({$maxUsers}) has been reached.");
+            }
+        }
+
+        if ($role === 'doctor' && $maxDoctors !== null && $maxDoctors > 0) {
+            $activeDoctors = TenantMembership::where('tenant_id', $tenant->id)->where('role', 'doctor')->where('status', 'active')->count();
+            $pendingDoctors = WorkforceInvitation::where('tenant_id', $tenant->id)->where('role', 'doctor')->where('status', 'pending')->where('expires_at', '>', now())->count();
+            if (($activeDoctors + $pendingDoctors) >= $maxDoctors) {
+                throw new RuntimeException("DOCTOR_QUOTA_EXCEEDED: Clinic doctor seat quota ({$maxDoctors}) has been reached.");
+            }
+        }
+
+        $rawToken = bin2hex(random_bytes(32));
+        $tokenHash = hash('sha256', $rawToken);
 
         $invitation = WorkforceInvitation::create([
             'tenant_id' => $tenant->id,
-            'branch_id' => $branch->id,
             'invited_by_user_id' => $actor->id,
             'email' => $email,
+            'email_lookup_hmac' => $emailHmac,
+            'first_name' => $data['first_name'] ?? null,
+            'last_name' => $data['last_name'] ?? null,
             'role' => $role,
             'staff_category' => $data['staff_category'] ?? ($role === 'doctor' ? 'dentist' : 'receptionist'),
-            'token' => Str::random(48),
+            'branch_ids' => [$branch->id],
+            'primary_branch_id' => $branch->id,
+            'token_hash' => $tokenHash,
             'status' => 'pending',
             'expires_at' => now()->addDays(7),
+            'last_sent_at' => now(),
         ]);
 
-        SecurityAuditEvent::create([
-            'tenant_id' => $tenant->id,
-            'actor_type' => 'platform_operator',
-            'actor_id' => $actor->id,
-            'action' => 'platform.workforce.invited',
-            'resource_type' => 'workforce_invitation',
-            'resource_id' => (string) $invitation->id,
-            'context' => [
+        try {
+            app(TransactionalEmailService::class)->dispatchWorkforceInvitationEmail(
+                invitation: $invitation,
+                acceptUrl: url("/invitations/workforce/{$rawToken}"),
+                actorUserId: (int) $actor->id
+            );
+        } catch (\Throwable $e) {
+            Log::warning('Platform workforce invitation email dispatch deferred: '.$e->getMessage());
+        }
+
+        app(SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'platform_operator',
+            actorId: (int) $actor->id,
+            action: 'platform.workforce.invited',
+            tenantId: (int) $tenant->id,
+            resourceType: 'workforce_invitation',
+            resourceId: (string) $invitation->id,
+            context: [
                 'tenant_name' => $tenant->name,
-                'email' => $email,
+                'email_masked' => TransactionalEmailService::maskEmail($email),
                 'role' => $role,
-            ],
-            'occurred_at' => now(),
-        ]);
+                'primary_branch_id' => $branch->id,
+            ]
+        );
 
         return $invitation;
     }
@@ -258,22 +327,22 @@ class PlatformAccountManagementService
         $trust = SatellitePairingTrust::current();
         $isPaired = $trust && in_array($trust->pairing_status, ['paired', 'connected'], true);
 
-        // Record security audit event
-        SecurityAuditEvent::create([
-            'tenant_id' => 1,
-            'actor_type' => 'platform_operator',
-            'actor_id' => $actor->id,
-            'action' => 'platform.superadmin.invite_initiated',
-            'resource_type' => 'platform_operator',
-            'resource_id' => $email,
-            'context' => [
-                'target_email' => $email,
+        // Record security audit event (platform-global: tenant_id = null, masked email)
+        $maskedEmail = TransactionalEmailService::maskEmail($email);
+        app(SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'platform_operator',
+            actorId: (int) $actor->id,
+            action: 'platform.superadmin.invite_initiated',
+            tenantId: null,
+            resourceType: 'platform_operator',
+            resourceId: $maskedEmail,
+            context: [
+                'target_email_masked' => $maskedEmail,
                 'is_paired' => $isPaired,
                 'central_issuer' => $trust?->central_issuer,
                 'reason' => $reason,
-            ],
-            'occurred_at' => now(),
-        ]);
+            ]
+        );
 
         return [
             'status' => 'pending_central_acceptance',
@@ -307,20 +376,22 @@ class PlatformAccountManagementService
     {
         $targetUser = User::withoutGlobalScopes()->with('externalIdentities')->findOrFail($userId);
 
+        $targetTenantId = $targetUser->tenantMemberships()->where('status', 'active')->value('tenant_id');
+        $resolvedTargetTenantId = $targetTenantId !== null ? (int) $targetTenantId : null;
+
         if ($this->isCentralIdentity($targetUser)) {
-            SecurityAuditEvent::create([
-                'tenant_id' => $targetUser->tenantMemberships()->first()?->tenant_id ?? 1,
-                'actor_type' => 'platform_operator',
-                'actor_id' => $actor->id,
-                'action' => 'platform.account.password_override_denied_central_boundary',
-                'resource_type' => 'user',
-                'resource_id' => (string) $targetUser->id,
-                'context' => [
-                    'target_email' => $targetUser->email,
+            app(SecurityAuditService::class)->logSecurityEvent(
+                actorType: 'platform_operator',
+                actorId: (int) $actor->id,
+                action: 'platform.account.password_override_denied_central_boundary',
+                tenantId: $resolvedTargetTenantId,
+                resourceType: 'user',
+                resourceId: (string) $targetUser->id,
+                context: [
+                    'target_email_masked' => TransactionalEmailService::maskEmail($targetUser->email),
                     'reason' => 'CENTRAL_IDENTITY_GOVERNED',
-                ],
-                'occurred_at' => now(),
-            ]);
+                ]
+            );
 
             throw new RuntimeException('CENTRAL_IDENTITY_GOVERNED: Direct password overrides are prohibited for Central Xoftware X identities. Credential lifecycle is strictly governed by Xoftware X Central Identity Authority.');
         }
@@ -338,22 +409,21 @@ class PlatformAccountManagementService
             $revokedCount = $this->revokeUserSessionsInternal($targetUser);
         }
 
-        SecurityAuditEvent::create([
-            'tenant_id' => $targetUser->tenantMemberships()->first()?->tenant_id ?? 1,
-            'actor_type' => 'platform_operator',
-            'actor_id' => $actor->id,
-            'action' => 'platform.account.password_override',
-            'resource_type' => 'user',
-            'resource_id' => (string) $targetUser->id,
-            'context' => [
-                'target_email' => $targetUser->email,
+        app(SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'platform_operator',
+            actorId: (int) $actor->id,
+            action: 'platform.account.password_override',
+            tenantId: $resolvedTargetTenantId,
+            resourceType: 'user',
+            resourceId: (string) $targetUser->id,
+            context: [
+                'target_email_masked' => TransactionalEmailService::maskEmail($targetUser->email),
                 'identity_authority' => 'local_legacy',
                 'revoke_sessions' => $revokeSessions,
                 'require_password_change' => $requirePasswordChange,
                 'revoked_sessions_count' => $revokedCount,
-            ],
-            'occurred_at' => now(),
-        ]);
+            ]
+        );
 
         return [
             'success' => true,
@@ -372,22 +442,24 @@ class PlatformAccountManagementService
     {
         $targetUser = User::withoutGlobalScopes()->with('externalIdentities')->findOrFail($userId);
 
+        $targetTenantId = $targetUser->tenantMemberships()->where('status', 'active')->value('tenant_id');
+        $resolvedTargetTenantId = $targetTenantId !== null ? (int) $targetTenantId : null;
+
         if ($this->isCentralIdentity($targetUser)) {
             if ($force) {
-                SecurityAuditEvent::create([
-                    'tenant_id' => $targetUser->tenantMemberships()->first()?->tenant_id ?? 1,
-                    'actor_type' => 'platform_operator',
-                    'actor_id' => $actor->id,
-                    'action' => 'platform.account.password_reset_force_denied_central_boundary',
-                    'resource_type' => 'user',
-                    'resource_id' => (string) $targetUser->id,
-                    'context' => [
-                        'target_email' => $targetUser->email,
+                app(SecurityAuditService::class)->logSecurityEvent(
+                    actorType: 'platform_operator',
+                    actorId: (int) $actor->id,
+                    action: 'platform.account.password_reset_force_denied_central_boundary',
+                    tenantId: $resolvedTargetTenantId,
+                    resourceType: 'user',
+                    resourceId: (string) $targetUser->id,
+                    context: [
+                        'target_email_masked' => TransactionalEmailService::maskEmail($targetUser->email),
                         'reason' => 'CENTRAL_API_UNAVAILABLE',
                         'ws2_requirement' => 'CR-WS2-CENTRAL-IDENTITY-RECOVERY',
-                    ],
-                    'occurred_at' => now(),
-                ]);
+                    ]
+                );
 
                 throw new RuntimeException('CENTRAL_API_UNAVAILABLE: Force-resend password recovery override for Central Xoftware X identities requires an authorized WS2 Central Identity M2M contract (CR-WS2-CENTRAL-IDENTITY-RECOVERY).');
             }
@@ -415,21 +487,20 @@ class PlatformAccountManagementService
                 throw new RuntimeException('CENTRAL_RECOVERY_FAILED: Could not initiate Central password recovery on Xoftware X: '.$e->getMessage());
             }
 
-            SecurityAuditEvent::create([
-                'tenant_id' => $targetUser->tenantMemberships()->first()?->tenant_id ?? 1,
-                'actor_type' => 'platform_operator',
-                'actor_id' => $actor->id,
-                'action' => 'platform.account.central_password_recovery_initiated',
-                'resource_type' => 'user',
-                'resource_id' => (string) $targetUser->id,
-                'context' => [
-                    'target_email' => $targetUser->email,
+            app(SecurityAuditService::class)->logSecurityEvent(
+                actorType: 'platform_operator',
+                actorId: (int) $actor->id,
+                action: 'platform.account.central_password_recovery_initiated',
+                tenantId: $resolvedTargetTenantId,
+                resourceType: 'user',
+                resourceId: (string) $targetUser->id,
+                context: [
+                    'target_email_masked' => TransactionalEmailService::maskEmail($targetUser->email),
                     'identity_authority' => 'xoftware_x',
                     'central_issuer' => $centralIssuer,
                     'email_sent' => $emailSent,
-                ],
-                'occurred_at' => now(),
-            ]);
+                ]
+            );
 
             return [
                 'success' => true,
@@ -482,22 +553,20 @@ class PlatformAccountManagementService
             $deliveryMessage = "Password reset initiated for {$targetUser->email} (email delivery deferred).";
         }
 
-        SecurityAuditEvent::create([
-            'tenant_id' => $targetUser->tenantMemberships()->first()?->tenant_id ?? 1,
-            'actor_type' => 'platform_operator',
-            'actor_id' => $actor->id,
-            'action' => 'platform.account.password_reset_dispatched',
-            'resource_type' => 'user',
-            'resource_id' => (string) $targetUser->id,
-            'context' => [
-                'target_email' => $targetUser->email,
+        app(SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'platform_operator',
+            actorId: (int) $actor->id,
+            action: 'platform.account.password_reset_dispatched',
+            tenantId: $resolvedTargetTenantId,
+            resourceType: 'user',
+            resourceId: (string) $targetUser->id,
+            context: [
+                'target_email_masked' => TransactionalEmailService::maskEmail($targetUser->email),
                 'identity_authority' => 'local_legacy',
                 'force' => $force,
                 'email_sent' => $emailSent,
-                'delivery_note' => $deliveryMessage,
-            ],
-            'occurred_at' => now(),
-        ]);
+            ]
+        );
 
         return [
             'success' => true,
@@ -517,19 +586,20 @@ class PlatformAccountManagementService
         $targetUser = User::withoutGlobalScopes()->findOrFail($userId);
         $revokedCount = $this->revokeUserSessionsInternal($targetUser);
 
-        SecurityAuditEvent::create([
-            'tenant_id' => $targetUser->tenantMemberships()->first()?->tenant_id ?? 1,
-            'actor_type' => 'platform_operator',
-            'actor_id' => $actor->id,
-            'action' => 'platform.account.sessions_revoked',
-            'resource_type' => 'user',
-            'resource_id' => (string) $targetUser->id,
-            'context' => [
-                'target_email' => $targetUser->email,
+        $targetTenantId = $targetUser->tenantMemberships()->where('status', 'active')->value('tenant_id');
+
+        app(SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'platform_operator',
+            actorId: (int) $actor->id,
+            action: 'platform.account.sessions_revoked',
+            tenantId: $targetTenantId !== null ? (int) $targetTenantId : null,
+            resourceType: 'user',
+            resourceId: (string) $targetUser->id,
+            context: [
+                'target_email_masked' => TransactionalEmailService::maskEmail($targetUser->email),
                 'sessions_purged' => $revokedCount,
-            ],
-            'occurred_at' => now(),
-        ]);
+            ]
+        );
 
         return [
             'success' => true,
@@ -549,46 +619,66 @@ class PlatformAccountManagementService
         $staffCategory = $data['staff_category'] ?? null;
         $primaryBranchId = isset($data['primary_branch_id']) ? (int) $data['primary_branch_id'] : null;
 
-        $membershipQuery = TenantMembership::where('user_id', $targetUser->id);
-        if ($tenantId > 0) {
-            $membershipQuery->where('tenant_id', $tenantId);
-        }
-        $membership = $membershipQuery->first();
-
-        if ($membership) {
-            if ($role) {
-                $membership->role = $role;
-            }
-            if ($staffCategory) {
-                $membership->staff_category = $staffCategory;
-            }
-            if ($primaryBranchId !== null) {
-                $membership->primary_branch_id = $primaryBranchId > 0 ? $primaryBranchId : null;
-            }
-            $membership->save();
+        if ($tenantId <= 0) {
+            throw new RuntimeException('TENANT_ID_REQUIRED: A valid clinic tenant_id is required to update workforce role.');
         }
 
-        // Also update primary user role if valid
-        if ($role && in_array($role, ['admin', 'doctor', 'staff', 'patient'], true)) {
+        $membership = TenantMembership::where('user_id', $targetUser->id)
+            ->where('tenant_id', $tenantId)
+            ->firstOrFail();
+
+        if ($primaryBranchId !== null && $primaryBranchId > 0) {
+            $branchBelongsToTenant = Branch::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('id', $primaryBranchId)
+                ->exists();
+            if (! $branchBelongsToTenant) {
+                throw new RuntimeException('INVALID_BRANCH_TENANT: Primary branch does not belong to the specified clinic tenant.');
+            }
+        }
+
+        if ($role !== '') {
+            $membership->role = $role;
+        }
+        if ($staffCategory !== null && $staffCategory !== '') {
+            $membership->staff_category = $staffCategory;
+        }
+        if ($primaryBranchId !== null) {
+            $membership->primary_branch_id = $primaryBranchId > 0 ? $primaryBranchId : null;
+        }
+        $membership->save();
+
+        // Only update global User.role if user has a single clinic membership and is not a platform operator
+        $hasOtherTenants = TenantMembership::where('user_id', $targetUser->id)
+            ->where('tenant_id', '!=', $tenantId)
+            ->exists();
+        if (
+            ! $hasOtherTenants
+            && ! (bool) ($targetUser->is_platform_operator ?? false)
+            && $targetUser->role !== 'system'
+            && $role !== ''
+            && in_array($role, ['admin', 'doctor', 'staff', 'patient'], true)
+        ) {
             $targetUser->role = $role;
             $targetUser->save();
         }
 
-        SecurityAuditEvent::create([
-            'tenant_id' => $tenantId ?: 1,
-            'actor_type' => 'platform_operator',
-            'actor_id' => $actor->id,
-            'action' => 'platform.account.role_updated',
-            'resource_type' => 'user',
-            'resource_id' => (string) $targetUser->id,
-            'context' => [
-                'target_email' => $targetUser->email,
+        app(CapabilityResolver::class)->invalidateUser((int) $targetUser->id);
+
+        app(SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'platform_operator',
+            actorId: (int) $actor->id,
+            action: 'platform.account.role_updated',
+            tenantId: $tenantId,
+            resourceType: 'user',
+            resourceId: (string) $targetUser->id,
+            context: [
+                'target_email_masked' => TransactionalEmailService::maskEmail($targetUser->email),
                 'new_role' => $role,
                 'staff_category' => $staffCategory,
                 'primary_branch_id' => $primaryBranchId,
-            ],
-            'occurred_at' => now(),
-        ]);
+            ]
+        );
 
         return [
             'success' => true,
@@ -603,39 +693,39 @@ class PlatformAccountManagementService
     public function resetUserMfa(int $userId, User $actor): array
     {
         $targetUser = User::withoutGlobalScopes()->with('externalIdentities')->findOrFail($userId);
+        $targetTenantId = $targetUser->tenantMemberships()->where('status', 'active')->value('tenant_id');
+        $resolvedTargetTenantId = $targetTenantId !== null ? (int) $targetTenantId : null;
 
         if ($this->isCentralIdentity($targetUser)) {
-            SecurityAuditEvent::create([
-                'tenant_id' => $targetUser->tenantMemberships()->first()?->tenant_id ?? 1,
-                'actor_type' => 'platform_operator',
-                'actor_id' => $actor->id,
-                'action' => 'platform.account.mfa_reset_denied_central_boundary',
-                'resource_type' => 'user',
-                'resource_id' => (string) $targetUser->id,
-                'context' => [
-                    'target_email' => $targetUser->email,
+            app(SecurityAuditService::class)->logSecurityEvent(
+                actorType: 'platform_operator',
+                actorId: (int) $actor->id,
+                action: 'platform.account.mfa_reset_denied_central_boundary',
+                tenantId: $resolvedTargetTenantId,
+                resourceType: 'user',
+                resourceId: (string) $targetUser->id,
+                context: [
+                    'target_email_masked' => TransactionalEmailService::maskEmail($targetUser->email),
                     'reason' => 'CENTRAL_MFA_GOVERNED',
                     'ws2_requirement' => 'CR-WS2-CENTRAL-MFA-RESET',
-                ],
-                'occurred_at' => now(),
-            ]);
+                ]
+            );
 
             throw new RuntimeException('CENTRAL_MFA_GOVERNED: Multi-factor authentication enrollment and recovery are strictly governed by Xoftware X Central Identity Authority (WS2 integration requirement CR-WS2-CENTRAL-MFA-RESET).');
         }
 
-        SecurityAuditEvent::create([
-            'tenant_id' => $targetUser->tenantMemberships()->first()?->tenant_id ?? 1,
-            'actor_type' => 'platform_operator',
-            'actor_id' => $actor->id,
-            'action' => 'platform.account.mfa_reset',
-            'resource_type' => 'user',
-            'resource_id' => (string) $targetUser->id,
-            'context' => [
-                'target_email' => $targetUser->email,
+        app(SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'platform_operator',
+            actorId: (int) $actor->id,
+            action: 'platform.account.mfa_reset',
+            tenantId: $resolvedTargetTenantId,
+            resourceType: 'user',
+            resourceId: (string) $targetUser->id,
+            context: [
+                'target_email_masked' => TransactionalEmailService::maskEmail($targetUser->email),
                 'identity_authority' => 'local_legacy',
-            ],
-            'occurred_at' => now(),
-        ]);
+            ]
+        );
 
         return [
             'success' => true,
@@ -712,20 +802,38 @@ class PlatformAccountManagementService
         Cache::forget("platform_operator_auth:{$user->id}");
 
         $revokedCount = 0;
-        try {
-            $redis = Redis::connection();
-            $keys = $redis->keys('*dentra-v2-staging-cache-*');
-            $needle = '";i:'.$user->id.';';
-            foreach ($keys as $fullKey) {
-                $key = str_replace(config('database.redis.options.prefix', ''), '', $fullKey);
-                $val = $redis->get($key);
-                if ($val && (str_contains($val, $needle) || str_contains($val, '"dentra_operator_user_id";i:'.$user->id))) {
-                    $redis->del($key);
-                    $revokedCount++;
+
+        // BE-DB-P1-04: Purge active database sessions when SESSION_DRIVER=database
+        if (config('session.driver') === 'database') {
+            try {
+                $sessionTable = (string) config('session.table', 'sessions');
+                if (Schema::hasTable($sessionTable)) {
+                    $revokedCount += DB::table($sessionTable)->where('user_id', $user->id)->delete();
                 }
+            } catch (\Throwable $e) {
+                Log::warning('Database session purge failed: '.$e->getMessage());
             }
-        } catch (\Throwable $e) {
-            Log::warning('Session cache scan failed: '.$e->getMessage());
+        }
+
+        // Scan Redis-backed sessions using dynamic cache prefix (when Redis session/cache store is active)
+        if (config('session.driver') === 'redis' || config('cache.default') === 'redis') {
+            try {
+                $redis = Redis::connection();
+                $cachePrefix = trim((string) config('cache.prefix', ''));
+                $pattern = $cachePrefix !== '' ? "*{$cachePrefix}*" : '*laravel_cache*';
+                $keys = $redis->keys($pattern);
+                $needle = '";i:'.$user->id.';';
+                foreach ($keys as $fullKey) {
+                    $key = str_replace((string) config('database.redis.options.prefix', ''), '', (string) $fullKey);
+                    $val = $redis->get($key);
+                    if ($val && (str_contains((string) $val, $needle) || str_contains((string) $val, '"dentra_operator_user_id";i:'.$user->id))) {
+                        $redis->del($key);
+                        $revokedCount++;
+                    }
+                }
+            } catch (\Throwable $e) {
+                Log::warning('Session cache scan failed: '.$e->getMessage());
+            }
         }
 
         return $revokedCount;

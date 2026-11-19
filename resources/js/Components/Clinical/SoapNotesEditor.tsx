@@ -1,5 +1,7 @@
-import React, { useState, useRef, useCallback } from 'react';
+import React, { useState, useRef, useCallback, useEffect, forwardRef, useImperativeHandle } from 'react';
 import axios from 'axios';
+import { extractAxiosError } from '@/lib/httpErrors';
+import { ConfirmModal } from '@/Components/ui/Modal';
 
 export interface ClinicalNoteData {
     id: number;
@@ -21,34 +23,58 @@ export interface ClinicalNoteData {
     }>;
 }
 
+export interface SoapNotesEditorHandle {
+    saveDraft: () => Promise<boolean>;
+}
+
 interface SoapNotesEditorProps {
     visitId: number;
     initialNote: ClinicalNoteData;
     isLocked?: boolean;
+    isReadOnly?: boolean;
+    hasUnsavedDraft?: boolean;
     onNoteSaved?: (version: number) => void;
     onNoteSigned?: () => void;
+    onDirtyChange?: (dirty: boolean) => void;
+    onDraftChange?: (draft: { subjective: string; objective: string; assessment: string; plan: string }) => void;
 }
 
-export const SoapNotesEditor: React.FC<SoapNotesEditorProps> = ({
+export const SoapNotesEditor = forwardRef<SoapNotesEditorHandle, SoapNotesEditorProps>(({
     visitId,
     initialNote,
     isLocked: propIsLocked,
+    isReadOnly = false,
+    hasUnsavedDraft = false,
     onNoteSaved,
     onNoteSigned,
-}) => {
+    onDirtyChange,
+    onDraftChange,
+}, ref) => {
     const [subjective, setSubjective] = useState(initialNote.subjective || '');
     const [objective, setObjective] = useState(initialNote.objective || '');
     const [assessment, setAssessment] = useState(initialNote.assessment || '');
     const [plan, setPlan] = useState(initialNote.plan || '');
-    const [version, setVersion] = useState(initialNote.version);
     const [localLocked, setLocalLocked] = useState<boolean>(Boolean(initialNote.is_locked));
     const [signedByName, setSignedByName] = useState<string | null>(initialNote.signed_by_name || null);
     const [signedByLicense, setSignedByLicense] = useState<string | null>(initialNote.signed_by_license || null);
     const isLocked = Boolean(propIsLocked || localLocked);
+    const isInputDisabled = Boolean(isReadOnly || isLocked);
     const [amendments, setAmendments] = useState(initialNote.amendments || []);
 
-    const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'dirty' | 'error'>('saved');
+    const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'dirty' | 'error'>(
+        hasUnsavedDraft ? 'dirty' : 'saved'
+    );
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
+    const [isSignConfirmOpen, setIsSignConfirmOpen] = useState(false);
+
+    // Synchronous refs so debounced auto-save and imperative saveDraft never read stale closures
+    const draftRef = useRef({
+        subjective: initialNote.subjective || '',
+        objective: initialNote.objective || '',
+        assessment: initialNote.assessment || '',
+        plan: initialNote.plan || '',
+    });
+    const versionRef = useRef<number>(initialNote.version);
 
     // Textarea refs for Quick Tag focus
     const subjectiveRef = useRef<HTMLTextAreaElement | null>(null);
@@ -60,33 +86,53 @@ export const SoapNotesEditor: React.FC<SoapNotesEditorProps> = ({
     const [isAmendmentOpen, setIsAmendmentOpen] = useState(false);
     const [amendmentText, setAmendmentText] = useState('');
     const [amendmentReason, setAmendmentReason] = useState('');
+    const [amendmentError, setAmendmentError] = useState<string | null>(null);
     const [isSubmittingAmendment, setIsSubmittingAmendment] = useState(false);
 
-    const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
+    const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const isDirtyRef = useRef<boolean>(Boolean(hasUnsavedDraft));
+
+    useEffect(() => {
+        return () => {
+            if (debounceTimerRef.current) {
+                clearTimeout(debounceTimerRef.current);
+                debounceTimerRef.current = null;
+            }
+        };
+    }, []);
+
+    useEffect(() => {
+        if (!isAmendmentOpen) return;
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape' && !isSubmittingAmendment) {
+                setIsAmendmentOpen(false);
+            }
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [isAmendmentOpen, isSubmittingAmendment]);
 
     const insertQuickTag = (field: 'subjective' | 'objective' | 'assessment' | 'plan', tag: string) => {
-        if (isLocked) return;
+        if (isInputDisabled) return;
+        const currentVal = draftRef.current[field];
+        const nextVal = currentVal ? `${currentVal}\n${tag}` : tag;
         if (field === 'subjective') {
-            const nextVal = subjective ? `${subjective}\n${tag}` : tag;
-            handleFieldChange(setSubjective, nextVal);
+            handleFieldChange('subjective', setSubjective, nextVal);
             subjectiveRef.current?.focus();
         } else if (field === 'objective') {
-            const nextVal = objective ? `${objective}\n${tag}` : tag;
-            handleFieldChange(setObjective, nextVal);
+            handleFieldChange('objective', setObjective, nextVal);
             objectiveRef.current?.focus();
         } else if (field === 'assessment') {
-            const nextVal = assessment ? `${assessment}\n${tag}` : tag;
-            handleFieldChange(setAssessment, nextVal);
+            handleFieldChange('assessment', setAssessment, nextVal);
             assessmentRef.current?.focus();
         } else if (field === 'plan') {
-            const nextVal = plan ? `${plan}\n${tag}` : tag;
-            handleFieldChange(setPlan, nextVal);
+            handleFieldChange('plan', setPlan, nextVal);
             planRef.current?.focus();
         }
     };
 
-    const persistNotes = useCallback(async (signNote = false) => {
-        if (isLocked) return;
+    const persistNotes = useCallback(async (signNote = false): Promise<boolean> => {
+        if (isReadOnly || isLocked) return false;
         if (debounceTimerRef.current) {
             clearTimeout(debounceTimerRef.current);
             debounceTimerRef.current = null;
@@ -94,22 +140,26 @@ export const SoapNotesEditor: React.FC<SoapNotesEditorProps> = ({
         setSaveStatus('saving');
         setErrorMessage(null);
 
+        const currentDraft = draftRef.current;
+
         try {
             const response = await axios.post(`/app/clinical/encounters/${visitId}/notes`, {
-                subjective,
-                objective,
-                assessment,
-                plan,
-                version,
+                subjective: currentDraft.subjective,
+                objective: currentDraft.objective,
+                assessment: currentDraft.assessment,
+                plan: currentDraft.plan,
+                version: versionRef.current,
                 sign: signNote,
             });
 
             const data = response.data;
 
-            if (data.success) {
+            if (data?.success === true) {
+                isDirtyRef.current = false;
                 setSaveStatus('saved');
+                onDirtyChange?.(false);
                 if (data.version) {
-                    setVersion(data.version);
+                    versionRef.current = data.version;
                     onNoteSaved?.(data.version);
                 }
                 if (data.is_locked) {
@@ -122,21 +172,43 @@ export const SoapNotesEditor: React.FC<SoapNotesEditorProps> = ({
                     }
                     onNoteSigned?.();
                 }
+                return true;
             } else {
                 setSaveStatus('error');
-                setErrorMessage(data.message || 'Failed to save notes.');
+                setErrorMessage(data?.message || 'Failed to save notes.');
+                return false;
             }
-        } catch (err: any) {
+        } catch (err: unknown) {
             setSaveStatus('error');
-            const msg = err.response?.data?.message || err.message || 'Network error saving clinical notes.';
-            setErrorMessage(msg);
+            setErrorMessage(extractAxiosError(err, 'Network error saving clinical notes.'));
+            return false;
         }
-    }, [visitId, subjective, objective, assessment, plan, version, isLocked, onNoteSaved, onNoteSigned]);
+    }, [visitId, isReadOnly, isLocked, onNoteSaved, onNoteSigned, onDirtyChange]);
+
+    useImperativeHandle(ref, () => ({
+        saveDraft: async (): Promise<boolean> => {
+            if (isReadOnly || isLocked) return true;
+            if (isDirtyRef.current || saveStatus === 'dirty' || debounceTimerRef.current !== null) {
+                return await persistNotes(false);
+            }
+            return true;
+        },
+    }), [isReadOnly, isLocked, persistNotes, saveStatus]);
 
     // Handle field changes and trigger debounced auto-save
-    const handleFieldChange = (setter: React.Dispatch<React.SetStateAction<string>>, value: string) => {
+    const handleFieldChange = (
+        field: 'subjective' | 'objective' | 'assessment' | 'plan',
+        setter: React.Dispatch<React.SetStateAction<string>>,
+        value: string
+    ) => {
+        if (isInputDisabled) return;
+        const nextDraft = { ...draftRef.current, [field]: value };
+        draftRef.current = nextDraft;
         setter(value);
+        isDirtyRef.current = true;
         setSaveStatus('dirty');
+        onDraftChange?.(nextDraft);
+        onDirtyChange?.(true);
 
         if (debounceTimerRef.current) {
             clearTimeout(debounceTimerRef.current);
@@ -149,9 +221,10 @@ export const SoapNotesEditor: React.FC<SoapNotesEditorProps> = ({
 
     const handleAddAmendment = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (!amendmentText.trim() || !amendmentReason.trim()) return;
+        if (isReadOnly || !amendmentText.trim() || !amendmentReason.trim()) return;
 
         setIsSubmittingAmendment(true);
+        setAmendmentError(null);
         try {
             const response = await axios.post(`/app/clinical/encounters/${visitId}/amendments`, {
                 amendment_text: amendmentText,
@@ -159,17 +232,16 @@ export const SoapNotesEditor: React.FC<SoapNotesEditorProps> = ({
             });
 
             const data = response.data;
-            if (data.success) {
+            if (data?.success === true) {
                 setAmendments(prev => [...prev, data.amendment]);
                 setAmendmentText('');
                 setAmendmentReason('');
                 setIsAmendmentOpen(false);
             } else {
-                alert(data.message || 'Failed to add amendment.');
+                setAmendmentError(data?.message || 'Failed to add amendment.');
             }
-        } catch (err: any) {
-            const msg = err.response?.data?.message || err.message || 'Network error adding amendment.';
-            alert(msg);
+        } catch (err: unknown) {
+            setAmendmentError(extractAxiosError(err, 'Network error adding amendment.'));
         } finally {
             setIsSubmittingAmendment(false);
         }
@@ -187,7 +259,14 @@ export const SoapNotesEditor: React.FC<SoapNotesEditorProps> = ({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-                    {isLocked ? (
+                    {isReadOnly && !isLocked ? (
+                        <div
+                            data-testid="soap-readonly-badge"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-amber-50 text-amber-800 text-xs font-semibold border border-amber-200"
+                        >
+                            <span>Read-Only Mode</span>
+                        </div>
+                    ) : isLocked ? (
                         <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-slate-100 text-slate-700 text-xs font-medium border border-slate-200">
                             <svg className="w-3.5 h-3.5 text-emerald-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
@@ -201,8 +280,8 @@ export const SoapNotesEditor: React.FC<SoapNotesEditorProps> = ({
                     ) : (
                         <div className="flex items-center gap-2 text-xs">
                             {saveStatus === 'saving' && (
-                                <span className="text-blue-600 inline-flex items-center gap-1">
-                                    <span className="w-2 h-2 rounded-full bg-blue-600 animate-pulse" />
+                                <span className="text-[#0d9488] inline-flex items-center gap-1">
+                                    <span className="w-2 h-2 rounded-full bg-[#0d9488] animate-pulse" />
                                     Saving...
                                 </span>
                             )}
@@ -231,7 +310,7 @@ export const SoapNotesEditor: React.FC<SoapNotesEditorProps> = ({
                         </div>
                     )}
 
-                    {!isLocked && (
+                    {!isInputDisabled && (
                         <>
                             <button
                                 type="button"
@@ -248,13 +327,9 @@ export const SoapNotesEditor: React.FC<SoapNotesEditorProps> = ({
                             <button
                                 type="button"
                                 data-testid="btn-soap-sign-lock"
-                                onClick={() => {
-                                    if (window.confirm('Sign and lock this SOAP note? Once signed, further edits require a timestamped clinical amendment.')) {
-                                        void persistNotes(true);
-                                    }
-                                }}
+                                onClick={() => setIsSignConfirmOpen(true)}
                                 disabled={saveStatus === 'saving'}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors disabled:opacity-50"
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors disabled:opacity-50 cursor-pointer"
                             >
                                 <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
@@ -264,11 +339,14 @@ export const SoapNotesEditor: React.FC<SoapNotesEditorProps> = ({
                         </>
                     )}
 
-                    {isLocked && (
+                    {isLocked && !isReadOnly && (
                         <button
                             type="button"
                             data-testid="btn-soap-add-amendment"
-                            onClick={() => setIsAmendmentOpen(true)}
+                            onClick={() => {
+                                setAmendmentError(null);
+                                setIsAmendmentOpen(true);
+                            }}
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors"
                         >
                             <span>+ Add Amendment</span>
@@ -277,7 +355,7 @@ export const SoapNotesEditor: React.FC<SoapNotesEditorProps> = ({
                 </div>
             </div>
 
-            {/* Legacy V1 Quick Tags Bar (Manual p. 87) */}
+            {/* Quick Clinical Templates Bar */}
             <div className="px-5 py-2.5 bg-slate-50/70 border-b border-slate-100 flex items-center justify-between flex-wrap gap-2">
                 <div className="flex items-center gap-1.5 flex-wrap">
                     <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mr-1">
@@ -285,7 +363,7 @@ export const SoapNotesEditor: React.FC<SoapNotesEditorProps> = ({
                     </span>
                     <button
                         type="button"
-                        disabled={isLocked}
+                        disabled={isInputDisabled}
                         onClick={() => insertQuickTag('subjective', 'Complaint: ')}
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 hover:border-slate-300 shadow-2xs transition-all disabled:opacity-50"
                     >
@@ -293,7 +371,7 @@ export const SoapNotesEditor: React.FC<SoapNotesEditorProps> = ({
                     </button>
                     <button
                         type="button"
-                        disabled={isLocked}
+                        disabled={isInputDisabled}
                         onClick={() => insertQuickTag('objective', 'Findings: ')}
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 hover:border-slate-300 shadow-2xs transition-all disabled:opacity-50"
                     >
@@ -301,7 +379,7 @@ export const SoapNotesEditor: React.FC<SoapNotesEditorProps> = ({
                     </button>
                     <button
                         type="button"
-                        disabled={isLocked}
+                        disabled={isInputDisabled}
                         onClick={() => insertQuickTag('assessment', 'Assessment: ')}
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 hover:border-slate-300 shadow-2xs transition-all disabled:opacity-50"
                     >
@@ -309,7 +387,7 @@ export const SoapNotesEditor: React.FC<SoapNotesEditorProps> = ({
                     </button>
                     <button
                         type="button"
-                        disabled={isLocked}
+                        disabled={isInputDisabled}
                         onClick={() => insertQuickTag('plan', 'Plan: ')}
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 hover:border-slate-300 shadow-2xs transition-all disabled:opacity-50"
                     >
@@ -317,7 +395,7 @@ export const SoapNotesEditor: React.FC<SoapNotesEditorProps> = ({
                     </button>
                 </div>
                 <span className="text-[11px] text-slate-400">
-                    Legacy V1 Quick Tags (Manual p. 87)
+                    Quick Clinical Templates
                 </span>
             </div>
 
@@ -331,9 +409,9 @@ export const SoapNotesEditor: React.FC<SoapNotesEditorProps> = ({
                     <textarea
                         ref={subjectiveRef}
                         rows={4}
-                        disabled={isLocked}
+                        disabled={isInputDisabled}
                         value={subjective}
-                        onChange={(e) => handleFieldChange(setSubjective, e.target.value)}
+                        onChange={(e) => handleFieldChange('subjective', setSubjective, e.target.value)}
                         placeholder="Patient reports pain on upper right molar when biting, sensitive to cold..."
                         className="w-full text-xs text-slate-900 rounded-lg border border-slate-200 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 p-3 leading-relaxed disabled:bg-slate-50 disabled:text-slate-500 resize-y"
                     />
@@ -347,9 +425,9 @@ export const SoapNotesEditor: React.FC<SoapNotesEditorProps> = ({
                     <textarea
                         ref={objectiveRef}
                         rows={4}
-                        disabled={isLocked}
+                        disabled={isInputDisabled}
                         value={objective}
-                        onChange={(e) => handleFieldChange(setObjective, e.target.value)}
+                        onChange={(e) => handleFieldChange('objective', setObjective, e.target.value)}
                         placeholder="Deep occlusal caries #16. Percussion positive. Gingival tissue normal..."
                         className="w-full text-xs text-slate-900 rounded-lg border border-slate-200 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 p-3 leading-relaxed disabled:bg-slate-50 disabled:text-slate-500 resize-y"
                     />
@@ -363,9 +441,9 @@ export const SoapNotesEditor: React.FC<SoapNotesEditorProps> = ({
                     <textarea
                         ref={assessmentRef}
                         rows={4}
-                        disabled={isLocked}
+                        disabled={isInputDisabled}
                         value={assessment}
-                        onChange={(e) => handleFieldChange(setAssessment, e.target.value)}
+                        onChange={(e) => handleFieldChange('assessment', setAssessment, e.target.value)}
                         placeholder="Symptomatic irreversible pulpitis #16 with symptomatic apical periodontitis..."
                         className="w-full text-xs text-slate-900 rounded-lg border border-slate-200 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 p-3 leading-relaxed disabled:bg-slate-50 disabled:text-slate-500 resize-y"
                     />
@@ -379,9 +457,9 @@ export const SoapNotesEditor: React.FC<SoapNotesEditorProps> = ({
                     <textarea
                         ref={planRef}
                         rows={4}
-                        disabled={isLocked}
+                        disabled={isInputDisabled}
                         value={plan}
-                        onChange={(e) => handleFieldChange(setPlan, e.target.value)}
+                        onChange={(e) => handleFieldChange('plan', setPlan, e.target.value)}
                         placeholder="Root canal therapy stage 1 initiated. Prescribed Amoxicillin 500mg, Ibuprofen 400mg. Return 1 week..."
                         className="w-full text-xs text-slate-900 rounded-lg border border-slate-200 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 p-3 leading-relaxed disabled:bg-slate-50 disabled:text-slate-500 resize-y"
                     />
@@ -419,15 +497,41 @@ export const SoapNotesEditor: React.FC<SoapNotesEditorProps> = ({
             )}
 
             {/* Modal: Add Amendment */}
-            {isAmendmentOpen && (
-                <div className="fixed inset-0 z-[1100] flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4" role="dialog" aria-modal="true">
+            {isAmendmentOpen && !isReadOnly && (
+                <div
+                    className="fixed inset-0 z-[1100] flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby="soapAmendmentModalTitle"
+                >
                     <div className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-md w-full p-6 animate-in fade-in zoom-in-95 duration-150">
-                        <h3 className="text-sm font-bold text-slate-900 mb-1">
-                            Append Note Amendment
-                        </h3>
+                        <div className="flex items-start justify-between gap-3 mb-1">
+                            <h3 id="soapAmendmentModalTitle" className="text-sm font-bold text-slate-900">
+                                Append Note Amendment
+                            </h3>
+                            <button
+                                type="button"
+                                aria-label="Close"
+                                disabled={isSubmittingAmendment}
+                                onClick={() => setIsAmendmentOpen(false)}
+                                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition-colors cursor-pointer"
+                            >
+                                <span aria-hidden="true" className="text-base font-bold leading-none">&times;</span>
+                            </button>
+                        </div>
                         <p className="text-xs text-slate-500 mb-4">
                             Original notes cannot be altered after encounter completion. This amendment will be permanently signed and timestamped.
                         </p>
+
+                        {amendmentError && (
+                            <div
+                                role="alert"
+                                data-testid="soap-amendment-error"
+                                className="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700"
+                            >
+                                {amendmentError}
+                            </div>
+                        )}
 
                         <form onSubmit={(e) => { void handleAddAmendment(e); }} className="space-y-3.5">
                             <div>
@@ -469,7 +573,7 @@ export const SoapNotesEditor: React.FC<SoapNotesEditorProps> = ({
                                 <button
                                     type="submit"
                                     disabled={isSubmittingAmendment}
-                                    className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors disabled:opacity-50"
+                                    className="px-4 py-2 text-xs font-semibold text-white bg-[#122a50] hover:bg-[#1a3a6c] rounded-lg transition-colors disabled:opacity-50 cursor-pointer"
                                 >
                                     {isSubmittingAmendment ? 'Signing...' : 'Sign & Append'}
                                 </button>
@@ -478,6 +582,23 @@ export const SoapNotesEditor: React.FC<SoapNotesEditorProps> = ({
                     </div>
                 </div>
             )}
+
+            <ConfirmModal
+                isOpen={isSignConfirmOpen}
+                onClose={() => setIsSignConfirmOpen(false)}
+                onConfirm={async () => {
+                    await persistNotes(true);
+                    setIsSignConfirmOpen(false);
+                }}
+                title="Sign & Lock SOAP Note"
+                message="Sign and lock this SOAP note? Once signed, further edits require a timestamped clinical amendment."
+                confirmLabel="Sign & Lock"
+                variant="teal"
+                isLoading={saveStatus === 'saving'}
+                confirmTestId="btn-confirm-soap-sign-lock"
+            />
         </div>
     );
-};
+});
+
+SoapNotesEditor.displayName = 'SoapNotesEditor';

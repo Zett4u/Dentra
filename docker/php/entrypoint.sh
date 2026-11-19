@@ -55,11 +55,19 @@ if [ -f "/var/www/html/vendor/autoload.php" ] && [ -w "/var/www/html/bootstrap/c
     fi
 fi
 
-# Build frontend assets if missing and writable
-if [ ! -f "/var/www/html/public/build/manifest.json" ] && [ -w "/var/www/html/public" ] && command -v npm >/dev/null 2>&1; then
-    echo "==> [Init] Vite build manifest missing. Installing npm dependencies and building assets..."
-    npm ci --prefer-offline || npm install
-    NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=768}" npm run build
+# Build frontend assets if missing or stale for the deployed revision (app container only)
+if [ "$1" = "php-fpm" ] && [ -w "/var/www/html/public" ] && command -v npm >/dev/null 2>&1; then
+    CURRENT_REV="$(git -c safe.directory=/var/www/html rev-parse --short HEAD 2>/dev/null || echo "")"
+    BUILT_REV="$(cat /var/www/html/public/build/.built_rev 2>/dev/null || echo "")"
+    if [ ! -f "/var/www/html/public/build/manifest.json" ] || { [ -n "$CURRENT_REV" ] && [ "$CURRENT_REV" != "$BUILT_REV" ]; }; then
+        echo "==> [Init] Vite build missing or stale (built='${BUILT_REV:-none}', current='${CURRENT_REV:-unknown}'). Installing npm dependencies and building assets..."
+        npm ci --prefer-offline || npm install
+        NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=1024}" npm run build
+        if [ -n "$CURRENT_REV" ] && [ -d "/var/www/html/public/build" ]; then
+            printf '%s\n' "$CURRENT_REV" > /var/www/html/public/build/.built_rev 2>/dev/null || true
+        fi
+        php artisan optimize:clear >/dev/null 2>&1 || true
+    fi
 fi
 
 # Ensure storage symlink exists

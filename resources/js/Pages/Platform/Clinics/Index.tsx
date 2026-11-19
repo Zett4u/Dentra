@@ -2,6 +2,9 @@ import { useState } from 'react';
 import { Head, Link, router } from '@inertiajs/react';
 import axios from 'axios';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
+import { ConfirmModal } from '@/Components/ui/Modal';
+import { AlertBanner } from '@/Components/ui/StateFeedback';
+import { extractAxiosError } from '@/lib/httpErrors';
 
 interface ClinicRow {
     id: number;
@@ -37,6 +40,13 @@ export default function ClinicsIndex({ clinics }: Props) {
     const [planFilter, setPlanFilter] = useState('all');
     const [statusFilter, setStatusFilter] = useState('all');
     const [actionMsg, setActionMsg] = useState<string | null>(null);
+    const [actionError, setActionError] = useState<string | null>(null);
+    const [pendingToggleClinic, setPendingToggleClinic] = useState<{
+        id: number;
+        name: string;
+        currentStatus: string;
+    } | null>(null);
+    const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
 
     const filtered = clinics.filter((c) => {
         const matchesSearch =
@@ -47,18 +57,26 @@ export default function ClinicsIndex({ clinics }: Props) {
         return matchesSearch && matchesPlan && matchesStatus;
     });
 
-    const handleToggleClinicStatus = async (clinicId: number, currentStatus: string) => {
-        const nextStatus = currentStatus === 'active' ? 'suspended' : 'active';
-        if (!confirm(`Are you sure you want to change this clinic's status to '${nextStatus}'?`)) return;
+    const handleConfirmToggleClinicStatus = async () => {
+        if (!pendingToggleClinic) return;
+        const nextStatus = pendingToggleClinic.currentStatus === 'active' ? 'suspended' : 'active';
+        setIsUpdatingStatus(true);
+        setActionError(null);
 
         try {
-            await axios.patch(`/app/platform/clinics/${clinicId}/status`, { status: nextStatus });
+            await axios.patch(`/app/platform/clinics/${pendingToggleClinic.id}/status`, { status: nextStatus });
             setActionMsg(`Clinic status set to ${nextStatus}.`);
+            setPendingToggleClinic(null);
             router.reload({ only: ['clinics'] });
-        } catch (err: any) {
-            alert('Failed to update clinic status.');
+        } catch (err: unknown) {
+            setActionError(extractAxiosError(err, 'Failed to update clinic status.'));
+            setPendingToggleClinic(null);
+        } finally {
+            setIsUpdatingStatus(false);
         }
     };
+
+    const pendingNextStatus = pendingToggleClinic?.currentStatus === 'active' ? 'suspended' : 'active';
 
     return (
         <AppShellLayout
@@ -69,29 +87,63 @@ export default function ClinicsIndex({ clinics }: Props) {
             <Head title="Platform Clinics Directory" />
 
             <div className="max-w-7xl mx-auto space-y-6" data-testid="platform-clinics-root">
+                {actionError && (
+                    <AlertBanner
+                        tone="danger"
+                        title="Status update failed"
+                        role="alert"
+                        action={
+                            <button
+                                type="button"
+                                onClick={() => setActionError(null)}
+                                aria-label="Dismiss error"
+                                className="rounded-lg border border-red-300 bg-white px-2.5 py-1 text-xs font-bold text-red-900 hover:bg-red-100 cursor-pointer"
+                            >
+                                Dismiss
+                            </button>
+                        }
+                    >
+                        {actionError}
+                    </AlertBanner>
+                )}
+
                 {actionMsg && (
-                    <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-800 flex items-center justify-between">
-                        <span>{actionMsg}</span>
-                        <button type="button" onClick={() => setActionMsg(null)} className="text-emerald-900 font-bold ml-2">×</button>
-                    </div>
+                    <AlertBanner
+                        tone="success"
+                        title="Clinic status updated"
+                        role="status"
+                        action={
+                            <button
+                                type="button"
+                                onClick={() => setActionMsg(null)}
+                                aria-label="Dismiss notice"
+                                className="rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-xs font-bold text-emerald-900 hover:bg-emerald-100 cursor-pointer"
+                            >
+                                Dismiss
+                            </button>
+                        }
+                    >
+                        {actionMsg}
+                    </AlertBanner>
                 )}
 
                 {/* Filter and Search Bar */}
                 <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs flex flex-col md:flex-row items-center justify-between gap-4">
-                    <div className="flex flex-wrap items-center gap-2.5 w-full md:w-auto">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 w-full md:w-auto md:flex md:flex-wrap md:items-center">
                         <input
                             type="text"
                             value={search}
                             onChange={(e) => setSearch(e.target.value)}
                             placeholder="Search clinics by name or slug..."
-                            className="text-xs p-2.5 rounded-xl border border-slate-300 w-72 bg-white"
+                            aria-label="Search clinics by name or slug"
+                            className="min-h-[44px] md:min-h-9 text-base sm:text-xs p-2.5 rounded-xl border border-slate-300 w-full sm:w-72 bg-white text-slate-900"
                             data-testid="input-search-clinics"
                         />
 
                         <select
                             value={planFilter}
                             onChange={(e) => setPlanFilter(e.target.value)}
-                            className="text-xs p-2.5 rounded-xl border border-slate-300 bg-white"
+                            className="min-h-[44px] md:min-h-9 text-base sm:text-xs p-2.5 rounded-xl border border-slate-300 bg-white"
                             data-testid="select-filter-plan"
                         >
                             <option value="all">All Plans</option>
@@ -104,7 +156,7 @@ export default function ClinicsIndex({ clinics }: Props) {
                         <select
                             value={statusFilter}
                             onChange={(e) => setStatusFilter(e.target.value)}
-                            className="text-xs p-2.5 rounded-xl border border-slate-300 bg-white"
+                            className="min-h-[44px] md:min-h-9 text-base sm:text-xs p-2.5 rounded-xl border border-slate-300 bg-white"
                             data-testid="select-filter-status"
                         >
                             <option value="all">All Statuses</option>
@@ -171,11 +223,17 @@ export default function ClinicsIndex({ clinics }: Props) {
                                         <span>Patients: <strong>{clinic.patient_count}</strong></span>
                                     </div>
 
-                                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                                    <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100">
                                         <button
                                             type="button"
-                                            onClick={() => handleToggleClinicStatus(clinic.id, clinic.status)}
-                                            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
+                                            onClick={() =>
+                                                setPendingToggleClinic({
+                                                    id: clinic.id,
+                                                    name: clinic.name,
+                                                    currentStatus: clinic.status,
+                                                })
+                                            }
+                                            className={`inline-flex items-center justify-center min-h-[44px] md:min-h-8 px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
                                                 isActive
                                                     ? 'bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200'
                                                     : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200'
@@ -187,7 +245,7 @@ export default function ClinicsIndex({ clinics }: Props) {
 
                                         <Link
                                             href={`/app/platform/clinics/${clinic.id}`}
-                                            className="px-3.5 py-1.5 rounded-xl bg-[#122a50] text-white text-xs font-bold hover:bg-[#1a3a6c] transition no-underline shadow-2xs"
+                                            className="inline-flex items-center justify-center min-h-[44px] md:min-h-8 px-3.5 py-1.5 rounded-xl bg-[#122a50] text-white text-xs font-bold hover:bg-[#1a3a6c] transition no-underline shadow-2xs text-center"
                                             data-testid={`btn-view-clinic-${clinic.id}`}
                                         >
                                             View Clinic →
@@ -197,12 +255,35 @@ export default function ClinicsIndex({ clinics }: Props) {
                             );
                         })
                     ) : (
-                        <div className="col-span-3 bg-white rounded-2xl border border-slate-200 p-12 text-center text-slate-400">
+                        <div className="col-span-full bg-white rounded-2xl border border-slate-200 p-12 text-center text-slate-600">
                             Zero clinics match the selected search or filter criteria.
                         </div>
                     )}
                 </div>
             </div>
+
+            <ConfirmModal
+                isOpen={Boolean(pendingToggleClinic)}
+                onClose={() => {
+                    if (!isUpdatingStatus) setPendingToggleClinic(null);
+                }}
+                onConfirm={handleConfirmToggleClinicStatus}
+                title={pendingNextStatus === 'suspended' ? 'Suspend Clinic Organization' : 'Activate Clinic Organization'}
+                message={
+                    pendingToggleClinic ? (
+                        <span>
+                            Are you sure you want to change <strong>{pendingToggleClinic.name}</strong>&apos;s status to{' '}
+                            <span className="font-mono font-bold">{pendingNextStatus}</span>?
+                        </span>
+                    ) : null
+                }
+                confirmLabel={pendingNextStatus === 'suspended' ? 'Suspend Clinic' : 'Activate Clinic'}
+                variant={pendingNextStatus === 'suspended' ? 'danger' : 'teal'}
+                isLoading={isUpdatingStatus}
+                testId="confirm-modal-toggle-clinic"
+                confirmTestId="btn-confirm-toggle-clinic"
+                cancelTestId="btn-cancel-toggle-clinic"
+            />
         </AppShellLayout>
     );
 }

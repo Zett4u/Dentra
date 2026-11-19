@@ -20,8 +20,14 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        $trustedProxies = env('TRUSTED_PROXIES', '*');
-        $middleware->trustProxies(at: $trustedProxies === '*' ? '*' : explode(',', (string) $trustedProxies));
+        // SEC-S7-P1-01: never trust forwarded headers from arbitrary peers by default.
+        // Set TRUSTED_PROXIES to explicit IPs/CIDRs (comma-separated) when behind a reverse proxy.
+        $trustedProxiesRaw = trim((string) env('TRUSTED_PROXIES', ''));
+        if ($trustedProxiesRaw === '*' || $trustedProxiesRaw === '**') {
+            $middleware->trustProxies(at: $trustedProxiesRaw);
+        } elseif ($trustedProxiesRaw !== '') {
+            $middleware->trustProxies(at: array_values(array_filter(array_map('trim', explode(',', $trustedProxiesRaw)))));
+        }
         $middleware->append(SecurityHeaders::class);
         $middleware->redirectGuestsTo('/login');
 

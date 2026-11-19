@@ -53,4 +53,17 @@ return [
         'issuer' => env('XOFTWARE_WEBHOOK_ISSUER', 'xoftware_x'),
     ],
 
+    'provider_webhooks' => [
+        'secret' => env('PROVIDER_WEBHOOK_SECRET'),
+        'drivers' => [
+            'generic' => env('PROVIDER_WEBHOOK_SECRET_GENERIC'),
+            'semaphore' => env('PROVIDER_WEBHOOK_SECRET_SEMAPHORE'),
+            'twilio' => env('PROVIDER_WEBHOOK_SECRET_TWILIO'),
+            'mailgun' => env('PROVIDER_WEBHOOK_SECRET_MAILGUN'),
+            'postmark' => env('PROVIDER_WEBHOOK_SECRET_POSTMARK'),
+            'ses' => env('PROVIDER_WEBHOOK_SECRET_SES'),
+            'smtp' => env('PROVIDER_WEBHOOK_SECRET_SMTP'),
+        ],
+    ],
+
 ];

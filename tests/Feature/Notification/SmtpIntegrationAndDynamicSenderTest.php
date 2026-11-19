@@ -353,7 +353,8 @@ class SmtpIntegrationAndDynamicSenderTest extends TestCase
         $this->assertEquals('pending', $delivery->status);
         $this->assertEquals('appointment', $delivery->resource_type);
         $this->assertEquals($appointment->id, $delivery->resource_id);
-        $this->assertEquals('juan.delacruz@example.ph', $delivery->recipient_reference);
+        $this->assertEquals('ju***z@example.ph', $delivery->recipient_reference);
+        $this->assertStringNotContainsString('juan.delacruz@example.ph', (string) $delivery->recipient_reference);
         $this->assertStringContainsString('Appointment Confirmed', $delivery->subject_summary);
 
         Queue::assertPushed(SendClinicTransactionalEmailJob::class, function (SendClinicTransactionalEmailJob $job) {

@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
+import { Modal } from '@/Components/ui/Modal';
+import { extractAxiosError } from '@/lib/httpErrors';
 import { StructuredHoursEditor, DEFAULT_OPERATING_HOURS } from './StructuredHoursEditor';
 import type { FoundationBranch, StructuredOperatingHours } from './types';
 
@@ -45,8 +47,6 @@ export const BranchFormModal: React.FC<BranchFormModalProps> = ({
         }
     }, [isOpen, editingBranch]);
 
-    if (!isOpen) return null;
-
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         setIsSubmitting(true);
@@ -78,32 +78,26 @@ export const BranchFormModal: React.FC<BranchFormModalProps> = ({
                 }
             }
         } catch (err: unknown) {
-            const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
-            onError(msg || (editingBranch ? 'Failed to update branch.' : 'Failed to create branch.'));
+            onError(
+                extractAxiosError(err, editingBranch ? 'Failed to update branch.' : 'Failed to create branch.')
+            );
         } finally {
             setIsSubmitting(false);
         }
     };
 
     return (
-        <div
-            data-testid="branch-form-modal"
-            className="fixed inset-0 z-[1100] flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="branch-modal-title"
+        <Modal
+            isOpen={isOpen}
+            onClose={onClose}
+            title={editingBranch ? `Edit Branch · ${editingBranch.name}` : 'Add Operational Branch'}
+            size="xl"
+            testId="branch-form-modal"
+            closeOnBackdropClick={!isSubmitting}
+            closeOnEscape={!isSubmitting}
+            panelClassName="max-h-[90vh] overflow-y-auto"
         >
-            <div className="bg-white rounded-2xl max-w-xl w-full p-6 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto">
-                <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                    <h3 id="branch-modal-title" className="text-base font-bold text-slate-900">
-                        {editingBranch ? `Edit Branch · ${editingBranch.name}` : 'Add Operational Branch'}
-                    </h3>
-                    <button type="button" onClick={onClose} className="text-slate-400 hover:text-slate-600" aria-label="Close modal">
-                        <i className="bi bi-x-lg" />
-                    </button>
-                </div>
-
-                <form onSubmit={handleSubmit} className="space-y-4 mt-4">
+            <form onSubmit={handleSubmit} className="space-y-4">
                     <div>
                         <label className="block text-xs font-bold text-slate-700 uppercase mb-1">Branch Name *</label>
                         <input
@@ -200,8 +194,7 @@ export const BranchFormModal: React.FC<BranchFormModalProps> = ({
                         </button>
                     </div>
                 </form>
-            </div>
-        </div>
+        </Modal>
     );
 };
 

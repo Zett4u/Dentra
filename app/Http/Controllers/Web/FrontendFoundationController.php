@@ -32,10 +32,12 @@ use App\Models\User;
 use App\Models\WorkforceInvitation;
 use App\Services\Audit\SecurityAuditService;
 use App\Services\Crypto\CryptoService;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -49,6 +51,45 @@ class FrontendFoundationController extends Controller
     ) {}
 
     /**
+     * Allowlisted public login error codes that may be accepted via query parameter.
+     */
+    private const ALLOWED_LOGIN_ERROR_CODES = [
+        'ERR_NO_CLINIC_ENTITLEMENT',
+        'ERR_SUBSCRIPTION_EXPIRED',
+        'ERR_TENANT_PROVISIONING_PENDING',
+        'UNAUTHORIZED_TENANT',
+        'UNAUTHORIZED_ROLE',
+        'INVALID_OAUTH_STATE',
+        'MISSING_AUTHORIZATION_CODE',
+        'TOKEN_EXCHANGE_FAILED',
+        'IDP_UNREACHABLE',
+        'ACCOUNT_LINKING_REQUIRED',
+        'access_denied',
+        'INVITATION_NOT_FOUND',
+        'INVITATION_EXPIRED',
+        'INVITATION_REVOKED',
+        'INVITATION_ACCEPTED',
+        'XOFTWARE_INTEGRATION_DISABLED',
+        'MISCONFIGURED_INTEGRATION',
+        'MISSING_ID_TOKEN',
+        'INVALID_TOKEN',
+        'NONCE_MISMATCH',
+        'IDENTITY_RESOLUTION_FAILED',
+        'PLATFORM_AUTHORIZATION_DENIED',
+        'ERR_ACCESS_REVOKED',
+        'PLATFORM_OPERATOR_REVOKED',
+    ];
+
+    /**
+     * Allowlisted public login notice codes that may be accepted via query parameter.
+     */
+    private const ALLOWED_LOGIN_NOTICES = [
+        'logged_out',
+        'workforce_invitation_ready',
+        'password_reset_success',
+    ];
+
+    /**
      * Redirect root traffic to the appropriate clinic dashboard or authentication gateway.
      */
     public function root(Request $request): RedirectResponse
@@ -60,6 +101,11 @@ class FrontendFoundationController extends Controller
         $user = $request->user();
         if (! $user) {
             return redirect()->route('login');
+        }
+
+        // BE-DB-P1-05: Route authenticated Platform Super-Admins directly to Platform Control Center
+        if ((bool) ($user->is_platform_operator ?? false) && $user->role === 'system') {
+            return redirect()->route('app.platform.index');
         }
 
         $role = $user->role ?? null;
@@ -88,15 +134,50 @@ class FrontendFoundationController extends Controller
      */
     public function loginNotice(Request $request): Response
     {
-        $error = $request->session()->get('error') ?? $request->query('error');
-        $errorDescription = $request->session()->get('error_description') ?? $request->query('error_description');
-        $notice = $request->session()->get('notice') ?? $request->query('notice');
+        $sessionError = $request->session()->get('error');
+        $queryError = $request->query('error');
+        $error = null;
+        if (is_string($sessionError) && $sessionError !== '') {
+            $error = $sessionError;
+        } elseif (is_string($queryError) && in_array($queryError, self::ALLOWED_LOGIN_ERROR_CODES, true)) {
+            $error = $queryError;
+        }
+
+        // Only reflect server-flashed error descriptions (blocks reflected arbitrary query strings)
+        $sessionErrorDescription = $request->session()->get('error_description');
+        $errorDescription = is_string($sessionErrorDescription) && $sessionErrorDescription !== ''
+            ? $sessionErrorDescription
+            : null;
+
+        $sessionNotice = $request->session()->get('notice');
+        $queryNotice = $request->query('notice');
+        $notice = null;
+        if (is_string($sessionNotice) && $sessionNotice !== '') {
+            $notice = $sessionNotice;
+        } elseif (is_string($queryNotice) && in_array($queryNotice, self::ALLOWED_LOGIN_NOTICES, true)) {
+            $notice = $queryNotice;
+        }
+
+        $sessionSuccess = $request->session()->get('success');
+        $success = is_string($sessionSuccess) && $sessionSuccess !== '' ? $sessionSuccess : null;
+
+        // Prefer server-flashed login_hint; allow sanitized valid email fallback from query string
+        $rawHint = $request->session()->get('login_hint') ?? $request->query('login_hint');
+        $loginHint = null;
+        if (is_string($rawHint)) {
+            $trimmedHint = trim($rawHint);
+            if ($trimmedHint !== '' && strlen($trimmedHint) <= 255 && filter_var($trimmedHint, FILTER_VALIDATE_EMAIL)) {
+                $loginHint = $trimmedHint;
+            }
+        }
 
         return Inertia::render('Auth/LoginNotice', [
             'devAuthEnabled' => $this->isDevAuthAllowed(),
-            'error' => $error ? (string) $error : null,
-            'errorDescription' => $errorDescription ? (string) $errorDescription : null,
-            'notice' => $notice ? (string) $notice : null,
+            'error' => $error,
+            'errorDescription' => $errorDescription,
+            'notice' => $notice,
+            'success' => $success,
+            'loginHint' => $loginHint,
             'ssoUrl' => route('web.auth.xoftware.redirect'),
         ]);
     }
@@ -1011,11 +1092,12 @@ class FrontendFoundationController extends Controller
                     ]);
                 }
 
-                // Safety Guard 2: Active or upcoming appointments
+                // Safety Guard 2: Active or upcoming appointments (branch-local date, sargable DATE comparison)
+                $branchToday = CarbonImmutable::now($branch->getTimezone())->format('Y-m-d');
                 $activeApptsCount = Appointment::withoutGlobalScopes()
                     ->where('tenant_id', $tenantId)
                     ->where('branch_id', $branch->id)
-                    ->whereDate('appointment_day', '>=', now()->toDateString())
+                    ->where('appointment_day', '>=', $branchToday)
                     ->whereIn('status', ['pending_confirmation', 'confirmed', 'checked_in', 'seated'])
                     ->count();
                 if ($activeApptsCount > 0) {
@@ -1024,11 +1106,11 @@ class FrontendFoundationController extends Controller
                     ]);
                 }
 
-                // Safety Guard 3: Active queue tickets today
+                // Safety Guard 3: Active queue tickets today (branch-local date, sargable DATE comparison)
                 $activeQueueCount = QueueTicket::withoutGlobalScopes()
                     ->where('tenant_id', $tenantId)
                     ->where('branch_id', $branch->id)
-                    ->whereDate('queue_date', now()->toDateString())
+                    ->where('queue_date', $branchToday)
                     ->whereIn('status', ['waiting', 'current', 'pending'])
                     ->count();
                 if ($activeQueueCount > 0) {
@@ -1369,10 +1451,10 @@ class FrontendFoundationController extends Controller
             return response()->json([
                 'valid' => $isValid,
                 'status' => $invitation->status,
-                'clinic_name' => $invitation->tenant?->name,
+                'clinic_name' => $isValid ? $invitation->tenant?->name : null,
                 'role' => $invitation->role,
                 'staff_category' => $invitation->staff_category,
-                'email' => $invitation->email,
+                'email_masked' => TransactionalEmailService::maskEmail($invitation->email),
                 'expires_at' => $invitation->expires_at?->toIso8601String(),
             ], $isValid ? 200 : 410);
         }
@@ -1380,110 +1462,141 @@ class FrontendFoundationController extends Controller
         if (! $isValid) {
             return redirect()->route('login', [
                 'error' => 'INVITATION_'.strtoupper($invitation->status),
-                'error_description' => "This workforce invitation is {$invitation->status}.",
-            ]);
+            ])->with('error_description', "This workforce invitation is {$invitation->status}.");
         }
 
         return redirect()->route('login', [
             'notice' => 'workforce_invitation_ready',
-            'login_hint' => $invitation->email,
-        ]);
+        ])->with('login_hint', $invitation->email);
     }
 
     /**
      * Accept a workforce invitation token for an authenticated Central-backed user (POST /invitations/workforce/{token}/accept).
-     * Strictly enforces single-use, non-expired, non-revoked, and email-matching invariants.
+     * Strictly enforces single-use, non-expired, non-revoked, active-account, and email-matching invariants inside a locked transaction.
      */
     public function acceptWorkforceInvitation(Request $request, string $token): JsonResponse|RedirectResponse
     {
-        $tokenHash = hash('sha256', trim($token));
-        $invitation = WorkforceInvitation::with(['tenant'])->where('token_hash', $tokenHash)->first();
-
-        if (! $invitation) {
-            abort(404, 'INVITATION_NOT_FOUND: Workforce invitation token is invalid.');
-        }
-
-        if ($invitation->status === 'revoked') {
-            abort(422, 'INVITATION_REVOKED: This workforce invitation has been revoked by the clinic administrator.');
-        }
-
-        if ($invitation->status === 'accepted') {
-            abort(422, 'INVITATION_ALREADY_USED: This workforce invitation token has already been used.');
-        }
-
-        if ($invitation->isExpired()) {
-            $invitation->update(['status' => 'expired']);
-            abort(422, 'INVITATION_EXPIRED: This workforce invitation has expired.');
-        }
-
         $user = $request->user();
         if (! $user) {
             abort(401, 'CENTRAL_AUTH_REQUIRED: Please sign in through Xoftware X Central to accept this clinic invitation.');
         }
 
-        $userEmail = WorkforceInvitation::normalizeEmail((string) $user->getEmailAddress());
-        $invitedEmail = WorkforceInvitation::normalizeEmail((string) $invitation->email);
-
-        if ($userEmail === '' || ! hash_equals($invitedEmail, $userEmail)) {
-            abort(403, 'INVITATION_EMAIL_MISMATCH: This invitation was issued for a different email address and cannot be claimed by your account.');
+        if (($user->status ?? 'active') !== 'active') {
+            abort(403, 'USER_ACCOUNT_INACTIVE: Your user account is not active and cannot accept invitations.');
         }
 
-        $tenantId = (int) $invitation->tenant_id;
+        $tokenHash = hash('sha256', trim($token));
 
-        $membership = TenantMembership::updateOrCreate(
-            ['tenant_id' => $tenantId, 'user_id' => $user->id],
-            [
-                'role' => $invitation->role,
-                'staff_category' => $invitation->staff_category,
-                'primary_branch_id' => $invitation->primary_branch_id,
-                'capability_overrides' => $invitation->capability_overrides,
-                'status' => 'active',
-                'suspension_reason' => null,
-                'revoked_at' => null,
-                'revoked_by_user_id' => null,
-                'joined_at' => now(),
-            ]
-        );
+        [$tenantId, $membership, $primaryBranch, $validBranchIds, $invitationId, $invitationRole] = DB::transaction(function () use ($tokenHash, $user) {
+            $invitation = WorkforceInvitation::with(['tenant'])
+                ->where('token_hash', $tokenHash)
+                ->lockForUpdate()
+                ->first();
 
-        $branchRole = in_array($invitation->role, ['org_owner', 'admin', 'branch_admin'], true) ? 'branch_admin' : $invitation->role;
-        $branchIds = is_array($invitation->branch_ids) ? array_map('intval', $invitation->branch_ids) : [];
+            if (! $invitation) {
+                abort(404, 'INVITATION_NOT_FOUND: Workforce invitation token is invalid.');
+            }
 
-        $validBranches = Branch::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->whereIn('id', $branchIds)
-            ->where('status', 'active')
-            ->get();
+            if ($invitation->status === 'revoked') {
+                abort(422, 'INVITATION_REVOKED: This workforce invitation has been revoked by the clinic administrator.');
+            }
 
-        foreach ($validBranches as $b) {
-            BranchMembership::updateOrCreate(
-                ['tenant_id' => $tenantId, 'branch_id' => $b->id, 'user_id' => $user->id],
-                ['role' => $branchRole, 'status' => 'active']
-            );
-        }
+            if ($invitation->status === 'accepted') {
+                abort(422, 'INVITATION_ALREADY_USED: This workforce invitation token has already been used.');
+            }
 
-        $primaryBranch = $validBranches->firstWhere('id', $invitation->primary_branch_id) ?? $validBranches->first();
+            if ($invitation->isExpired()) {
+                $invitation->update(['status' => 'expired']);
+                abort(422, 'INVITATION_EXPIRED: This workforce invitation has expired.');
+            }
 
-        // Section 5 invariant: Invited doctor starts UNVERIFIED until explicit clinic admin review
-        if ($invitation->role === 'doctor') {
-            DentistProfile::firstOrCreate(
+            if (! $invitation->tenant || in_array((string) $invitation->tenant->status, ['closed', 'suspended'], true)) {
+                abort(403, 'TENANT_UNAVAILABLE: The clinic organization for this invitation is no longer active.');
+            }
+
+            $userEmail = WorkforceInvitation::normalizeEmail((string) $user->getEmailAddress());
+            $invitedEmail = WorkforceInvitation::normalizeEmail((string) $invitation->email);
+
+            if ($userEmail === '' || ! hash_equals($invitedEmail, $userEmail)) {
+                abort(403, 'INVITATION_EMAIL_MISMATCH: This invitation was issued for a different email address and cannot be claimed by your account.');
+            }
+
+            $tenantId = (int) $invitation->tenant_id;
+
+            // BE-DB-P1-06: Never silently overwrite a locally suspended membership via invitation acceptance
+            $existingMembership = TenantMembership::where('tenant_id', $tenantId)
+                ->where('user_id', $user->id)
+                ->lockForUpdate()
+                ->first();
+
+            if ($existingMembership && $existingMembership->status === 'suspended') {
+                abort(403, 'MEMBERSHIP_SUSPENDED: Your membership in this clinic is currently suspended. Please contact your clinic administrator to restore access.');
+            }
+
+            $membership = TenantMembership::updateOrCreate(
                 ['tenant_id' => $tenantId, 'user_id' => $user->id],
                 [
-                    'license_number' => $invitation->license_number,
-                    'specialization' => $invitation->specialization ?? 'General Clinical Dentistry',
-                    'primary_branch_id' => $primaryBranch?->id,
-                    'verification_status' => DentistProfile::STATUS_UNVERIFIED,
-                    'queue_status' => 'available',
-                    'can_prescribe' => false,
-                    'can_supervise' => false,
+                    'role' => $invitation->role,
+                    'staff_category' => $invitation->staff_category,
+                    'primary_branch_id' => $invitation->primary_branch_id,
+                    'capability_overrides' => $invitation->capability_overrides,
+                    'status' => 'active',
+                    'suspension_reason' => null,
+                    'revoked_at' => null,
+                    'revoked_by_user_id' => null,
+                    'joined_at' => $existingMembership?->joined_at ?? now(),
                 ]
             );
-        }
 
-        $invitation->update([
-            'status' => 'accepted',
-            'accepted_at' => now(),
-            'accepted_by_user_id' => $user->id,
-        ]);
+            $branchRole = in_array($invitation->role, ['org_owner', 'admin', 'branch_admin'], true) ? 'branch_admin' : $invitation->role;
+            $branchIds = is_array($invitation->branch_ids) ? array_map('intval', $invitation->branch_ids) : [];
+
+            $validBranches = Branch::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->whereIn('id', $branchIds)
+                ->where('status', 'active')
+                ->get();
+
+            foreach ($validBranches as $b) {
+                BranchMembership::updateOrCreate(
+                    ['tenant_id' => $tenantId, 'branch_id' => $b->id, 'user_id' => $user->id],
+                    ['role' => $branchRole, 'status' => 'active']
+                );
+            }
+
+            $primaryBranch = $validBranches->firstWhere('id', $invitation->primary_branch_id) ?? $validBranches->first();
+
+            // Section 5 invariant: Invited doctor starts UNVERIFIED until explicit clinic admin review
+            if ($invitation->role === 'doctor') {
+                DentistProfile::firstOrCreate(
+                    ['tenant_id' => $tenantId, 'user_id' => $user->id],
+                    [
+                        'license_number' => $invitation->license_number,
+                        'specialization' => $invitation->specialization ?? 'General Clinical Dentistry',
+                        'primary_branch_id' => $primaryBranch?->id,
+                        'verification_status' => DentistProfile::STATUS_UNVERIFIED,
+                        'queue_status' => 'available',
+                        'can_prescribe' => false,
+                        'can_supervise' => false,
+                    ]
+                );
+            }
+
+            $invitation->update([
+                'status' => 'accepted',
+                'accepted_at' => now(),
+                'accepted_by_user_id' => $user->id,
+            ]);
+
+            return [
+                $tenantId,
+                $membership,
+                $primaryBranch,
+                $validBranches->pluck('id')->all(),
+                (int) $invitation->id,
+                (string) $invitation->role,
+            ];
+        });
 
         $this->capabilityResolver->invalidateUser((int) $user->id);
 
@@ -1493,10 +1606,10 @@ class FrontendFoundationController extends Controller
             action: 'workforce.invitation.accepted',
             tenantId: $tenantId,
             resourceType: 'workforce_invitation',
-            resourceId: (int) $invitation->id,
+            resourceId: $invitationId,
             context: [
-                'role' => $invitation->role,
-                'branch_ids' => $validBranches->pluck('id')->all(),
+                'role' => $invitationRole,
+                'branch_ids' => $validBranchIds,
             ]
         );
 
@@ -1586,13 +1699,19 @@ class FrontendFoundationController extends Controller
             'branch_capabilities.*.capability_overrides' => 'nullable|array',
         ]);
 
-        // Governance Rule 3: Prevent self-escalation of role or capability overrides
+        // Governance Rule 3: Prevent self-escalation of role, operational preset, or capability overrides
         if ((int) $actor->id === (int) $targetUser->id) {
             if (isset($validated['role']) && $validated['role'] !== $targetMembership->role) {
                 abort(403, 'SELF_ESCALATION_BLOCKED: Users cannot change or escalate their own clinic role.');
             }
             if (array_key_exists('capability_overrides', $validated)) {
                 abort(403, 'SELF_ESCALATION_BLOCKED: Users cannot modify their own capability overrides.');
+            }
+            if (array_key_exists('operational_preset', $validated) && $validated['operational_preset'] !== $targetMembership->operational_preset) {
+                abort(403, 'SELF_ESCALATION_BLOCKED: Users cannot modify their own operational preset.');
+            }
+            if (array_key_exists('branch_capabilities', $validated)) {
+                abort(403, 'SELF_ESCALATION_BLOCKED: Users cannot modify their own branch capabilities.');
             }
         }
 
@@ -1613,19 +1732,25 @@ class FrontendFoundationController extends Controller
             }
         }
 
-        // Update local user metadata if provided
-        $userUpdates = [];
-        if (! empty($validated['first_name'])) {
-            $userUpdates['first_name'] = trim($validated['first_name']);
-        }
-        if (! empty($validated['last_name'])) {
-            $userUpdates['last_name'] = trim($validated['last_name']);
-        }
-        if (array_key_exists('phone', $validated)) {
-            $userUpdates['phone'] = $validated['phone'];
-        }
-        if (! empty($userUpdates)) {
-            $targetUser->update($userUpdates);
+        // SEC-S7-P1-05: Avoid mutating global User profile fields across tenants when target belongs to multiple clinics
+        $belongsToOtherTenants = TenantMembership::where('user_id', $targetUser->id)
+            ->where('tenant_id', '!=', $tenantId)
+            ->exists();
+
+        if (! $belongsToOtherTenants || (int) $actor->id === (int) $targetUser->id) {
+            $userUpdates = [];
+            if (! empty($validated['first_name'])) {
+                $userUpdates['first_name'] = trim($validated['first_name']);
+            }
+            if (! empty($validated['last_name'])) {
+                $userUpdates['last_name'] = trim($validated['last_name']);
+            }
+            if (array_key_exists('phone', $validated)) {
+                $userUpdates['phone'] = $validated['phone'];
+            }
+            if (! empty($userUpdates)) {
+                $targetUser->update($userUpdates);
+            }
         }
 
         // Sync branch assignments if provided
@@ -2596,6 +2721,8 @@ class FrontendFoundationController extends Controller
                     'Content-Disposition' => "attachment; filename=\"{$downloadName}\"",
                     'X-Archive-Encrypted' => 'false',
                     'X-Checksum-SHA256' => hash('sha256', $decryptedContent),
+                    'Cache-Control' => 'no-store, private',
+                    'Pragma' => 'no-cache',
                 ]);
             } catch (\Throwable $e) {
                 abort(500, 'Failed to decrypt export archive.');
@@ -2609,6 +2736,8 @@ class FrontendFoundationController extends Controller
             'X-Archive-Encrypted' => 'true',
             'X-Encryption-Algorithm' => 'AES-256-GCM',
             'X-Checksum-SHA256' => $exportModel->checksum,
+            'Cache-Control' => 'no-store, private',
+            'Pragma' => 'no-cache',
         ]);
     }
 

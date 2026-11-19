@@ -5,6 +5,7 @@ import { AdminModuleNav } from '@/Components/Admin/AdminModuleNav';
 import type { AdminBaseProps, FoundationMember } from '@/Components/Admin/types';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { PageHeader } from '@/Components/ui/PageHeader';
+import { extractAxiosError } from '@/lib/httpErrors';
 
 interface AdminStaffMatrixProps extends AdminBaseProps {
     members?: FoundationMember[];
@@ -43,8 +44,7 @@ export default function AdminStaffMatrix({
                 router.reload({ only: ['members', 'branches'] });
             }
         } catch (err: unknown) {
-            const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
-            setActionError(msg || 'Failed to update branch assignment.');
+            setActionError(extractAxiosError(err, 'Failed to update branch assignment.'));
         }
     };
 
@@ -78,8 +78,8 @@ export default function AdminStaffMatrix({
                 />
 
                 <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs">
-                    <div className="overflow-x-auto">
-                        <table className="w-full text-left text-xs border-collapse" data-testid="staff-branch-matrix-table">
+                    <div className="overflow-x-auto -mx-3 px-3 sm:mx-0 sm:px-0">
+                        <table className="w-full text-left text-xs border-collapse min-w-[500px]" data-testid="staff-branch-matrix-table">
                             <thead>
                                 <tr className="bg-slate-50 text-slate-600 font-bold uppercase tracking-wider border-b border-slate-200 text-[11px]">
                                     <th className="py-3 px-4">Staff Member</th>
@@ -122,7 +122,7 @@ export default function AdminStaffMatrix({
                                                                 disabled={isReadOnly}
                                                                 data-testid={`branch-assign-${s.user_id}-${b.id}`}
                                                                 onClick={() => handleToggleStaffBranch(s.user_id, b.id, isAssigned)}
-                                                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border transition disabled:opacity-60 ${
+                                                                className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 md:py-1 min-h-[44px] md:min-h-8 rounded-lg text-xs font-semibold border transition disabled:opacity-60 ${
                                                                     isAssigned
                                                                         ? 'bg-emerald-50 text-emerald-800 border-emerald-300 shadow-2xs'
                                                                         : 'bg-white text-slate-400 border-slate-200 hover:border-slate-300'

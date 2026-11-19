@@ -4,6 +4,7 @@ namespace App\Services\Webhook;
 
 use App\Models\ProcessedWebhookEvent;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Redis;
@@ -66,9 +67,27 @@ class WebhookSecurityService
         // 3. Constant-time comparison against active and grace secrets
         foreach ($signingKeys as $signingKey) {
             $expectedSignature1 = hash_hmac('sha256', "{$timestampInt}.{$webhookId}.{$rawPayload}", $signingKey);
-            $expectedSignature2 = hash_hmac('sha256', "{$timestampInt}.{$rawPayload}", $signingKey);
+            if (hash_equals($expectedSignature1, $signature)) {
+                return true;
+            }
 
-            if (hash_equals($expectedSignature1, $signature) || hash_equals($expectedSignature2, $signature)) {
+            $expectedSignature2 = hash_hmac('sha256', "{$timestampInt}.{$rawPayload}", $signingKey);
+            if (hash_equals($expectedSignature2, $signature)) {
+                // SEC-S7-P2-05: Format #2 omits $webhookId from the MAC; bind (timestamp, payload) to the first
+                // observed webhookId during the drift window so attackers cannot replay with a swapped header ID.
+                $dedupeKey = 'webhook:sig2_binding:'.hash('sha256', "{$timestampInt}.{$rawPayload}");
+                $ttl = now()->addSeconds(self::MAX_TIMESTAMP_DRIFT_SECONDS + 60);
+                if (! Cache::add($dedupeKey, $webhookId, $ttl)) {
+                    $boundWebhookId = (string) Cache::get($dedupeKey, '');
+                    if ($boundWebhookId !== '' && ! hash_equals($boundWebhookId, $webhookId)) {
+                        Log::warning('Webhook rejected: legacy signature replayed with altered webhook ID.', [
+                            'provided_webhook_id' => $webhookId,
+                        ]);
+
+                        return false;
+                    }
+                }
+
                 return true;
             }
         }

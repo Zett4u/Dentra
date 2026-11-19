@@ -94,7 +94,7 @@ class StaffDashboardController extends Controller
         // 2. Fetch Today's Queue Tickets for Branch
         $queueTickets = QueueTicket::where('tenant_id', $tenantId)
             ->where('branch_id', $branchId)
-            ->whereDate('queue_date', $today)
+            ->where('queue_date', $today)
             ->with(['patient', 'dentist', 'scheduledDentist'])
             ->orderByRaw("FIELD(status, 'current', 'waiting', 'pending', 'done', 'cancelled')")
             ->orderBy('queue_number', 'asc')
@@ -112,7 +112,7 @@ class StaffDashboardController extends Controller
                     'completed_time' => $qt->completed_time ? $qt->completed_time->format('h:i A') : null,
                     'patient_id' => (int) $qt->patient_id,
                     'patient_name' => $qt->patient ? trim("{$qt->patient->first_name} {$qt->patient->last_name}") : 'Unknown',
-                    'patient_phone' => $qt->patient?->phone_number,
+                    'patient_phone' => $qt->patient?->phone,
                     'chart_number' => $qt->patient?->chart_number,
                     'dentist_user_id' => $qt->dentist_user_id ? (int) $qt->dentist_user_id : null,
                     'dentist_name' => $qt->dentist ? User::formatDoctorName($qt->dentist) : 'Unassigned',
@@ -127,7 +127,7 @@ class StaffDashboardController extends Controller
         // 3. Fetch Today's Appointments for Branch
         $appointments = Appointment::where('tenant_id', $tenantId)
             ->where('branch_id', $branchId)
-            ->whereDate('appointment_day', $today)
+            ->where('appointment_day', $today)
             ->with(['patient', 'dentist', 'queueTickets'])
             ->orderBy('scheduled_start_at', 'asc')
             ->get()
@@ -147,7 +147,7 @@ class StaffDashboardController extends Controller
                     'status' => $appt->status,
                     'patient_id' => (int) $appt->patient_id,
                     'patient_name' => $appt->patient ? trim("{$appt->patient->first_name} {$appt->patient->last_name}") : 'Unknown',
-                    'patient_phone' => $appt->patient?->phone_number,
+                    'patient_phone' => $appt->patient?->phone,
                     'chart_number' => $appt->patient?->chart_number,
                     'dentist_user_id' => (int) $appt->dentist_user_id,
                     'dentist_name' => $appt->dentist ? User::formatDoctorName($appt->dentist, 'Unknown') : 'Unknown',
@@ -162,7 +162,7 @@ class StaffDashboardController extends Controller
 
         $pendingIntakes = WalkInIntake::where('tenant_id', $tenantId)
             ->where('branch_id', $branchId)
-            ->whereDate('arrival_day', $today)
+            ->where('arrival_day', $today)
             ->where('intake_status', 'pending_intake')
             ->with(['patient', 'preferredDentist'])
             ->orderBy('arrived_at', 'asc')
@@ -172,7 +172,7 @@ class StaffDashboardController extends Controller
                     'id' => (int) $intake->id,
                     'patient_id' => (int) $intake->patient_id,
                     'patient_name' => $intake->patient ? trim("{$intake->patient->first_name} {$intake->patient->last_name}") : 'Unknown',
-                    'patient_phone' => $intake->patient?->phone_number,
+                    'patient_phone' => $intake->patient?->phone,
                     'chart_number' => $intake->patient?->chart_number,
                     'preferred_dentist_user_id' => $intake->preferred_dentist_user_id ? (int) $intake->preferred_dentist_user_id : null,
                     'preferred_dentist_name' => $intake->preferredDentist ? User::formatDoctorName($intake->preferredDentist) : null,

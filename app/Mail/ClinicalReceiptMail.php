@@ -34,13 +34,14 @@ class ClinicalReceiptMail extends Mailable
         $tenant = $this->visit->tenant;
         $patient = $this->visit->patient;
         $doctor = $this->visit->treatingDoctor;
-        $clinicName = $tenant?->name ?? 'Dental Aesthetics Clinic';
-        $patientName = $patient ? $patient->full_name : 'Valued Patient';
-        $doctorName = $doctor ? $doctor->name : 'Attending Dentist';
-        $receiptNumber = $this->visit->receipt_number ?: ($this->invoice?->invoice_number ?: "REC-{$this->visit->id}");
-        $totalBilled = number_format((float) ($this->visit->total_billed ?? 0), 2);
-        $totalPaid = number_format((float) ($this->visit->total_paid ?? 0), 2);
-        $balanceDue = number_format((float) ($this->visit->balance_due ?? 0), 2);
+        $clinicName = e((string) ($tenant?->name ?? 'Dental Clinic'));
+        $patientName = e((string) ($patient ? $patient->full_name : 'Valued Patient'));
+        $doctorName = e((string) ($doctor ? $doctor->name : 'Attending Dentist'));
+        $receiptNumber = e((string) ($this->visit->receipt_number ?: ($this->invoice?->invoice_number ?: "REC-{$this->visit->id}")));
+        $completedAt = e((string) ($this->visit->completed_at?->format('F j, Y, g:i A') ?? now()->format('F j, Y, g:i A')));
+        $totalBilled = e(number_format((float) ($this->visit->total_billed ?? 0), 2));
+        $totalPaid = e(number_format((float) ($this->visit->total_paid ?? 0), 2));
+        $balanceDue = e(number_format((float) ($this->visit->balance_due ?? 0), 2));
 
         $html = <<<HTML
 <!DOCTYPE html>
@@ -53,7 +54,7 @@ class ClinicalReceiptMail extends Mailable
     <div style="max-width: 560px; margin: 0 auto; background: #ffffff; border-radius: 16px; border: 1px solid #e2e8f0; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);">
         <div style="background-color: #122a50; color: #ffffff; padding: 24px; text-align: center;">
             <h1 style="margin: 0; font-size: 20px; font-weight: 800; letter-spacing: -0.025em;">{$clinicName}</h1>
-            <p style="margin: 4px 0 0; font-size: 13px; color: #94a3b8;">Official Payment Receipt & Clinical Summary</p>
+            <p style="margin: 4px 0 0; font-size: 13px; color: #94a3b8;">Official Payment Receipt &amp; Clinical Summary</p>
             <div style="margin-top: 12px; display: inline-block; background: rgba(255, 255, 255, 0.1); padding: 4px 12px; border-radius: 8px; font-family: monospace; font-size: 12px; font-weight: 700;">
                 {$receiptNumber}
             </div>
@@ -70,7 +71,7 @@ class ClinicalReceiptMail extends Mailable
                 </tr>
                 <tr>
                     <td style="padding: 6px 0; color: #64748b;">Date:</td>
-                    <td style="padding: 6px 0; text-align: right; color: #334155;">{$this->visit->completed_at?->format('F j, Y, g:i A')}</td>
+                    <td style="padding: 6px 0; text-align: right; color: #334155;">{$completedAt}</td>
                 </tr>
             </table>
             <div style="border-top: 2px dashed #e2e8f0; padding-top: 16px; margin-top: 16px;">

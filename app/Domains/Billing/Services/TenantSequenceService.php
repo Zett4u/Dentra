@@ -23,6 +23,16 @@ class TenantSequenceService
         $dateKey = CarbonImmutable::now('Asia/Manila')->format('Ymd');
 
         return DB::transaction(function () use ($tenantId, $type, $dateKey, $prefix) {
+            // Atomically seed the daily counter row before locking to eliminate first-of-day PK races.
+            DB::table('tenant_invoice_sequences')->insertOrIgnore([
+                'tenant_id' => $tenantId,
+                'sequence_type' => $type,
+                'date_key' => $dateKey,
+                'next_value' => 1,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+
             $row = DB::table('tenant_invoice_sequences')
                 ->where('tenant_id', $tenantId)
                 ->where('sequence_type', $type)
@@ -31,26 +41,19 @@ class TenantSequenceService
                 ->first();
 
             if (! $row) {
-                DB::table('tenant_invoice_sequences')->insert([
-                    'tenant_id' => $tenantId,
-                    'sequence_type' => $type,
-                    'date_key' => $dateKey,
-                    'next_value' => 2,
-                    'created_at' => now(),
+                throw new \RuntimeException("Unable to lock tenant_invoice_sequences row for tenant {$tenantId} ({$type}/{$dateKey}).");
+            }
+
+            $seqVal = (int) $row->next_value;
+
+            DB::table('tenant_invoice_sequences')
+                ->where('tenant_id', $tenantId)
+                ->where('sequence_type', $type)
+                ->where('date_key', $dateKey)
+                ->update([
+                    'next_value' => $seqVal + 1,
                     'updated_at' => now(),
                 ]);
-                $seqVal = 1;
-            } else {
-                $seqVal = (int) $row->next_value;
-                DB::table('tenant_invoice_sequences')
-                    ->where('tenant_id', $tenantId)
-                    ->where('sequence_type', $type)
-                    ->where('date_key', $dateKey)
-                    ->update([
-                        'next_value' => $seqVal + 1,
-                        'updated_at' => now(),
-                    ]);
-            }
 
             $padded = str_pad((string) $seqVal, 4, '0', STR_PAD_LEFT);
 

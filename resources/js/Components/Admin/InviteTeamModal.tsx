@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
+import { Modal } from '@/Components/ui/Modal';
+import { extractAxiosError } from '@/lib/httpErrors';
 import type { FoundationBranch } from './types';
 
 interface InviteTeamModalProps {
@@ -35,8 +37,6 @@ export const InviteTeamModal: React.FC<InviteTeamModalProps> = ({
         }
     }, [isOpen, branches, inviteBranchIds.length]);
 
-    if (!isOpen) return null;
-
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         setIsSubmitting(true);
@@ -62,37 +62,25 @@ export const InviteTeamModal: React.FC<InviteTeamModalProps> = ({
                 onClose();
             }
         } catch (err: unknown) {
-            const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
-            onError(msg || 'Failed to send workforce invitation.');
+            onError(extractAxiosError(err, 'Failed to send workforce invitation.'));
         } finally {
             setIsSubmitting(false);
         }
     };
 
     return (
-        <div
-            data-testid="invite-team-modal"
-            className="fixed inset-0 z-[1100] flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="invite-modal-title"
+        <Modal
+            isOpen={isOpen}
+            onClose={onClose}
+            title="Invite Clinic Team Member"
+            subtitle="Sends a 7-day, single-use workforce invitation bound to central practice identity."
+            size="lg"
+            testId="invite-team-modal"
+            closeOnBackdropClick={!isSubmitting}
+            closeOnEscape={!isSubmitting}
+            panelClassName="max-h-[90vh] overflow-y-auto"
         >
-            <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto">
-                <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                    <div>
-                        <h3 id="invite-modal-title" className="text-base font-bold text-slate-900">
-                            Invite Clinic Team Member
-                        </h3>
-                        <p className="text-xs text-slate-500">
-                            Sends a 7-day, single-use workforce invitation bound to central practice identity.
-                        </p>
-                    </div>
-                    <button type="button" onClick={onClose} className="text-slate-400 hover:text-slate-600" aria-label="Close modal">
-                        <i className="bi bi-x-lg" />
-                    </button>
-                </div>
-
-                <form onSubmit={handleSubmit} className="space-y-4 mt-4">
+            <form onSubmit={handleSubmit} className="space-y-4">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
                             <label className="block text-xs font-bold text-slate-700 uppercase mb-1">First Name *</label>
@@ -262,8 +250,7 @@ export const InviteTeamModal: React.FC<InviteTeamModalProps> = ({
                         </button>
                     </div>
                 </form>
-            </div>
-        </div>
+        </Modal>
     );
 };
 

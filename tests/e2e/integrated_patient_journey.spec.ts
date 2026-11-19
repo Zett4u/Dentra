@@ -368,6 +368,9 @@ test.describe('WS1 Integrated Journey & Slice 6 Follow-Up Center Parity E2E', ()
         await page.goto('/app/foundation');
         await page.waitForURL('**/app/foundation');
 
+        await page.getByTestId('user-menu-button').click();
+        await expect(page.getByTestId('switch-tenant-select')).toBeVisible();
+
         const [switchRes] = await Promise.all([
             page.waitForResponse((res) => res.url().includes('/app/context/switch-tenant') && res.status() < 400),
             page.getByTestId('switch-tenant-select').selectOption(String(fixtures.expiredTenantId)),
