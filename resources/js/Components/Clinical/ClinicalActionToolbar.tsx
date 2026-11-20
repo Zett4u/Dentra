@@ -219,7 +219,7 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
                 {/* Separator */}
                 <div className="h-4.5 w-px bg-slate-200 mx-0.5 hidden md:block shrink-0" aria-hidden="true" />
 
-                {/* 7. + Add Row */}
+                {/* 7. Add Row */}
                 <button
                     type="button"
                     id="dccStickyAddRowBtn"
@@ -230,7 +230,7 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
                     title="Add row to active treatment ledger"
                 >
                     <i className="bi bi-plus-lg text-xs font-bold" aria-hidden="true" />
-                    <span>+ Add Row</span>
+                    <span>Add Row</span>
                 </button>
 
                 {/* 8. Save */}
@@ -280,12 +280,6 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
                         <span className="sr-only">Close</span>
                     </button>
                 )}
-
-                {/* 11. Autosaved badge */}
-                <div className="hidden xl:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
-                    <i className="bi bi-check2 text-emerald-600 text-xs" aria-hidden="true" />
-                    <span>{hasUnsavedChanges ? 'Unsaved changes' : 'Autosaved'}</span>
-                </div>
             </div>
         </aside>
     );

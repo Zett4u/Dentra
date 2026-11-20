@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import { TreatmentLedger, type TreatmentLedgerRow, type TreatmentLedgerHandle } from '@/Components/Clinical/TreatmentLedger';
+import { NotesAndDocsPanel, type NotesAndDocsHandle } from '@/Components/Clinical/NotesAndDocsPanel';
 import type { PatientProfileRecord } from '@/types/inertia';
 
 export interface LedgerTabProps {
@@ -9,6 +10,7 @@ export interface LedgerTabProps {
     isReadOnly?: boolean;
     onRefreshPatient?: () => void;
     ledgerRef?: React.Ref<TreatmentLedgerHandle>;
+    notesDocsRef?: React.Ref<NotesAndDocsHandle>;
 }
 
 export const LedgerTab: React.FC<LedgerTabProps> = ({
@@ -16,6 +18,7 @@ export const LedgerTab: React.FC<LedgerTabProps> = ({
     isReadOnly = false,
     onRefreshPatient,
     ledgerRef,
+    notesDocsRef,
 }) => {
     // Prepare canonical ledger rows
     const allRows: TreatmentLedgerRow[] = useMemo(() => {
@@ -104,6 +107,41 @@ export const LedgerTab: React.FC<LedgerTabProps> = ({
                     onRefreshPatient?.();
                 }}
             />
+
+            {/* Photos & Clinical Attachments + Clinical SOAP & Consultation Notes */}
+            <section id="cwNotesAndDocsSection" aria-label="Clinical Notes and Documents" className="pt-2 border-t border-slate-200">
+                <NotesAndDocsPanel
+                    ref={notesDocsRef}
+                    context="patient_record"
+                    patientId={patient.id}
+                    patientName={patient.full_name_formatted}
+                    visitId={patient.latest_visit_id ?? null}
+                    initialNotes={patient.latest_clinical_note}
+                    initialAttachments={
+                        patient.documents?.map((d) => ({
+                            id: d.id,
+                            attachment_type: d.attachment_type,
+                            caption: d.caption || undefined,
+                            description: d.description || null,
+                            file_name: d.file_name,
+                            file_size: d.file_size,
+                            mime_type: d.mime_type,
+                            view_url: d.view_url,
+                            uploaded_at: d.uploaded_at || undefined,
+                            uploader_name: d.uploader_name,
+                        })) || []
+                    }
+                    historyEncounters={patient.encounters || []}
+                    historyDocuments={patient.documents || []}
+                    isReadOnly={isReadOnly}
+                    onNotesSaved={() => {
+                        onRefreshPatient?.();
+                    }}
+                    onAttachmentsChanged={() => {
+                        onRefreshPatient?.();
+                    }}
+                />
+            </section>
         </div>
     );
 };

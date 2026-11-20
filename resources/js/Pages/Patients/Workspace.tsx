@@ -649,7 +649,11 @@ export default function Workspace({
                 id="patientWorkspaceStickyToolbar"
                 data-testid="patient-workspace-sticky-toolbar"
                 aria-label="Patient Workspace Actions"
-                className="fixed bottom-3 sm:bottom-4 z-40 left-0 right-0 flex items-center justify-center px-2 sm:px-4 pointer-events-none"
+                style={{
+                    left: 'var(--app-sidebar-width, 0px)',
+                    right: '0px',
+                }}
+                className="fixed bottom-3 sm:bottom-4 z-40 transition-[left] duration-200 flex items-center justify-center px-2 sm:px-4 pointer-events-none"
             >
                 <div className="pointer-events-auto bg-white/95 backdrop-blur-md rounded-full border border-slate-200/90 shadow-xl p-1.5 px-3 sm:px-4 flex items-center justify-start sm:justify-center gap-1.5 sm:gap-2 max-w-full overflow-x-auto dentra-scrollbar-hidden mx-auto">
                     {/* 1. + Appointment */}
@@ -771,7 +775,7 @@ export default function Workspace({
                         title="Add procedure row to treatment ledger"
                     >
                         <i className="bi bi-plus-lg text-xs font-bold" aria-hidden="true" />
-                        <span>+ Add Row</span>
+                        <span>Add Row</span>
                     </button>
 
                     {/* 8. Save */}
@@ -824,21 +828,6 @@ export default function Workspace({
                     >
                         <i className="bi bi-check2-circle text-xs mr-1" aria-hidden="true" />
                         <span>Finalize Transaction</span>
-                    </button>
-
-                    {/* Separator */}
-                    <div className="h-4.5 w-px bg-slate-300 mx-0.5 hidden md:block shrink-0" aria-hidden="true" />
-
-                    {/* 10. Timeline -> */}
-                    <button
-                        type="button"
-                        id="dockTimelineBtn"
-                        data-testid="dock-btn-timeline"
-                        onClick={() => handleSwitchTab('timeline')}
-                        className="inline-flex h-8.5 items-center justify-center gap-1 px-3 sm:px-3.5 rounded-full border border-sky-400 bg-white text-sky-600 hover:bg-sky-50 text-xs font-semibold shrink-0 transition-colors shadow-2xs cursor-pointer"
-                        title="Navigate to Timeline & Activity"
-                    >
-                        <span>Timeline &rarr;</span>
                     </button>
                 </div>
             </aside>
