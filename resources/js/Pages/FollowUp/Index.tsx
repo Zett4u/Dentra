@@ -968,23 +968,6 @@ export default function FollowUpCenterIndex({
             },
           ]
         : []),
-      {
-        key: 'email_status',
-        label: 'Email Delivery Status',
-        value: emailStatusFilter,
-        testId: 'followup-email-status-filter',
-        options: [
-          { value: 'all', label: 'All Email Delivery States' },
-          { value: 'delivered', label: 'Delivered' },
-          { value: 'pending', label: 'Queued / Pending' },
-          { value: 'confirmed_failed', label: 'Failed / Bounced' },
-          { value: 'not_sent', label: 'Not Sent' },
-        ],
-        onChange: (val) => {
-          setEmailStatusFilter(val);
-          applyFilters(activeTab, clinicalFilter, dentistFilter, search, val, dateFilter);
-        },
-      },
   ];
 
   const appointmentFollowUpColumns: DataTableColumn<AppointmentFollowUpRow>[] = [
