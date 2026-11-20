@@ -7,6 +7,7 @@ import type { FoundationBranch } from './types';
 interface InviteTeamModalProps {
     isOpen: boolean;
     branches: FoundationBranch[];
+    defaultRole?: 'doctor' | 'staff' | 'admin' | 'branch_admin';
     allowAdminRoles?: boolean;
     onClose: () => void;
     onSuccess: (message: string, acceptUrl?: string | null) => void;
@@ -16,6 +17,7 @@ interface InviteTeamModalProps {
 export const InviteTeamModal: React.FC<InviteTeamModalProps> = ({
     isOpen,
     branches,
+    defaultRole = 'staff',
     allowAdminRoles = true,
     onClose,
     onSuccess,
@@ -24,12 +26,18 @@ export const InviteTeamModal: React.FC<InviteTeamModalProps> = ({
     const [inviteEmail, setInviteEmail] = useState('');
     const [inviteFirstName, setInviteFirstName] = useState('');
     const [inviteLastName, setInviteLastName] = useState('');
-    const [inviteRole, setInviteRole] = useState<'doctor' | 'staff' | 'admin' | 'branch_admin'>('staff');
+    const [inviteRole, setInviteRole] = useState<'doctor' | 'staff' | 'admin' | 'branch_admin'>(defaultRole);
     const [inviteStaffCategory, setInviteStaffCategory] = useState('receptionist');
     const [inviteBranchIds, setInviteBranchIds] = useState<number[]>(branches[0] ? [branches[0].id] : []);
     const [inviteLicenseNumber, setInviteLicenseNumber] = useState('');
     const [inviteSpecialization, setInviteSpecialization] = useState('General Dentistry');
     const [isSubmitting, setIsSubmitting] = useState(false);
+
+    useEffect(() => {
+        if (isOpen) {
+            setInviteRole(defaultRole);
+        }
+    }, [isOpen, defaultRole]);
 
     useEffect(() => {
         if (isOpen && inviteBranchIds.length === 0 && branches[0]) {

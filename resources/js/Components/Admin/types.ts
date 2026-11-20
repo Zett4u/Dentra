@@ -111,6 +111,8 @@ export interface FoundationDentist {
     leave_dates?: string[];
     schedules?: DentistBranchSchedule[];
     upcoming_appointments_count?: number;
+    is_pending_invitation?: boolean;
+    invitation_id?: number | null;
 }
 
 export interface FoundationMember {

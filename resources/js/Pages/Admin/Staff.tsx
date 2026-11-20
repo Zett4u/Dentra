@@ -987,6 +987,7 @@ export default function AdminStaff({
             <InviteTeamModal
                 isOpen={showInviteModal}
                 branches={branches}
+                defaultRole="staff"
                 allowAdminRoles={allowAdminRoles}
                 onClose={() => setShowInviteModal(false)}
                 onSuccess={(msg) => {

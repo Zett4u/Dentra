@@ -14,7 +14,7 @@ import { RowActionMenu, type RowAction } from '@/Components/ui/RowActionMenu';
 import { StatusBadge, type StatusTone } from '@/Components/ui/StatusBadge';
 import { TableToolbar } from '@/Components/ui/TableToolbar';
 import { extractAxiosError } from '@/lib/httpErrors';
-import { Calendar, Pencil, CheckCircle, XCircle, ShieldAlert } from 'lucide-react';
+import { Calendar, Pencil, CheckCircle, XCircle, ShieldAlert, Mail, Trash2 } from 'lucide-react';
 
 interface AdminDoctorsProps extends AdminBaseProps {
     dentists?: FoundationDentist[];
@@ -151,6 +151,40 @@ export default function AdminDoctors({
         }
     };
 
+    const handleResendInvitation = async (invitationId: number, email: string) => {
+        setIsSubmitting(true);
+        setActionError(null);
+        setActionMessage(null);
+        try {
+            const res = await axios.post(`/app/foundation/invitations/${invitationId}/resend`);
+            if (res.data?.success) {
+                setActionMessage(res.data.message || `Invitation email resent to ${email}.`);
+                reloadDoctors();
+            }
+        } catch (err: unknown) {
+            setActionError(extractAxiosError(err, 'Failed to resend doctor invitation.'));
+        } finally {
+            setIsSubmitting(false);
+        }
+    };
+
+    const handleRevokeInvitation = async (invitationId: number, email: string) => {
+        setIsSubmitting(true);
+        setActionError(null);
+        setActionMessage(null);
+        try {
+            const res = await axios.post(`/app/foundation/invitations/${invitationId}/revoke`);
+            if (res.data?.success) {
+                setActionMessage(res.data.message || `Revoked invitation for ${email}.`);
+                reloadDoctors();
+            }
+        } catch (err: unknown) {
+            setActionError(extractAxiosError(err, 'Failed to revoke doctor invitation.'));
+        } finally {
+            setIsSubmitting(false);
+        }
+    };
+
     const columns = useMemo<DataTableColumn<FoundationDentist>[]>(
         () => [
             {
@@ -275,6 +309,39 @@ export default function AdminDoctors({
                 cellClassName: 'text-center',
                 render: (d) => {
                     const isPendingInvite = d.verification_status === 'invited';
+
+                    if (isPendingInvite && d.invitation_id) {
+                        if (isReadOnly) return null;
+                        const inviteActions: RowAction[] = [
+                            {
+                                key: 'resend-invite',
+                                label: 'Resend Invitation Email',
+                                icon: <Mail className="h-3.5 w-3.5" />,
+                                disabled: isSubmitting,
+                                testId: `btn-resend-doctor-invite-${d.invitation_id}`,
+                                onSelect: () => handleResendInvitation(d.invitation_id!, d.email),
+                            },
+                            {
+                                key: 'revoke-invite',
+                                label: 'Revoke Invitation',
+                                icon: <Trash2 className="h-3.5 w-3.5" />,
+                                destructive: true,
+                                disabled: isSubmitting,
+                                separatorBefore: true,
+                                testId: `btn-revoke-doctor-invite-${d.invitation_id}`,
+                                onSelect: () => handleRevokeInvitation(d.invitation_id!, d.email),
+                            },
+                        ];
+                        return (
+                            <RowActionMenu
+                                actions={inviteActions}
+                                label={`Open actions for invited doctor ${d.name}`}
+                                testId={`btn-doctor-invite-actions-${d.invitation_id}`}
+                                align="center"
+                            />
+                        );
+                    }
+
                     if (isReadOnly || isPendingInvite) return null;
 
                     const actions: RowAction[] = [
@@ -581,6 +648,27 @@ export default function AdminDoctors({
                                         </span>
                                     </div>
 
+                                    {isPendingInvite && d.invitation_id && !isReadOnly && (
+                                        <div className="grid grid-cols-2 gap-2 pt-1">
+                                            <button
+                                                type="button"
+                                                disabled={isSubmitting}
+                                                onClick={() => handleResendInvitation(d.invitation_id!, d.email)}
+                                                className="inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-xl bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-200 disabled:opacity-50"
+                                            >
+                                                Resend Invite
+                                            </button>
+                                            <button
+                                                type="button"
+                                                disabled={isSubmitting}
+                                                onClick={() => handleRevokeInvitation(d.invitation_id!, d.email)}
+                                                className="inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                                            >
+                                                Revoke
+                                            </button>
+                                        </div>
+                                    )}
+
                                     {!isReadOnly && !isPendingInvite && (
                                         <div className="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-2">
                                             <button
@@ -686,6 +774,7 @@ export default function AdminDoctors({
             <InviteTeamModal
                 isOpen={showInviteModal}
                 branches={branches}
+                defaultRole="doctor"
                 allowAdminRoles={true}
                 onClose={() => setShowInviteModal(false)}
                 onSuccess={(msg) => {

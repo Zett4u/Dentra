@@ -19,22 +19,22 @@ class ClinicEmailIdentityResolver
         Tenant|int|null $tenant = null,
         Branch|int|null $branch = null
     ): ClinicEmailIdentity {
-        // 1. Resolve Tenant model
+        // 1. Resolve Tenant model (use withoutGlobalScopes to remain safe in background/queue contexts)
         if (is_int($tenant)) {
-            $tenant = Tenant::find($tenant);
+            $tenant = Tenant::withoutGlobalScopes()->find($tenant);
         }
         if (! $tenant && TenantContext::current()) {
             $tenant = TenantContext::current()->getTenant()
-                ?? ($tenantId = TenantContext::current()->getTenantId() ? Tenant::find($tenantId) : null);
+                ?? ($tenantId = TenantContext::current()->getTenantId() ? Tenant::withoutGlobalScopes()->find($tenantId) : null);
         }
 
-        // 2. Resolve Branch model
+        // 2. Resolve Branch model (use withoutGlobalScopes to remain safe in background/queue contexts where TenantContext may be unset)
         if (is_int($branch)) {
-            $branch = Branch::find($branch);
+            $branch = Branch::withoutGlobalScopes()->find($branch);
         }
         if (! $branch && $tenant && BranchContext::current()) {
             $activeBranchId = BranchContext::current()->getBranchId();
-            $candidateBranch = Branch::find($activeBranchId);
+            $candidateBranch = Branch::withoutGlobalScopes()->find($activeBranchId);
             if ($candidateBranch && (int) $candidateBranch->tenant_id === (int) $tenant->id) {
                 $branch = $candidateBranch;
             }
