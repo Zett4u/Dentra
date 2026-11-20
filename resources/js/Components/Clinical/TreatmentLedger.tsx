@@ -299,7 +299,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
     const [patientHistory, setPatientHistory] = useState<TreatmentLedgerRow[]>(initialPatientHistory);
     const [balanceSummary, setBalanceSummary] = useState<PatientBalanceSummary | undefined>(initialBalanceSummary);
     const [editLogs, setEditLogs] = useState<LedgerEditLogItem[]>(() => initialEditLogs || []);
-    const [showHistory, setShowHistory] = useState<boolean>(viewMode === 'index_card' || (initialPatientHistory && initialPatientHistory.length > 0));
+
     const [isAuditHistoryOpen, setIsAuditHistoryOpen] = useState<boolean>(false);
     const [expandedMobileRows, setExpandedMobileRows] = useState<Record<string, boolean>>({});
 
@@ -1993,19 +1993,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                         )}
                     </div>
 
-                    {/* Digital Index History Toggle */}
-                    {patientHistory.length > 0 && (
-                        <button
-                            type="button"
-                            onClick={() => setShowHistory(!showHistory)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors shadow-2xs cursor-pointer"
-                        >
-                            <svg className="w-3.5 h-3.5 text-slate-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-                            </svg>
-                            <span>{showHistory ? 'Hide History' : `History (${patientHistory.length})`}</span>
-                        </button>
-                    )}
+
 
                     {/* Treatment Audit History Modal Trigger (GAP-02, Manual pp. 62-64) */}
                     <button
@@ -2416,7 +2404,55 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                         </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 font-normal">
-                        {rows.length === 0 ? (
+                        {patientHistory.map((ph, hIdx) => {
+                            const fee = Number(ph.fee) || 0;
+                            const discount = Number(ph.discount_amount) || 0;
+                            const net = Math.max(0, fee - discount);
+                            const paid = Number(ph.paid_amount) || 0;
+                            const balance = Math.max(0, net - paid);
+                            return (
+                                <tr key={`ph-row-${ph.id ?? hIdx}`} className="bg-slate-50/70 hover:bg-slate-100/60 transition-colors text-slate-600">
+                                    <td className="py-2 px-3 text-center">
+                                        <input
+                                            type="checkbox"
+                                            checked={false}
+                                            disabled={true}
+                                            className="w-4 h-4 rounded border-slate-300 text-slate-400 cursor-not-allowed opacity-40"
+                                            title="Prior Visit Record"
+                                        />
+                                    </td>
+                                    <td className="py-2 px-3 font-mono text-slate-700 whitespace-nowrap">
+                                        {ph.ledger_date || '—'}
+                                    </td>
+                                    <td className="py-2 px-3 font-medium text-slate-800">
+                                        {ph.finding}
+                                    </td>
+                                    <td className="py-2 px-3 text-center font-mono font-semibold text-slate-700">
+                                        {ph.tooth_number ? `#${ph.tooth_number}` : '—'}
+                                    </td>
+                                    <td className="py-2 px-3 text-slate-600 truncate max-w-[120px]" title={ph.doctor_name || ph.signed_by_name}>
+                                        {formatDoctorLastNameInitial(ph.doctor_name || ph.signed_by_name || 'Dr. Attending')}
+                                    </td>
+                                    <td className="py-2 px-3 text-right font-mono text-slate-700">{formatPeso(fee)}</td>
+                                    <td className="py-2 px-3 text-right font-mono text-slate-400">{discount > 0 ? formatPeso(discount) : '—'}</td>
+                                    <td className="py-2 px-3 text-right font-mono font-semibold text-slate-800">{formatPeso(net)}</td>
+                                    <td className="py-2 px-3 text-right font-mono text-emerald-700">{paid > 0 ? formatPeso(paid) : '—'}</td>
+                                    <td className={`py-2 px-3 text-right font-mono font-bold ${balance > 0 ? 'text-rose-600' : 'text-slate-400'}`}>
+                                        {balance > 0 ? formatPeso(balance) : '₱0.00'}
+                                    </td>
+                                    <td className="py-2 px-3 text-center">
+                                        <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-slate-100 text-slate-600 border border-slate-200">
+                                            {ph.status || 'Completed'}
+                                        </span>
+                                    </td>
+                                    <td className="py-2 px-3 text-center text-slate-400">
+                                        <i className="bi bi-lock-fill text-xs" title="Historical visit record" />
+                                    </td>
+                                </tr>
+                            );
+                        })}
+
+                        {rows.length === 0 && patientHistory.length === 0 ? (
                             <tr>
                                 <td colSpan={12} className="py-8 text-center text-slate-400 text-xs">
                                     No ledger procedures recorded for this visit. Click <strong>+ Add Custom Row</strong> or select a quick procedure above.
@@ -2720,127 +2756,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                 </div>
             </div>
 
-            {/* Previous Visits History Collapsible (Digital Index Card) */}
-            {showHistory && (
-                <div data-testid="digital-index-card-section" className="no-print print:hidden p-5 bg-slate-50/70 border-t border-slate-200 space-y-3.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                            <span className="p-1.5 rounded-lg bg-[#122a50] text-[#c5a059] shadow-2xs">
-                                <i className="bi bi-card-checklist text-sm" />
-                            </span>
-                            <div>
-                                <h4 className="text-xs font-black text-slate-900 uppercase tracking-wider">
-                                    Digital Index Card &mdash; Patient Treatment History ({patientHistory.length})
-                                </h4>
-                                <p className="text-[11px] text-slate-500">
-                                    Authoritative multi-visit clinical records, procedures, and financial transactions
-                                </p>
-                            </div>
-                        </div>
-                        <div className="flex items-center gap-2">
-                            <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
-                                Immutable History
-                            </span>
-                        </div>
-                    </div>
 
-                    <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs">
-                        <table data-testid="digital-index-card-table" className="w-full text-left text-xs border-collapse">
-                            <thead>
-                                <tr className="bg-slate-50 text-slate-600 text-[10px] uppercase font-bold tracking-wider border-b border-slate-200">
-                                    <th className="py-2.5 px-3">Date / Time</th>
-                                    <th className="py-2.5 px-3 text-center">Tooth #</th>
-                                    <th className="py-2.5 px-3 min-w-[180px]">Procedure / Clinical Finding</th>
-                                    <th className="py-2.5 px-3">Attending Doctor / Staff</th>
-                                    <th className="py-2.5 px-3 text-center">Status</th>
-                                    <th className="py-2.5 px-3 text-right">Gross Fee</th>
-                                    <th className="py-2.5 px-3 text-right">Discount</th>
-                                    <th className="py-2.5 px-3 text-right">Net Fee</th>
-                                    <th className="py-2.5 px-3 text-right">Paid Amount</th>
-                                    <th className="py-2.5 px-3 text-right">Remaining Balance</th>
-                                    <th className="py-2.5 px-3">Remarks / Notes</th>
-                                    <th className="py-2.5 px-3 text-center">Source</th>
-                                </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-100 font-mono text-[11px]">
-                                {patientHistory.length === 0 ? (
-                                    <tr>
-                                        <td colSpan={12} className="py-8 text-center text-slate-400 font-sans text-xs italic">
-                                            No prior historical visits found on this patient's digital index card. New treatment entries will post here upon completion.
-                                        </td>
-                                    </tr>
-                                ) : (
-                                    patientHistory.map((ph, idx) => {
-                                        const fee = Number(ph.fee) || 0;
-                                        const discount = Number(ph.discount_amount) || 0;
-                                        const net = Math.max(0, fee - discount);
-                                        const paid = Number(ph.paid_amount) || 0;
-                                        const bal = Math.max(0, net - paid);
-                                        const isLegacy = ph.source === 'legacy_v1' || !ph.visit_id;
-
-                                        return (
-                                            <tr key={idx} className="hover:bg-slate-50/80 transition-colors">
-                                                <td className="py-2.5 px-3 text-slate-700 whitespace-nowrap">
-                                                    {ph.ledger_date}
-                                                </td>
-                                                <td className="py-2.5 px-3 text-center font-bold text-slate-800">
-                                                    {ph.tooth_number ? (
-                                                        <span className="inline-block px-1.5 py-0.5 rounded bg-slate-100 text-slate-800 text-[10px]">
-                                                            T#{ph.tooth_number}
-                                                        </span>
-                                                    ) : (
-                                                        <span className="text-slate-400 font-normal">—</span>
-                                                    )}
-                                                </td>
-                                                <td className="py-2.5 px-3 font-sans text-slate-900 font-semibold">
-                                                    {ph.finding}
-                                                </td>
-                                                <td className="py-2.5 px-3 font-sans text-slate-700">
-                                                    {formatDoctorLastNameInitial(ph.doctor_name || ph.signed_by_name || 'Dr. Attending')}
-                                                </td>
-                                                <td className="py-2.5 px-3 text-center font-sans">
-                                                    <span className="inline-flex px-2 py-0.5 rounded text-[9px] font-bold uppercase bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                                        {(ph.status || 'completed').replace(/_/g, ' ')}
-                                                    </span>
-                                                </td>
-                                                <td className="py-2.5 px-3 text-right text-slate-700">
-                                                    {formatPeso(fee)}
-                                                </td>
-                                                <td className="py-2.5 px-3 text-right text-slate-500">
-                                                    {formatPeso(discount)}
-                                                </td>
-                                                <td className="py-2.5 px-3 text-right font-bold text-slate-900">
-                                                    {formatPeso(net)}
-                                                </td>
-                                                <td className="py-2.5 px-3 text-right text-emerald-700 font-bold">
-                                                    {formatPeso(paid)}
-                                                </td>
-                                                <td className={`py-2.5 px-3 text-right font-bold ${bal > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
-                                                    {formatPeso(bal)}
-                                                </td>
-                                                <td className="py-2.5 px-3 font-sans text-[11px] text-slate-600 max-w-xs truncate" title={ph.remarks || ''}>
-                                                    {ph.remarks || 'Routine encounter'}
-                                                </td>
-                                                <td className="py-2.5 px-3 text-center font-sans">
-                                                    {isLegacy ? (
-                                                        <span className="inline-flex items-center px-2 py-0.5 rounded text-[9px] font-bold uppercase bg-amber-50 text-amber-800 border border-amber-200">
-                                                            Legacy V1
-                                                        </span>
-                                                    ) : (
-                                                        <span className="inline-flex items-center px-2 py-0.5 rounded text-[9px] font-bold uppercase bg-blue-50 text-blue-800 border border-blue-200">
-                                                            DENTRA V2
-                                                        </span>
-                                                    )}
-                                                </td>
-                                            </tr>
-                                        );
-                                    })
-                                )}
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-            )}
 
             {/* Treatment Audit History Modal (GAP-02, Manual pp. 62-64) */}
             {isAuditHistoryOpen && (

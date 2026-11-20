@@ -17,6 +17,7 @@ import { LedgerTab } from '@/Pages/Patients/Components/Tabs/LedgerTab';
 import { BillingTab } from '@/Pages/Patients/Components/Tabs/BillingTab';
 import { DocumentsTab } from '@/Pages/Patients/Components/Tabs/DocumentsTab';
 import { TimelineTab } from '@/Pages/Patients/Components/Tabs/TimelineTab';
+import { ClinicalNotesAndDocsHistory } from '@/Components/Clinical/ClinicalNotesAndDocsHistory';
 import { CreateAppointmentModal } from '@/Pages/Appointments/CreateAppointmentModal';
 import type { TreatmentLedgerHandle } from '@/Components/Clinical/TreatmentLedger';
 import type { NotesAndDocsHandle } from '@/Components/Clinical/NotesAndDocsPanel';
@@ -633,78 +634,14 @@ export default function Workspace({
                 subtitle={`Patient: ${patient.full_name_formatted} · Chart: #${patient.chart_number}`}
                 size="xl"
             >
-                <div className="space-y-4">
-                    {/* Navigation Pills */}
-                    <div className="flex items-center gap-2 border-b border-slate-200 pb-3">
-                        <button
-                            type="button"
-                            onClick={() => setNotesDocsSubTab('docs')}
-                            className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
-                                notesDocsSubTab === 'docs'
-                                    ? 'bg-[#354a78] text-white shadow-xs'
-                                    : 'text-slate-600 hover:bg-slate-100'
-                            }`}
-                        >
-                            <i className="bi bi-folder2-open" />
-                            <span>Documents & Attachments ({patient.documents?.length || 0})</span>
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => setNotesDocsSubTab('notes')}
-                            className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
-                                notesDocsSubTab === 'notes'
-                                    ? 'bg-[#354a78] text-white shadow-xs'
-                                    : 'text-slate-600 hover:bg-slate-100'
-                            }`}
-                        >
-                            <i className="bi bi-journal-medical" />
-                            <span>Clinical Notes & Encounters ({patient.encounters?.length || 0})</span>
-                        </button>
-                    </div>
-
-                    {notesDocsSubTab === 'docs' ? (
-                        <DocumentsTab
-                            patient={patient}
-                            isReadOnly={isReadOnly}
-                            canAccessClinical={permissions.canViewMedicalAlerts}
-                            onRefreshPatient={handleRefreshPatient}
-                        />
-                    ) : (
-                        <div className="space-y-3 max-h-[60vh] overflow-y-auto pr-1">
-                            {(!patient.encounters || patient.encounters.length === 0) ? (
-                                <div className="text-center py-8 text-slate-500 text-xs">
-                                    No recorded clinical encounters or SOAP notes for this patient.
-                                </div>
-                            ) : (
-                                patient.encounters.map((enc) => (
-                                    <div key={enc.id} className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2 text-xs">
-                                        <div className="flex items-center justify-between font-bold text-slate-800">
-                                            <span className="flex items-center gap-1.5">
-                                                <i className="bi bi-calendar-event text-cyan-700" />
-                                                <span>Encounter #{enc.id} · {enc.visit_date}</span>
-                                            </span>
-                                            <span className="text-slate-500 font-medium">Attending: {enc.dentist_name}</span>
-                                        </div>
-                                        {enc.chief_complaint && (
-                                            <div>
-                                                <strong className="text-slate-600">Chief Complaint: </strong>
-                                                <span className="text-slate-800">{enc.chief_complaint}</span>
-                                            </div>
-                                        )}
-                                        {enc.clinical_summary && (
-                                            <div>
-                                                <strong className="text-slate-600">Clinical Summary / SOAP: </strong>
-                                                <p className="text-slate-700 whitespace-pre-wrap mt-1 bg-white p-2.5 rounded-lg border border-slate-200">
-                                                    {enc.clinical_summary}
-                                                </p>
-                                            </div>
-                                        )}
-                                    </div>
-                                ))
-                            )}
-                        </div>
-                    )}
-                </div>
+                <ClinicalNotesAndDocsHistory
+                    encounters={patient.encounters || []}
+                    documents={patient.documents || []}
+                    patientId={patient.id}
+                    patientName={patient.full_name_formatted}
+                    isReadOnly={isReadOnly}
+                    onRefresh={handleRefreshPatient}
+                />
             </Modal>
 
             {/* Floating Action Toolbar Dock (Matching Legacy Clinic Image 4) */}

@@ -759,7 +759,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                 <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-3.5 rounded-2xl border border-slate-200 shadow-2xs">
                                     <div className="flex items-center gap-2">
                                         <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                                            Digital Index Card View:
+                                            Clinical Chart View:
                                         </span>
                                         <div className="inline-flex flex-wrap rounded-xl bg-slate-100 p-1 border border-slate-200" role="group" aria-label="Clinical view mode">
                                             <button
@@ -772,7 +772,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                                     }`}
                                             >
                                                 <i className="bi bi-columns-gap" />
-                                                <span>Split View (Both)</span>
+                                                <span>Split View</span>
                                             </button>
                                             <button
                                                 type="button"
@@ -784,7 +784,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                                     }`}
                                             >
                                                 <i className="bi bi-grid-3x3" />
-                                                <span>Graphical Odontogram</span>
+                                                <span>Odontogram</span>
                                             </button>
                                             <button
                                                 type="button"
@@ -804,7 +804,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                     <div className="text-xs text-slate-500 flex items-center gap-2">
                                         <span className="inline-flex items-center gap-1">
                                             <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                                            <span className="font-semibold text-slate-700">FDI 2-Digit &amp; Universal Charting Active</span>
+                                            <span className="font-semibold text-slate-700">FDI &amp; Universal Dental Notation</span>
                                         </span>
                                     </div>
                                 </div>
@@ -854,9 +854,34 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                     ref={notesAndDocsRef}
                                     context="dcc"
                                     patientId={patientState.id}
+                                    patientName={patientState.name}
                                     visitId={currentVisit.id}
                                     initialNotes={clinicalNoteDraft}
                                     initialAttachments={attachments || []}
+                                    historyEncounters={encounter.patient_history?.past_visits?.map(pv => ({
+                                        id: pv.id,
+                                        visit_date: pv.started_at ? new Date(pv.started_at).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : `Visit #${pv.id}`,
+                                        visit_type: pv.visit_type,
+                                        status: pv.status,
+                                        chief_complaint: pv.chief_complaint,
+                                        clinical_summary: pv.clinical_summary,
+                                        dentist_name: pv.doctor_name,
+                                        clinical_note: pv.soap_summary,
+                                    })) || []}
+                                    historyDocuments={encounter.patient_history?.historical_attachments?.map(ha => ({
+                                        id: ha.id,
+                                        visit_id: ha.visit_id,
+                                        visit_date: ha.visit_date || ha.uploaded_at || 'Previous File',
+                                        attachment_type: ha.attachment_type,
+                                        caption: ha.caption,
+                                        description: ha.description,
+                                        file_name: ha.file_name,
+                                        file_size: ha.file_size,
+                                        mime_type: ha.mime_type,
+                                        uploader_name: ha.uploader_name || 'Clinician',
+                                        uploaded_at: ha.uploaded_at,
+                                        view_url: ha.view_url,
+                                    })) || []}
                                     isLocked={isEncounterLocked}
                                     isReadOnly={isReadOnly}
                                     onNotesSaved={(notes) => {

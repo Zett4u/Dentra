@@ -380,6 +380,30 @@ class DoctorCommandCenterController extends Controller
         $pendingTreatmentPlans = collect([]);
         $followUpCases = collect([]);
 
+        $pendingPlansCount = VisitTreatmentLedger::where('tenant_id', $tenantId)
+            ->where('branch_id', $branchId)
+            ->where('is_deleted', false)
+            ->where('status', 'planned')
+            ->where(function ($q) use ($dentistUserId) {
+                $q->where('doctor_id', $dentistUserId)
+                    ->orWhereHas('visit', function ($vq) use ($dentistUserId) {
+                        $vq->where('treating_doctor_id', $dentistUserId);
+                    });
+            })->count();
+
+        $followUpsDueCount = ClinicalFollowUp::where('tenant_id', $tenantId)
+            ->where('branch_id', $branchId)
+            ->whereIn('status', [
+                ClinicalFollowUp::STATUS_SCHEDULED,
+                ClinicalFollowUp::STATUS_CONTACTED,
+                ClinicalFollowUp::STATUS_AWAITING_RESPONSE,
+                ClinicalFollowUp::STATUS_CONFIRMED,
+            ])
+            ->where(function ($q) use ($dentistUserId) {
+                $q->where('responsible_user_id', $dentistUserId)
+                    ->orWhereNull('responsible_user_id');
+            })->count();
+
         // 7. Doctor Schedule & Leave Status for Today
         $nowBranch = CarbonImmutable::now($timezone);
         $dayCode = strtolower($nowBranch->format('D'));
@@ -436,8 +460,8 @@ class DoctorCommandCenterController extends Controller
                 'totalAppointments' => $appointments->count(),
                 'completed' => $completedTickets->count(),
                 'incompleteNotes' => $incompleteClinicalNotes->count(),
-                'pendingPlans' => $pendingTreatmentPlans->count(),
-                'followUpsDue' => $followUpCases->count(),
+                'pendingPlans' => $pendingPlansCount,
+                'followUpsDue' => $followUpsDueCount,
             ],
             'currentDate' => $today,
         ];

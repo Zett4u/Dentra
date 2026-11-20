@@ -2,6 +2,8 @@ import React, { useState, useEffect, useRef, useCallback, forwardRef, useImperat
 import axios from 'axios';
 import { extractAxiosError } from '@/lib/httpErrors';
 import { getCsrfToken } from '@/lib/csrf';
+import { Modal } from '@/Components/ui/Modal';
+import { ClinicalNotesAndDocsHistory } from '@/Components/Clinical/ClinicalNotesAndDocsHistory';
 
 export interface ClinicalAttachmentItem {
     id: number;
@@ -33,9 +35,12 @@ export interface NotesAndDocsHandle {
 export interface NotesAndDocsPanelProps {
     context?: 'dcc' | 'patient_record';
     patientId: number;
+    patientName?: string;
     visitId?: number | null;
     initialNotes?: ClinicalNoteInput | null;
     initialAttachments?: ClinicalAttachmentItem[];
+    historyEncounters?: any[];
+    historyDocuments?: any[];
     isLocked?: boolean;
     isReadOnly?: boolean;
     onNotesSaved?: (notes: { subjective: string; objective: string; assessment: string; plan: string }) => void;
@@ -84,14 +89,22 @@ function parseSoapText(text: string): { subjective: string; objective: string; a
 export const NotesAndDocsPanel = forwardRef<NotesAndDocsHandle, NotesAndDocsPanelProps>(({
     context = 'dcc',
     patientId,
+    patientName,
     visitId,
     initialNotes,
     initialAttachments = [],
+    historyEncounters = [],
+    historyDocuments = [],
     isLocked = false,
     isReadOnly = false,
     onNotesSaved,
     onAttachmentsChanged,
 }, ref) => {
+    // ----------------------------------------------------
+    // HISTORY MODAL STATE
+    // ----------------------------------------------------
+    const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
+
     // ----------------------------------------------------
     // NOTES STATE & LOGIC
     // ----------------------------------------------------
@@ -463,28 +476,41 @@ export const NotesAndDocsPanel = forwardRef<NotesAndDocsHandle, NotesAndDocsPane
                         </div>
                         <h3 className="text-sm font-bold text-slate-900 mb-0">Clinical SOAP &amp; Consultation Notes</h3>
                     </div>
-                    <div className="flex items-center gap-1.5 text-xs text-slate-500 font-medium">
-                        {saveStatus === 'saving' ? (
-                            <span className="text-blue-600 flex items-center gap-1">
-                                <i className="bi bi-arrow-repeat animate-spin text-xs" />
-                                <span>Saving...</span>
-                            </span>
-                        ) : saveStatus === 'dirty' ? (
-                            <span className="text-amber-600 flex items-center gap-1">
-                                <span className="w-2 h-2 rounded-full bg-amber-500" />
-                                <span>Unsaved changes</span>
-                            </span>
-                        ) : saveStatus === 'error' ? (
-                            <span className="text-rose-600 flex items-center gap-1">
-                                <i className="bi bi-exclamation-triangle-fill text-xs" />
-                                <span>{saveError || 'Save failed'}</span>
-                            </span>
-                        ) : (
-                            <span className="text-slate-600 flex items-center gap-1">
-                                <i className="bi bi-cloud-check text-emerald-600 text-sm" />
-                                <span>Autosaved</span>
-                            </span>
+                    <div className="flex items-center gap-2.5">
+                        {(historyEncounters.length > 0 || historyDocuments.length > 0) && (
+                            <button
+                                type="button"
+                                onClick={() => setIsHistoryModalOpen(true)}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg shadow-2xs transition cursor-pointer"
+                                title="View Past Notes & Documents History"
+                            >
+                                <i className="bi bi-clock-history text-cyan-700" />
+                                <span>History</span>
+                            </button>
                         )}
+                        <div className="flex items-center gap-1.5 text-xs text-slate-500 font-medium">
+                            {saveStatus === 'saving' ? (
+                                <span className="text-blue-600 flex items-center gap-1">
+                                    <i className="bi bi-arrow-repeat animate-spin text-xs" />
+                                    <span>Saving...</span>
+                                </span>
+                            ) : saveStatus === 'dirty' ? (
+                                <span className="text-amber-600 flex items-center gap-1">
+                                    <span className="w-2 h-2 rounded-full bg-amber-500" />
+                                    <span>Unsaved changes</span>
+                                </span>
+                            ) : saveStatus === 'error' ? (
+                                <span className="text-rose-600 flex items-center gap-1">
+                                    <i className="bi bi-exclamation-triangle-fill text-xs" />
+                                    <span>{saveError || 'Save failed'}</span>
+                                </span>
+                            ) : (
+                                <span className="text-slate-600 flex items-center gap-1">
+                                    <i className="bi bi-cloud-check text-emerald-600 text-sm" />
+                                    <span>Autosaved</span>
+                                </span>
+                            )}
+                        </div>
                     </div>
                 </div>
 
@@ -574,6 +600,23 @@ export const NotesAndDocsPanel = forwardRef<NotesAndDocsHandle, NotesAndDocsPane
                     </div>
                 </div>
             )}
+
+            {/* Notes & Docs Unified History Modal */}
+            <Modal
+                isOpen={isHistoryModalOpen}
+                onClose={() => setIsHistoryModalOpen(false)}
+                title="Patient Documents & Clinical Notes History"
+                subtitle={patientName ? `Patient: ${patientName}` : undefined}
+                size="xl"
+            >
+                <ClinicalNotesAndDocsHistory
+                    encounters={historyEncounters}
+                    documents={historyDocuments}
+                    patientId={patientId}
+                    patientName={patientName || 'Patient'}
+                    isReadOnly={isReadOnly}
+                />
+            </Modal>
         </div>
     );
 });
