@@ -214,7 +214,7 @@ export const ClinicalNotesAndDocsHistory: React.FC<ClinicalNotesAndDocsHistoryPr
                     <div className="relative w-full">
                         <i className="bi bi-search absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                         <input
-                            type="search"
+                            type="text"
                             value={searchQuery}
                             onChange={(e) => setSearchQuery(e.target.value)}
                             placeholder="Search notes, SOAP, complaints, doctor, or files..."

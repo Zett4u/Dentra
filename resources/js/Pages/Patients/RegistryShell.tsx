@@ -3389,7 +3389,7 @@ export default function RegistryShell({
                             </div>
 
                             <input
-                                type="search"
+                                type="text"
                                 value={masterFeedSearch}
                                 onChange={(e) => setMasterFeedSearch(e.target.value)}
                                 placeholder="Filter by patient, doctor, or event..."

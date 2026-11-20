@@ -53,7 +53,6 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
     onClose,
     onQuickTag: _onQuickTag,
 }) => {
-    // Dynamically calculate and track the main panel bounds so toolbar stays centered inside the panel
     const [panelBounds, setPanelBounds] = useState<{ left: number; width: number } | null>(null);
 
     useEffect(() => {
@@ -94,18 +93,11 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
             aria-label="Clinical workspace actions"
             style={
                 panelBounds
-                    ? {
-                        left: `${panelBounds.left}px`,
-                        width: `${panelBounds.width}px`,
-                    }
-                    : {
-                        left: 'var(--app-sidebar-width, 0px)',
-                        right: '0px',
-                    }
+                    ? { left: `${panelBounds.left}px`, width: `${panelBounds.width}px` }
+                    : { left: 'var(--app-sidebar-width, 0px)', right: '0px' }
             }
             className="fixed bottom-3 sm:bottom-4 z-40 transition-[left,width] duration-200 flex flex-col items-center justify-center gap-1.5 pointer-events-none px-2 sm:px-4"
         >
-            {/* 1. Main Floating Pill Dock (Matching legacy floating_dock.php and Image 2) */}
             <div className="pointer-events-auto bg-white/95 backdrop-blur-md rounded-full border border-slate-200/90 shadow-xl p-1.5 px-3 sm:px-4 flex items-center justify-start sm:justify-center gap-1.5 sm:gap-2 max-w-full overflow-x-auto dentra-scrollbar-hidden mx-auto">
                 {/* 1. Appointment */}
                 {onAppointment && (
@@ -123,7 +115,7 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
                     </button>
                 )}
 
-                {/* 2. Enter Payment (Active Package) or Avail Package */}
+                {/* 2. Enter Payment / Avail Package */}
                 {canUsePackages && onPackageAction && (
                     <button
                         type="button"
@@ -150,7 +142,6 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
                     <span>Edit</span>
                 </button>
 
-                {/* Separator */}
                 <div className="h-4.5 w-px bg-slate-200 mx-0.5 hidden md:block shrink-0" aria-hidden="true" />
 
                 {/* 4. Transfer / Revert */}
@@ -181,7 +172,7 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
                     <span>{context === 'patient_record' ? 'Release' : 'No Show'}</span>
                 </button>
 
-                {/* 6. Notes & Docs (Unified Side-by-Side Reference) */}
+                {/* 6. Notes & Docs */}
                 <button
                     type="button"
                     id="dccStickyNotesDocsBtn"
@@ -191,32 +182,13 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
                     title="Jump to Clinical SOAP Notes & Documents"
                 >
                     <i className="bi bi-journal-text text-xs" aria-hidden="true" />
-                    <span>Notes & Docs</span>
+                    <span>Notes &amp; Docs</span>
                 </button>
 
-                {/* Hidden compatibility buttons for legacy automated e2e selectors */}
-                <button
-                    type="button"
-                    data-testid="btnCwNotesHistory"
-                    onClick={onScrollToNotes}
-                    className="sr-only"
-                    tabIndex={-1}
-                    aria-hidden="true"
-                >
-                    Notes
-                </button>
-                <button
-                    type="button"
-                    data-testid="btnCwDocs"
-                    onClick={onScrollToDocs}
-                    className="sr-only"
-                    tabIndex={-1}
-                    aria-hidden="true"
-                >
-                    Docs
-                </button>
+                {/* Hidden legacy e2e selectors */}
+                <button type="button" data-testid="btnCwNotesHistory" onClick={onScrollToNotes} className="sr-only" tabIndex={-1} aria-hidden="true">Notes</button>
+                <button type="button" data-testid="btnCwDocs" onClick={onScrollToDocs} className="sr-only" tabIndex={-1} aria-hidden="true">Docs</button>
 
-                {/* Separator */}
                 <div className="h-4.5 w-px bg-slate-200 mx-0.5 hidden md:block shrink-0" aria-hidden="true" />
 
                 {/* 7. Add Row */}
@@ -251,7 +223,7 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
                     <span>{isSaving ? 'Saving...' : hasUnsavedChanges ? 'Save *' : 'Save'}</span>
                 </button>
 
-                {/* 9. Complete (for DCC) / Finalize Transaction (for Patient Records) */}
+                {/* 9. Complete / Finalize */}
                 <button
                     type="button"
                     id="completeVisitBtn"

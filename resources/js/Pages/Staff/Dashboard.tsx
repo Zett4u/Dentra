@@ -1222,7 +1222,7 @@ export default function StaffDashboard({
                             {/* Search Filter for Dentists */}
                             <div className="mb-3">
                                 <input
-                                    type="search"
+                                    type="text"
                                     value={dentistSearch}
                                     onChange={(e) => setDentistSearch(e.target.value)}
                                     placeholder="Filter dentists or specialty..."
