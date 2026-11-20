@@ -173,9 +173,9 @@ describe('DENTRA V2 — Doctor Account Parity & Clinical Workspace Tests', () =>
 
         render(
             <AppShellLayout
-                auth={{ user: authUser }}
-                tenant={{ id: 1, name: 'Dentra Clinic', slug: 'dentra' }}
-                branch={{ id: 1, name: 'Makati Main' }}
+                user={authUser as any}
+                tenant={{ id: 1, name: 'Dentra Clinic', slug: 'dentra' } as any}
+                branch={{ id: 1, name: 'Makati Main' } as any}
             >
                 <div>Doctor Content</div>
             </AppShellLayout>

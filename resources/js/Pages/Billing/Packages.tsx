@@ -264,30 +264,30 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                 key: 'package_name',
                 header: 'Package Name',
                 kind: 'text',
-                className: 'w-[23%]',
                 sortValue: (pkg) => pkg.package_name,
                 render: (pkg) => (
-                    <div className="min-w-0">
-                        <div className="font-bold text-slate-900 text-sm truncate" title={pkg.package_name}>{pkg.package_name}</div>
-                        <div className="text-[11px] text-slate-400 font-mono">ID: #{pkg.id}</div>
+                    <div className="py-0.5">
+                        <div className="font-bold text-slate-900 text-sm leading-tight" title={pkg.package_name}>
+                            {pkg.package_name}
+                        </div>
+                        <div className="text-[11px] text-slate-400 font-mono mt-0.5">ID: #{pkg.id}</div>
                     </div>
                 ),
             },
             {
                 key: 'created',
                 header: 'Created',
-                kind: 'date',
-                className: 'w-[14%]',
+                kind: 'text',
                 sortValue: (pkg) => pkg.created_at,
                 render: (pkg) => (
-                    <div className="min-w-0">
-                        <span className="block font-medium text-slate-900 truncate" title={pkg.creator?.name || 'Clinic Admin'}>
+                    <div className="py-0.5 max-w-[130px]">
+                        <span className="block font-medium text-slate-900 leading-snug" title={pkg.creator?.name || 'Clinic Admin'}>
                             {pkg.creator?.name ||
                                 (pkg.creator?.first_name
                                     ? `${pkg.creator.first_name} ${pkg.creator.last_name}`
                                     : 'Clinic Admin')}
                         </span>
-                        <span className="block text-[11px] text-slate-400 font-sans tabular-nums">
+                        <span className="block text-[11px] text-slate-400 font-sans tabular-nums mt-0.5">
                             {pkg.created_at ? new Date(pkg.created_at).toLocaleDateString() : '—'}
                         </span>
                     </div>
@@ -295,13 +295,11 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
             },
             {
                 key: 'payment_type',
-                header: 'Structure',
+                header: 'Payment Structure',
                 kind: 'text',
                 align: 'center',
-                className: 'w-[12%] text-center',
-                headerClassName: 'text-center',
+                headerClassName: 'text-center !whitespace-normal max-w-[110px]',
                 cellClassName: 'text-center',
-                sortValue: (pkg) => pkg.payment_type,
                 render: (pkg) => (
                     <StatusBadge
                         dot
@@ -314,11 +312,10 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
             },
             {
                 key: 'contract_amount',
-                header: 'Amount',
+                header: 'Contract Amount',
                 kind: 'currency',
                 align: 'right',
-                className: 'w-[11%] text-right',
-                headerClassName: 'text-right',
+                headerClassName: 'text-right !whitespace-normal max-w-[120px]',
                 cellClassName: 'text-right',
                 sortValue: (pkg) => Number(pkg.contract_amount),
                 render: (pkg) => (
@@ -332,13 +329,12 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                 header: 'Discount',
                 kind: 'number',
                 align: 'right',
-                className: 'w-[12%] text-right',
                 headerClassName: 'text-right',
                 cellClassName: 'text-right',
                 sortValue: (pkg) => Number(pkg.discount_percent),
                 render: (pkg) =>
                     Number(pkg.discount_percent) > 0 ? (
-                        <span className="font-sans tabular-nums font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 text-xs">
+                        <span className="font-sans tabular-nums font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 text-xs inline-block">
                             {Number(pkg.discount_percent)}% OFF
                         </span>
                     ) : (
@@ -347,13 +343,11 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
             },
             {
                 key: 'enrollees',
-                header: 'Enrollees',
+                header: 'Active Enrollees',
                 kind: 'number',
                 align: 'center',
-                className: 'w-[11%] text-center',
-                headerClassName: 'text-center',
+                headerClassName: 'text-center !whitespace-normal max-w-[110px]',
                 cellClassName: 'text-center',
-                sortValue: (pkg) => pkg.patient_packages_count ?? 0,
                 render: (pkg) => {
                     const isApplied = (pkg.patient_packages_count ?? 0) > 0;
                     return (
@@ -382,7 +376,6 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                 header: 'Status',
                 kind: 'status',
                 align: 'center',
-                className: 'w-[8.5%] text-center',
                 headerClassName: 'text-center',
                 cellClassName: 'text-center',
                 render: (pkg) => (
@@ -393,10 +386,10 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
             },
             {
                 key: 'actions',
-                header: 'Actions',
+                header: 'Action',
                 kind: 'actions',
                 align: 'center',
-                className: 'w-[8.5%] text-center',
+                className: 'w-16 text-center',
                 headerClassName: 'text-center',
                 cellClassName: 'text-center',
                 render: (pkg) => {
@@ -520,7 +513,7 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
 
             {/* Header */}
             <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs text-[#122a50] mb-6">
-                <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+                <div className="p-5 sm:p-6 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
                     <div>
                         <div className="flex items-center gap-2">
                             <span className="text-[#0d9488] font-bold tracking-widest text-xs uppercase">Billing &amp; Financial Operations</span>
@@ -562,7 +555,7 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
             </div>
 
             {/* Main Content */}
-            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-6 w-full flex-1">
+            <div className="w-full max-w-full min-w-0 pb-6 flex-1">
                 {!isMobile ? (
                     <DataTable
                         caption="Clinic Packages and Installment Plans"
@@ -570,7 +563,6 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                         data={packages.data}
                         getRowKey={(pkg) => String(pkg.id)}
                         density="compact"
-                        tableLayout="fixed"
                         testId="packages-table"
                         toolbar={packagesToolbar}
                         emptyState={{
