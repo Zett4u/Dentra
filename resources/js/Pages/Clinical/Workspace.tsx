@@ -9,8 +9,8 @@ import { extractAxiosError } from '@/lib/httpErrors';
 import { formatPeso } from '@/lib/formatPeso';
 import { PatientEncounterHeader, EncounterPatient, EncounterVisit } from '@/Components/Clinical/PatientEncounterHeader';
 import { ClinicalActionToolbar } from '@/Components/Clinical/ClinicalActionToolbar';
-import { SoapNotesEditor, ClinicalNoteData, SoapNotesEditorHandle } from '@/Components/Clinical/SoapNotesEditor';
-import { VisitAttachments, EncounterAttachment } from '@/Components/Clinical/VisitAttachments';
+import { type ClinicalNoteData, type SoapNotesEditorHandle } from '@/Components/Clinical/SoapNotesEditor';
+import { type EncounterAttachment } from '@/Components/Clinical/VisitAttachments';
 import { NotesAndDocsPanel, type NotesAndDocsHandle } from '@/Components/Clinical/NotesAndDocsPanel';
 import { TreatmentLedger, TreatmentLedgerRow, LedgerTotals, PatientBalanceSummary, TreatmentLedgerHandle, LedgerEditLogItem } from '@/Components/Clinical/TreatmentLedger';
 import { OdontogramChart, OdontogramPayload } from '@/Components/Clinical/Odontogram/OdontogramChart';
@@ -71,11 +71,14 @@ interface PatientHistoryPayload {
         visit_id: number;
         attachment_type: string;
         caption: string | null;
+        description?: string | null;
         file_name: string;
         file_size: number;
         mime_type: string | null;
         view_url: string;
         uploaded_at: string | null;
+        visit_date?: string | null;
+        uploader_name?: string | null;
     }>;
 }
 

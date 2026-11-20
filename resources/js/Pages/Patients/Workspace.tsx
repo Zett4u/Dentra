@@ -15,7 +15,6 @@ import { AppointmentsTab } from '@/Pages/Patients/Components/Tabs/AppointmentsTa
 import { PackageTab } from '@/Pages/Patients/Components/Tabs/PackageTab';
 import { LedgerTab } from '@/Pages/Patients/Components/Tabs/LedgerTab';
 import { BillingTab } from '@/Pages/Patients/Components/Tabs/BillingTab';
-import { DocumentsTab } from '@/Pages/Patients/Components/Tabs/DocumentsTab';
 import { TimelineTab } from '@/Pages/Patients/Components/Tabs/TimelineTab';
 import { ClinicalNotesAndDocsHistory } from '@/Components/Clinical/ClinicalNotesAndDocsHistory';
 import { CreateAppointmentModal } from '@/Pages/Appointments/CreateAppointmentModal';
@@ -116,7 +115,6 @@ export default function Workspace({
 
     // Notes & Docs Modal State
     const [isNotesDocsModalOpen, setIsNotesDocsModalOpen] = useState(false);
-    const [notesDocsSubTab, setNotesDocsSubTab] = useState<'docs' | 'notes'>('docs');
 
     // Compute permissions if not passed explicitly
     const permissions: PatientRegistryPermissions = useMemo(() => {

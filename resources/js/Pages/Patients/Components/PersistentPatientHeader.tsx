@@ -23,11 +23,11 @@ export const PersistentPatientHeader: React.FC<PersistentPatientHeaderProps> = (
     isReadOnly = false,
     permissions,
     eligibleDoctors: _eligibleDoctors = [],
-    onOpenEditDrawer,
-    onBookAppointment,
+    onOpenEditDrawer: _onOpenEditDrawer,
+    onBookAppointment: _onBookAppointment,
     onDoctorAction,
     onUpdateMedicalAlerts,
-    onViewTimeline,
+    onViewTimeline: _onViewTimeline,
 }) => {
     const [copiedChart, setCopiedChart] = useState(false);
     const [isDoctorMenuOpen, setIsDoctorMenuOpen] = useState(false);

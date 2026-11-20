@@ -31,7 +31,7 @@ export const ClinicalNotesAndDocsHistory: React.FC<ClinicalNotesAndDocsHistoryPr
     encounters = [],
     documents = [],
     patientId,
-    patientName,
+    patientName: _patientName,
     isReadOnly = false,
     onRefresh,
 }) => {

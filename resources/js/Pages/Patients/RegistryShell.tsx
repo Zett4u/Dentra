@@ -993,14 +993,6 @@ export default function RegistryShell({
                     const assignedDocId = pt.__type === 'live' ? (pt.assigned_doctor_id ?? null) : null;
                     const assignedDocName = pt.__type === 'live' ? (pt.assigned_doctor_name ?? null) : null;
                     const isOwnPatient = assignedDocId !== null && assignedDocId === currentUserId;
-                    const canAssignThisRow =
-                        canModifyAssignments &&
-                        assignedDocId === null &&
-                        (effectiveRole !== 'doctor' || eligibleDoctors.some((d) => d.id === currentUserId));
-                    const canTransferOrReleaseThisRow =
-                        canModifyAssignments &&
-                        assignedDocId !== null &&
-                        (effectiveRole !== 'doctor' || isOwnPatient);
 
                     return (
                         <RowActionsCell>
@@ -1065,7 +1057,7 @@ export default function RegistryShell({
                                     if (effectiveRole === 'doctor' && assignedDocId !== null && !isOwnPatient) return;
                                     if (assignedDocId) {
                                         openDoctorActionModal('transfer', {
-                                            id: pt.id,
+                                            id: Number(pt.id),
                                             name,
                                             chart_number: chart,
                                             assigned_doctor_id: assignedDocId,
@@ -1073,7 +1065,7 @@ export default function RegistryShell({
                                         });
                                     } else {
                                         openDoctorActionModal('assign', {
-                                            id: pt.id,
+                                            id: Number(pt.id),
                                             name,
                                             chart_number: chart,
                                             assigned_doctor_id: null,
@@ -1109,7 +1101,7 @@ export default function RegistryShell({
                                     if (!isLiveMode || !canModifyAssignments || !assignedDocId) return;
                                     if (effectiveRole === 'doctor' && !isOwnPatient) return;
                                     openDoctorActionModal('release', {
-                                        id: pt.id,
+                                        id: Number(pt.id),
                                         name,
                                         chart_number: chart,
                                         assigned_doctor_id: assignedDocId,

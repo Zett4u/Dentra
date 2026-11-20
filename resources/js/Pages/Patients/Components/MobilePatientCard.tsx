@@ -41,7 +41,7 @@ export const MobilePatientCard: React.FC<MobilePatientCardProps> = ({
     isLiveMode,
     isReadOnly,
     canModifyAssignments = false,
-    canAssignThisRow,
+    canAssignThisRow: _canAssignThisRow,
     canTransferOrReleaseThisRow,
     effectiveRole,
     onOpenDoctorActionModal,

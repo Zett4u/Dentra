@@ -51,7 +51,7 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
     onNoShow,
     onComplete,
     onClose,
-    onQuickTag,
+    onQuickTag: _onQuickTag,
 }) => {
     // Dynamically calculate and track the main panel bounds so toolbar stays centered inside the panel
     const [panelBounds, setPanelBounds] = useState<{ left: number; width: number } | null>(null);

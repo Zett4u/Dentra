@@ -74,10 +74,10 @@ function parseSoapText(text: string): { subjective: string; objective: string; a
     const assessmentMatch = text.match(/Assessment:\s*([\s\S]*?)(?=(?:Chief Complaint|Complaint|Findings|Plan):|$)/i);
     const planMatch = text.match(/Plan:\s*([\s\S]*?)(?=(?:Chief Complaint|Complaint|Findings|Assessment):|$)/i);
 
-    if (complaintMatch) subjective = complaintMatch[1].trim();
-    if (findingsMatch) objective = findingsMatch[1].trim();
-    if (assessmentMatch) assessment = assessmentMatch[1].trim();
-    if (planMatch) plan = planMatch[1].trim();
+    if (complaintMatch?.[1]) subjective = complaintMatch[1].trim();
+    if (findingsMatch?.[1]) objective = findingsMatch[1].trim();
+    if (assessmentMatch?.[1]) assessment = assessmentMatch[1].trim();
+    if (planMatch?.[1]) plan = planMatch[1].trim();
 
     if (!complaintMatch && !findingsMatch && !assessmentMatch && !planMatch) {
         subjective = text.trim();

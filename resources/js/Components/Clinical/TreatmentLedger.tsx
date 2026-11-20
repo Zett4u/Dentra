@@ -285,7 +285,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
     onLedgerUpdated,
     onEditLogsUpdated,
     onDirtyChange,
-    viewMode = 'split',
+    viewMode: _viewMode = 'split',
     activePackage,
     canProcessPayment = true,
     onRecordRowPayment,
