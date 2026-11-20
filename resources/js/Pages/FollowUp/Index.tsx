@@ -1657,35 +1657,6 @@ export default function FollowUpCenterIndex({
             testId: 'followup-search-input',
           }}
           filters={followUpSelectFilters}
-          actions={
-            <>
-              <button
-                type="button"
-                data-testid="followup-filter-apply"
-                onClick={() =>
-                  applyFilters(activeTab, clinicalFilter, dentistFilter, search, emailStatusFilter, dateFilter)
-                }
-                className="h-9 px-4 rounded-lg bg-[#122a50] hover:bg-[#1e3f73] text-white text-xs font-bold transition inline-flex items-center justify-center cursor-pointer"
-              >
-                Apply
-              </button>
-              <button
-                type="button"
-                data-testid="followup-filter-reset"
-                onClick={() => {
-                  setSearch('');
-                  setDentistFilter(0);
-                  setEmailStatusFilter('all');
-                  setDateFilter('all');
-                  setSelectedIds([]);
-                  applyFilters(activeTab, clinicalFilter, 0, '', 'all', 'all');
-                }}
-                className="h-9 px-4 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition inline-flex items-center justify-center cursor-pointer"
-              >
-                Reset
-              </button>
-            </>
-          }
         />
 
         {/* SECTION A: LEGACY 6-TAB APPOINTMENT CONFIRMATION & PATIENT FOLLOW-UP QUEUE */}

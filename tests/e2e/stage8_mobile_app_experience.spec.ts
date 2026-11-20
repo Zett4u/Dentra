@@ -296,9 +296,8 @@ test.describe('Stage 8 Mobile App Experience, Navigation & Visual Acceptance Sui
             await page.waitForLoadState('networkidle');
             await assertNoHorizontalOverflow(page, `Follow-Up (${vp.w}px)`);
 
-            // Apply & Reset buttons must be visible even on 360px (QC-RESP-04)
-            await expect(page.getByTestId('followup-filter-apply')).toBeVisible();
-            await expect(page.getByTestId('followup-filter-reset')).toBeVisible();
+            // Search input must be visible on 360px (QC-RESP-04)
+            await expect(page.getByTestId('followup-search-input')).toBeVisible();
 
             await page.screenshot({
                 path: path.join(SCREENSHOT_DIR, vp.file),

@@ -499,11 +499,10 @@ test.describe('P0 Legacy Button Name & Interaction Parity Suite (Modules 1–7)'
         await expect(page.getByTestId('followup-tab-ready_to_schedule')).toContainText('Ready to Schedule');
 
         await expect(page.getByTestId('btn-bulk-resend-confirmations')).toHaveText(/Bulk Resend Confirmation Emails/);
-        await expect(page.getByTestId('followup-filter-apply')).toHaveText('Apply');
-        await expect(page.getByTestId('followup-filter-reset')).toHaveText('Reset');
+        await expect(page.getByTestId('followup-search-input')).toBeVisible();
 
         await page.getByTestId('followup-search-input').fill(fixtures.patientLast);
-        await page.getByTestId('followup-filter-apply').click();
+        await page.getByTestId('followup-search-input').press('Enter');
 
         // Switch to Pending tab and verify Confirm, Send, Reschedule, Cancel, Patient Record + Reschedule/Cancel modals
         await page.getByTestId('followup-tab-pending_confirmation').click();

@@ -168,7 +168,7 @@ export function TableToolbar({
                             <form
                                 role="search"
                                 onSubmit={handleSearchSubmit}
-                                className="relative flex min-w-0 flex-1 items-center sm:max-w-xs"
+                                className="relative flex min-w-[240px] flex-1 items-center sm:max-w-xs md:max-w-sm"
                             >
                                 <label htmlFor={searchId} className="sr-only">
                                     {search.label ?? 'Search'}
@@ -284,20 +284,12 @@ export function TableToolbar({
                         {children}
                     </div>
 
-                    {/* Right: actions + reset */}
-                    <div className="flex shrink-0 items-center gap-2">
-                        {hasActiveFilters && onResetFilters && (
-                            <button
-                                type="button"
-                                onClick={onResetFilters}
-                                className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-700 transition-colors"
-                            >
-                                <i className="bi bi-arrow-counterclockwise text-xs" />
-                                {resetLabel}
-                            </button>
-                        )}
-                        {actions}
-                    </div>
+                    {/* Right: actions */}
+                    {actions && (
+                        <div className="flex shrink-0 items-center gap-2">
+                            {actions}
+                        </div>
+                    )}
                 </div>
             )}
 
