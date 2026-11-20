@@ -739,17 +739,10 @@ export default function Workspace({
                         id="dockNotesDocsBtn"
                         data-testid="dock-btn-notes-docs"
                         onClick={() => {
-                            if (activeTab !== 'ledger') {
-                                handleSwitchTab('ledger');
-                                setTimeout(() => {
-                                    document.getElementById('cwNotesAndDocsContainer')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                                }, 100);
-                            } else {
-                                document.getElementById('cwNotesAndDocsContainer')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                            }
+                            setIsNotesDocsModalOpen(true);
                         }}
                         className="inline-flex h-8.5 items-center justify-center gap-1 px-2.5 sm:px-3 rounded-full border border-cyan-500 bg-white text-cyan-700 hover:bg-cyan-50 text-xs font-semibold shrink-0 transition-colors shadow-2xs cursor-pointer"
-                        title="Jump to Clinical Notes & Documents"
+                        title="Open Clinical Notes & Documents History"
                     >
                         <i className="bi bi-journal-text text-xs" aria-hidden="true" />
                         <span>Notes & Docs</span>

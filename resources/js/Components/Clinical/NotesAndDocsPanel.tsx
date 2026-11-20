@@ -30,6 +30,7 @@ export interface ClinicalNoteInput {
 
 export interface NotesAndDocsHandle {
     saveNotes: () => Promise<boolean>;
+    openHistoryModal: () => void;
 }
 
 export interface NotesAndDocsPanelProps {
@@ -168,7 +169,7 @@ export const NotesAndDocsPanel = forwardRef<NotesAndDocsHandle, NotesAndDocsPane
         }
     }, [context, visitId, patientId, isInputDisabled, onNotesSaved]);
 
-    // Expose imperative handle for toolbar Save / Finalize
+    // Expose imperative handle for toolbar Save / Finalize / History
     useImperativeHandle(ref, () => ({
         saveNotes: async () => {
             if (debounceTimerRef.current) {
@@ -176,6 +177,9 @@ export const NotesAndDocsPanel = forwardRef<NotesAndDocsHandle, NotesAndDocsPane
                 debounceTimerRef.current = null;
             }
             return await persistNotesPayload(latestNotesTextRef.current);
+        },
+        openHistoryModal: () => {
+            setIsHistoryModalOpen(true);
         },
     }), [persistNotesPayload]);
 
@@ -477,17 +481,15 @@ export const NotesAndDocsPanel = forwardRef<NotesAndDocsHandle, NotesAndDocsPane
                         <h3 className="text-sm font-bold text-slate-900 mb-0">Clinical SOAP &amp; Consultation Notes</h3>
                     </div>
                     <div className="flex items-center gap-2.5">
-                        {(historyEncounters.length > 0 || historyDocuments.length > 0) && (
-                            <button
-                                type="button"
-                                onClick={() => setIsHistoryModalOpen(true)}
-                                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg shadow-2xs transition cursor-pointer"
-                                title="View Past Notes & Documents History"
-                            >
-                                <i className="bi bi-clock-history text-cyan-700" />
-                                <span>History</span>
-                            </button>
-                        )}
+                        <button
+                            type="button"
+                            onClick={() => setIsHistoryModalOpen(true)}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg shadow-2xs transition cursor-pointer"
+                            title="View Past Notes & Documents History"
+                        >
+                            <i className="bi bi-clock-history text-cyan-700" />
+                            <span>History</span>
+                        </button>
                         <div className="flex items-center gap-1.5 text-xs text-slate-500 font-medium">
                             {saveStatus === 'saving' ? (
                                 <span className="text-blue-600 flex items-center gap-1">

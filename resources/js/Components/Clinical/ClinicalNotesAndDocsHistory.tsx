@@ -2,9 +2,43 @@ import React, { useState, useMemo } from 'react';
 import type { PatientProfileEncounter, PatientProfileDocumentRow } from '@/types/inertia';
 import { getCsrfToken } from '@/lib/csrf';
 
+export type ClinicalHistoryDocItem = PatientProfileDocumentRow | {
+    id: number;
+    visit_id?: number | null;
+    visit_date?: string | null;
+    attachment_type: string;
+    caption?: string | null;
+    description?: string | null;
+    file_name: string;
+    file_size: number;
+    mime_type?: string | null;
+    uploader_name?: string | null;
+    uploaded_at?: string | null;
+    view_url: string;
+};
+
 export interface ClinicalNotesAndDocsHistoryProps {
-    encounters: PatientProfileEncounter[];
-    documents: PatientProfileDocumentRow[];
+    encounters: Array<PatientProfileEncounter | {
+        id: number;
+        visit_date: string;
+        visit_type?: string;
+        status: string;
+        chief_complaint?: string | null;
+        clinical_summary?: string | null;
+        dentist_name?: string | null;
+        clinical_note?: {
+            subjective?: string;
+            objective?: string;
+            assessment?: string;
+            plan?: string;
+            is_locked?: boolean;
+        } | null;
+        total_billed?: number;
+        total_paid?: number;
+        balance_due?: number;
+        workspace_url?: string;
+    }>;
+    documents: ClinicalHistoryDocItem[];
     patientId: number;
     patientName: string;
     isReadOnly?: boolean;
@@ -24,7 +58,7 @@ interface MergedVisitRecord {
         assessment?: string;
         plan?: string;
     } | null;
-    attachments: PatientProfileDocumentRow[];
+    attachments: ClinicalHistoryDocItem[];
 }
 
 export const ClinicalNotesAndDocsHistory: React.FC<ClinicalNotesAndDocsHistoryProps> = ({
@@ -36,7 +70,7 @@ export const ClinicalNotesAndDocsHistory: React.FC<ClinicalNotesAndDocsHistoryPr
     onRefresh,
 }) => {
     const [searchQuery, setSearchQuery] = useState('');
-    const [activeLightboxDoc, setActiveLightboxDoc] = useState<PatientProfileDocumentRow | null>(null);
+    const [activeLightboxDoc, setActiveLightboxDoc] = useState<ClinicalHistoryDocItem | null>(null);
 
     // Optional quick-upload state
     const [showUploadForm, setShowUploadForm] = useState(false);
@@ -48,8 +82,8 @@ export const ClinicalNotesAndDocsHistory: React.FC<ClinicalNotesAndDocsHistoryPr
 
     // Merge encounters with their attachments into a single chronological feed
     const mergedFeed = useMemo(() => {
-        const docMap = new Map<number, PatientProfileDocumentRow[]>();
-        const unassignedDocs: PatientProfileDocumentRow[] = [];
+        const docMap = new Map<number, ClinicalHistoryDocItem[]>();
+        const unassignedDocs: ClinicalHistoryDocItem[] = [];
 
         documents.forEach((doc) => {
             if (doc.visit_id) {
@@ -168,8 +202,8 @@ export const ClinicalNotesAndDocsHistory: React.FC<ClinicalNotesAndDocsHistoryPr
         }
     };
 
-    const isImageFile = (mime: string, name: string) => {
-        return mime.startsWith('image/') || /\.(jpg|jpeg|png|webp|gif)$/i.test(name);
+    const isImageFile = (mime?: string | null, name: string = '') => {
+        return (mime ? mime.startsWith('image/') : false) || /\.(jpg|jpeg|png|webp|gif)$/i.test(name);
     };
 
     return (

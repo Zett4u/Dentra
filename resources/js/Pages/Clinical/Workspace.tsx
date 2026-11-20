@@ -2,7 +2,7 @@ import { useState, useCallback, useRef, useEffect } from 'react';
 import { Head, usePage, router } from '@inertiajs/react';
 import axios from 'axios';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
-import { ConfirmModal } from '@/Components/ui/Modal';
+import { Modal, ConfirmModal } from '@/Components/ui/Modal';
 import { AlertBanner } from '@/Components/ui/StateFeedback';
 import type { SharedInertiaProps } from '@/types/inertia';
 import { extractAxiosError } from '@/lib/httpErrors';
@@ -12,6 +12,7 @@ import { ClinicalActionToolbar } from '@/Components/Clinical/ClinicalActionToolb
 import { type ClinicalNoteData, type SoapNotesEditorHandle } from '@/Components/Clinical/SoapNotesEditor';
 import { type EncounterAttachment } from '@/Components/Clinical/VisitAttachments';
 import { NotesAndDocsPanel, type NotesAndDocsHandle } from '@/Components/Clinical/NotesAndDocsPanel';
+import { ClinicalNotesAndDocsHistory } from '@/Components/Clinical/ClinicalNotesAndDocsHistory';
 import { TreatmentLedger, TreatmentLedgerRow, LedgerTotals, PatientBalanceSummary, TreatmentLedgerHandle, LedgerEditLogItem } from '@/Components/Clinical/TreatmentLedger';
 import { OdontogramChart, OdontogramPayload } from '@/Components/Clinical/Odontogram/OdontogramChart';
 import { CompleteVisitModal } from '@/Components/Clinical/CompleteVisitModal';
@@ -179,6 +180,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
     const [workspaceActionError, setWorkspaceActionError] = useState<string | null>(null);
     const [isCompleteModalOpen, setIsCompleteModalOpen] = useState(false);
     const [isReceiptModalOpen, setIsReceiptModalOpen] = useState(false);
+    const [isNotesDocsHistoryOpen, setIsNotesDocsHistoryOpen] = useState(false);
     const [latestLedgerRows, setLatestLedgerRows] = useState<TreatmentLedgerRow[]>(ledger?.rows || []);
     const [latestVisitTotals, setLatestVisitTotals] = useState<LedgerTotals>(ledger?.visit_totals || { fee: 0, discount: 0, net: 0, paid: 0, balance: 0 });
     const [latestEditLogs, setLatestEditLogs] = useState<LedgerEditLogItem[]>(ledger?.edit_logs || []);
@@ -522,25 +524,19 @@ export default function Workspace({ encounter }: WorkspaceProps) {
     };
 
     const handleScrollToNotesAndDocs = () => {
-        setActiveTab('clinical');
-        setTimeout(() => {
-            const el = document.getElementById('cwNotesAndDocsContainer');
-            if (el) {
-                el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            }
-        }, 50);
+        setIsNotesDocsHistoryOpen(true);
     };
 
     const handleScrollToDocs = () => {
-        handleScrollToNotesAndDocs();
+        setIsNotesDocsHistoryOpen(true);
     };
 
     const handleScrollToNotes = () => {
-        handleScrollToNotesAndDocs();
+        setIsNotesDocsHistoryOpen(true);
     };
 
     const handleOpenNotesHistory = () => {
-        setActiveTab('timeline');
+        setIsNotesDocsHistoryOpen(true);
     };
 
     return (
@@ -1378,6 +1374,45 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                     receipt={completedReceipt}
                     followUpInfo={followUpInfo}
                 />
+
+                {/* 5. Notes & Docs Unified History Modal in DCC */}
+                <Modal
+                    isOpen={isNotesDocsHistoryOpen}
+                    onClose={() => setIsNotesDocsHistoryOpen(false)}
+                    title="Patient Documents & Clinical Notes History"
+                    subtitle={`Patient: ${patient.name} · Chart: #${patient.chart_number || 'N/A'}`}
+                    size="xl"
+                >
+                    <ClinicalNotesAndDocsHistory
+                        encounters={encounter.patient_history?.past_visits?.map(pv => ({
+                            id: pv.id,
+                            visit_date: pv.started_at ? new Date(pv.started_at).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : `Visit #${pv.id}`,
+                            visit_type: pv.visit_type,
+                            status: pv.status,
+                            chief_complaint: pv.chief_complaint,
+                            clinical_summary: pv.clinical_summary,
+                            dentist_name: pv.doctor_name,
+                            clinical_note: pv.soap_summary,
+                        })) || []}
+                        documents={encounter.patient_history?.historical_attachments?.map(ha => ({
+                            id: ha.id,
+                            visit_id: ha.visit_id,
+                            visit_date: ha.visit_date || ha.uploaded_at || 'Previous File',
+                            attachment_type: ha.attachment_type,
+                            caption: ha.caption,
+                            description: ha.description,
+                            file_name: ha.file_name,
+                            file_size: ha.file_size,
+                            mime_type: ha.mime_type,
+                            uploader_name: ha.uploader_name || 'Clinician',
+                            uploaded_at: ha.uploaded_at,
+                            view_url: ha.view_url,
+                        })) || []}
+                        patientId={patient.id}
+                        patientName={patient.name}
+                        isReadOnly={isReadOnly}
+                    />
+                </Modal>
             </div>
         </AppShellLayout>
     );
