@@ -1340,7 +1340,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                             </span>
                             <div>
                                 <h4 className="text-xs font-black text-slate-900 uppercase tracking-wider">
-                                    Legacy Digital Index Card &mdash; Patient Treatment History ({patientHistory.length})
+                                    Digital Index Card &mdash; Patient Treatment History ({patientHistory.length})
                                 </h4>
                                 <p className="text-[11px] text-slate-500">
                                     Authoritative multi-visit clinical records, procedures, and financial transactions

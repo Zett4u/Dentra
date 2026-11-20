@@ -79,6 +79,15 @@ interface PatientHistoryPayload {
 
 interface EncounterPayload {
     default_clinical_chart?: 'digital_index_card' | 'odontogram' | 'split';
+    active_package?: {
+        id: number;
+        package_name: string;
+        payment_type: string;
+        total_payable: number;
+        amount_paid: number;
+        remaining_balance: number;
+        status: string;
+    } | null;
     visit: EncounterVisit;
     patient: EncounterPatient;
     treating_doctor: {
@@ -137,6 +146,19 @@ export default function Workspace({ encounter }: WorkspaceProps) {
         : 'both';
     const [workspaceViewMode, setWorkspaceViewMode] = useState<'both' | 'odontogram' | 'index_card'>(initialChartMode);
     const [currentBalance, setCurrentBalance] = useState<PatientBalanceSummary | undefined>(ledger?.patient_balance_summary);
+
+    // Patient Treatment Package state & external trigger action (Milestone F: part 2.docx)
+    const [patientPackage, setPatientPackage] = useState(encounter.active_package || null);
+    const [packageTriggerAction, setPackageTriggerAction] = useState<'enroll' | 'payment' | null>(null);
+
+    const handlePackageAction = () => {
+        setActiveTab('packages');
+        if (patientPackage) {
+            setPackageTriggerAction('payment');
+        } else {
+            setPackageTriggerAction('enroll');
+        }
+    };
 
     // Visit Completion & Receipt State (S1-09.4, Manual pp. 89–95)
     const [currentVisit, setCurrentVisit] = useState<EncounterVisit>(visit);
@@ -508,6 +530,8 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                     treatingDoctor={treating_doctor}
                     scheduledDoctor={scheduled_doctor}
                     queueTicket={queue_ticket}
+                    activePackage={patientPackage}
+                    onPackageAction={canUsePackagesModule ? handlePackageAction : undefined}
                     onOpenCompleteModal={isReadOnly ? undefined : () => setIsCompleteModalOpen(true)}
                     onViewReceipt={completedReceipt ? () => setIsReceiptModalOpen(true) : undefined}
                 />
@@ -835,7 +859,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                             }`}
                                         >
                                             <i className="bi bi-card-checklist" />
-                                            <span>Legacy Digital Index Card</span>
+                                            <span>Digital Index Card</span>
                                         </button>
                                     </div>
                                 </div>
@@ -1269,6 +1293,23 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                 patientName={patient.name}
                                 visitId={currentVisit.id}
                                 isReadOnly={isReadOnly}
+                                triggerAction={packageTriggerAction}
+                                onTriggerActionHandled={() => setPackageTriggerAction(null)}
+                                onActivePackageChange={(pkg) =>
+                                    setPatientPackage(
+                                        pkg
+                                            ? {
+                                                  id: pkg.id,
+                                                  package_name: pkg.package?.package_name || 'Treatment Package',
+                                                  payment_type: pkg.package?.payment_type || 'Installment',
+                                                  total_payable: Number(pkg.total_payable),
+                                                  amount_paid: Number(pkg.amount_paid),
+                                                  remaining_balance: Number(pkg.remaining_balance),
+                                                  status: pkg.status,
+                                              }
+                                            : null
+                                    )
+                                }
                                 onPaymentRecorded={() => {
                                     // Balance updated on patient package
                                 }}
@@ -1345,7 +1386,27 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                 {/* Separator */}
                                 <div className="h-5 w-px bg-slate-200 hidden sm:block shrink-0" />
 
-                                <div className="col-span-4 sm:col-auto grid grid-cols-4 sm:flex items-center gap-1.5 sm:gap-2">
+                                <div className="col-span-4 sm:col-auto grid grid-cols-5 sm:flex items-center gap-1.5 sm:gap-2">
+                                    {/* Package Action: Add Package or Add Payment (Milestone F & G: part 2.docx) */}
+                                    {canUsePackagesModule && (
+                                        <button
+                                            type="button"
+                                            id="dccStickyPackageBtn"
+                                            data-testid={patientPackage ? 'btnCwAddPayment' : 'btnCwAddPackage'}
+                                            disabled={isReadOnly}
+                                            onClick={handlePackageAction}
+                                            className={`min-h-[44px] inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-xs font-bold rounded-xl sm:rounded-full transition-colors cursor-pointer whitespace-nowrap shadow-2xs ${
+                                                patientPackage
+                                                    ? 'bg-purple-600 hover:bg-purple-700 text-white'
+                                                    : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200'
+                                            }`}
+                                            title={patientPackage ? 'Record package installment payment' : 'Enroll patient in treatment package'}
+                                        >
+                                            <i className={`bi ${patientPackage ? 'bi-credit-card' : 'bi-box-seam'} text-[11px]`} aria-hidden="true" />
+                                            <span>{patientPackage ? 'Add Payment' : 'Add Package'}</span>
+                                        </button>
+                                    )}
+
                                     {/* Revert */}
                                     <button
                                         type="button"

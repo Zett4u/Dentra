@@ -222,7 +222,7 @@ export default function InvoiceShow({
 
             <div className="no-print print:hidden">
                 <PageHeader
-                    eyebrow={`Billing & POS · ${invoice.branch_name}`}
+                    eyebrow={`Billing · ${invoice.branch_name}`}
                     title={`Invoice #${invoice.invoice_number}`}
                     subtitle={`Patient: ${invoice.patient_name} · Attending Dentist: ${invoice.doctor_name}`}
                     badge={

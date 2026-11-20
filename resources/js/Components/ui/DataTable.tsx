@@ -88,6 +88,7 @@ export interface DataTableProps<T> {
     onRowClick?: (row: T) => void;
     selectedRowKey?: string | null;
     rowClassName?: (row: T) => string;
+    getRowTestId?: (row: T) => string | undefined;
     isLoading?: boolean;
     loadingRows?: number;
     error?: DataTableErrorState | null;
@@ -107,9 +108,12 @@ export interface DataTableProps<T> {
     /** Density presets: comfortable (px-4 py-3 sm:px-6 sm:py-3.5) or compact. */
     density?: DataTableDensity;
     stickyHeader?: boolean;
+    stickyFirstColumn?: boolean;
     /** When provided, rows render as cards below the `md` breakpoint instead of a table. */
     mobileCard?: (row: T) => React.ReactNode;
     className?: string;
+    tableClassName?: string;
+    tableLayout?: 'auto' | 'fixed';
     testId?: string;
 }
 
@@ -120,7 +124,7 @@ const KIND_DEFAULT_ALIGN: Record<DataTableColumnKind, DataTableAlign> = {
     currency: 'right',
     number: 'right',
     status: 'center',
-    actions: 'right',
+    actions: 'center',
 };
 
 const KIND_CELL_CLASSES: Record<DataTableColumnKind, string> = {
@@ -153,7 +157,7 @@ const SKELETON_ALIGN_CLASSES: Record<DataTableAlign, string> = {
 
 const DENSITY_CELL_PADDING: Record<DataTableDensity, string> = {
     comfortable: 'px-4 py-3 sm:px-6 sm:py-3.5',
-    compact: 'px-3.5 py-2.5 sm:px-4 sm:py-2.5',
+    compact: 'px-2.5 py-2 sm:px-3 sm:py-2.5',
 };
 
 const INTERACTIVE_ROW_TARGET_SELECTOR =
@@ -174,6 +178,7 @@ export function DataTable<T>({
     onRowClick,
     selectedRowKey = null,
     rowClassName,
+    getRowTestId,
     isLoading = false,
     loadingRows = 5,
     error = null,
@@ -187,10 +192,14 @@ export function DataTable<T>({
     manualSorting = false,
     density = 'comfortable',
     stickyHeader = false,
+    stickyFirstColumn = false,
     mobileCard,
     className = '',
+    tableClassName = '',
+    tableLayout = 'auto',
     testId,
 }: DataTableProps<T>) {
+    const tableContainerRef = React.useRef<HTMLDivElement | null>(null);
     const [internalSorting, setInternalSorting] = useState<SortingState>([]);
     const sorting = controlledSorting ?? internalSorting;
 
@@ -249,6 +258,12 @@ export function DataTable<T>({
     const cellPadding = DENSITY_CELL_PADDING[density];
     const rows = table.getRowModel().rows;
 
+    React.useEffect(() => {
+        if (tableContainerRef.current) {
+            tableContainerRef.current.scrollLeft = 0;
+        }
+    }, [data, sorting]);
+
     const handleRowActivate = (event: React.MouseEvent<HTMLTableRowElement>, row: T) => {
         if (!onRowClick) return;
         const target = event.target as HTMLElement | null;
@@ -269,7 +284,7 @@ export function DataTable<T>({
                     className="w-full max-w-full overflow-x-auto overscroll-x-contain"
                 >
                     <span className="sr-only">Loading {caption}</span>
-                    <table className="w-full min-w-full border-collapse text-sm">
+                    <table className={`w-full min-w-full border-collapse text-sm ${tableLayout === 'fixed' ? 'table-fixed' : ''} ${tableClassName}`}>
                         <thead className="border-b border-slate-200 bg-slate-50/90">
                             <tr>
                                 {columns.map((col) => {
@@ -413,11 +428,12 @@ export function DataTable<T>({
                 )}
 
                 <div
+                    ref={tableContainerRef}
                     className={`w-full max-w-full overflow-x-auto overscroll-x-contain ${
                         mobileCard ? 'hidden md:block' : ''
                     }`}
                 >
-                    <table className="w-full min-w-full border-collapse text-left text-sm">
+                    <table className={`w-full min-w-full border-collapse text-left text-sm ${tableLayout === 'fixed' ? 'table-fixed' : ''} ${tableClassName}`}>
                         <caption className="sr-only">{caption}</caption>
                         <thead
                             className={`border-b border-slate-200 bg-slate-50/90 ${
@@ -426,12 +442,16 @@ export function DataTable<T>({
                         >
                             {table.getHeaderGroups().map((hg) => (
                                 <tr key={hg.id}>
-                                    {hg.headers.map((h) => {
+                                    {hg.headers.map((h, hIdx) => {
                                         const col = colByKey.get(h.column.id);
                                         if (!col) return null;
                                         const align = resolveColumnAlign(col);
                                         const sorted = h.column.getIsSorted();
                                         const canSort = h.column.getCanSort();
+                                        const isFirstCol = stickyFirstColumn && hIdx === 0;
+                                        const stickyClass = isFirstCol
+                                            ? 'sticky left-0 z-20 bg-slate-50/95 after:absolute after:right-0 after:top-0 after:bottom-0 after:w-px after:bg-slate-200/90'
+                                            : '';
 
                                         return (
                                             <th
@@ -446,7 +466,7 @@ export function DataTable<T>({
                                                 }
                                                 className={`${cellPadding} whitespace-nowrap select-none text-[11px] font-semibold uppercase tracking-wider text-[#122a50]/80 ${ALIGN_CLASSES[align]} ${
                                                     col.kind === 'actions' ? 'w-px print:hidden' : ''
-                                                } ${col.className ?? ''} ${col.headerClassName ?? ''}`}
+                                                } ${stickyClass} ${col.className ?? ''} ${col.headerClassName ?? ''}`}
                                             >
                                                 {canSort ? (
                                                     <button
@@ -486,6 +506,7 @@ export function DataTable<T>({
                                 return (
                                     <tr
                                         key={r.id}
+                                        data-testid={getRowTestId ? getRowTestId(r.original) : undefined}
                                         tabIndex={isInteractive ? 0 : undefined}
                                         aria-selected={selectedRowKey !== null ? isSelected : undefined}
                                         onClick={
@@ -512,19 +533,23 @@ export function DataTable<T>({
                                                   : 'hover:bg-slate-50/70'
                                         } ${extraRowClass}`}
                                     >
-                                        {r.getVisibleCells().map((cell) => {
+                                        {r.getVisibleCells().map((cell, cIdx) => {
                                             const col = colByKey.get(cell.column.id);
                                             if (!col) return null;
                                             const align = resolveColumnAlign(col);
                                             const kindClass = col.kind ? KIND_CELL_CLASSES[col.kind] : '';
                                             const nowrapClass = col.nowrap ? 'whitespace-nowrap' : '';
+                                            const isFirstCol = stickyFirstColumn && cIdx === 0;
+                                            const stickyClass = isFirstCol
+                                                ? 'sticky left-0 z-10 bg-white group-hover:bg-slate-50 after:absolute after:right-0 after:top-0 after:bottom-0 after:w-px after:bg-slate-200/90'
+                                                : '';
 
                                             return (
                                                 <td
                                                     key={cell.id}
                                                     className={`${cellPadding} align-middle text-sm ${ALIGN_CLASSES[align]} ${kindClass} ${nowrapClass} ${
                                                         col.kind === 'actions' ? 'print:hidden' : ''
-                                                    } ${col.className ?? ''} ${col.cellClassName ?? ''}`}
+                                                    } ${stickyClass} ${col.className ?? ''} ${col.cellClassName ?? ''}`}
                                                 >
                                                     {flexRender(cell.column.columnDef.cell, cell.getContext())}
                                                 </td>

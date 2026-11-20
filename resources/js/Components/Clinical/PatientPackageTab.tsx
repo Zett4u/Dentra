@@ -69,6 +69,9 @@ interface PatientPackageTabProps {
     visitId?: number;
     isReadOnly?: boolean;
     onPaymentRecorded?: () => void;
+    triggerAction?: 'enroll' | 'payment' | null;
+    onTriggerActionHandled?: () => void;
+    onActivePackageChange?: (pkg: ActivePackageData | null) => void;
 }
 
 const MONTH_OPTIONS = [
@@ -83,6 +86,9 @@ export default function PatientPackageTab({
     visitId,
     isReadOnly = false,
     onPaymentRecorded,
+    triggerAction,
+    onTriggerActionHandled,
+    onActivePackageChange,
 }: PatientPackageTabProps) {
     const [isLoading, setIsLoading] = useState(true);
     const [loadError, setLoadError] = useState<string | null>(null);
@@ -93,6 +99,18 @@ export default function PatientPackageTab({
     // Modals
     const [isEnrollModalOpen, setIsEnrollModalOpen] = useState(false);
     const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
+
+    // Watch for external trigger action (from floating clinical toolbar or header)
+    useEffect(() => {
+        if (!triggerAction) return;
+        if (triggerAction === 'enroll') {
+            setIsEnrollModalOpen(true);
+            onTriggerActionHandled?.();
+        } else if (triggerAction === 'payment') {
+            setIsPaymentModalOpen(true);
+            onTriggerActionHandled?.();
+        }
+    }, [triggerAction, onTriggerActionHandled]);
 
     // Enroll Form
     const [selectedPackageId, setSelectedPackageId] = useState<number | ''>('');
@@ -123,7 +141,9 @@ export default function PatientPackageTab({
                 available_packages?: AvailablePackageItem[];
             }>(res);
             if (parsed.ok && parsed.data) {
-                setActivePackage(parsed.data.active_package || null);
+                const pkg = parsed.data.active_package || null;
+                setActivePackage(pkg);
+                onActivePackageChange?.(pkg);
                 setPackageHistory(parsed.data.package_history || []);
                 setAvailablePackages(parsed.data.available_packages || []);
             } else {

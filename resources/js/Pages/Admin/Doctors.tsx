@@ -10,10 +10,11 @@ import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { ConfirmDialog } from '@/Components/ui/ConfirmDialog';
 import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
 import { Modal } from '@/Components/ui/Modal';
-import { RowActionMenu, RowActionsCell, type RowAction } from '@/Components/ui/RowActionMenu';
+import { RowActionMenu, type RowAction } from '@/Components/ui/RowActionMenu';
 import { StatusBadge, type StatusTone } from '@/Components/ui/StatusBadge';
 import { TableToolbar } from '@/Components/ui/TableToolbar';
 import { extractAxiosError } from '@/lib/httpErrors';
+import { Calendar, Pencil, CheckCircle, XCircle, ShieldAlert } from 'lucide-react';
 
 interface AdminDoctorsProps extends AdminBaseProps {
     dentists?: FoundationDentist[];
@@ -268,77 +269,78 @@ export default function AdminDoctors({
                 key: 'actions',
                 header: 'Actions',
                 kind: 'actions',
+                align: 'center',
+                className: 'w-16 text-center',
+                headerClassName: 'text-center',
+                cellClassName: 'text-center',
                 render: (d) => {
                     const isPendingInvite = d.verification_status === 'invited';
                     if (isReadOnly || isPendingInvite) return null;
 
-                    const menuActions: RowAction[] = [];
-                    if (canVerifyDoctors) {
-                        if (!d.is_verified) {
-                            menuActions.push({
-                                key: 'reject',
-                                label: 'Reject Credentials',
-                                icon: 'bi-x-circle',
-                                destructive: true,
-                                disabled: isSubmitting,
-                                testId: `btn-reject-dentist-${d.user_id}`,
-                                onSelect: () => {
-                                    setRejectingDentist(d);
-                                    setRejectReason('');
-                                },
-                            });
-                        } else {
-                            menuActions.push({
-                                key: 'revoke',
-                                label: 'Revoke Credentials',
-                                icon: 'bi-shield-x',
-                                destructive: true,
-                                disabled: isSubmitting,
-                                testId: `btn-revoke-dentist-${d.user_id}`,
-                                onSelect: () => setConfirmRevokeDentist(d),
-                            });
-                        }
-                    }
+                    const actions: RowAction[] = [
+                        {
+                            key: 'schedule',
+                            label: 'Manage Schedule',
+                            icon: <Calendar className="h-3.5 w-3.5" />,
+                            testId: `btn-schedule-dentist-${d.user_id}`,
+                            onSelect: () => setSchedulingDentist(d),
+                        },
+                        ...(canVerifyDoctors
+                            ? [
+                                  {
+                                      key: 'edit',
+                                      label: 'Edit Credentials',
+                                      icon: <Pencil className="h-3.5 w-3.5" />,
+                                      testId: `btn-edit-dentist-${d.user_id}`,
+                                      onSelect: () => setEditingDentist(d),
+                                  },
+                                  ...(!d.is_verified
+                                      ? [
+                                            {
+                                                key: 'verify',
+                                                label: 'Verify Credentials (Admin Review)',
+                                                icon: <CheckCircle className="h-3.5 w-3.5" />,
+                                                disabled: isSubmitting || !d.license_number,
+                                                testId: `btn-verify-dentist-${d.user_id}`,
+                                                onSelect: () => handleVerifyDentist(d),
+                                            },
+                                            {
+                                                key: 'reject',
+                                                label: 'Reject Credentials',
+                                                icon: <XCircle className="h-3.5 w-3.5" />,
+                                                destructive: true,
+                                                disabled: isSubmitting,
+                                                separatorBefore: true,
+                                                testId: `btn-reject-dentist-${d.user_id}`,
+                                                onSelect: () => {
+                                                    setRejectingDentist(d);
+                                                    setRejectReason('');
+                                                },
+                                            },
+                                        ]
+                                      : [
+                                            {
+                                                key: 'revoke',
+                                                label: 'Revoke Credentials',
+                                                icon: <ShieldAlert className="h-3.5 w-3.5" />,
+                                                destructive: true,
+                                                disabled: isSubmitting,
+                                                separatorBefore: true,
+                                                testId: `btn-revoke-dentist-${d.user_id}`,
+                                                onSelect: () => setConfirmRevokeDentist(d),
+                                            },
+                                        ]),
+                              ]
+                            : []),
+                    ];
 
                     return (
-                        <RowActionsCell>
-                            <button
-                                type="button"
-                                data-testid={`btn-schedule-dentist-${d.user_id}`}
-                                onClick={() => setSchedulingDentist(d)}
-                                className="inline-flex min-h-[32px] cursor-pointer items-center rounded-lg bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100"
-                            >
-                                Schedule
-                            </button>
-                            {canVerifyDoctors && (
-                                <>
-                                    <button
-                                        type="button"
-                                        data-testid={`btn-edit-dentist-${d.user_id}`}
-                                        onClick={() => setEditingDentist(d)}
-                                        className="inline-flex min-h-[32px] cursor-pointer items-center rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50"
-                                    >
-                                        Edit Credentials
-                                    </button>
-                                    {!d.is_verified && (
-                                        <button
-                                            type="button"
-                                            data-testid={`btn-verify-dentist-${d.user_id}`}
-                                            disabled={isSubmitting || !d.license_number}
-                                            onClick={() => handleVerifyDentist(d)}
-                                            className="inline-flex min-h-[32px] cursor-pointer items-center rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-bold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
-                                        >
-                                            Verify Credentials (Admin Review)
-                                        </button>
-                                    )}
-                                    <RowActionMenu
-                                        label={`More actions for ${d.name}`}
-                                        size="sm"
-                                        actions={menuActions}
-                                    />
-                                </>
-                            )}
-                        </RowActionsCell>
+                        <RowActionMenu
+                            actions={actions}
+                            label={`Open actions for doctor ${d.name}`}
+                            testId={`btn-doctor-actions-${d.user_id}`}
+                            align="center"
+                        />
                     );
                 },
             },

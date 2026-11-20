@@ -4,7 +4,7 @@ import axios from 'axios';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { ConfirmDialog } from '@/Components/ui/ConfirmDialog';
 import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
-import { RowActionsCell } from '@/Components/ui/RowActionMenu';
+import { RowActionMenu, type RowAction } from '@/Components/ui/RowActionMenu';
 import { StatusBadge, type StatusTone } from '@/Components/ui/StatusBadge';
 import { TablePagination } from '@/Components/ui/TablePagination';
 import { TableToolbar } from '@/Components/ui/TableToolbar';
@@ -14,6 +14,7 @@ import { MemberDetailDrawer } from '@/Components/Admin/MemberDetailDrawer';
 import type { AdminBaseProps, FoundationInvitation, FoundationMember } from '@/Components/Admin/types';
 import { extractAxiosError } from '@/lib/httpErrors';
 import { formatRoleLabel } from '@/lib/roleLabels';
+import { Send, Trash2, UserCheck } from 'lucide-react';
 
 type StaffViewMode = 'directory' | 'invitations' | 'matrix';
 
@@ -295,18 +296,30 @@ export default function AdminStaff({
                 key: 'actions',
                 header: 'Actions',
                 kind: 'actions',
-                render: (m) => (
-                    <RowActionsCell>
-                        <button
-                            type="button"
-                            data-testid={`btn-manage-member-${m.user_id}`}
-                            onClick={() => setSelectedMember(m)}
-                            className="inline-flex min-h-[32px] cursor-pointer items-center rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 shadow-2xs transition hover:border-slate-300 hover:bg-slate-50 hover:text-[#122a50]"
-                        >
-                            {isReadOnly || !canManageTeam ? 'View Details' : 'Manage Member'}
-                        </button>
-                    </RowActionsCell>
-                ),
+                align: 'center',
+                className: 'w-16 text-center',
+                headerClassName: 'text-center',
+                cellClassName: 'text-center',
+                render: (m) => {
+                    const actions: RowAction[] = [
+                        {
+                            key: 'manage',
+                            label: isReadOnly || !canManageTeam ? 'View Details' : 'Manage Member',
+                            icon: <UserCheck className="h-3.5 w-3.5" />,
+                            testId: `btn-manage-member-${m.user_id}`,
+                            onSelect: () => setSelectedMember(m),
+                        },
+                    ];
+
+                    return (
+                        <RowActionMenu
+                            actions={actions}
+                            label={`Open actions for member ${m.name}`}
+                            testId={`btn-member-actions-${m.user_id}`}
+                            align="center"
+                        />
+                    );
+                },
             },
         ],
         [branches, isReadOnly, canManageTeam]
@@ -372,33 +385,49 @@ export default function AdminStaff({
                 key: 'actions',
                 header: 'Actions',
                 kind: 'actions',
-                render: (inv) =>
-                    !isReadOnly && canInviteStaff && inv.status === 'pending' ? (
-                        <RowActionsCell>
-                            <button
-                                type="button"
-                                disabled={busyInvId === inv.id}
-                                data-testid={`btn-resend-invitation-${inv.id}`}
-                                onClick={() => handleResendInvitation(inv)}
-                                className="inline-flex min-h-[32px] cursor-pointer items-center rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
-                            >
-                                Resend
-                            </button>
-                            <button
-                                type="button"
-                                disabled={busyInvId === inv.id}
-                                data-testid={`btn-revoke-invitation-${inv.id}`}
-                                onClick={() => setConfirmRevokeInv(inv)}
-                                className="inline-flex min-h-[32px] cursor-pointer items-center rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 transition hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-50"
-                            >
-                                Revoke
-                            </button>
-                        </RowActionsCell>
-                    ) : (
-                        <span className="text-xs text-slate-400">
-                            Invited by {inv.invited_by_name}
-                        </span>
-                    ),
+                align: 'center',
+                className: 'w-16 text-center',
+                headerClassName: 'text-center',
+                cellClassName: 'text-center',
+                render: (inv) => {
+                    if (isReadOnly || !canInviteStaff || inv.status !== 'pending') {
+                        return (
+                            <span className="text-xs text-slate-400">
+                                Invited by {inv.invited_by_name}
+                            </span>
+                        );
+                    }
+
+                    const actions: RowAction[] = [
+                        {
+                            key: 'resend',
+                            label: 'Resend Invitation',
+                            icon: <Send className="h-3.5 w-3.5" />,
+                            disabled: busyInvId === inv.id,
+                            testId: `btn-resend-invitation-${inv.id}`,
+                            onSelect: () => handleResendInvitation(inv),
+                        },
+                        {
+                            key: 'revoke',
+                            label: 'Revoke Invitation',
+                            icon: <Trash2 className="h-3.5 w-3.5" />,
+                            destructive: true,
+                            disabled: busyInvId === inv.id,
+                            separatorBefore: true,
+                            testId: `btn-revoke-invitation-${inv.id}`,
+                            onSelect: () => setConfirmRevokeInv(inv),
+                        },
+                    ];
+
+                    return (
+                        <RowActionMenu
+                            actions={actions}
+                            label={`Open actions for invitation to ${inv.full_name}`}
+                            testId={`btn-invitation-actions-${inv.id}`}
+                            align="center"
+                        />
+                    );
+                },
             },
         ],
         [isReadOnly, canInviteStaff, busyInvId]

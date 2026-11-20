@@ -249,7 +249,7 @@ class NavigationCapabilityModel
         $effectivePreset = $branchMembership?->operational_preset ?: $membership?->operational_preset;
         $isReceptionEligible = in_array($effectiveRole, ['staff', 'admin', 'org_owner', 'branch_admin'], true)
             || ($effectiveRole === 'doctor' && $effectivePreset === 'all_in_one');
-        $canReadQueue = $canManageQueue || ($isReadOnly && $can('queue.view') && $isReceptionEligible);
+        $canReadQueue = $isReceptionEligible && ($canManageQueue || ($isReadOnly && $can('queue.view')));
         $canReadClinical = $can('clinical_records.read') || $can('visits.open');
         $canReadBilling = $can('billing.view') || $can('billing.write') || $can('billing.process_payment');
         $canReadFollowUp = $canReadAppointments || $can('reminders.manage') || ($isReadOnly && $isWorkforce && $can('patients.view'));

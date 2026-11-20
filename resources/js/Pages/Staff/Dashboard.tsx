@@ -641,7 +641,8 @@ export default function StaffDashboard({
             },
             {
                 key: 'in_consultation',
-                label: 'In Consultation',
+                label: 'In Consult',
+                ariaLabel: 'In Consultation',
                 count: inConsultApptsCount,
                 active: apptFilter === 'in_consultation',
                 tone: 'info',
@@ -1058,9 +1059,9 @@ export default function StaffDashboard({
                     Left: Today's Appointments Table (Fitted Rows)
                     Right: Live Walk-in Queue Section + Dentist Duty & Availability
                     ═══════════════════════════════════════════════════════════ */}
-                <div className="grid grid-cols-12 gap-6 items-start">
-                    {/* Left Master Column: Today's Appointments (col-span-12 xl:col-span-8) */}
-                    <div className="col-span-12 xl:col-span-8 min-w-0 flex flex-col">
+                <div className="flex flex-col xl:flex-row gap-4 items-start">
+                    {/* Left Master Column: Appointments & Walk-ins Table */}
+                    <div className="flex-1 min-w-0 flex flex-col">
                         {!isMobile ? (
                             <DataTable
                                 caption="Today's Appointments and Walk-ins"
@@ -1081,44 +1082,23 @@ export default function StaffDashboard({
                                     },
                                 }}
                                 toolbar={
-                                    <>
-                                        <div className="px-4 py-3 sm:px-6 border-b border-slate-100 flex items-center justify-between gap-3 flex-wrap bg-slate-50/40">
-                                            <div className="flex items-center gap-2.5">
-                                                <div className="h-8 w-8 rounded-lg bg-[#122a50]/10 text-[#122a50] flex items-center justify-center shrink-0">
-                                                    <i className="bi bi-calendar-week text-sm" aria-hidden="true" />
-                                                </div>
-                                                <div className="flex items-center gap-2">
-                                                    <h2 className="text-sm sm:text-base font-bold text-[#122a50]">
-                                                        Today&apos;s Appointments
-                                                    </h2>
-                                                    <span className="px-2 py-0.5 rounded-full text-[11px] font-bold font-sans tabular-nums bg-[#122a50] text-white">
-                                                        {unifiedAppointments.length}
-                                                    </span>
-                                                </div>
-                                            </div>
-                                            <span className="text-[11px] text-slate-400 hidden sm:inline-flex items-center gap-1.5">
-                                                <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-                                                Live SSE Sync
-                                            </span>
-                                        </div>
-                                        <TableToolbar
-                                            embedded
-                                            search={{
-                                                id: 'searchWorkspace',
-                                                value: apptSearch,
-                                                onChange: setApptSearch,
-                                                placeholder: 'Search appointments...',
-                                                label: 'Search appointments',
-                                                testId: 'staff-appointments-search',
-                                            }}
-                                            filterBadges={appointmentFilterBadges}
-                                            hasActiveFilters={apptFilter !== 'all' || apptSearch !== ''}
-                                            onResetFilters={() => {
-                                                setApptFilter('all');
-                                                setApptSearch('');
-                                            }}
-                                        />
-                                    </>
+                                    <TableToolbar
+                                        embedded
+                                        search={{
+                                            id: 'searchWorkspace',
+                                            value: apptSearch,
+                                            onChange: setApptSearch,
+                                            placeholder: 'Search appointments...',
+                                            label: 'Search appointments',
+                                            testId: 'staff-appointments-search',
+                                        }}
+                                        filterBadges={appointmentFilterBadges}
+                                        hasActiveFilters={apptFilter !== 'all' || apptSearch !== ''}
+                                        onResetFilters={() => {
+                                            setApptFilter('all');
+                                            setApptSearch('');
+                                        }}
+                                    />
                                 }
                                 pagination={
                                     <div data-testid="staff-appointments-pagination">
@@ -1142,21 +1122,6 @@ export default function StaffDashboard({
                             />
                         ) : (
                             <div className="w-full max-w-full min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs flex flex-col">
-                                <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-3 flex-wrap bg-slate-50/40">
-                                    <div className="flex items-center gap-2.5">
-                                        <div className="h-8 w-8 rounded-lg bg-[#122a50]/10 text-[#122a50] flex items-center justify-center shrink-0">
-                                            <i className="bi bi-calendar-week text-sm" aria-hidden="true" />
-                                        </div>
-                                        <div className="flex items-center gap-2">
-                                            <h2 className="text-sm sm:text-base font-bold text-[#122a50]">
-                                                Today&apos;s Appointments
-                                            </h2>
-                                            <span className="px-2 py-0.5 rounded-full text-[11px] font-bold font-sans tabular-nums bg-[#122a50] text-white">
-                                                {unifiedAppointments.length}
-                                            </span>
-                                        </div>
-                                    </div>
-                                </div>
                                 <TableToolbar
                                     embedded
                                     search={{
@@ -1230,8 +1195,8 @@ export default function StaffDashboard({
                         )}
                     </div>
 
-                    {/* Right Column: Add Walk-in Action + Dentist Duty & Availability (col-span-12 xl:col-span-4) */}
-                    <div className="col-span-12 xl:col-span-4 flex flex-col gap-3.5">
+                    {/* Right Column: Add Walk-in Action + Dentist Duty & Availability */}
+                    <div className="w-full xl:w-[260px] 2xl:w-[270px] shrink-0 flex flex-col gap-3.5">
                         {/* Add Walk-in Button Positioned Directly Above Dentist Duty & Availability */}
                         {allowQueueWrites && (
                             <button
@@ -1245,18 +1210,13 @@ export default function StaffDashboard({
                             </button>
                         )}
 
-                        {/* Dentist Duty & Availability Status Card (No Scrollbar, No Fake Room Badges) */}
-                        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 flex flex-col">
-                            <div className="flex items-center justify-between mb-3 pb-2.5 border-b border-slate-100">
-                                <div>
-                                    <h3 className="font-bold text-slate-900 text-xs uppercase tracking-wider">
-                                        Dentist Duty &amp; Availability
-                                    </h3>
-                                    <p className="text-[11px] text-slate-400 mt-0.5">Status &amp; active patient assignments</p>
-                                </div>
-                                <span className="text-[11px] text-slate-600 font-bold bg-slate-100 px-2 py-0.5 rounded-full">
-                                    {dentists.length} Doctors
-                                </span>
+                        {/* Dentist on Duty Status Card */}
+                        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4 sm:p-4.5 flex flex-col">
+                            <div className="mb-3 pb-2.5 border-b border-slate-100">
+                                <h3 className="font-bold text-slate-900 text-xs uppercase tracking-wider">
+                                    Dentist on Duty
+                                    <span className="sr-only"> Dentist Duty &amp; Availability</span>
+                                </h3>
                             </div>
 
                             {/* Search Filter for Dentists */}
@@ -1282,15 +1242,15 @@ export default function StaffDashboard({
                                         return (
                                             <div
                                                 key={doc.id}
-                                                className="p-3 rounded-xl bg-slate-50/80 border border-slate-200/70 text-xs hover:bg-slate-50 transition-colors flex flex-col gap-1.5"
+                                                className="p-2.5 rounded-xl bg-slate-50/80 border border-slate-200/70 text-xs hover:bg-slate-50 transition-colors flex flex-col gap-1.5"
                                             >
                                                 <div className="flex items-center justify-between gap-2">
-                                                    <div className="flex items-center gap-2.5 min-w-0">
-                                                        <div className="h-8 w-8 rounded-full bg-[#122a50] text-[#c5a059] font-bold flex items-center justify-center text-xs shrink-0 shadow-2xs">
+                                                    <div className="flex items-center gap-2 min-w-0">
+                                                        <div className="h-7 w-7 rounded-full bg-[#122a50] text-[#c5a059] font-bold flex items-center justify-center text-[11px] shrink-0 shadow-2xs">
                                                             {doc.name.replace(/^(Dr\.|Doctor)\s*/i, '').charAt(0)}
                                                         </div>
                                                         <div className="min-w-0">
-                                                            <div className="font-bold text-slate-900 leading-tight truncate">{doc.name}</div>
+                                                            <div className="font-bold text-slate-900 leading-tight truncate text-xs">{doc.name}</div>
                                                             <div className="text-[10px] text-slate-500 truncate">{doc.specialization}</div>
                                                         </div>
                                                     </div>
@@ -1317,9 +1277,9 @@ export default function StaffDashboard({
                                                 </div>
 
                                                 {/* Current Assignment / Activity */}
-                                                <div className="pt-1 border-t border-slate-200/60 flex items-center justify-between text-[11px] text-slate-500">
+                                                <div className="pt-1 border-t border-slate-200/60 flex items-center justify-between text-[10px] text-slate-500">
                                                     <span className="text-slate-400">Activity:</span>
-                                                    <span className="font-medium text-slate-700 truncate max-w-[220px]">
+                                                    <span className="font-medium text-slate-700 truncate max-w-[170px]">
                                                         {currentAssignment}
                                                     </span>
                                                 </div>

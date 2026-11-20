@@ -286,7 +286,7 @@ test.describe('WS1 DENTRA V2 — Slice 1 Complete Functional Parity Acceptance (
         // Switch to Unassigned tab & search for newly registered patient
         await page.getByTestId('directory-tab-unassigned').click();
         await page.getByRole('searchbox', { name: 'Search patient directory' }).fill(lastName);
-        await page.getByRole('button', { name: 'Filter', exact: true }).click();
+        await page.getByRole('searchbox', { name: 'Search patient directory' }).press('Enter');
 
         const patientRow = page.getByRole('row', { name: new RegExp(lastName, 'i') });
         await expect(patientRow).toBeVisible({ timeout: 10000 });
@@ -323,7 +323,7 @@ echo json_encode([
         // Switch to Assigned tab and confirm Dr. Elena Santos is now shown
         await page.getByTestId('directory-tab-assigned').click();
         await page.getByRole('searchbox', { name: 'Search patient directory' }).fill(chartNumber);
-        await page.getByRole('button', { name: 'Filter', exact: true }).click();
+        await page.getByRole('searchbox', { name: 'Search patient directory' }).press('Enter');
         await expect(page.getByTestId(`assigned-doctor-badge-${patientId}`)).toContainText('Dr. Elena Santos');
 
         // ─────────────────────────────────────────────────────────────────────
@@ -351,7 +351,7 @@ echo json_encode([
         // Full page reload to confirm DB persistence across page loads
         await page.reload();
         await page.getByRole('searchbox', { name: 'Search patient directory' }).fill(chartNumber);
-        await page.getByRole('button', { name: 'Filter', exact: true }).click();
+        await page.getByRole('searchbox', { name: 'Search patient directory' }).press('Enter');
         await page.getByTestId(`patient-record-btn-${patientId}`).click();
         await expect(page.getByTestId('profile-decrypted-phone')).toContainText(updatedPhone.slice(-7));
         await expect(page.getByRole('dialog', { name: new RegExp(lastName, 'i') })).toContainText(updatedAddress);
@@ -520,7 +520,7 @@ echo json_encode([
         // Reload as Doctor to verify decryption persists
         await page.reload();
         await page.getByRole('searchbox', { name: 'Search patient directory' }).fill(chartNumber);
-        await page.getByRole('button', { name: 'Filter', exact: true }).click();
+        await page.getByRole('searchbox', { name: 'Search patient directory' }).press('Enter');
         await page.getByTestId(`patient-record-btn-${patientId}`).click();
         await expect(page.getByTestId('profile-allergies-text')).toContainText('Amoxicillin anaphylaxis');
         await expect(page.getByTestId('profile-medical-alerts-text')).toContainText('Stage 1 Hypertension');
@@ -602,7 +602,7 @@ echo App\\Models\\Appointment::withoutGlobalScopes()->where('id', ${createdApptI
         await expect(page.getByTestId('directory-action-notice')).toContainText('released', { timeout: 10000 });
         await page.getByTestId('directory-tab-unassigned').click();
         await page.getByRole('searchbox', { name: 'Search patient directory' }).fill(chartNumber);
-        await page.getByRole('button', { name: 'Filter', exact: true }).click();
+        await page.getByRole('searchbox', { name: 'Search patient directory' }).press('Enter');
         await expect(page.getByTestId(`unassigned-doctor-badge-${patientId}`)).toBeVisible({ timeout: 10000 });
 
         const releaseLogCount = Number(

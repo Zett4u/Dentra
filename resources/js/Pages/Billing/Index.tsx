@@ -2,10 +2,11 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
-import { RowActionsCell } from '@/Components/ui/RowActionMenu';
+import { RowActionMenu, type RowAction } from '@/Components/ui/RowActionMenu';
 import { StatusBadge } from '@/Components/ui/StatusBadge';
 import { DEFAULT_PAGE_SIZE_OPTIONS, TablePagination } from '@/Components/ui/TablePagination';
 import { TableToolbar, type TableToolbarFilterBadge } from '@/Components/ui/TableToolbar';
+import { CreditCard, FileText, Mail, Ban } from 'lucide-react';
 import type { SharedInertiaProps } from '@/types/inertia';
 import { extractAxiosError, safeJson } from '@/lib/httpErrors';
 import { getCsrfToken } from '@/lib/csrf';
@@ -120,8 +121,8 @@ export default function BillingIndex({
   branch,
   summary,
   invoices,
-  enrolledPackages = [],
-  packageSummary,
+  enrolledPackages: _enrolledPackages = [],
+  packageSummary: _packageSummary,
   statusFilter: initialStatus,
   sourceFilter: initialSource,
   searchQuery: initialSearch,
@@ -137,9 +138,9 @@ export default function BillingIndex({
   const effectiveAccess = sharedProps.effectiveAccess ?? sharedProps.navigation?.effective_access ?? null;
   const resolvedReadOnly = Boolean(
     isReadOnly ??
-      effectiveAccess?.is_read_only ??
-      sharedProps.navigation?.is_read_only ??
-      false
+    effectiveAccess?.is_read_only ??
+    sharedProps.navigation?.is_read_only ??
+    false
   );
   const allowRecordPayment = !resolvedReadOnly && (canRecordPayment ?? effectiveAccess?.actions?.canRecordPayment ?? true);
   const allowSendReceipt = !resolvedReadOnly && (canSendReceipt ?? effectiveAccess?.actions?.canSendTransactionalEmail ?? true);
@@ -154,31 +155,19 @@ export default function BillingIndex({
   const [selectedInvoice, setSelectedInvoice] = useState<InvoiceRecord | null>(null);
   const [payModalInvoice, setPayModalInvoice] = useState<InvoiceRecord | null>(null);
   const [voidModalInvoice, setVoidModalInvoice] = useState<InvoiceRecord | null>(null);
-  const [pkgPayTarget, setPkgPayTarget] = useState<BillingEnrolledPackageRow | null>(null);
-  const [pkgPayAmount, setPkgPayAmount] = useState('');
-  const [pkgPayMethod, setPkgPayMethod] = useState<'cash' | 'gcash' | 'card' | 'bank_transfer'>('cash');
-  const [pkgPayRemarks, setPkgPayRemarks] = useState('Package installment payment');
-
-  const resolvedPackageSummary: BillingPackageSummary = packageSummary ?? {
-    showing_count: enrolledPackages.length,
-    active_balance: enrolledPackages
-      .filter((pkg) => pkg.status === 'ACTIVE')
-      .reduce((sum, pkg) => sum + Number(pkg.remaining_balance || 0), 0),
-  };
 
   useEffect(() => {
-    if (!selectedInvoice && !payModalInvoice && !voidModalInvoice && !pkgPayTarget) return;
+    if (!selectedInvoice && !payModalInvoice && !voidModalInvoice) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setPayModalInvoice(null);
         setSelectedInvoice(null);
         setVoidModalInvoice(null);
-        setPkgPayTarget(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selectedInvoice, payModalInvoice, voidModalInvoice, pkgPayTarget]);
+  }, [selectedInvoice, payModalInvoice, voidModalInvoice]);
 
   // Payment form state
   const [payAmount, setPayAmount] = useState('');
@@ -194,11 +183,9 @@ export default function BillingIndex({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
-  // Client-side pagination state for Invoices & Enrolled Packages ([10, 25, 50, 100])
+  // Client-side pagination state for Invoices ([10, 25, 50, 100])
   const [invoicePage, setInvoicePage] = useState<number>(1);
   const [invoicePageSize, setInvoicePageSize] = useState<number>(25);
-  const [packagePage, setPackagePage] = useState<number>(1);
-  const [packagePageSize, setPackagePageSize] = useState<number>(10);
 
   const invoiceTotalPages = Math.max(1, Math.ceil(invoices.length / invoicePageSize));
   const safeInvoicePage = Math.min(invoicePage, invoiceTotalPages);
@@ -207,24 +194,9 @@ export default function BillingIndex({
     [invoices, safeInvoicePage, invoicePageSize]
   );
 
-  const packageTotalPages = Math.max(1, Math.ceil(enrolledPackages.length / packagePageSize));
-  const safePackagePage = Math.min(packagePage, packageTotalPages);
-  const paginatedPackages = useMemo(
-    () =>
-      enrolledPackages.slice(
-        (safePackagePage - 1) * packagePageSize,
-        safePackagePage * packagePageSize
-      ),
-    [enrolledPackages, safePackagePage, packagePageSize]
-  );
-
   useEffect(() => {
     setInvoicePage(1);
   }, [invoices.length, invoicePageSize]);
-
-  useEffect(() => {
-    setPackagePage(1);
-  }, [enrolledPackages.length, packagePageSize]);
 
   const applyFilters = (
     nextStatus?: string,
@@ -363,49 +335,6 @@ export default function BillingIndex({
     }
   };
 
-  const openPackagePaymentModal = (pkg: BillingEnrolledPackageRow) => {
-    setPkgPayTarget(pkg);
-    setPkgPayAmount(Number(pkg.remaining_balance || 0).toFixed(2));
-    setPkgPayMethod('cash');
-    setPkgPayRemarks('Package installment payment');
-  };
-
-  const handleRecordPackagePayment = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!pkgPayTarget) return;
-    setBusyId(`pkg-pay-${pkgPayTarget.id}`);
-    try {
-      const res = await fetch(`/app/patients/packages/${pkgPayTarget.id}/payments`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          'X-CSRF-TOKEN': getCsrfToken(),
-        },
-        body: JSON.stringify({
-          amount: parseFloat(pkgPayAmount),
-          remarks: pkgPayRemarks.trim() || 'Package installment payment',
-          payment_method: pkgPayMethod,
-        }),
-      });
-      const parsed = await safeJson<{ message?: string; errors?: Record<string, string[]> }>(res);
-      if (!parsed.ok) {
-        setToast({
-          type: 'error',
-          message: parsed.errorMessage || 'Failed to record package payment.',
-        });
-      } else {
-        setToast({ type: 'success', message: parsed.data?.message || 'Package payment recorded.' });
-        setPkgPayTarget(null);
-        router.reload({ only: ['summary', 'invoices', 'enrolledPackages', 'packageSummary'] });
-      }
-    } catch (err: unknown) {
-      setToast({ type: 'error', message: extractAxiosError(err, 'Error recording package payment.') });
-    } finally {
-      setBusyId(null);
-    }
-  };
-
   const renderInvoiceStatusBadge = (inv: InvoiceRecord) => {
     if (inv.invoice_status === 'void') {
       return (
@@ -435,75 +364,53 @@ export default function BillingIndex({
     );
   };
 
-  const renderEnrolledPackageStatusBadge = (status: string) => {
-    if (status === 'ACTIVE') {
-      return (
-        <StatusBadge tone="success" size="sm">
-          ACTIVE
-        </StatusBadge>
-      );
-    }
-    if (status === 'COMPLETED') {
-      return (
-        <StatusBadge tone="info" size="sm">
-          COMPLETED
-        </StatusBadge>
-      );
-    }
-    return (
-      <StatusBadge status={status} tone="neutral" size="sm">
-        {status}
-      </StatusBadge>
-    );
-  };
-
   const billingStatusBadges: TableToolbarFilterBadge[] = [
-      {
-        key: 'all',
-        label: 'All Invoices',
-        active: statusFilter === 'all',
-        testId: 'billing-filter-all',
-        onClick: () => {
-          setStatusFilter('all');
-          applyFilters('all', sourceFilter, search, fromDate, toDate);
-        },
+    {
+      key: 'all',
+      label: 'All Invoices',
+      active: statusFilter === 'all',
+      testId: 'billing-filter-all',
+      onClick: () => {
+        setStatusFilter('all');
+        applyFilters('all', sourceFilter, search, fromDate, toDate);
       },
-      {
-        key: 'unpaid',
-        label: 'Unpaid / Partial',
-        count: summary.unpaid_count,
-        tone: 'warning',
-        active: statusFilter === 'unpaid',
-        testId: 'billing-filter-unpaid',
-        onClick: () => {
-          setStatusFilter('unpaid');
-          applyFilters('unpaid', sourceFilter, search, fromDate, toDate);
-        },
+    },
+    {
+      key: 'unpaid',
+      label: 'Unpaid / Partial',
+      count: summary.unpaid_count,
+      tone: 'warning',
+      active: statusFilter === 'unpaid',
+      testId: 'billing-filter-unpaid',
+      onClick: () => {
+        setStatusFilter('unpaid');
+        applyFilters('unpaid', sourceFilter, search, fromDate, toDate);
       },
-      {
-        key: 'paid',
-        label: 'Paid',
-        count: summary.paid_count,
-        tone: 'success',
-        active: statusFilter === 'paid',
-        testId: 'billing-filter-paid',
-        onClick: () => {
-          setStatusFilter('paid');
-          applyFilters('paid', sourceFilter, search, fromDate, toDate);
-        },
+    },
+    {
+      key: 'paid',
+      label: 'Paid',
+      count: summary.paid_count,
+      tone: 'success',
+      active: statusFilter === 'paid',
+      testId: 'billing-filter-paid',
+      onClick: () => {
+        setStatusFilter('paid');
+        applyFilters('paid', sourceFilter, search, fromDate, toDate);
       },
-      {
-        key: 'void',
-        label: 'Void / Refunded',
-        count: summary.void_count,
-        tone: 'danger',
-        active: statusFilter === 'void',
-        testId: 'billing-filter-void',
-        onClick: () => {
-          setStatusFilter('void');
-          applyFilters('void', sourceFilter, search, fromDate, toDate);
-        },
+    },
+    {
+      key: 'void',
+      label: 'Void / Refunded',
+      count: summary.void_count,
+      tone: 'danger',
+      active: statusFilter === 'void',
+      testId: 'billing-filter-void',
+      onClick: () => {
+        setStatusFilter('void');
+        applyFilters('void', sourceFilter, search, fromDate, toDate);
       },
+    },
   ];
 
   const invoiceColumns = useMemo<DataTableColumn<InvoiceRecord>[]>(
@@ -590,157 +497,78 @@ export default function BillingIndex({
         key: 'actions',
         header: 'Actions',
         kind: 'actions',
-        render: (inv) => (
-          <RowActionsCell>
-            {allowRecordPayment && inv.invoice_status !== 'void' && inv.balance_due > 0 && (
-              <button
-                type="button"
-                data-testid={`btn-record-payment-${inv.id}`}
-                onClick={() => openPaymentModal(inv)}
-                className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white font-bold text-xs hover:bg-emerald-700 cursor-pointer"
-              >
-                Record Payment
-              </button>
-            )}
+        align: 'center',
+        className: 'w-16 text-center',
+        headerClassName: 'text-center',
+        cellClassName: 'text-center',
+        render: (inv) => {
+          const isVoid = inv.invoice_status === 'void';
+          const canPay = allowRecordPayment && !isVoid && inv.balance_due > 0;
+          const canEmail = allowSendReceipt && inv.patient_email && !isVoid;
+          const canVoid = allowVoidInvoice && isAdmin && !isVoid;
 
-            <button
-              type="button"
-              data-testid={`btn-view-receipt-${inv.id}`}
-              onClick={() => setSelectedInvoice(inv)}
-              className="px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-700 font-semibold text-xs hover:bg-slate-200 cursor-pointer"
-            >
-              Receipt
-            </button>
+          const actions: RowAction[] = [
+            ...(canPay
+              ? [
+                {
+                  key: 'pay',
+                  label: 'Record Payment',
+                  icon: <CreditCard className="h-3.5 w-3.5" />,
+                  testId: `btn-record-payment-${inv.id}`,
+                  onSelect: () => openPaymentModal(inv),
+                },
+              ]
+              : []),
+            {
+              key: 'receipt',
+              label: 'Receipt',
+              icon: <FileText className="h-3.5 w-3.5" />,
+              testId: `btn-view-receipt-${inv.id}`,
+              onSelect: () => setSelectedInvoice(inv),
+            },
+            ...(canEmail
+              ? [
+                {
+                  key: 'email',
+                  label: 'Email Receipt',
+                  icon: <Mail className="h-3.5 w-3.5" />,
+                  disabled: busyId === `email-${inv.id}`,
+                  testId: `btn-email-receipt-${inv.id}`,
+                  onSelect: () => handleEmailReceipt(inv),
+                },
+              ]
+              : []),
+            ...(canVoid
+              ? [
+                {
+                  key: 'void',
+                  label: inv.amount_paid > 0 ? 'Refund & Void Invoice' : 'Void Invoice',
+                  icon: <Ban className="h-3.5 w-3.5" />,
+                  destructive: true,
+                  separatorBefore: true,
+                  testId: `btn-void-invoice-${inv.id}`,
+                  onSelect: () => {
+                    setVoidModalInvoice(inv);
+                    setVoidActionType(inv.amount_paid > 0 ? 'refund' : 'void');
+                    setVoidReason('');
+                  },
+                },
+              ]
+              : []),
+          ];
 
-            {allowSendReceipt && inv.patient_email && inv.invoice_status !== 'void' && (
-              <button
-                type="button"
-                data-testid={`btn-email-receipt-${inv.id}`}
-                disabled={busyId === `email-${inv.id}`}
-                onClick={() => handleEmailReceipt(inv)}
-                className="px-2.5 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 font-semibold text-xs hover:bg-indigo-100 disabled:opacity-50 cursor-pointer"
-              >
-                Email Receipt
-              </button>
-            )}
-
-            {allowVoidInvoice && isAdmin && inv.invoice_status !== 'void' && (
-              <button
-                type="button"
-                data-testid={`btn-void-invoice-${inv.id}`}
-                onClick={() => {
-                  setVoidModalInvoice(inv);
-                  setVoidActionType(inv.amount_paid > 0 ? 'refund' : 'void');
-                  setVoidReason('');
-                }}
-                className="px-2.5 py-1.5 rounded-lg bg-rose-50 text-rose-700 font-semibold text-xs hover:bg-rose-100 border border-rose-200 cursor-pointer"
-              >
-                Void Invoice
-              </button>
-            )}
-          </RowActionsCell>
-        ),
+          return (
+            <RowActionMenu
+              actions={actions}
+              label={`Open actions for invoice #${inv.invoice_number}`}
+              testId={`btn-invoice-actions-${inv.id}`}
+              align="center"
+            />
+          );
+        },
       },
     ],
     [allowRecordPayment, allowSendReceipt, allowVoidInvoice, isAdmin, busyId]
-  );
-
-  const enrolledPackageColumns = useMemo<DataTableColumn<BillingEnrolledPackageRow>[]>(
-    () => [
-      {
-        key: 'patient',
-        header: 'Patient',
-        kind: 'text',
-        sortValue: (pkg) => pkg.patient_name,
-        render: (pkg) => (
-          <div data-testid={`billing-package-row-${pkg.id}`}>
-            <div className="font-semibold text-slate-900">{pkg.patient_name}</div>
-            <div className="text-[11px] text-slate-500 font-mono">{pkg.patient_chart_number}</div>
-          </div>
-        ),
-      },
-      {
-        key: 'package',
-        header: 'Package',
-        kind: 'text',
-        sortValue: (pkg) => pkg.package_name,
-        render: (pkg) => (
-          <div>
-            <div className="font-semibold text-slate-900">{pkg.package_name}</div>
-            {Number(pkg.discount_percent) > 0 && (
-              <span className="inline-flex mt-0.5 px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[10px] font-bold font-sans tabular-nums text-emerald-700">
-                {Number(pkg.discount_percent)}% OFF
-              </span>
-            )}
-          </div>
-        ),
-      },
-      {
-        key: 'contract',
-        header: 'Contract',
-        kind: 'currency',
-        sortValue: (pkg) => pkg.contract_amount,
-        render: (pkg) => <span className="font-bold text-slate-900">{formatPeso(pkg.contract_amount)}</span>,
-      },
-      {
-        key: 'paid',
-        header: 'Paid',
-        kind: 'currency',
-        sortValue: (pkg) => pkg.paid_total,
-        render: (pkg) => <span className="font-semibold text-emerald-700">{formatPeso(pkg.paid_total)}</span>,
-      },
-      {
-        key: 'remaining',
-        header: 'Remaining',
-        kind: 'currency',
-        sortValue: (pkg) => pkg.remaining_balance,
-        render: (pkg) => (
-          <span className={`font-bold ${pkg.remaining_balance > 0 ? 'text-rose-600' : 'text-slate-500'}`}>
-            {formatPeso(pkg.remaining_balance)}
-          </span>
-        ),
-      },
-      {
-        key: 'status',
-        header: 'Status',
-        kind: 'status',
-        render: (pkg) => renderEnrolledPackageStatusBadge(pkg.status),
-      },
-      {
-        key: 'last_payment',
-        header: 'Last Payment',
-        kind: 'date',
-        sortValue: (pkg) => pkg.last_payment_date ?? '',
-        render: (pkg) => pkg.last_payment_date || '—',
-      },
-      {
-        key: 'actions',
-        header: 'Actions',
-        kind: 'actions',
-        render: (pkg) => (
-          <RowActionsCell>
-            {allowRecordPayment && pkg.status === 'ACTIVE' && Number(pkg.remaining_balance) > 0 && (
-              <button
-                type="button"
-                data-testid={`btn-billing-package-pay-${pkg.id}`}
-                onClick={() => openPackagePaymentModal(pkg)}
-                className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white font-bold text-xs hover:bg-emerald-700 cursor-pointer"
-              >
-                Record Payment
-              </button>
-            )}
-            <Link
-              href={`/app/patients?patient_id=${pkg.patient_id}&tab=package`}
-              data-testid={`btn-billing-package-details-${pkg.id}`}
-              className="px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-700 font-semibold text-xs hover:bg-slate-200"
-            >
-              Details
-            </Link>
-          </RowActionsCell>
-        ),
-      },
-    ],
-    [allowRecordPayment]
   );
 
   const billingToolbar = (
@@ -771,25 +599,16 @@ export default function BillingIndex({
         applyFilters('all', 'all', '', '', '');
       }}
       actions={
-        <>
-          <button
-            type="button"
-            onClick={() => applyFilters(statusFilter, sourceFilter, search, fromDate, toDate)}
-            className="px-3.5 h-9 rounded-lg bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 cursor-pointer inline-flex items-center justify-center"
-          >
-            Filter
-          </button>
-          <button
-            type="button"
-            data-testid="btn-export-billing-csv"
-            onClick={handleExportCsv}
-            className="inline-flex items-center justify-center gap-1.5 px-3 h-9 rounded-lg bg-slate-100 border border-slate-300 text-slate-700 text-xs font-bold hover:bg-slate-200 cursor-pointer transition"
-            title="Export filtered invoices to CSV"
-          >
-            <i className="bi bi-download text-xs text-slate-500" aria-hidden="true" />
-            <span>Export CSV</span>
-          </button>
-        </>
+        <button
+          type="button"
+          data-testid="btn-export-billing-csv"
+          onClick={handleExportCsv}
+          className="inline-flex items-center justify-center gap-1.5 px-3 h-9 rounded-lg bg-slate-100 border border-slate-300 text-slate-700 text-xs font-bold hover:bg-slate-200 cursor-pointer transition"
+          title="Export filtered invoices to CSV"
+        >
+          <i className="bi bi-download text-xs text-slate-500" aria-hidden="true" />
+          <span>Export CSV</span>
+        </button>
       }
     >
       {/* Billing Source Segmented Control */}
@@ -810,11 +629,10 @@ export default function BillingIndex({
               setSourceFilter(src.id);
               applyFilters(statusFilter, src.id, search, fromDate, toDate);
             }}
-            className={`px-2.5 py-1 rounded-md text-xs font-bold transition cursor-pointer flex items-center justify-center ${
-              sourceFilter === src.id
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
+            className={`px-2.5 py-1 rounded-md text-xs font-bold transition cursor-pointer flex items-center justify-center ${sourceFilter === src.id
+              ? 'bg-white text-slate-900 shadow-xs'
+              : 'text-slate-600 hover:text-slate-900'
+              }`}
           >
             {src.label}
           </button>
@@ -829,7 +647,10 @@ export default function BillingIndex({
           data-testid="input-from-date"
           aria-label="From Date"
           value={fromDate}
-          onChange={(e) => setFromDate(e.target.value)}
+          onChange={(e) => {
+            setFromDate(e.target.value);
+            applyFilters(statusFilter, sourceFilter, search, e.target.value, toDate);
+          }}
           className="h-7 bg-transparent text-xs font-medium text-slate-700 tabular-nums focus:outline-none"
         />
         <span className="text-slate-400" aria-hidden="true">
@@ -840,7 +661,10 @@ export default function BillingIndex({
           data-testid="input-to-date"
           aria-label="To Date"
           value={toDate}
-          onChange={(e) => setToDate(e.target.value)}
+          onChange={(e) => {
+            setToDate(e.target.value);
+            applyFilters(statusFilter, sourceFilter, search, fromDate, e.target.value);
+          }}
           className="h-7 bg-transparent text-xs font-medium text-slate-700 tabular-nums focus:outline-none"
         />
         {(fromDate || toDate) && (
@@ -863,7 +687,7 @@ export default function BillingIndex({
   return (
     <AppShellLayout
       activeSection="billing"
-      title="Billing & POS"
+      title="Billing"
       subtitle={`${tenant.name} • ${branch.name}`}
     >
       <Head title="Billing & Settlements · DENTRA V2" />
@@ -872,11 +696,10 @@ export default function BillingIndex({
         {toast && (
           <div
             data-testid="billing-toast"
-            className={`p-4 rounded-xl border flex items-center justify-between ${
-              toast.type === 'success'
-                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                : 'bg-rose-50 border-rose-200 text-rose-800'
-            }`}
+            className={`p-4 rounded-xl border flex items-center justify-between ${toast.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-rose-50 border-rose-200 text-rose-800'
+              }`}
           >
             <span className="text-sm font-semibold">{toast.message}</span>
             <button type="button" onClick={() => setToast(null)} className="text-xs font-bold underline">
@@ -971,10 +794,10 @@ export default function BillingIndex({
               description: 'No invoices match the current filter.',
               secondaryActionLabel:
                 statusFilter !== 'all' ||
-                sourceFilter !== 'all' ||
-                search !== '' ||
-                fromDate !== '' ||
-                toDate !== ''
+                  sourceFilter !== 'all' ||
+                  search !== '' ||
+                  fromDate !== '' ||
+                  toDate !== ''
                   ? 'Clear filters'
                   : undefined,
               onSecondaryAction: () => {
@@ -1147,296 +970,7 @@ export default function BillingIndex({
           </div>
         )}
 
-        {/* Bottom Clinic Packages Summary Section (GAP-04, Staff Manual pp. 86-88) */}
-        <div data-testid="billing-clinic-packages-section" className="w-full max-w-full min-w-0">
-          {!isMobile ? (
-            <DataTable
-              caption="Enrolled Patient Package Contracts and Installment Balances"
-              columns={enrolledPackageColumns}
-              data={paginatedPackages}
-              getRowKey={(pkg) => String(pkg.id)}
-              density="compact"
-              testId="billing-clinic-packages-table"
-              emptyState={{
-                icon: 'bi-box-seam',
-                title: 'No enrolled patient packages',
-                description: 'No enrolled patient packages found for this branch.',
-              }}
-              toolbar={
-                <div className="px-4 py-3.5 sm:px-6 bg-slate-50/70 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h2 className="text-sm font-bold text-slate-900">Clinic Packages</h2>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Enrolled Patient Package Contracts &amp; Installment Balances
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <span
-                      data-testid="billing-packages-showing-count"
-                      className="px-3 py-1 rounded-full bg-white border border-slate-200 font-bold font-sans tabular-nums text-slate-700"
-                    >
-                      Showing {resolvedPackageSummary.showing_count} Items
-                    </span>
-                    <span
-                      data-testid="billing-packages-active-balance"
-                      className="px-3 py-1 rounded-full bg-amber-50 border border-amber-200 font-bold font-sans tabular-nums tracking-tight text-amber-900"
-                    >
-                      Active Balance: {formatPeso(resolvedPackageSummary.active_balance)}
-                    </span>
-                  </div>
-                </div>
-              }
-              pagination={
-                <TablePagination
-                  currentPage={safePackagePage}
-                  totalPages={packageTotalPages}
-                  totalItems={enrolledPackages.length}
-                  pageSize={packagePageSize}
-                  pageSizeOptions={DEFAULT_PAGE_SIZE_OPTIONS}
-                  onPageChange={setPackagePage}
-                  onPageSizeChange={(size) => {
-                    setPackagePageSize(size);
-                    setPackagePage(1);
-                  }}
-                  itemLabel="packages"
-                  embedded
-                  testId="billing-packages-pagination"
-                />
-              }
-            />
-          ) : (
-            <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs">
-              <div className="px-4 py-3.5 bg-slate-50/70 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-sm font-bold text-slate-900">Clinic Packages</h2>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Enrolled Patient Package Contracts &amp; Installment Balances
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <span
-                    data-testid="billing-packages-showing-count"
-                    className="px-3 py-1 rounded-full bg-white border border-slate-200 font-bold font-sans tabular-nums text-slate-700"
-                  >
-                    Showing {resolvedPackageSummary.showing_count} Items
-                  </span>
-                  <span
-                    data-testid="billing-packages-active-balance"
-                    className="px-3 py-1 rounded-full bg-amber-50 border border-amber-200 font-bold font-sans tabular-nums tracking-tight text-amber-900"
-                  >
-                    Active Balance: {formatPeso(resolvedPackageSummary.active_balance)}
-                  </span>
-                </div>
-              </div>
-
-              {/* Stacked Mobile Clinic Packages Cards (< 768px) */}
-              <div className="divide-y divide-slate-100" data-testid="billing-clinic-packages-cards">
-                {paginatedPackages.length === 0 ? (
-                  <div className="py-10 text-center text-slate-400 text-xs">
-                    No enrolled patient packages found for this branch.
-                  </div>
-                ) : (
-                  paginatedPackages.map((pkg) => (
-                    <div
-                      key={pkg.id}
-                      data-testid={`billing-package-card-${pkg.id}`}
-                      className="p-4 space-y-3"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="font-bold text-slate-900 text-sm">{pkg.patient_name}</div>
-                          <div className="text-[11px] text-slate-500 font-mono">
-                            {pkg.patient_chart_number}
-                          </div>
-                        </div>
-                        {renderEnrolledPackageStatusBadge(pkg.status)}
-                      </div>
-
-                      <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-100 flex items-center justify-between text-xs">
-                        <div>
-                          <div className="font-semibold text-slate-900">{pkg.package_name}</div>
-                          {Number(pkg.discount_percent) > 0 && (
-                            <span className="inline-flex mt-0.5 px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-700">
-                              {Number(pkg.discount_percent)}% OFF
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-right text-[11px] font-sans tabular-nums text-slate-500">
-                          <div>Last payment:</div>
-                          <div>{pkg.last_payment_date || '—'}</div>
-                        </div>
-                      </div>
-
-                      {/* Financial amounts */}
-                      <div className="grid grid-cols-3 gap-2 text-center text-xs py-1">
-                        <div className="p-2 rounded-xl bg-slate-50 border border-slate-100">
-                          <div className="text-[10px] text-slate-500 font-bold uppercase">Contract</div>
-                          <div className="font-sans font-bold text-slate-900 text-xs mt-0.5 tabular-nums">
-                            {formatPeso(pkg.contract_amount)}
-                          </div>
-                        </div>
-                        <div className="p-2 rounded-xl bg-emerald-50/70 border border-emerald-100">
-                          <div className="text-[10px] text-emerald-700 font-bold uppercase">Paid</div>
-                          <div className="font-sans font-bold text-emerald-700 text-xs mt-0.5 tabular-nums">
-                            {formatPeso(pkg.paid_total)}
-                          </div>
-                        </div>
-                        <div className={`p-2 rounded-xl border ${pkg.remaining_balance > 0 ? 'bg-rose-50/70 border-rose-200' : 'bg-slate-50 border-slate-100'}`}>
-                          <div className={`text-[10px] font-bold uppercase ${pkg.remaining_balance > 0 ? 'text-rose-700' : 'text-slate-500'}`}>
-                            Remaining
-                          </div>
-                          <div className={`font-sans font-bold text-xs mt-0.5 tabular-nums ${pkg.remaining_balance > 0 ? 'text-rose-600' : 'text-slate-500'}`}>
-                            {formatPeso(pkg.remaining_balance)}
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Actions with min-h-[44px] */}
-                      <div className="flex items-center gap-2 pt-1">
-                        {allowRecordPayment && pkg.status === 'ACTIVE' && Number(pkg.remaining_balance) > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => openPackagePaymentModal(pkg)}
-                            className="flex-1 min-h-[44px] px-3.5 py-2.5 rounded-xl bg-emerald-600 text-white font-bold text-xs hover:bg-emerald-700 flex items-center justify-center cursor-pointer shadow-xs"
-                          >
-                            Record Payment
-                          </button>
-                        )}
-                        <Link
-                          href={`/app/patients?patient_id=${pkg.patient_id}&tab=package`}
-                          className="flex-1 min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-100 text-slate-700 font-semibold text-xs hover:bg-slate-200 flex items-center justify-center"
-                        >
-                          Details
-                        </Link>
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-
-              {enrolledPackages.length > 0 && (
-                <TablePagination
-                  currentPage={safePackagePage}
-                  totalPages={packageTotalPages}
-                  totalItems={enrolledPackages.length}
-                  pageSize={packagePageSize}
-                  pageSizeOptions={DEFAULT_PAGE_SIZE_OPTIONS}
-                  onPageChange={setPackagePage}
-                  onPageSizeChange={(size) => {
-                    setPackagePageSize(size);
-                    setPackagePage(1);
-                  }}
-                  itemLabel="packages"
-                  embedded
-                  testId="billing-packages-pagination"
-                />
-              )}
-            </div>
-          )}
-        </div>
       </div>
-
-      {/* Modal: Record Package Installment Payment (GAP-04) */}
-      {pkgPayTarget && (
-        <div
-          className="fixed inset-0 z-[1100] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
-          data-testid="billing-package-payment-modal"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Record Package Payment"
-        >
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-200 space-y-4 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div>
-                <h3 className="text-base font-bold text-slate-900">
-                  Record Package Payment
-                </h3>
-                <p className="text-xs text-slate-500">
-                  {pkgPayTarget.patient_name} • {pkgPayTarget.package_name} • Remaining:{' '}
-                  <strong className="text-rose-600">{formatPeso(pkgPayTarget.remaining_balance)}</strong>
-                </p>
-              </div>
-              <button
-                type="button"
-                aria-label="Close modal"
-                onClick={() => setPkgPayTarget(null)}
-                className="text-slate-400 hover:text-slate-600 text-sm font-bold"
-              >
-                ✕
-              </button>
-            </div>
-
-            <form onSubmit={handleRecordPackagePayment} className="space-y-4">
-              <div>
-                <label className="block text-xs font-bold uppercase text-slate-600 mb-1">
-                  Installment Amount (PHP) *
-                </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0.01"
-                  max={pkgPayTarget.remaining_balance}
-                  required
-                  data-testid="input-billing-package-amount"
-                  value={pkgPayAmount}
-                  onChange={(e) => setPkgPayAmount(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono font-bold"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold uppercase text-slate-600 mb-1">
-                  Payment Method *
-                </label>
-                <select
-                  data-testid="select-billing-package-method"
-                  value={pkgPayMethod}
-                  onChange={(e) => setPkgPayMethod(e.target.value as any)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold"
-                >
-                  <option value="cash">Cash</option>
-                  <option value="gcash">GCash / E-Wallet</option>
-                  <option value="card">Credit / Debit Card</option>
-                  <option value="bank_transfer">Bank Transfer</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold uppercase text-slate-600 mb-1">
-                  Month Covered / Remarks *
-                </label>
-                <input
-                  type="text"
-                  required
-                  data-testid="input-billing-package-remarks"
-                  value={pkgPayRemarks}
-                  onChange={(e) => setPkgPayRemarks(e.target.value)}
-                  placeholder="e.g. Downpayment, Monthly Installment"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setPkgPayTarget(null)}
-                  className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  data-testid="submit-billing-package-payment"
-                  disabled={busyId === `pkg-pay-${pkgPayTarget.id}` || !pkgPayRemarks.trim()}
-                  className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 disabled:opacity-50"
-                >
-                  {busyId === `pkg-pay-${pkgPayTarget.id}` ? 'Posting...' : 'Record Payment'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
 
       {/* Modal: Record POS Payment */}
       {payModalInvoice && (

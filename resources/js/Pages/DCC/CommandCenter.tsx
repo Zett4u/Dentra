@@ -12,27 +12,6 @@ import { ThermalTicketSlip } from '@/Components/Queue/ThermalTicketSlip';
 import type { SharedInertiaProps } from '@/types/inertia';
 import { useIsMobile } from '@/hooks/useIsMobile';
 
-function formatScheduleTime(timeStr: string | null): string {
-    if (!timeStr) return '';
-    try {
-        const parts = timeStr.trim().split(':');
-        if (parts.length >= 2) {
-            let hours = parseInt(parts[0] ?? '0', 10);
-            const minutes = parseInt(parts[1] ?? '0', 10);
-            if (!isNaN(hours) && !isNaN(minutes)) {
-                const ampm = hours >= 12 ? 'PM' : 'AM';
-                hours = hours % 12;
-                if (hours === 0) hours = 12;
-                const minStr = `:${minutes.toString().padStart(2, '0')}`;
-                return `${hours}${minStr} ${ampm}`;
-            }
-        }
-        return timeStr;
-    } catch {
-        return timeStr;
-    }
-}
-
 interface PatientOption {
     id: number;
     name: string;
@@ -322,9 +301,6 @@ export default function DoctorCommandCenter({
                     'stats',
                     'doctor',
                     'todaySchedule',
-                    'incompleteClinicalNotes',
-                    'pendingTreatmentPlans',
-                    'followUpCases',
                     'counters',
                 ],
             });
@@ -645,10 +621,25 @@ export default function DoctorCommandCenter({
         }
     };
 
-    // Filter appointments
+    // 3-Tier Appointment Sort Tier resolver (Milestone C: part 2.docx)
+    // Tier 1: SERVING (active chairside consultation)
+    // Tier 2: WAITING / CHECKED IN
+    // Tier 3: UPCOMING / SCHEDULED / CONFIRMED / WALKIN
+    // Tier 4: NO SHOW / CANCELLED
+    // Tier 5: COMPLETED / DONE (strictly at bottom)
+    const getApptTier = (appt: DCCAppointment): number => {
+        if (appt.queue_status === 'current') return 1;
+        if (appt.queue_status === 'waiting' || appt.status === 'checked_in') return 2;
+        if (appt.status === 'confirmed' || appt.scheduling_type === 'walk_in' || appt.status === 'pending') return 3;
+        if (appt.status === 'no_show' || appt.status === 'cancelled') return 4;
+        if (appt.status === 'completed' || appt.queue_status === 'done') return 5;
+        return 3;
+    };
+
+    // Filter and 3-Tier Sort appointments
     const filteredAppointments = useMemo(() => {
         const q = apptSearch.trim().toLowerCase();
-        return appointments.filter((appt) => {
+        const list = appointments.filter((appt) => {
             const matchesTab = (() => {
                 if (apptFilter === 'all') return true;
                 if (apptFilter === 'walkin') return appt.scheduling_type === 'walk_in';
@@ -665,6 +656,15 @@ export default function DoctorCommandCenter({
                 (appt.chart_number && appt.chart_number.toLowerCase().includes(q)) ||
                 (appt.queue_code && appt.queue_code.toLowerCase().includes(q))
             );
+        });
+
+        return list.slice().sort((a, b) => {
+            const tierA = getApptTier(a);
+            const tierB = getApptTier(b);
+            if (tierA !== tierB) {
+                return tierA - tierB;
+            }
+            return 0; // preserve original appointment order within each tier
         });
     }, [appointments, apptFilter, apptSearch]);
 
@@ -916,15 +916,25 @@ export default function DoctorCommandCenter({
                                 Next Patient
                             </button>
                         ) : !appt.queue_id && ['scheduled', 'confirmed'].includes(appt.status) ? (
-                            <button
-                                type="button"
-                                disabled={isActionLoading}
-                                data-testid={`dcc-appt-checkin-${appt.id}`}
-                                onClick={() => handleDoctorCheckInScheduled(appt)}
-                                className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs shadow-xs transition-all inline-flex items-center justify-center hover:shadow-sm cursor-pointer"
-                            >
-                                Check In
-                            </button>
+                            <div className="inline-flex items-center gap-1.5">
+                                <button
+                                    type="button"
+                                    disabled={isActionLoading}
+                                    data-testid={`dcc-appt-checkin-${appt.id}`}
+                                    onClick={() => handleDoctorCheckInScheduled(appt)}
+                                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs shadow-xs transition-all inline-flex items-center justify-center hover:shadow-sm cursor-pointer"
+                                >
+                                    Check In
+                                </button>
+                                <button
+                                    type="button"
+                                    data-testid={`dcc-appt-reschedule-${appt.id}`}
+                                    onClick={() => openRescheduleModal(appt)}
+                                    className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs transition-colors inline-flex items-center justify-center cursor-pointer"
+                                >
+                                    Reschedule
+                                </button>
+                            </div>
                         ) : appt.status === 'completed' || appt.queue_status === 'done' ? (
                             <Link
                                 href={`/app/patients?patient_id=${appt.patient_id}`}
@@ -1071,108 +1081,7 @@ export default function DoctorCommandCenter({
                     </AlertBanner>
                 )}
 
-                {/* Header Action Bar */}
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                        <h2 className="text-xl font-black text-slate-900 tracking-tight">Doctor Command Center</h2>
-                        <p className="text-xs text-slate-500 font-medium">Chairside queue management, consultation workspace, and daily appointment roster.</p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                        <button
-                            type="button"
-                            onClick={() => window.open('/app/queue/public-display', '_blank')}
-                            className="inline-flex items-center gap-2 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold shadow-xs transition-all cursor-pointer"
-                        >
-                            <svg className="w-3.5 h-3.5 text-blue-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
-                            </svg>
-                            <span>Open Public TV Display</span>
-                        </button>
-                    </div>
-                </div>
 
-                {/* Verified Practitioner & Today's Schedule Status Strip */}
-                <div
-                    data-testid="dcc-practitioner-strip"
-                    className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4"
-                >
-                    <div className="flex flex-wrap items-center gap-3">
-                        <div className="h-10 w-10 rounded-xl bg-slate-900 text-white font-black text-sm flex items-center justify-center shrink-0">
-                            {doctor.name.replace(/^Dr\.?\s*/i, '').slice(0, 2).toUpperCase()}
-                        </div>
-                        <div>
-                            <div className="flex flex-wrap items-center gap-2">
-                                <span className="text-sm font-bold text-slate-900">{doctor.name}</span>
-                                <span
-                                    data-testid="dcc-verification-badge"
-                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold border ${
-                                        doctor.verification_status === 'verified'
-                                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                            : 'bg-amber-50 text-amber-800 border-amber-200'
-                                    }`}
-                                >
-                                    {doctor.verification_status === 'verified' ? 'Verified Practitioner' : 'Verification Pending'}
-                                </span>
-                                {doctor.can_prescribe && (
-                                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
-                                        Rx Enabled
-                                    </span>
-                                )}
-                            </div>
-                            <p className="text-xs text-slate-500 mt-0.5">
-                                {doctor.specialization}
-                                {doctor.license_number ? ` · ${/^PRC/i.test(doctor.license_number) ? doctor.license_number : `PRC ${doctor.license_number}`}` : ''}
-                            </p>
-                        </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2 text-xs">
-                        {todaySchedule && (
-                            <div
-                                data-testid="dcc-today-schedule-pill"
-                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border font-semibold ${
-                                    todaySchedule.is_on_leave_today
-                                        ? 'bg-amber-50 text-amber-800 border-amber-200'
-                                        : todaySchedule.is_working_day
-                                            ? 'bg-slate-50 text-slate-700 border-slate-200'
-                                            : 'bg-slate-50 text-slate-500 border-slate-200'
-                                }`}
-                            >
-                                <span className="font-bold text-slate-900">{todaySchedule.branch_name}:</span>
-                                {todaySchedule.is_on_leave_today ? (
-                                    <span>On Leave ({todaySchedule.date})</span>
-                                ) : todaySchedule.is_working_day && todaySchedule.start_time && todaySchedule.end_time ? (
-                                    <span>
-                                        {todaySchedule.day_label} {formatScheduleTime(todaySchedule.start_time)} – {formatScheduleTime(todaySchedule.end_time)}
-                                        {todaySchedule.lunch_start && todaySchedule.lunch_end
-                                            ? ` (Lunch ${formatScheduleTime(todaySchedule.lunch_start)}–${formatScheduleTime(todaySchedule.lunch_end)})`
-                                            : ''}
-                                    </span>
-                                ) : todaySchedule.has_configured_schedule ? (
-                                    <span>{todaySchedule.day_label} — Rest Day</span>
-                                ) : (
-                                    <span>Schedule Pending</span>
-                                )}
-                            </div>
-                        )}
-                        {counters && (
-                            <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-semibold">
-                                    Done: {counters.completed}
-                                </span>
-                                <span className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
-                                    Open Notes: {counters.incompleteNotes}
-                                </span>
-                                <span className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 font-semibold">
-                                    Plans: {counters.pendingPlans}
-                                </span>
-                                <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">
-                                    Follow-Ups: {counters.followUpsDue}
-                                </span>
-                            </div>
-                        )}
-                    </div>
-                </div>
 
                 {/* ═══════════════════════════════════════════════════════════
                     SECTION 1: HERO AREA (LIVE QUEUE CARD) — Exact Legacy V1 Parity
@@ -1420,6 +1329,12 @@ export default function DoctorCommandCenter({
                                 columns={dccAppointmentColumns}
                                 data={paginatedAppointments}
                                 getRowKey={(appt) => String(appt.id)}
+                                getRowTestId={(appt) => `dcc-appointment-row-${appt.id}`}
+                                rowClassName={(appt) =>
+                                    appt.queue_status === 'current'
+                                        ? 'bg-emerald-50/70 border-l-4 border-l-emerald-500 font-semibold text-emerald-950'
+                                        : ''
+                                }
                                 density="compact"
                                 testId="dcc-appointments-table"
                                 emptyState={{
@@ -1434,48 +1349,40 @@ export default function DoctorCommandCenter({
                                     },
                                 }}
                                 toolbar={
-                                    <>
-                                        <div className="px-4 py-3 sm:px-6 border-b border-slate-100 flex items-center justify-between gap-2 bg-slate-50/40">
-                                            <div className="flex items-center gap-2">
-                                                <i className="bi bi-calendar3 text-blue-600 text-sm shrink-0" aria-hidden="true" />
-                                                <h3 className="text-base font-bold text-slate-900 whitespace-nowrap">
-                                                    Appointments
-                                                </h3>
-                                            </div>
-                                            <div className="flex items-center gap-3 text-xs">
+                                    <TableToolbar
+                                        embedded
+                                        search={{
+                                            value: apptSearch,
+                                            onChange: setApptSearch,
+                                            placeholder: 'Search patient, chart #, queue code...',
+                                            label: 'Search appointments',
+                                            testId: 'dcc-appointments-search',
+                                        }}
+                                        filterBadges={dccApptFilterBadges}
+                                        hasActiveFilters={apptFilter !== 'all' || apptSearch !== ''}
+                                        onResetFilters={() => {
+                                            setApptFilter('all');
+                                            setApptSearch('');
+                                        }}
+                                        actions={
+                                            <div className="flex items-center gap-2 text-xs">
                                                 <button
                                                     type="button"
                                                     onClick={() => setIsTodaysAppointmentsModalOpen(true)}
-                                                    className="text-blue-600 hover:text-blue-800 font-semibold hover:underline inline-flex items-center gap-1 cursor-pointer transition-colors"
+                                                    className="text-blue-600 hover:text-blue-800 font-semibold hover:underline inline-flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
                                                 >
                                                     Full Modal List &rarr;
                                                 </button>
                                                 <span className="text-slate-300">|</span>
                                                 <Link
                                                     href="/app/calendar"
-                                                    className="text-slate-600 hover:text-blue-600 font-medium hover:underline inline-flex items-center gap-1"
+                                                    className="text-slate-600 hover:text-blue-600 font-medium hover:underline inline-flex items-center gap-1 whitespace-nowrap"
                                                 >
                                                     Full Schedule Calendar &rarr;
                                                 </Link>
                                             </div>
-                                        </div>
-                                        <TableToolbar
-                                            embedded
-                                            search={{
-                                                value: apptSearch,
-                                                onChange: setApptSearch,
-                                                placeholder: 'Search patient, chart #, queue code...',
-                                                label: 'Search appointments',
-                                                testId: 'dcc-appointments-search',
-                                            }}
-                                            filterBadges={dccApptFilterBadges}
-                                            hasActiveFilters={apptFilter !== 'all' || apptSearch !== ''}
-                                            onResetFilters={() => {
-                                                setApptFilter('all');
-                                                setApptSearch('');
-                                            }}
-                                        />
-                                    </>
+                                        }
+                                    />
                                 }
                                 pagination={
                                     <TablePagination
@@ -1497,21 +1404,6 @@ export default function DoctorCommandCenter({
                             />
                         ) : (
                             <div className="w-full max-w-full min-w-0 bg-white rounded-xl border border-slate-200/80 shadow-xs flex flex-col overflow-hidden">
-                                <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-2 bg-slate-50/40">
-                                    <div className="flex items-center gap-2">
-                                        <i className="bi bi-calendar3 text-blue-600 text-sm shrink-0" aria-hidden="true" />
-                                        <h3 className="text-base font-bold text-slate-900 whitespace-nowrap">
-                                            Appointments
-                                        </h3>
-                                    </div>
-                                    <button
-                                        type="button"
-                                        onClick={() => setIsTodaysAppointmentsModalOpen(true)}
-                                        className="text-blue-600 hover:text-blue-800 text-xs font-semibold hover:underline cursor-pointer"
-                                    >
-                                        Full Modal List &rarr;
-                                    </button>
-                                </div>
                                 <TableToolbar
                                     embedded
                                     search={{
@@ -1527,6 +1419,15 @@ export default function DoctorCommandCenter({
                                         setApptFilter('all');
                                         setApptSearch('');
                                     }}
+                                    actions={
+                                        <button
+                                            type="button"
+                                            onClick={() => setIsTodaysAppointmentsModalOpen(true)}
+                                            className="text-blue-600 hover:text-blue-800 text-xs font-semibold hover:underline cursor-pointer whitespace-nowrap"
+                                        >
+                                            Full Modal List &rarr;
+                                        </button>
+                                    }
                                 />
 
                                 {/* Stacked Mobile Appointments Cards: Mobile view */}
@@ -1538,7 +1439,14 @@ export default function DoctorCommandCenter({
                                         </div>
                                     ) : (
                                         paginatedAppointments.map((appt) => (
-                                            <div key={`m-dcc-appt-${appt.id}`} className="p-3.5 space-y-2.5">
+                                            <div
+                                                key={`m-dcc-appt-${appt.id}`}
+                                                className={`p-3.5 space-y-2.5 ${
+                                                    appt.queue_status === 'current'
+                                                        ? 'bg-emerald-50/70 border-l-4 border-l-emerald-500 font-semibold text-emerald-950'
+                                                        : ''
+                                                }`}
+                                            >
                                                 <div className="flex items-start justify-between gap-2">
                                                     <div>
                                                         <div className="flex items-center gap-2">
@@ -1790,149 +1698,7 @@ export default function DoctorCommandCenter({
                     </div>
                 </div>
 
-                {/* ═══════════════════════════════════════════════════════════
-                    SECTION 3: CLINICAL ACTION CENTER (DATABASE-BACKED QUEUE & CHART WORKLIST)
-                    ═══════════════════════════════════════════════════════════ */}
-                <div
-                    data-testid="dcc-clinical-action-center"
-                    className="grid grid-cols-1 lg:grid-cols-3 gap-6"
-                >
-                    {/* Card 1: Incomplete Clinical Notes */}
-                    <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs flex flex-col overflow-hidden">
-                        <div className="p-4 px-5 border-b border-slate-100 flex items-center justify-between gap-2 bg-slate-50/40">
-                            <div>
-                                <h3 className="text-sm font-bold text-slate-900">Incomplete Clinical Notes</h3>
-                                <p className="text-[11px] text-slate-500">Unsigned or active encounters needing SOAP completion</p>
-                            </div>
-                            <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200">
-                                {incompleteClinicalNotes.length}
-                            </span>
-                        </div>
-                        <div className="divide-y divide-slate-100 flex-grow">
-                            {incompleteClinicalNotes.length === 0 ? (
-                                <div className="p-6 text-center text-xs text-slate-400">
-                                    All assigned encounters have signed SOAP documentation.
-                                </div>
-                            ) : (
-                                incompleteClinicalNotes.slice(0, 6).map((item) => (
-                                    <div key={item.visit_id} className="p-3.5 px-5 flex items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors">
-                                        <div className="min-w-0">
-                                            <div className="text-xs font-bold text-slate-900 truncate">{item.patient_name}</div>
-                                            <div className="text-[11px] text-slate-500 truncate">
-                                                {item.chart_number ? `#${item.chart_number} · ` : ''}
-                                                {item.chief_complaint || 'Consultation encounter'}
-                                            </div>
-                                            <div className="mt-1 flex items-center gap-1.5 text-[10px]">
-                                                <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-semibold uppercase">
-                                                    {item.has_note ? 'Unsigned Draft' : item.visit_status}
-                                                </span>
-                                                {item.started_at && (
-                                                    <span className="text-slate-400">{item.started_at}</span>
-                                                )}
-                                            </div>
-                                        </div>
-                                        <Link
-                                            href={`/app/clinical/encounters/${item.visit_id}`}
-                                            data-testid={`dcc-incomplete-note-${item.visit_id}`}
-                                            className="shrink-0 px-3 py-1.5 rounded-xl text-[11px] font-bold bg-slate-900 hover:bg-slate-800 text-white transition-colors"
-                                        >
-                                            Resume Chart
-                                        </Link>
-                                    </div>
-                                ))
-                            )}
-                        </div>
-                    </div>
 
-                    {/* Card 2: Pending Treatment Plans */}
-                    <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs flex flex-col overflow-hidden">
-                        <div className="p-4 px-5 border-b border-slate-100 flex items-center justify-between gap-2 bg-slate-50/40">
-                            <div>
-                                <h3 className="text-sm font-bold text-slate-900">Pending Treatment Plans</h3>
-                                <p className="text-[11px] text-slate-500">Proposed procedures awaiting execution or billing</p>
-                            </div>
-                            <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200">
-                                {pendingTreatmentPlans.length}
-                            </span>
-                        </div>
-                        <div className="divide-y divide-slate-100 flex-grow">
-                            {pendingTreatmentPlans.length === 0 ? (
-                                <div className="p-6 text-center text-xs text-slate-400">
-                                    No pending proposed treatment plans assigned to you.
-                                </div>
-                            ) : (
-                                pendingTreatmentPlans.slice(0, 6).map((plan) => (
-                                    <div key={plan.id} className="p-3.5 px-5 flex items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors">
-                                        <div className="min-w-0">
-                                            <div className="text-xs font-bold text-slate-900 truncate">{plan.patient_name}</div>
-                                            <div className="text-[11px] text-slate-600 truncate">
-                                                {plan.tooth_number ? `Tooth ${plan.tooth_number}: ` : ''}
-                                                {plan.finding}
-                                            </div>
-                                            <div className="mt-1 flex items-center gap-2 text-[10px] text-slate-400">
-                                                <span className="uppercase font-semibold text-blue-700">{plan.source_type}</span>
-                                                {plan.ledger_date && <span>{plan.ledger_date}</span>}
-                                                {plan.fee > 0 && <span className="font-mono text-slate-600">PHP {plan.fee.toFixed(2)}</span>}
-                                            </div>
-                                        </div>
-                                        <Link
-                                            href={plan.visit_id ? `/app/clinical/encounters/${plan.visit_id}` : `/app/patients?patient_id=${plan.patient_id}`}
-                                            data-testid={`dcc-pending-plan-${plan.id}`}
-                                            className="shrink-0 px-3 py-1.5 rounded-xl text-[11px] font-bold bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white border border-blue-200 hover:border-transparent transition-colors"
-                                        >
-                                            Open Plan
-                                        </Link>
-                                    </div>
-                                ))
-                            )}
-                        </div>
-                    </div>
-
-                    {/* Card 3: Follow-Up Cases */}
-                    <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs flex flex-col overflow-hidden">
-                        <div className="p-4 px-5 border-b border-slate-100 flex items-center justify-between gap-2 bg-slate-50/40">
-                            <div>
-                                <h3 className="text-sm font-bold text-slate-900">Follow-Up Cases</h3>
-                                <p className="text-[11px] text-slate-500">Scheduled recall and clinical follow-ups</p>
-                            </div>
-                            <Link
-                                href="/app/follow-ups"
-                                className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition-colors"
-                            >
-                                {followUpCases.length} Due &rarr;
-                            </Link>
-                        </div>
-                        <div className="divide-y divide-slate-100 flex-grow">
-                            {followUpCases.length === 0 ? (
-                                <div className="p-6 text-center text-xs text-slate-400">
-                                    No pending clinical follow-ups scheduled for this branch.
-                                </div>
-                            ) : (
-                                followUpCases.slice(0, 6).map((fu) => (
-                                    <div key={fu.id} className="p-3.5 px-5 flex items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors">
-                                        <div className="min-w-0">
-                                            <div className="text-xs font-bold text-slate-900 truncate">{fu.patient_name}</div>
-                                            <div className="text-[11px] text-slate-600 truncate">
-                                                {fu.interval_label || fu.followup_type}
-                                                {fu.recommended_due_date ? ` · Due ${fu.recommended_due_date}` : ''}
-                                            </div>
-                                            {fu.notes && (
-                                                <div className="text-[10px] text-slate-400 truncate mt-0.5">{fu.notes}</div>
-                                            )}
-                                        </div>
-                                        <Link
-                                            href={fu.source_visit_id ? `/app/clinical/encounters/${fu.source_visit_id}` : '/app/follow-ups'}
-                                            data-testid={`dcc-followup-${fu.id}`}
-                                            className="shrink-0 px-3 py-1.5 rounded-xl text-[11px] font-bold bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white border border-emerald-200 hover:border-transparent transition-colors"
-                                        >
-                                            Review
-                                        </Link>
-                                    </div>
-                                ))
-                            )}
-                        </div>
-                    </div>
-                </div>
             </div>
 
             {/* MODAL: Doctor Add Walk-in (Legacy V1 docAddWalkinModal parity) */}
@@ -2406,115 +2172,214 @@ export default function DoctorCommandCenter({
                 </div>
             )}
 
-            {/* MODAL: Reschedule Appointment (Legacy V1 Manual p. 25 Parity) */}
+            {/* Slide-over Calendar Scheduling Drawer (Milestone D: part 2.docx) */}
             {rescheduleTarget && (
                 <div
-                    className="fixed inset-0 z-[1120] flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
+                    data-testid="dcc-reschedule-drawer"
+                    className="fixed inset-0 z-[1120] overflow-hidden"
                     role="dialog"
                     aria-modal="true"
                     aria-label="Reschedule Appointment"
                 >
-                    <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full p-6">
-                        <div className="flex items-center justify-between pb-3.5 border-b border-slate-100 mb-4">
-                            <div>
-                                <h3 className="font-bold text-slate-900 text-base">Reschedule Appointment</h3>
-                                <p className="text-xs text-slate-500">{rescheduleTarget.patient_name}</p>
-                            </div>
-                            <button
-                                type="button"
-                                onClick={() => setRescheduleTarget(null)}
-                                className="text-slate-400 hover:text-slate-600 text-lg leading-none"
-                            >
-                                &times;
-                            </button>
-                        </div>
+                    {/* Backdrop */}
+                    <div
+                        className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs transition-opacity duration-300"
+                        onClick={() => !isActionLoading && setRescheduleTarget(null)}
+                        aria-hidden="true"
+                    />
 
-                        <form onSubmit={handleSubmitReschedule} className="space-y-4">
-                            <div>
-                                <label className="block text-xs font-semibold text-slate-700 mb-1">New Date</label>
-                                <input
-                                    type="date"
-                                    required
-                                    data-testid="dcc-reschedule-date"
-                                    value={rescheduleDate}
-                                    onChange={(e) => setRescheduleDate(e.target.value)}
-                                    className="w-full text-xs rounded-xl border border-slate-300 p-2.5"
-                                />
-                            </div>
-
-                            <div>
-                                <label className="block text-xs font-semibold text-slate-700 mb-1">Scheduling Type</label>
-                                <div className="grid grid-cols-2 gap-2">
-                                    <button
-                                        type="button"
-                                        onClick={() => setRescheduleType('fixed_slot')}
-                                        className={`py-2 px-3 rounded-xl text-xs font-bold border ${
-                                            rescheduleType === 'fixed_slot'
-                                                ? 'bg-blue-600 text-white border-blue-600'
-                                                : 'bg-white text-slate-700 border-slate-200'
-                                        }`}
-                                    >
-                                        Fixed Time
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => setRescheduleType('open_time')}
-                                        className={`py-2 px-3 rounded-xl text-xs font-bold border ${
-                                            rescheduleType === 'open_time'
-                                                ? 'bg-teal-600 text-white border-teal-600'
-                                                : 'bg-white text-slate-700 border-slate-200'
-                                        }`}
-                                    >
-                                        Open Time
-                                    </button>
+                    <div className="fixed inset-y-0 right-0 max-w-full flex pl-10">
+                        <div className="w-screen max-w-md bg-white shadow-2xl flex flex-col animate-in slide-in-from-right duration-200">
+                            {/* Drawer Header */}
+                            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/60">
+                                <div>
+                                    <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
+                                        <i className="bi bi-calendar-event text-blue-600" aria-hidden="true" />
+                                        <span>Reschedule Appointment</span>
+                                    </h3>
+                                    <p className="text-xs text-slate-500 mt-0.5">
+                                        {rescheduleTarget.patient_name}
+                                        {rescheduleTarget.chart_number ? ` · #${rescheduleTarget.chart_number}` : ''}
+                                    </p>
                                 </div>
-                            </div>
-
-                            {rescheduleType === 'fixed_slot' && (
-                                <div className="grid grid-cols-2 gap-3">
-                                    <div>
-                                        <label className="block text-xs font-semibold text-slate-700 mb-1">Start Time</label>
-                                        <input
-                                            type="time"
-                                            required
-                                            data-testid="dcc-reschedule-start"
-                                            value={rescheduleSlotStart}
-                                            onChange={(e) => setRescheduleSlotStart(e.target.value)}
-                                            className="w-full text-xs rounded-xl border border-slate-300 p-2.5"
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="block text-xs font-semibold text-slate-700 mb-1">End Time</label>
-                                        <input
-                                            type="time"
-                                            required
-                                            data-testid="dcc-reschedule-end"
-                                            value={rescheduleSlotEnd}
-                                            onChange={(e) => setRescheduleSlotEnd(e.target.value)}
-                                            className="w-full text-xs rounded-xl border border-slate-300 p-2.5"
-                                        />
-                                    </div>
-                                </div>
-                            )}
-
-                            <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
                                 <button
                                     type="button"
                                     onClick={() => setRescheduleTarget(null)}
-                                    className="px-4 py-2 min-h-[44px] text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition-colors inline-flex items-center justify-center cursor-pointer"
+                                    className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 text-lg transition-colors cursor-pointer"
+                                    aria-label="Close drawer"
                                 >
-                                    Cancel
-                                </button>
-                                <button
-                                    type="submit"
-                                    data-testid="btn-dcc-save-schedule"
-                                    disabled={isActionLoading}
-                                    className="px-4 py-2 min-h-[44px] text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-xl shadow-xs transition-colors disabled:opacity-50 inline-flex items-center justify-center cursor-pointer"
-                                >
-                                    {isActionLoading ? 'Saving...' : 'Save & Schedule'}
+                                    &times;
                                 </button>
                             </div>
-                        </form>
+
+                            {/* Drawer Form Body */}
+                            <form onSubmit={handleSubmitReschedule} className="flex-1 flex flex-col justify-between overflow-y-auto">
+                                <div className="p-5 space-y-5">
+                                    {/* Patient & Original Time Badge */}
+                                    <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs space-y-1">
+                                        <div className="text-slate-500 font-medium">Original Scheduled Slot:</div>
+                                        <div className="font-bold text-slate-900 flex items-center gap-1.5">
+                                            <i className="bi bi-clock text-slate-400" aria-hidden="true" />
+                                            <span>{rescheduleTarget.time}</span>
+                                            <span className="uppercase text-[10px] px-1.5 py-0.5 rounded bg-slate-200/80 text-slate-700 font-semibold">
+                                                {rescheduleTarget.scheduling_type === 'open_time' ? 'Open Time' : 'Fixed'}
+                                            </span>
+                                        </div>
+                                    </div>
+
+                                    {/* New Date & Quick Presets */}
+                                    <div>
+                                        <div className="flex items-center justify-between mb-1.5">
+                                            <label className="text-xs font-semibold text-slate-700">Target Date</label>
+                                            <div className="flex items-center gap-1 text-[11px]">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        const d = new Date();
+                                                        d.setDate(d.getDate() + 1);
+                                                        setRescheduleDate(d.toISOString().slice(0, 10));
+                                                    }}
+                                                    className="px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-600 font-medium transition-colors"
+                                                >
+                                                    Tomorrow
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        const d = new Date();
+                                                        d.setDate(d.getDate() + 7);
+                                                        setRescheduleDate(d.toISOString().slice(0, 10));
+                                                    }}
+                                                    className="px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-600 font-medium transition-colors"
+                                                >
+                                                    +7 Days
+                                                </button>
+                                            </div>
+                                        </div>
+                                        <input
+                                            type="date"
+                                            required
+                                            data-testid="dcc-reschedule-date"
+                                            value={rescheduleDate}
+                                            onChange={(e) => setRescheduleDate(e.target.value)}
+                                            className="w-full text-xs rounded-xl border border-slate-300 p-2.5 font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                        />
+                                    </div>
+
+                                    {/* Scheduling Type */}
+                                    <div>
+                                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">Scheduling Mode</label>
+                                        <div className="grid grid-cols-2 gap-2">
+                                            <button
+                                                type="button"
+                                                onClick={() => setRescheduleType('fixed_slot')}
+                                                className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all ${
+                                                    rescheduleType === 'fixed_slot'
+                                                        ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
+                                                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                                                }`}
+                                            >
+                                                Fixed Time Slot
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => setRescheduleType('open_time')}
+                                                className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all ${
+                                                    rescheduleType === 'open_time'
+                                                        ? 'bg-teal-600 text-white border-teal-600 shadow-2xs'
+                                                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                                                }`}
+                                            >
+                                                Open Time (Anytime)
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    {/* Fixed Slot Time Inputs & Quick Time Chips */}
+                                    {rescheduleType === 'fixed_slot' && (
+                                        <div className="space-y-2.5 p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
+                                            <div className="grid grid-cols-2 gap-3">
+                                                <div>
+                                                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">Start Time</label>
+                                                    <input
+                                                        type="time"
+                                                        required
+                                                        data-testid="dcc-reschedule-start"
+                                                        value={rescheduleSlotStart}
+                                                        onChange={(e) => setRescheduleSlotStart(e.target.value)}
+                                                        className="w-full text-xs rounded-lg border border-slate-300 p-2 bg-white"
+                                                    />
+                                                </div>
+                                                <div>
+                                                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">End Time</label>
+                                                    <input
+                                                        type="time"
+                                                        required
+                                                        data-testid="dcc-reschedule-end"
+                                                        value={rescheduleSlotEnd}
+                                                        onChange={(e) => setRescheduleSlotEnd(e.target.value)}
+                                                        className="w-full text-xs rounded-lg border border-slate-300 p-2 bg-white"
+                                                    />
+                                                </div>
+                                            </div>
+                                            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                                                <span className="text-[10px] text-slate-400 font-medium">Quick Slots:</span>
+                                                {[
+                                                    { label: '9:00 AM', start: '09:00', end: '09:30' },
+                                                    { label: '10:00 AM', start: '10:00', end: '10:30' },
+                                                    { label: '11:00 AM', start: '11:00', end: '11:30' },
+                                                    { label: '2:00 PM', start: '14:00', end: '14:30' },
+                                                    { label: '3:00 PM', start: '15:00', end: '15:30' },
+                                                ].map((slot) => (
+                                                    <button
+                                                        key={slot.label}
+                                                        type="button"
+                                                        onClick={() => {
+                                                            setRescheduleSlotStart(slot.start);
+                                                            setRescheduleSlotEnd(slot.end);
+                                                        }}
+                                                        className="text-[10px] px-2 py-0.5 rounded bg-white hover:bg-blue-50 hover:text-blue-700 border border-slate-200 transition-colors font-medium cursor-pointer"
+                                                    >
+                                                        {slot.label}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    {/* Reschedule Reason */}
+                                    <div>
+                                        <label className="block text-xs font-semibold text-slate-700 mb-1">Reason / Clinical Notes</label>
+                                        <textarea
+                                            rows={2}
+                                            value={rescheduleReason}
+                                            onChange={(e) => setRescheduleReason(e.target.value)}
+                                            placeholder="Reason for rescheduling (optional)..."
+                                            className="w-full text-xs rounded-xl border border-slate-300 p-2.5 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                        />
+                                    </div>
+                                </div>
+
+                                {/* Drawer Footer */}
+                                <div className="p-4 px-5 border-t border-slate-100 flex items-center justify-end gap-2 bg-slate-50/80">
+                                    <button
+                                        type="button"
+                                        onClick={() => setRescheduleTarget(null)}
+                                        className="px-4 py-2 min-h-[44px] text-xs font-semibold text-slate-600 hover:bg-slate-200/70 rounded-xl transition-colors inline-flex items-center justify-center cursor-pointer"
+                                    >
+                                        Cancel
+                                    </button>
+                                    <button
+                                        type="submit"
+                                        data-testid="btn-dcc-save-schedule"
+                                        disabled={isActionLoading}
+                                        className="px-5 py-2 min-h-[44px] text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-xl shadow-xs transition-colors disabled:opacity-50 inline-flex items-center justify-center cursor-pointer"
+                                    >
+                                        {isActionLoading ? 'Saving...' : 'Save & Reschedule'}
+                                    </button>
+                                </div>
+                            </form>
+                        </div>
                     </div>
                 </div>
             )}

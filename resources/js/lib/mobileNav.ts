@@ -93,9 +93,9 @@ export function resolveWorkspaceRoute(params: {
         ? serverModules.dcc
         : Boolean(role === 'doctor' || userCaps['visits.open'] || userCaps['clinical_records.read']);
 
-    const canSeeReception = serverModules
+    const canSeeReception = (serverModules
         ? serverModules.reception
-        : Boolean(userCaps['queue.view'] || userCaps['queue.manage']);
+        : Boolean(userCaps['queue.view'] || userCaps['queue.manage'])) && (role !== 'doctor' || Boolean(params.effectiveAccess?.is_admin));
 
     // Verified Doctor or Doctor role
     if (role === 'doctor') {

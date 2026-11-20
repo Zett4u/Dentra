@@ -1379,19 +1379,6 @@ export default function RegistryShell({
                                     }
                                 }}
                                 resetLabel="Clear"
-                                actions={
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            if (isLiveMode) {
-                                                navigateDirectoryFilters(searchQuery, assignmentTab, doctorFilterId);
-                                            }
-                                        }}
-                                        className="inline-flex min-h-[40px] sm:min-h-9 items-center justify-center rounded-lg bg-[#354a78] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#122a50] transition shadow-xs cursor-pointer"
-                                    >
-                                        Filter
-                                    </button>
-                                }
                             />
 
                             {viewMode === 'error' ? (
@@ -1534,23 +1521,6 @@ export default function RegistryShell({
                                             }
                                         }}
                                         resetLabel="Clear"
-                                        actions={
-                                            <button
-                                                type="button"
-                                                onClick={() => {
-                                                    if (isLiveMode) {
-                                                        navigateDirectoryFilters(
-                                                            searchQuery,
-                                                            assignmentTab,
-                                                            doctorFilterId
-                                                        );
-                                                    }
-                                                }}
-                                                className="inline-flex h-9 items-center justify-center rounded-lg bg-[#354a78] px-4 text-xs font-semibold text-white hover:bg-[#122a50] transition shadow-xs cursor-pointer"
-                                            >
-                                                Filter
-                                            </button>
-                                        }
                                     />
                                 }
                                 pagination={

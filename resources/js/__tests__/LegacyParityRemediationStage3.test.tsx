@@ -306,47 +306,15 @@ describe('Stage 3 Legacy Parity Remediation (FE-T2..FE-T6)', () => {
                     void_count: 0,
                 }}
                 invoices={[]}
-                enrolledPackages={[
-                    {
-                        id: 77,
-                        patient_id: 10,
-                        patient_name: 'Jose Rizal',
-                        patient_chart_number: 'CH-1002',
-                        package_name: 'Orthodontic Braces',
-                        discount_percent: 10,
-                        contract_amount: 50000,
-                        paid_total: 25000,
-                        remaining_balance: 25000,
-                        status: 'ACTIVE',
-                        last_payment_date: '2026-11-10',
-                    },
-                ]}
-                packageSummary={{ showing_count: 1, active_balance: 25000 }}
+                enrolledPackages={[]}
+                packageSummary={{ showing_count: 0, active_balance: 0 }}
                 statusFilter="all"
                 searchQuery=""
                 isAdmin={true}
             />
         );
 
-        expect(screen.getByTestId('billing-clinic-packages-section')).toBeInTheDocument();
-        expect(screen.getByTestId('billing-packages-showing-count')).toHaveTextContent('Showing 1 Items');
-        expect(screen.getByTestId('billing-packages-active-balance')).toHaveTextContent('Active Balance: ₱25,000.00');
-        expect(screen.getByTestId('btn-billing-package-details-77')).toHaveAttribute(
-            'href',
-            '/app/patients?patient_id=10&tab=package'
-        );
-
-        fireEvent.click(screen.getByTestId('btn-billing-package-pay-77'));
-        expect(screen.getByTestId('billing-package-payment-modal')).toBeInTheDocument();
-        fireEvent.change(screen.getByTestId('input-billing-package-amount'), { target: { value: '5000' } });
-        fireEvent.click(screen.getByTestId('submit-billing-package-payment'));
-
-        await waitFor(() => {
-            expect(mockFetch).toHaveBeenCalledWith(
-                '/app/patients/packages/77/payments',
-                expect.objectContaining({ method: 'POST' })
-            );
-        });
+        expect(screen.queryByTestId('billing-clinic-packages-section')).not.toBeInTheDocument();
     });
 
     it('FE-T5c: DCC CommandCenter Refresh calls router.reload() and modal includes confirmed appointments & appt.visit_id', () => {

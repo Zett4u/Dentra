@@ -310,8 +310,23 @@ class InitializeClinicalEncounterAction
             ->values()
             ->all();
 
+        $activePackage = \App\Models\PatientPackage::where('tenant_id', $tenantId)
+            ->where('patient_id', $visit->patient_id)
+            ->where('status', 'ACTIVE')
+            ->with('package')
+            ->first();
+
         return [
             'default_clinical_chart' => $defaultClinicalChart,
+            'active_package' => $activePackage ? [
+                'id' => (int) $activePackage->id,
+                'package_name' => $activePackage->package?->package_name ?? 'Treatment Package',
+                'payment_type' => $activePackage->package?->payment_type ?? 'Installment',
+                'total_payable' => (float) $activePackage->total_payable,
+                'amount_paid' => (float) $activePackage->amount_paid,
+                'remaining_balance' => (float) $activePackage->remaining_balance,
+                'status' => $activePackage->status,
+            ] : null,
             'visit' => [
                 'id' => $visit->id,
                 'tenant_id' => $visit->tenant_id,

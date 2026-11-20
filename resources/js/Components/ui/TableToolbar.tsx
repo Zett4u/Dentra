@@ -42,6 +42,7 @@ export interface TableToolbarFilterBadge {
     tone?: StatusTone;
     disabled?: boolean;
     testId?: string;
+    ariaLabel?: string;
 }
 
 export interface TableToolbarDateRange {
@@ -186,7 +187,7 @@ export function TableToolbar({
     );
 
     const containerChrome = embedded
-        ? 'border-b border-slate-200 bg-white px-4 py-3.5 sm:px-6'
+        ? 'border-b border-slate-200 bg-white px-3.5 py-3 sm:px-4'
         : 'rounded-xl border border-slate-200 bg-white px-4 py-3.5 sm:px-6 shadow-xs';
 
     return (
@@ -335,7 +336,7 @@ export function TableToolbar({
                 <div
                     role="group"
                     aria-label="Quick filters"
-                    className="flex w-full max-w-full min-w-0 items-center gap-1.5 overflow-x-auto pb-0.5"
+                    className="flex w-full max-w-full min-w-0 items-center gap-1 overflow-x-auto pb-0.5 scrollbar-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden flex-wrap"
                 >
                     {filterBadges.map((badge) => {
                         const tone: StatusTone = badge.tone ?? 'brand';
@@ -343,11 +344,12 @@ export function TableToolbar({
                             <button
                                 key={badge.key}
                                 type="button"
+                                aria-label={badge.ariaLabel ?? (badge.count !== undefined ? `${badge.label} ${badge.count}` : badge.label)}
                                 aria-pressed={badge.active}
                                 disabled={badge.disabled}
                                 onClick={badge.onClick}
                                 data-testid={badge.testId}
-                                className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488] disabled:cursor-not-allowed disabled:opacity-50 ${
+                                className={`inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488] disabled:cursor-not-allowed disabled:opacity-50 ${
                                     badge.active ? BADGE_ACTIVE_CLASSES[tone] : BADGE_INACTIVE_CLASSES
                                 }`}
                             >

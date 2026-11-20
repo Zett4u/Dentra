@@ -1,5 +1,6 @@
 import React from 'react';
 import { Link } from '@inertiajs/react';
+import { formatPeso } from '@/lib/formatPeso';
 
 export interface EncounterPatient {
     id: number;
@@ -44,6 +45,16 @@ export interface WorkspaceHeaderProps {
         is_walk_in: boolean;
         checkin_time: string | null;
     } | null;
+    activePackage?: {
+        id: number;
+        package_name: string;
+        payment_type: string;
+        total_payable: number;
+        amount_paid: number;
+        remaining_balance: number;
+        status: string;
+    } | null;
+    onPackageAction?: () => void;
     onOpenCompleteModal?: () => void;
     onViewReceipt?: () => void;
 }
@@ -54,6 +65,8 @@ export const WorkspaceHeader: React.FC<WorkspaceHeaderProps> = ({
     treatingDoctor,
     scheduledDoctor,
     queueTicket,
+    activePackage,
+    onPackageAction,
     onOpenCompleteModal,
     onViewReceipt,
 }) => {
@@ -157,6 +170,41 @@ export const WorkspaceHeader: React.FC<WorkspaceHeaderProps> = ({
                             </svg>
                             <span>Visit #{visit.id}</span>
                         </div>
+
+                        {/* Treatment Package Status & Chairside Action (Milestone F: part 2.docx) */}
+                        {activePackage ? (
+                            <div
+                                data-testid="cw-header-active-package"
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-purple-50 border border-purple-200 text-xs text-purple-900 font-semibold"
+                            >
+                                <i className="bi bi-box-seam text-purple-600" aria-hidden="true" />
+                                <span className="font-bold">{activePackage.package_name}</span>
+                                <span className="text-purple-300">·</span>
+                                <span>Bal: <strong className="font-mono tabular-nums">{formatPeso(activePackage.remaining_balance)}</strong></span>
+                                {onPackageAction && (
+                                    <button
+                                        type="button"
+                                        onClick={onPackageAction}
+                                        data-testid="cw-header-btn-add-payment"
+                                        className="ml-1 text-[11px] font-bold text-purple-700 hover:text-purple-900 underline cursor-pointer"
+                                    >
+                                        Add Payment
+                                    </button>
+                                )}
+                            </div>
+                        ) : (
+                            onPackageAction && (
+                                <button
+                                    type="button"
+                                    onClick={onPackageAction}
+                                    data-testid="cw-header-btn-add-package"
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-semibold transition-colors cursor-pointer"
+                                >
+                                    <i className="bi bi-box-seam text-indigo-600" aria-hidden="true" />
+                                    <span>Add Package</span>
+                                </button>
+                            )
+                        )}
 
                         {/* Complete Visit Button (Manual pp. 89–95) */}
                         {visit.status === 'open' && onOpenCompleteModal && (

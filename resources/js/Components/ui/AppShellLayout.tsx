@@ -380,9 +380,10 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
     const serverModules = resolvedEffectiveAccess?.modules;
 
     // Server-authoritative effective-access module visibility (with deterministic fallback for isolated unit tests)
-    const canSeeReception = serverModules
+    // Doctor account has a dedicated clinical workspace; Reception is hidden for doctor role
+    const canSeeReception = (serverModules
         ? serverModules.reception
-        : Boolean(userCaps['queue.view'] || userCaps['queue.manage']);
+        : Boolean(userCaps['queue.view'] || userCaps['queue.manage'])) && (!isDoctor || isAdmin);
     const canSeeDcc = serverModules
         ? serverModules.dcc
         : Boolean((isDoctor && userCaps['visits.open']) || userCaps['clinical_records.read']);

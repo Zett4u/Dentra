@@ -148,7 +148,7 @@ describe('DENTRA V2 Table Core Foundation', () => {
             expect(resolveColumnAlign({ kind: 'currency' })).toBe('right');
             expect(resolveColumnAlign({ kind: 'number' })).toBe('right');
             expect(resolveColumnAlign({ kind: 'status' })).toBe('center');
-            expect(resolveColumnAlign({ kind: 'actions' })).toBe('right');
+            expect(resolveColumnAlign({ kind: 'actions' })).toBe('center');
             expect(resolveColumnAlign({ kind: 'currency', align: 'left' })).toBe('left');
 
             const { container } = render(
@@ -170,7 +170,7 @@ describe('DENTRA V2 Table Core Foundation', () => {
             expect(headers[2]).toHaveClass('text-right');
             expect(headers[3]).toHaveClass('text-right');
             expect(headers[4]).toHaveClass('text-center');
-            expect(headers[5]).toHaveClass('text-right');
+            expect(headers[5]).toHaveClass('text-center');
 
             // First data row cells
             const bodyRows = screen.getAllByRole('row').slice(1);
@@ -179,7 +179,7 @@ describe('DENTRA V2 Table Core Foundation', () => {
             expect(firstRowCells[2]).toHaveClass('text-right', 'font-sans', 'tabular-nums');
             expect(firstRowCells[3]).toHaveClass('text-right', 'font-sans', 'tabular-nums');
             expect(firstRowCells[4]).toHaveClass('text-center');
-            expect(firstRowCells[5]).toHaveClass('text-right');
+            expect(firstRowCells[5]).toHaveClass('text-center');
         });
 
         it('supports client-side sorting and protects onRowClick from interactive descendant clicks', () => {

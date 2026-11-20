@@ -546,7 +546,7 @@ export default function AdminPreferences({
                                     {[
                                         {
                                             id: 'digital_index_card' as const,
-                                            title: 'Legacy Digital Index Card',
+                                            title: 'Digital Index Card',
                                             desc: 'Opens the chronological Philippines dental index card ledger first (procedures, fees, discounts, payments, running balance).',
                                         },
                                         {

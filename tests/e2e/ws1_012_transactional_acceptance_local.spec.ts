@@ -250,7 +250,7 @@ test.describe('WS1-012 Phase 4 Complete Clinical Transactional Journeys (Local I
         // Reload & verify Patient DB + Audit Trail
         await page.reload();
         await page.getByRole('searchbox', { name: 'Search patient directory' }).fill(chartNumber);
-        await page.getByRole('button', { name: 'Filter', exact: true }).click();
+        await page.getByRole('searchbox', { name: 'Search patient directory' }).press('Enter');
         await expect(page.getByRole('row', { name: new RegExp(lastName, 'i') })).toBeVisible({ timeout: 10000 });
 
         const patientCheck = JSON.parse(runPhpInContainer(`

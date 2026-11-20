@@ -17,21 +17,20 @@ interface TooltipCoords {
 }
 
 /**
- * Accessible portal-rendered tooltip for the collapsed desktop sidebar rail
- * and sidebar toggle controls. Escapes overflow-hidden/overflow-y-auto
- * containers cleanly without ever causing horizontal page overflow.
+ * Lightweight, accessible portal-rendered tooltip for collapsed desktop sidebar rail
+ * and sidebar toggle controls. Shows single-line navigation item label with a short delay.
+ * Escapes overflow containers cleanly without ever causing horizontal page overflow.
  */
 export const SidebarTooltip: React.FC<SidebarTooltipProps> = ({
     label,
-    description,
     badge,
-    active = false,
     enabled,
     children,
     wrapperClassName = 'block w-full',
 }) => {
     const tooltipId = useId();
     const triggerRef = useRef<HTMLDivElement | null>(null);
+    const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const [open, setOpen] = useState(false);
     const [coords, setCoords] = useState<TooltipCoords | null>(null);
 
@@ -39,14 +38,14 @@ export const SidebarTooltip: React.FC<SidebarTooltipProps> = ({
         const el = triggerRef.current;
         if (!el || typeof window === 'undefined') return;
         const rect = el.getBoundingClientRect();
-        const estimatedHalfHeight = 20;
+        const estimatedHalfHeight = 14;
         const clampedTop = Math.min(
             Math.max(rect.top + rect.height / 2, estimatedHalfHeight + 8),
             window.innerHeight - estimatedHalfHeight - 8
         );
         setCoords({
             top: clampedTop,
-            left: rect.right + 12,
+            left: rect.right + 8,
         });
     }, []);
 
@@ -61,6 +60,14 @@ export const SidebarTooltip: React.FC<SidebarTooltipProps> = ({
     }, []);
 
     useEffect(() => {
+        return () => {
+            if (timerRef.current) {
+                clearTimeout(timerRef.current);
+            }
+        };
+    }, []);
+
+    useEffect(() => {
         if (!enabled && open) {
             setOpen(false);
         }
@@ -69,10 +76,10 @@ export const SidebarTooltip: React.FC<SidebarTooltipProps> = ({
     useEffect(() => {
         if (!open) return;
 
-        const onDismiss = () => setOpen(false);
+        const onDismiss = () => handleClose();
         const onKeyDown = (e: KeyboardEvent) => {
             if (e.key === 'Escape') {
-                setOpen(false);
+                handleClose();
             }
         };
 
@@ -85,7 +92,7 @@ export const SidebarTooltip: React.FC<SidebarTooltipProps> = ({
             window.removeEventListener('resize', onDismiss);
             window.removeEventListener('keydown', onKeyDown);
         };
-    }, [open]);
+    }, [open, handleClose]);
 
     const isVisible = enabled && open && coords !== null && typeof document !== 'undefined';
 
@@ -113,36 +120,14 @@ export const SidebarTooltip: React.FC<SidebarTooltipProps> = ({
                             left: `${coords.left}px`,
                             transform: 'translateY(-50%)',
                         }}
-                        className="pointer-events-none z-[1150] flex items-center gap-2 rounded-xl bg-[#122a50] px-3 py-2 text-white shadow-[0_12px_28px_-6px_rgba(15,23,42,0.45)] ring-1 ring-white/15 animate-fade-in"
+                        className="pointer-events-none z-[1250] inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-2.5 py-1 text-xs font-medium text-white shadow-md ring-1 ring-white/10 animate-in fade-in-0 zoom-in-95 duration-100 whitespace-nowrap"
                     >
-                        {/* Left pointer caret */}
-                        <span
-                            aria-hidden="true"
-                            className="absolute -left-1.5 top-1/2 h-2.5 w-2.5 -translate-y-1/2 rotate-45 rounded-[2px] bg-[#122a50] border-l border-b border-white/15"
-                        />
-                        <div className="relative flex flex-col min-w-0">
-                            <div className="flex items-center gap-2">
-                                <span className="text-xs font-semibold tracking-tight whitespace-nowrap text-white">
-                                    {label}
-                                </span>
-                                {active && (
-                                    <span
-                                        className="h-1.5 w-1.5 rounded-full bg-[#c5a059] shrink-0"
-                                        aria-hidden="true"
-                                    />
-                                )}
-                                {badge && (
-                                    <span className="rounded-md bg-white/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-200 whitespace-nowrap">
-                                        {badge}
-                                    </span>
-                                )}
-                            </div>
-                            {description && (
-                                <span className="text-[10.5px] font-medium text-slate-300/90 whitespace-nowrap leading-tight mt-0.5">
-                                    {description}
-                                </span>
-                            )}
-                        </div>
+                        <span>{label}</span>
+                        {badge && (
+                            <span className="rounded bg-white/20 px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-slate-200">
+                                {badge}
+                            </span>
+                        )}
                     </div>,
                     document.body
                 )}

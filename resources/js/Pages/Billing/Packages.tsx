@@ -3,10 +3,11 @@ import * as InertiaReact from '@inertiajs/react';
 import { Head, router } from '@inertiajs/react';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
-import { RowActionsCell } from '@/Components/ui/RowActionMenu';
+import { RowActionMenu, type RowAction } from '@/Components/ui/RowActionMenu';
 import { StatusBadge } from '@/Components/ui/StatusBadge';
 import { DEFAULT_PAGE_SIZE_OPTIONS, TablePagination } from '@/Components/ui/TablePagination';
 import { TableToolbar } from '@/Components/ui/TableToolbar';
+import { Pencil, Archive } from 'lucide-react';
 import type { SharedInertiaProps } from '@/types/inertia';
 import { extractAxiosError, safeJson } from '@/lib/httpErrors';
 import { getCsrfToken } from '@/lib/csrf';
@@ -263,22 +264,24 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                 key: 'package_name',
                 header: 'Package Name',
                 kind: 'text',
+                className: 'w-[23%]',
                 sortValue: (pkg) => pkg.package_name,
                 render: (pkg) => (
-                    <div>
-                        <div className="font-bold text-slate-900 text-sm">{pkg.package_name}</div>
+                    <div className="min-w-0">
+                        <div className="font-bold text-slate-900 text-sm truncate" title={pkg.package_name}>{pkg.package_name}</div>
                         <div className="text-[11px] text-slate-400 font-mono">ID: #{pkg.id}</div>
                     </div>
                 ),
             },
             {
                 key: 'created',
-                header: 'Created Date & Creator',
+                header: 'Created',
                 kind: 'date',
+                className: 'w-[14%]',
                 sortValue: (pkg) => pkg.created_at,
                 render: (pkg) => (
-                    <div>
-                        <span className="block font-medium text-slate-900">
+                    <div className="min-w-0">
+                        <span className="block font-medium text-slate-900 truncate" title={pkg.creator?.name || 'Clinic Admin'}>
                             {pkg.creator?.name ||
                                 (pkg.creator?.first_name
                                     ? `${pkg.creator.first_name} ${pkg.creator.last_name}`
@@ -292,8 +295,12 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
             },
             {
                 key: 'payment_type',
-                header: 'Payment Structure',
+                header: 'Structure',
                 kind: 'text',
+                align: 'center',
+                className: 'w-[12%] text-center',
+                headerClassName: 'text-center',
+                cellClassName: 'text-center',
                 sortValue: (pkg) => pkg.payment_type,
                 render: (pkg) => (
                     <StatusBadge
@@ -307,11 +314,15 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
             },
             {
                 key: 'contract_amount',
-                header: 'Contract Amount',
+                header: 'Amount',
                 kind: 'currency',
+                align: 'right',
+                className: 'w-[11%] text-right',
+                headerClassName: 'text-right',
+                cellClassName: 'text-right',
                 sortValue: (pkg) => Number(pkg.contract_amount),
                 render: (pkg) => (
-                    <span className="font-bold text-slate-900 text-sm">
+                    <span className="font-bold text-slate-900 text-sm font-sans tabular-nums">
                         {formatPeso(pkg.contract_amount)}
                     </span>
                 ),
@@ -320,6 +331,10 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                 key: 'discount',
                 header: 'Discount',
                 kind: 'number',
+                align: 'right',
+                className: 'w-[12%] text-right',
+                headerClassName: 'text-right',
+                cellClassName: 'text-right',
                 sortValue: (pkg) => Number(pkg.discount_percent),
                 render: (pkg) =>
                     Number(pkg.discount_percent) > 0 ? (
@@ -332,8 +347,12 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
             },
             {
                 key: 'enrollees',
-                header: 'Active Enrollees',
+                header: 'Enrollees',
                 kind: 'number',
+                align: 'center',
+                className: 'w-[11%] text-center',
+                headerClassName: 'text-center',
+                cellClassName: 'text-center',
                 sortValue: (pkg) => pkg.patient_packages_count ?? 0,
                 render: (pkg) => {
                     const isApplied = (pkg.patient_packages_count ?? 0) > 0;
@@ -362,6 +381,10 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                 key: 'status',
                 header: 'Status',
                 kind: 'status',
+                align: 'center',
+                className: 'w-[8.5%] text-center',
+                headerClassName: 'text-center',
+                cellClassName: 'text-center',
                 render: (pkg) => (
                     <StatusBadge tone={pkg.status === 'ARCHIVED' ? 'neutral' : 'success'} size="sm">
                         {pkg.status}
@@ -372,40 +395,48 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                 key: 'actions',
                 header: 'Actions',
                 kind: 'actions',
+                align: 'center',
+                className: 'w-[8.5%] text-center',
+                headerClassName: 'text-center',
+                cellClassName: 'text-center',
                 render: (pkg) => {
                     const isArchived = pkg.status === 'ARCHIVED';
                     if (!canMutate) {
                         return <span className="text-[11px] font-semibold text-slate-400">Read-Only</span>;
                     }
-                    return (
-                        <RowActionsCell>
-                            <button
-                                type="button"
-                                data-testid={`btn-edit-package-${pkg.id}`}
-                                onClick={() => openEditModal(pkg)}
-                                className="px-2.5 py-1.5 text-slate-700 hover:text-blue-600 hover:bg-blue-50 border border-slate-200 rounded-lg transition-colors cursor-pointer inline-flex items-center gap-1 text-xs font-semibold"
-                                title="Edit Package"
-                            >
-                                <i className="bi bi-pencil-square text-xs" aria-hidden="true" />
-                                <span>Edit</span>
-                            </button>
 
-                            {!isArchived && (
-                                <button
-                                    type="button"
-                                    data-testid={`btn-archive-package-${pkg.id}`}
-                                    onClick={() => {
-                                        setArchiveError(null);
-                                        setArchivingPackage(pkg);
-                                    }}
-                                    className="px-2.5 py-1.5 text-slate-700 hover:text-amber-700 hover:bg-amber-50 border border-slate-200 rounded-lg transition-colors cursor-pointer inline-flex items-center gap-1 text-xs font-semibold"
-                                    title="Archive Package"
-                                >
-                                    <i className="bi bi-archive text-xs" aria-hidden="true" />
-                                    <span>Archive</span>
-                                </button>
-                            )}
-                        </RowActionsCell>
+                    const actions: RowAction[] = [
+                        {
+                            key: 'edit',
+                            label: 'Edit Package',
+                            icon: <Pencil className="h-3.5 w-3.5" />,
+                            testId: `btn-edit-package-${pkg.id}`,
+                            onSelect: () => openEditModal(pkg),
+                        },
+                        ...(!isArchived
+                            ? [
+                                  {
+                                      key: 'archive',
+                                      label: 'Archive Package',
+                                      icon: <Archive className="h-3.5 w-3.5" />,
+                                      destructive: true,
+                                      testId: `btn-archive-package-${pkg.id}`,
+                                      onSelect: () => {
+                                          setArchiveError(null);
+                                          setArchivingPackage(pkg);
+                                      },
+                                  },
+                              ]
+                            : []),
+                    ];
+
+                    return (
+                        <RowActionMenu
+                            actions={actions}
+                            label={`Open actions for package ${pkg.package_name}`}
+                            testId={`btn-package-actions-${pkg.id}`}
+                            align="center"
+                        />
                     );
                 },
             },
@@ -539,6 +570,7 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                         data={packages.data}
                         getRowKey={(pkg) => String(pkg.id)}
                         density="compact"
+                        tableLayout="fixed"
                         testId="packages-table"
                         toolbar={packagesToolbar}
                         emptyState={{

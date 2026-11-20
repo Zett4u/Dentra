@@ -174,7 +174,7 @@ describe('Phase 2: DENTRA V2 Sidebar Complete Visual & Interaction Redesign', ()
 
         const tooltip = screen.getByRole('tooltip');
         expect(tooltip).toHaveTextContent('Reception');
-        expect(tooltip).toHaveTextContent('Clinical Operations');
+        expect(tooltip).not.toHaveTextContent('Clinical Operations');
 
         // Leaving hides the tooltip cleanly
         fireEvent.mouseLeave(receptionLink.parentElement as HTMLElement);
