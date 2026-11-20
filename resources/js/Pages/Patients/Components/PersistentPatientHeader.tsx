@@ -25,12 +25,11 @@ export const PersistentPatientHeader: React.FC<PersistentPatientHeaderProps> = (
     eligibleDoctors: _eligibleDoctors = [],
     onOpenEditDrawer: _onOpenEditDrawer,
     onBookAppointment: _onBookAppointment,
-    onDoctorAction,
+    onDoctorAction: _onDoctorAction,
     onUpdateMedicalAlerts,
     onViewTimeline: _onViewTimeline,
 }) => {
     const [copiedChart, setCopiedChart] = useState(false);
-    const [isDoctorMenuOpen, setIsDoctorMenuOpen] = useState(false);
 
     const handleCopyChartNumber = () => {
         if (!patient.chart_number) return;
@@ -48,8 +47,6 @@ export const PersistentPatientHeader: React.FC<PersistentPatientHeaderProps> = (
     const inChairEncounter = patient.encounters?.find((e) => e.status === 'in_progress');
     const hasOpenVisit = Boolean(patient.has_open_visit || inChairEncounter || (patient.latest_visit_id && patient.encounters?.[0]?.status === 'in_progress'));
     const openVisitId = patient.active_visit_id || inChairEncounter?.id || (hasOpenVisit ? patient.latest_visit_id : null);
-
-    const isAssigned = Boolean(patient.assigned_doctor && patient.assigned_doctor.id);
 
     return (
         <div className="bg-white border-b border-slate-200 shadow-xs mb-6 rounded-2xl overflow-hidden" data-testid="persistent-patient-header">
@@ -189,99 +186,14 @@ export const PersistentPatientHeader: React.FC<PersistentPatientHeaderProps> = (
                                 <span className="text-[11px] text-slate-400 font-mono">
                                     ID: #{patient.id}
                                 </span>
+                                {patient.assigned_doctor?.name && (
+                                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-md">
+                                        <i className="bi bi-person-badge text-sky-600" />
+                                        <span>Dr. {patient.assigned_doctor.name}</span>
+                                    </span>
+                                )}
                             </div>
                         </div>
-                    </div>
-
-                    {/* Assigned Doctor Card & Context Actions */}
-                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 pt-2 lg:pt-0">
-                        {/* Assigned Doctor Mini-Card */}
-                        <div className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 flex items-center justify-between gap-3 min-w-[240px]">
-                            <div className="flex items-center gap-2.5">
-                                <div className="w-9 h-9 rounded-full bg-[#354a78]/10 text-[#354a78] flex items-center justify-center font-bold text-sm shrink-0">
-                                    <i className="bi bi-person-heart text-base" />
-                                </div>
-                                <div className="text-xs">
-                                    <p className="text-[10px] uppercase font-bold text-slate-400 leading-none mb-0.5">
-                                        Assigned Doctor
-                                    </p>
-                                    <p className="font-bold text-[#122a50] leading-tight mb-0">
-                                        {patient.assigned_doctor?.name || 'Unassigned'}
-                                    </p>
-                                    {patient.assigned_doctor?.assigned_at && (
-                                        <p className="text-[10px] text-slate-500 leading-none mt-0.5">
-                                            Since {new Date(patient.assigned_doctor.assigned_at).toLocaleDateString()}
-                                        </p>
-                                    )}
-                                </div>
-                            </div>
-
-                            {/* Doctor Actions Dropdown */}
-                            {!isReadOnly && (
-                                <div className="relative">
-                                    <button
-                                        type="button"
-                                        onClick={() => setIsDoctorMenuOpen(!isDoctorMenuOpen)}
-                                        data-testid="profile-doctor-actions-btn"
-                                        className="p-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold inline-flex items-center gap-1 transition cursor-pointer"
-                                    >
-                                        <i className="bi bi-gear-fill text-slate-500 text-[11px]" />
-                                        <i className="bi bi-chevron-down text-[10px]" />
-                                    </button>
-
-                                    {isDoctorMenuOpen && (
-                                        <>
-                                            <div
-                                                className="fixed inset-0 z-40"
-                                                onClick={() => setIsDoctorMenuOpen(false)}
-                                            />
-                                            <div className="absolute right-0 mt-1 w-44 rounded-xl bg-white shadow-xl border border-slate-200 py-1.5 z-50 text-xs font-semibold">
-                                                {!isAssigned ? (
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => {
-                                                            setIsDoctorMenuOpen(false);
-                                                            onDoctorAction('assign');
-                                                        }}
-                                                        className="w-full text-left px-3 py-1.5 text-slate-700 hover:bg-slate-50 hover:text-[#354a78] flex items-center gap-2 cursor-pointer"
-                                                    >
-                                                        <i className="bi bi-person-plus text-emerald-600" />
-                                                        <span>Assign Doctor</span>
-                                                    </button>
-                                                ) : (
-                                                    <>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => {
-                                                                setIsDoctorMenuOpen(false);
-                                                                onDoctorAction('transfer');
-                                                            }}
-                                                            className="w-full text-left px-3 py-1.5 text-slate-700 hover:bg-slate-50 hover:text-[#354a78] flex items-center gap-2 cursor-pointer"
-                                                        >
-                                                            <i className="bi bi-arrow-left-right text-blue-600" />
-                                                            <span>Transfer Doctor</span>
-                                                        </button>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => {
-                                                                setIsDoctorMenuOpen(false);
-                                                                onDoctorAction('release');
-                                                            }}
-                                                            className="w-full text-left px-3 py-1.5 text-rose-600 hover:bg-rose-50 flex items-center gap-2 cursor-pointer"
-                                                        >
-                                                            <i className="bi bi-person-x" />
-                                                            <span>Release Doctor</span>
-                                                        </button>
-                                                    </>
-                                                )}
-                                            </div>
-                                        </>
-                                    )}
-                                </div>
-                            )}
-                        </div>
-
-
                     </div>
                 </div>
 

@@ -208,8 +208,8 @@ export default function Workspace({
                 doctorModalMode === 'assign'
                     ? `/app/patients/${patient.id}/assign-doctor`
                     : doctorModalMode === 'transfer'
-                    ? `/app/patients/${patient.id}/transfer-doctor`
-                    : `/app/patients/${patient.id}/release-doctor`;
+                        ? `/app/patients/${patient.id}/transfer-doctor`
+                        : `/app/patients/${patient.id}/release-doctor`;
 
             const payload =
                 doctorModalMode === 'release'
@@ -338,19 +338,17 @@ export default function Workspace({
                                         aria-selected={isActive}
                                         data-testid={`workspace-tab-${tab.id}`}
                                         onClick={() => handleSwitchTab(tab.id)}
-                                        className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs transition cursor-pointer ${
-                                            isActive
-                                                 ? 'bg-[#354a78] text-white shadow-xs'
-                                                : 'text-slate-600 hover:text-[#122a50] hover:bg-slate-100/80'
-                                        }`}
+                                        className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs transition cursor-pointer ${isActive
+                                            ? 'bg-[#354a78] text-white shadow-xs'
+                                            : 'text-slate-600 hover:text-[#122a50] hover:bg-slate-100/80'
+                                            }`}
                                     >
                                         <i className={`bi ${tab.icon}`} />
                                         <span>{tab.label}</span>
                                         {tab.count !== undefined && tab.count > 0 && (
                                             <span
-                                                className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
-                                                    isActive ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'
-                                                }`}
+                                                className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${isActive ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'
+                                                    }`}
                                             >
                                                 {tab.count}
                                             </span>
@@ -463,8 +461,8 @@ export default function Workspace({
                     doctorModalMode === 'assign'
                         ? 'Assign Patient to Doctor'
                         : doctorModalMode === 'transfer'
-                        ? 'Transfer Patient to Another Doctor'
-                        : 'Release Patient from Assigned Doctor'
+                            ? 'Transfer Patient to Another Doctor'
+                            : 'Release Patient from Assigned Doctor'
                 }
                 subtitle={`Patient: ${patient.full_name_formatted} &middot; Chart: ${patient.chart_number}`}
                 size="md"
@@ -541,19 +539,18 @@ export default function Workspace({
                             type="submit"
                             disabled={isDoctorSubmitting || (doctorModalMode !== 'release' && !selectedDoctorId)}
                             data-testid="submit-doctor-action-btn"
-                            className={`px-4 py-2 rounded-xl font-bold text-xs text-white shadow-xs transition disabled:opacity-50 cursor-pointer ${
-                                doctorModalMode === 'release'
-                                    ? 'bg-rose-600 hover:bg-rose-700'
-                                    : 'bg-[#354a78] hover:bg-[#122a50]'
-                            }`}
+                            className={`px-4 py-2 rounded-xl font-bold text-xs text-white shadow-xs transition disabled:opacity-50 cursor-pointer ${doctorModalMode === 'release'
+                                ? 'bg-rose-600 hover:bg-rose-700'
+                                : 'bg-[#354a78] hover:bg-[#122a50]'
+                                }`}
                         >
                             {isDoctorSubmitting
                                 ? 'Processing...'
                                 : doctorModalMode === 'assign'
-                                ? 'Confirm Assignment'
-                                : doctorModalMode === 'transfer'
-                                ? 'Confirm Transfer'
-                                : 'Confirm Release'}
+                                    ? 'Confirm Assignment'
+                                    : doctorModalMode === 'transfer'
+                                        ? 'Confirm Transfer'
+                                        : 'Confirm Release'}
                         </button>
                     </div>
                 </form>
@@ -710,28 +707,43 @@ export default function Workspace({
                         type="button"
                         id="dockTransferBtn"
                         data-testid="dock-btn-transfer"
-                        disabled={isReadOnly}
+                        disabled={isReadOnly || !patient.assigned_doctor}
                         onClick={() => handleOpenDoctorAction('transfer')}
                         className="inline-flex h-8.5 items-center justify-center gap-1 px-2.5 sm:px-3 rounded-full border border-amber-400 bg-white text-amber-700 hover:bg-amber-50 text-xs font-semibold shrink-0 transition-colors shadow-2xs cursor-pointer disabled:opacity-40"
-                        title="Transfer patient to another verified doctor"
+                        title={patient.assigned_doctor ? `Transfer patient from ${patient.assigned_doctor.name} to another doctor` : "No assigned doctor to transfer"}
                     >
                         <i className="bi bi-arrow-left-right text-xs" aria-hidden="true" />
                         <span>Transfer</span>
                     </button>
 
-                    {/* 5. Release */}
-                    <button
-                        type="button"
-                        id="dockReleaseBtn"
-                        data-testid="dock-btn-release"
-                        disabled={isReadOnly || !patient.assigned_doctor}
-                        onClick={() => handleOpenDoctorAction('release')}
-                        className="inline-flex h-8.5 items-center justify-center gap-1 px-2.5 sm:px-3 rounded-full border border-rose-400 bg-white text-rose-600 hover:bg-rose-50 text-xs font-semibold shrink-0 transition-colors shadow-2xs cursor-pointer disabled:opacity-40"
-                        title={patient.assigned_doctor ? "Release patient from assigned doctor" : "No assigned doctor to release"}
-                    >
-                        <i className="bi bi-person-x text-xs" aria-hidden="true" />
-                        <span>Release</span>
-                    </button>
+                    {/* 5. Assign / Release */}
+                    {patient.assigned_doctor ? (
+                        <button
+                            type="button"
+                            id="dockReleaseBtn"
+                            data-testid="dock-btn-release"
+                            disabled={isReadOnly}
+                            onClick={() => handleOpenDoctorAction('release')}
+                            className="inline-flex h-8.5 items-center justify-center gap-1 px-2.5 sm:px-3 rounded-full border border-rose-400 bg-white text-rose-600 hover:bg-rose-50 text-xs font-semibold shrink-0 transition-colors shadow-2xs cursor-pointer disabled:opacity-40"
+                            title={`Release patient from assigned doctor (${patient.assigned_doctor.name})`}
+                        >
+                            <i className="bi bi-person-x text-xs" aria-hidden="true" />
+                            <span>Release</span>
+                        </button>
+                    ) : (
+                        <button
+                            type="button"
+                            id="dockReleaseBtn"
+                            data-testid="dock-btn-release"
+                            disabled={isReadOnly}
+                            onClick={() => handleOpenDoctorAction('assign')}
+                            className="inline-flex h-8.5 items-center justify-center gap-1 px-2.5 sm:px-3 rounded-full border border-emerald-500 bg-white text-emerald-700 hover:bg-emerald-50 text-xs font-semibold shrink-0 transition-colors shadow-2xs cursor-pointer disabled:opacity-40"
+                            title="Assign a doctor to this patient"
+                        >
+                            <i className="bi bi-person-plus text-xs" aria-hidden="true" />
+                            <span>Assign</span>
+                        </button>
+                    )}
 
                     {/* 6. Notes & Docs */}
                     <button
