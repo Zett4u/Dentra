@@ -91,7 +91,7 @@ export default function AdminDoctors({
     };
 
     const reloadDoctors = () => {
-        router.reload({ only: ['dentists'] });
+        router.reload({ only: ['dentists', 'branches', 'seatGovernance'] });
     };
 
     const handleVerifyDentist = async (dentist: FoundationDentist) => {

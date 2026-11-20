@@ -27,15 +27,18 @@ export const InviteTeamModal: React.FC<InviteTeamModalProps> = ({
     const [inviteFirstName, setInviteFirstName] = useState('');
     const [inviteLastName, setInviteLastName] = useState('');
     const [inviteRole, setInviteRole] = useState<'doctor' | 'staff' | 'admin' | 'branch_admin'>(defaultRole);
-    const [inviteStaffCategory, setInviteStaffCategory] = useState('receptionist');
+    const [inviteStaffCategory, setInviteStaffCategory] = useState(defaultRole === 'doctor' ? 'dentist' : 'receptionist');
     const [inviteBranchIds, setInviteBranchIds] = useState<number[]>(branches[0] ? [branches[0].id] : []);
     const [inviteLicenseNumber, setInviteLicenseNumber] = useState('');
     const [inviteSpecialization, setInviteSpecialization] = useState('General Dentistry');
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const [modalError, setModalError] = useState<string | null>(null);
 
     useEffect(() => {
         if (isOpen) {
             setInviteRole(defaultRole);
+            setInviteStaffCategory(defaultRole === 'doctor' ? 'dentist' : 'receptionist');
+            setModalError(null);
         }
     }, [isOpen, defaultRole]);
 
@@ -48,6 +51,7 @@ export const InviteTeamModal: React.FC<InviteTeamModalProps> = ({
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         setIsSubmitting(true);
+        setModalError(null);
         try {
             const res = await axios.post('/app/foundation/invitations', {
                 email: inviteEmail,
@@ -66,11 +70,14 @@ export const InviteTeamModal: React.FC<InviteTeamModalProps> = ({
                 setInviteFirstName('');
                 setInviteLastName('');
                 setInviteLicenseNumber('');
+                setModalError(null);
                 onSuccess(res.data.message || 'Workforce invitation sent.', res.data.accept_url ?? null);
                 onClose();
             }
         } catch (err: unknown) {
-            onError(extractAxiosError(err, 'Failed to send workforce invitation.'));
+            const errorMsg = extractAxiosError(err, 'Failed to send workforce invitation.');
+            setModalError(errorMsg);
+            onError(errorMsg);
         } finally {
             setIsSubmitting(false);
         }
@@ -239,6 +246,16 @@ export const InviteTeamModal: React.FC<InviteTeamModalProps> = ({
                             })}
                         </div>
                     </div>
+
+                    {modalError && (
+                        <div
+                            data-testid="invite-modal-error"
+                            className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-800 flex items-center gap-2"
+                        >
+                            <i className="bi bi-exclamation-triangle-fill text-rose-600 shrink-0" aria-hidden="true" />
+                            <span>{modalError}</span>
+                        </div>
+                    )}
 
                     <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
                         <button
