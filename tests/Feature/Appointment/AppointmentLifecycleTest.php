@@ -672,10 +672,10 @@ class AppointmentLifecycleTest extends TestCase
             ]);
     }
 
-    public function test_rescheduling_a_cancelled_appointment_is_rejected(): void
+    public function test_rescheduling_a_completed_appointment_is_rejected(): void
     {
         $appointment = $this->createScheduledAppointment([
-            'status' => 'cancelled',
+            'status' => 'completed',
             'revision' => 2,
         ]);
 

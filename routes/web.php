@@ -22,6 +22,7 @@ use App\Http\Controllers\Web\InAppNotificationController;
 use App\Http\Controllers\Web\MobileHomeController;
 use App\Http\Controllers\Web\PatientAppointmentConfirmationController;
 use App\Http\Controllers\Web\PatientDirectoryController;
+use App\Http\Controllers\Web\PatientDocumentController;
 use App\Http\Controllers\Web\PatientPackageController;
 use App\Http\Controllers\Web\PatientRegistrationController;
 use App\Http\Controllers\Web\PlatformConnectionController;
@@ -33,6 +34,7 @@ use App\Http\Controllers\Web\Platform\PlatformMonitoringController;
 use App\Http\Controllers\Web\Platform\PlatformSettingsController;
 use App\Http\Controllers\Web\Platform\PlatformSupportController;
 use App\Http\Controllers\Web\ProcedureTemplateController;
+use App\Http\Controllers\Web\PublicAvailabilityController;
 use App\Http\Controllers\Web\PublicQueueDisplayController;
 use App\Http\Controllers\Web\QueueTicketController;
 use App\Http\Controllers\Web\UserProfileController;
@@ -64,6 +66,12 @@ Route::post('/reset-password', [PasswordResetController::class, 'resetPassword']
 // S1-07.4 Public Patient Appointment Confirmation Loop
 Route::get('/confirm-appointment', [PatientAppointmentConfirmationController::class, 'show'])->middleware('throttle:30,1')->name('web.appointment.confirm.view');
 Route::post('/confirm-appointment', [PatientAppointmentConfirmationController::class, 'confirm'])->middleware('throttle:20,1')->name('web.appointment.confirm.submit');
+
+// Public Patient Availability Self-Service Portal (Unauthenticated, Token-Guarded)
+Route::prefix('portal/availability')->name('portal.availability.')->group(function () {
+    Route::get('/{token}', [PublicAvailabilityController::class, 'show'])->middleware('throttle:30,1')->name('show');
+    Route::post('/{token}', [PublicAvailabilityController::class, 'submit'])->middleware('throttle:10,1')->name('submit');
+});
 
 // S1-08.3 Public Waiting TV Display (Zero-PHI Waiting Room Screen)
 Route::get('/display/{tenantSlug}/{branchSlug}', [PublicQueueDisplayController::class, 'display'])->middleware('throttle:120,1')->name('web.queue.display');
@@ -146,7 +154,11 @@ Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.acce
     Route::post('/patients/{patient}/transfer-doctor', [PatientDirectoryController::class, 'transferDoctor'])->name('app.patients.transfer-doctor');
     Route::post('/patients/{patient}/release-doctor', [PatientDirectoryController::class, 'releaseDoctor'])->name('app.patients.release-doctor');
     Route::patch('/patients/{patient}/medical-alerts', [PatientDirectoryController::class, 'updateMedicalAlerts'])->name('app.patients.medical-alerts.update');
+    Route::post('/patients/{patient}/notes', [PatientDirectoryController::class, 'saveNotes'])->name('app.patients.notes.save');
     Route::post('/patients', [PatientRegistrationController::class, 'store'])->name('app.patients.store');
+    Route::post('/patients/{patient}/documents', [PatientDocumentController::class, 'store'])->name('app.patients.documents.store');
+    Route::get('/patients/{patient}/documents/{document}', [PatientDocumentController::class, 'show'])->name('app.patients.documents.show');
+    Route::delete('/patients/{patient}/documents/{document}', [PatientDocumentController::class, 'destroy'])->name('app.patients.documents.destroy');
 
     // Follow-Up Center & Transactional Email Delivery Tracking
     Route::get('/follow-ups', [FollowUpCenterController::class, 'index'])->name('app.follow-ups.index');
@@ -155,6 +167,17 @@ Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.acce
     Route::post('/follow-ups/{id}/remind', [FollowUpCenterController::class, 'sendReminder'])->name('app.follow-ups.remind');
     Route::post('/follow-ups/email-deliveries/{deliveryId}/retry', [FollowUpCenterController::class, 'retryEmailDelivery'])->name('app.follow-ups.email-retry');
     Route::post('/follow-ups/bulk-resend', [FollowUpCenterController::class, 'bulkResendPendingConfirmations'])->name('app.follow-ups.bulk-resend');
+
+    // Legacy Parity Action Endpoints (GAP Fixes)
+    Route::post('/follow-ups/invite-patient', [FollowUpCenterController::class, 'sendAvailabilityInvite'])->name('app.follow-ups.invite-patient');
+    Route::post('/follow-ups/payment-remind', [FollowUpCenterController::class, 'sendPaymentReminder'])->name('app.follow-ups.payment-remind');
+    Route::get('/follow-ups/availability/{patientId}', [FollowUpCenterController::class, 'getAvailabilityRequest'])->name('app.follow-ups.get-availability');
+    Route::post('/follow-ups/availability/{invitationId}/cancel', [FollowUpCenterController::class, 'cancelAvailabilityRequest'])->name('app.follow-ups.cancel-availability');
+
+    // Multi-Tab Bulk Operations
+    Route::post('/follow-ups/bulk-remind', [FollowUpCenterController::class, 'bulkSendAppointmentReminders'])->name('app.follow-ups.bulk-remind');
+    Route::post('/follow-ups/bulk-invite', [FollowUpCenterController::class, 'bulkSendAvailabilityInvites'])->name('app.follow-ups.bulk-invite');
+    Route::post('/follow-ups/bulk-payment-reminders', [FollowUpCenterController::class, 'bulkSendPaymentReminders'])->name('app.follow-ups.bulk-payment-reminders');
 
     // S1-07.1 / S1-07.1A Appointment Scheduling & Calendar
     Route::get('/calendar', [AppointmentCalendarController::class, 'index'])->name('app.calendar.index');

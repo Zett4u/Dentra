@@ -476,6 +476,40 @@ class PublicWaitingScreenAndRoleParityTest extends TestCase
         ]);
     }
 
+    public function test_doctor_can_directly_admit_walkin_to_own_chair_from_dcc(): void
+    {
+        TenantContext::set(new TenantContext($this->tenantA->id, $this->tenantA->slug, $this->tenantA->name, 'active', $this->dentistA1->id, 'doctor'));
+        BranchContext::set(new BranchContext($this->branchA1->id, $this->tenantA->id, $this->branchA1->name, 'active', $this->dentistA1->id, 'doctor'));
+
+        // Doctor admits walk-in assigned to self from DCC
+        $response = $this->actingAs($this->dentistA1)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
+            ->postJson('/app/queue/tickets', [
+                'patient_id' => $this->patientA1->id,
+                'dentist_user_id' => $this->dentistA1->id,
+                'is_walk_in' => true,
+                'queue_type' => 'walk_in',
+            ]);
+
+        $response->assertStatus(201);
+        $response->assertJson([
+            'success' => true,
+            'already_queued' => false,
+        ]);
+        $ticketCode = $response->json('queue_code');
+        $this->assertNotEmpty($ticketCode);
+
+        $this->assertDatabaseHas('queue_tickets', [
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $this->patientA1->id,
+            'dentist_user_id' => $this->dentistA1->id,
+            'is_walk_in' => 1,
+            'status' => 'waiting',
+        ]);
+    }
+
     public function test_doctor_booking_lock_rejects_booking_for_another_dentist(): void
     {
         TenantContext::set(new TenantContext($this->tenantA->id, $this->tenantA->slug, $this->tenantA->name, 'active', $this->dentistA1->id, 'doctor'));

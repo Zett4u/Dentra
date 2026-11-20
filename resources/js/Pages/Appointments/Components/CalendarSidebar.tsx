@@ -40,9 +40,15 @@ export const CALENDAR_STATUS_OPTIONS: StatusFilterOption[] = [
         matchStatuses: ['in_progress'],
     },
     {
+        key: 'needs_reschedule',
+        label: 'Needs Reschedule',
+        color: '#f97316',
+        matchStatuses: ['needs_reschedule', 'reschedule'],
+    },
+    {
         key: 'completed',
         label: 'Completed',
-        color: '#10b981',
+        color: '#06b6d4',
         matchStatuses: ['completed'],
     },
     {
@@ -302,21 +308,6 @@ export const CalendarSidebar: React.FC<CalendarSidebarProps> = ({
                         )}
                     </dl>
                 </section>
-
-                <div className="h-px w-full bg-slate-100" />
-
-                {/* Settings (Legacy V1 sidebar footer item) */}
-                <div className="mt-auto">
-                    <button
-                        type="button"
-                        id="btnSidebarSettings"
-                        aria-label="Open Calendar Settings"
-                        className="flex w-full cursor-pointer items-center gap-3 rounded-3xl px-3.5 py-1.5 text-left text-[0.8125rem] font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900"
-                    >
-                        <i className="bi bi-gear w-5.5 shrink-0 text-center text-base text-slate-500" aria-hidden="true" />
-                        <span>Calendar Settings</span>
-                    </button>
-                </div>
             </aside>
         </>
     );

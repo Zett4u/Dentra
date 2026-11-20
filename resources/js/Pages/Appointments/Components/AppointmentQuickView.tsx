@@ -52,7 +52,7 @@ interface BillingSummaryResponse {
     invoices?: BillingSummaryInvoice[];
 }
 
-const NON_RESCHEDULABLE_STATUSES = ['completed', 'cancelled', 'checked_in', 'seated', 'in_progress', 'no_show'];
+const NON_RESCHEDULABLE_STATUSES = ['completed'];
 
 const CANCELLATION_REASONS = [
     { value: 'patient_request', label: 'Patient Requested Cancellation' },
@@ -89,9 +89,8 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
     const previousFocusRef = useRef<HTMLElement | null>(null);
     const closeBtnRef = useRef<HTMLButtonElement | null>(null);
 
-    // Tab & More Menu State
+    // Tab State
     const [activeTab, setActiveTab] = useState<'details' | 'billing'>('details');
-    const [showMoreMenu, setShowMoreMenu] = useState(false);
 
     // Billing Lazy State
     const [billingLoading, setBillingLoading] = useState(false);
@@ -131,7 +130,6 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
         setActiveTab('details');
         setBillingData(null);
         setBillingError(null);
-        setShowMoreMenu(false);
     }, [appointment?.id]);
 
     useEffect(() => {
@@ -140,7 +138,6 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
             setActionSuccess(null);
             setShowCancelModal(false);
             setShowNoShowModal(false);
-            setShowMoreMenu(false);
             setBillingData(null);
             setBillingError(null);
             setActiveTab('details');
@@ -293,7 +290,6 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
 
     const isEligibleForReschedule =
         effectiveCanReschedule &&
-        appointment.scheduling_type !== 'open_time' &&
         !NON_RESCHEDULABLE_STATUSES.includes(currentStatus);
 
     const canConfirm = effectiveCanManageStatus && currentStatus === 'pending_confirmation';
@@ -575,21 +571,6 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
         }
     };
 
-    const handleCopyLink = async () => {
-        setShowMoreMenu(false);
-        if (typeof window === 'undefined') return;
-        const url = `${window.location.origin}/app/calendar?appointment_id=${appointment.id}${scheduleDate ? `&date=${encodeURIComponent(scheduleDate)}` : ''}`;
-        try {
-            if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-                await navigator.clipboard.writeText(url);
-                setActionSuccess('Appointment deep link copied to clipboard.');
-            } else {
-                setActionSuccess(`Appointment URL: ${url}`);
-            }
-        } catch {
-            setActionSuccess(`Appointment URL: ${url}`);
-        }
-    };
 
     return (
         <div
@@ -931,7 +912,7 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
 
                 {/* Sticky Footer Actions (Safe-area aware with >= 44px touch targets on mobile) */}
                 <div className="sticky bottom-0 z-10 flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50/95 px-4 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] sm:pb-3 sm:px-6">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                         {appointment.patient_id ? (
                             <Link
                                 href={`/app/patients?patient_id=${appointment.patient_id}`}
@@ -941,6 +922,19 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                                 <span>View Patient Record</span>
                             </Link>
                         ) : null}
+
+                        {effectiveCanDuplicate && onDuplicate && (
+                            <button
+                                type="button"
+                                data-testid="btnQuickViewDuplicate"
+                                onClick={() => onDuplicate(appointment)}
+                                title="Duplicate Appointment"
+                                className="inline-flex min-h-[44px] sm:min-h-8 cursor-pointer items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-100"
+                            >
+                                <i className="bi bi-copy text-xs text-[#c5a059]" aria-hidden="true" />
+                                <span>Duplicate</span>
+                            </button>
+                        )}
 
                         {effectiveReadOnly && (
                             <span
@@ -1059,8 +1053,6 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                                     ? 'Open reschedule drawer for this appointment'
                                     : effectiveReadOnly
                                     ? 'Disabled in Read-Only mode'
-                                    : appointment.scheduling_type === 'open_time'
-                                    ? 'Open-time appointments cannot be rescheduled; cancel and rebook instead'
                                     : `Cannot reschedule ${styling.label.toLowerCase()} appointments`
                             }
                             className={[
@@ -1073,52 +1065,6 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                             <i className="bi bi-calendar-range text-[11px]" aria-hidden="true" />
                             <span>Reschedule</span>
                         </button>
-
-                        {/* More Actions Dropdown (Copy Link & Duplicate) */}
-                        <div className="relative">
-                            <button
-                                type="button"
-                                data-testid="btnQuickViewMore"
-                                onClick={() => setShowMoreMenu((prev) => !prev)}
-                                className="inline-flex min-h-[44px] sm:min-h-8 cursor-pointer items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-100"
-                                aria-expanded={showMoreMenu}
-                                aria-label="More Options"
-                            >
-                                <i className="bi bi-three-dots-vertical text-[11px]" aria-hidden="true" />
-                                <span>More Options</span>
-                            </button>
-
-                            {showMoreMenu && (
-                                <div
-                                    data-testid="quickViewMoreMenu"
-                                    className="absolute right-0 bottom-12 sm:bottom-10 z-20 w-48 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 shadow-xl"
-                                >
-                                    <button
-                                        type="button"
-                                        data-testid="btnQuickViewCopyLink"
-                                        onClick={handleCopyLink}
-                                        className="flex w-full cursor-pointer items-center gap-2 px-3 py-2.5 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[44px] sm:min-h-8"
-                                    >
-                                        <i className="bi bi-link-45deg text-sm text-[#122a50]" aria-hidden="true" />
-                                        <span>Copy Link</span>
-                                    </button>
-                                    {effectiveCanDuplicate && onDuplicate && (
-                                        <button
-                                            type="button"
-                                            data-testid="btnQuickViewDuplicate"
-                                            onClick={() => {
-                                                setShowMoreMenu(false);
-                                                onDuplicate(appointment);
-                                            }}
-                                            className="flex w-full cursor-pointer items-center gap-2 px-3 py-2.5 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[44px] sm:min-h-8"
-                                        >
-                                            <i className="bi bi-copy text-xs text-[#c5a059]" aria-hidden="true" />
-                                            <span>Duplicate</span>
-                                        </button>
-                                    )}
-                                </div>
-                            )}
-                        </div>
 
                         {/* Close Button */}
                         <button

@@ -12,6 +12,7 @@ use App\Domains\Patient\Services\PatientProfileService;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\UpdatePatientRequest;
+use App\Models\ClinicalNote;
 use App\Models\Patient;
 use App\Models\PatientDoctorAssignment;
 use App\Models\PatientReleaseLog;
@@ -23,8 +24,9 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 use Inertia\Inertia;
+use Inertia\Response as InertiaResponse;
+use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 
 class PatientDirectoryController extends Controller
 {
@@ -52,6 +54,18 @@ class PatientDirectoryController extends Controller
         // Authoritative server-side policy check: requires 'patients.list' or historical read-only continuity
         if (! $this->directoryService->canAccessDirectory($user, $tenantContext, $branchContext)) {
             abort(403, 'Insufficient capability to view the Patient Directory.');
+        }
+
+        // Backward-compatible deep-linking: redirect query ?patient_id=X&tab=Y to canonical workspace route
+        if ($request->filled('patient_id')) {
+            $patientId = $request->query('patient_id');
+            $tab = $request->query('tab');
+            $targetUrl = '/app/patients/'.urlencode((string) $patientId);
+            if ($tab) {
+                $targetUrl .= '?tab='.urlencode((string) $tab);
+            }
+
+            return redirect()->to($targetUrl);
         }
 
         $search = trim((string) $request->input('search', ''));
@@ -131,7 +145,7 @@ class PatientDirectoryController extends Controller
      * Enforces strict tenant boundary (404 on cross-tenant), branch authorization,
      * decrypts contact PII, and logs an ISO 27001 audit event.
      */
-    public function show(Request $request, int|string $patient): SymfonyResponse
+    public function show(Request $request, int|string $patient): SymfonyResponse|InertiaResponse
     {
         $user = $request->user();
         $tenantContext = TenantContext::current();
@@ -156,8 +170,11 @@ class PatientDirectoryController extends Controller
             abort(403, $e->getMessage());
         }
 
-        if (! $request->wantsJson() || $request->header('X-Inertia')) {
-            return redirect()->to('/app/patients?search='.urlencode((string) $patientRecord->chart_number));
+        if ($request->header('X-Inertia') || (! $request->wantsJson() && ! $request->isJson())) {
+            return Inertia::render('Patients/Workspace', [
+                'patient' => $profile,
+                'activeTab' => (string) $request->query('tab', 'overview'),
+            ]);
         }
 
         return response()->json([
@@ -422,6 +439,90 @@ class PatientDirectoryController extends Controller
         ])->withHeaders([
             'Cache-Control' => 'no-store, no-cache, must-revalidate, private',
             'Pragma' => 'no-cache',
+        ]);
+    }
+
+    /**
+     * Save / Autosave clinical consultation notes for a patient.
+     */
+    public function saveNotes(Request $request, int|string $patient): JsonResponse
+    {
+        $user = $request->user();
+        $tenantContext = TenantContext::current();
+        $branchContext = BranchContext::current();
+
+        if (! $user || ! $tenantContext || $tenantContext->getUserId() === 0) {
+            abort(403, 'TENANT_CONTEXT_REQUIRED');
+        }
+
+        $patientRecord = Patient::withoutGlobalScopes()->where('id', $patient)->first();
+        if (! $patientRecord || (int) $patientRecord->tenant_id !== (int) $tenantContext->getTenantId()) {
+            abort(404, 'Patient record not found.');
+        }
+
+        if (! $this->capabilityResolver->can($user, 'clinical_records.write', $tenantContext, $branchContext, $patientRecord)) {
+            abort(403, 'CLINICAL_WRITE_REQUIRED: Only verified clinical staff or doctors may record consultation notes.');
+        }
+
+        $validated = $request->validate([
+            'subjective' => ['nullable', 'string'],
+            'objective' => ['nullable', 'string'],
+            'assessment' => ['nullable', 'string'],
+            'plan' => ['nullable', 'string'],
+            'notes_raw' => ['nullable', 'string'],
+            'visit_id' => ['nullable', 'integer'],
+        ]);
+
+        $tenantId = (int) $tenantContext->getTenantId();
+        $visitId = $validated['visit_id'] ?? null;
+
+        $noteQuery = ClinicalNote::where('tenant_id', $tenantId)
+            ->where('patient_id', $patientRecord->id);
+
+        if ($visitId) {
+            $noteQuery->where('visit_id', $visitId);
+        }
+
+        $note = $noteQuery->latest('id')->first();
+
+        if (! $note) {
+            $note = new ClinicalNote();
+            $note->tenant_id = $tenantId;
+            $note->branch_id = $branchContext?->getBranchId() ?? $patientRecord->primary_branch_id;
+            $note->patient_id = $patientRecord->id;
+            $note->visit_id = $visitId;
+            $note->doctor_id = $user->id;
+            $note->version = 1;
+            $note->is_locked = false;
+        }
+
+        if ($note->is_locked) {
+            return response()->json([
+                'success' => false,
+                'message' => 'This clinical note is locked and finalized.',
+            ], 422);
+        }
+
+        $note->subjective = $validated['subjective'] ?? $note->subjective ?? '';
+        $note->objective = $validated['objective'] ?? $note->objective ?? '';
+        $note->assessment = $validated['assessment'] ?? $note->assessment ?? '';
+        $note->plan = $validated['plan'] ?? $note->plan ?? '';
+        $note->doctor_id = $user->id;
+        $note->save();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Clinical notes autosaved successfully.',
+            'note' => [
+                'id' => $note->id,
+                'visit_id' => $note->visit_id,
+                'subjective' => $note->subjective,
+                'objective' => $note->objective,
+                'assessment' => $note->assessment,
+                'plan' => $note->plan,
+                'version' => $note->version,
+                'is_locked' => $note->is_locked,
+            ],
         ]);
     }
 

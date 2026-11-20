@@ -11,6 +11,7 @@ import { getCsrfToken } from '@/lib/csrf';
 import { formatPeso } from '@/lib/formatPeso';
 import { formatRoleLabel } from '@/lib/roleLabels';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { AvailabilityReviewDrawer } from './Components/AvailabilityReviewDrawer';
 
 const makeIcon = (biClass: string) => ({ className = 'w-4 h-4' }: { className?: string }) => (
   <i className={`bi ${biClass} inline-flex items-center justify-center ${className}`} aria-hidden="true" />
@@ -55,6 +56,13 @@ interface AppointmentFollowUpRow {
   email_status: string;
   last_email_at: string | null;
   last_email_error: string | null;
+  availability_invitation_id?: number | null;
+  availability_status?: string | null;
+  availability_today_morning?: boolean;
+  availability_today_afternoon?: boolean;
+  availability_today_evening?: boolean;
+  availability_preferred_dates?: any[] | null;
+  availability_patient_notes?: string | null;
 }
 
 interface FollowUpLog {
@@ -174,13 +182,27 @@ export default function FollowUpCenterIndex({
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const isMobile = useIsMobile(768);
 
-  const selectableAppointmentIds = useMemo(
-    () =>
-      appointmentFollowUps
-        .filter((row) => row.id > 0 && row.status === 'pending_confirmation')
-        .map((row) => row.id),
-    [appointmentFollowUps]
-  );
+  const selectableAppointmentIds = useMemo(() => {
+    return appointmentFollowUps
+      .filter((row) => {
+        if (isReadOnly) return false;
+        if (activeTab === 'confirmed') {
+          return row.id > 0 && row.status === 'confirmed';
+        }
+        if (activeTab === 'inactive') {
+          return (
+            row.is_missed_or_inactive ||
+            ['no_show', 'cancelled', 'needs_reschedule'].includes(row.status)
+          );
+        }
+        if (activeTab === 'with_balance') {
+          return row.outstanding_balance > 0 || row.id < 0;
+        }
+        // Default (pending_confirmation or all): pending confirmations
+        return row.id > 0 && row.status === 'pending_confirmation';
+      })
+      .map((row) => row.id);
+  }, [appointmentFollowUps, activeTab, isReadOnly]);
 
   const selectableIdSet = useMemo(() => new Set(selectableAppointmentIds), [selectableAppointmentIds]);
   const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
@@ -245,13 +267,6 @@ export default function FollowUpCenterIndex({
   const [cancelApptReason, setCancelApptReason] = useState<string>('Patient requested cancellation via Follow-Up Center');
 
   const [availabilityRow, setAvailabilityRow] = useState<AppointmentFollowUpRow | null>(null);
-  const [availabilityDate, setAvailabilityDate] = useState<string>(() => {
-    const d = new Date();
-    d.setDate(d.getDate() + 2);
-    return d.toISOString().slice(0, 10);
-  });
-  const [availabilityStart, setAvailabilityStart] = useState<string>('10:00');
-  const [availabilityEnd, setAvailabilityEnd] = useState<string>('10:30');
 
   React.useEffect(() => {
     const hasModal =
@@ -370,6 +385,238 @@ export default function FollowUpCenterIndex({
     } finally {
       setBusyId(null);
     }
+  };
+
+  const handleSendAppointmentReminder = async (row: AppointmentFollowUpRow) => {
+    if (isReadOnly || busyId) return;
+    setBusyId(`remind-${row.id}`);
+    try {
+      const res = await fetch(`/app/appointments/${row.id}/remind`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'X-CSRF-TOKEN': getCsrfToken(),
+        },
+      });
+      const parsed = await safeJson<{ message?: string }>(res);
+      if (!parsed.ok) {
+        setToast({ type: 'error', message: parsed.errorMessage || 'Could not send reminder email.' });
+      } else {
+        setToast({ type: 'success', message: parsed.data?.message || 'Appointment reminder email queued.' });
+        reloadFollowUpData();
+      }
+    } catch (err: unknown) {
+      setToast({ type: 'error', message: extractAxiosError(err, 'Network error sending reminder.') });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleSendPaymentReminder = async (row: AppointmentFollowUpRow) => {
+    if (isReadOnly || busyId) return;
+    setBusyId(`balance-${row.id}`);
+    try {
+      const res = await fetch('/app/follow-ups/payment-remind', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'X-CSRF-TOKEN': getCsrfToken(),
+        },
+        body: JSON.stringify({
+          patient_id: row.patient_id,
+          appointment_id: row.id > 0 ? row.id : undefined,
+        }),
+      });
+      const parsed = await safeJson<{ message?: string }>(res);
+      if (!parsed.ok) {
+        setToast({ type: 'error', message: parsed.errorMessage || 'Could not send payment reminder.' });
+      } else {
+        setToast({ type: 'success', message: parsed.data?.message || 'Payment reminder queued.' });
+        reloadFollowUpData();
+      }
+    } catch (err: unknown) {
+      setToast({ type: 'error', message: extractAxiosError(err, 'Network error sending payment reminder.') });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleSendAvailabilityInvite = async (row: AppointmentFollowUpRow) => {
+    if (isReadOnly || busyId) return;
+    setBusyId(`invite-${row.id}`);
+    try {
+      const res = await fetch('/app/follow-ups/invite-patient', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'X-CSRF-TOKEN': getCsrfToken(),
+        },
+        body: JSON.stringify({
+          patient_id: row.patient_id,
+        }),
+      });
+      const parsed = await safeJson<{ message?: string }>(res);
+      if (!parsed.ok) {
+        setToast({ type: 'error', message: parsed.errorMessage || 'Could not send availability invite.' });
+      } else {
+        setToast({ type: 'success', message: parsed.data?.message || 'Availability invitation queued.' });
+        reloadFollowUpData();
+      }
+    } catch (err: unknown) {
+      setToast({ type: 'error', message: extractAxiosError(err, 'Network error sending availability invite.') });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleBulkSendReminders = async () => {
+    if (isReadOnly || busyId) return;
+    setBusyId('bulk-remind');
+    try {
+      const res = await fetch('/app/follow-ups/bulk-remind', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'X-CSRF-TOKEN': getCsrfToken(),
+        },
+        body: JSON.stringify({
+          confirm_bulk: true,
+          dentist_id: dentistFilter || undefined,
+          search: search || undefined,
+          appointment_ids: selectedIds.length > 0 ? selectedIds.filter((id) => id > 0) : undefined,
+        }),
+      });
+      const parsed = await safeJson<{ message?: string; sent?: number; batch?: { sent?: number } }>(res);
+      if (!parsed.ok) {
+        setToast({ type: 'error', message: parsed.errorMessage || 'Could not execute bulk reminders.' });
+      } else {
+        const sentCount = parsed.data?.batch?.sent ?? parsed.data?.sent;
+        if (sentCount === 0) {
+          setToast({ type: 'warning', message: parsed.data?.message || 'No eligible reminder emails were sent.' });
+        } else {
+          setToast({ type: 'success', message: parsed.data?.message || 'Bulk appointment reminders processed.' });
+        }
+        setSelectedIds([]);
+        reloadFollowUpData();
+      }
+    } catch (err: unknown) {
+      setToast({ type: 'error', message: extractAxiosError(err, 'Network error during bulk reminders.') });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleBulkSendInvites = async () => {
+    if (isReadOnly || busyId) return;
+    setBusyId('bulk-invite');
+    const selectedRows = appointmentFollowUps.filter((r) => selectedIdSet.has(r.id));
+    const patientIds = Array.from(new Set(selectedRows.map((r) => r.patient_id)));
+    try {
+      const res = await fetch('/app/follow-ups/bulk-invite', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'X-CSRF-TOKEN': getCsrfToken(),
+        },
+        body: JSON.stringify({
+          confirm_bulk: true,
+          dentist_id: dentistFilter || undefined,
+          search: search || undefined,
+          patient_ids: patientIds.length > 0 ? patientIds : undefined,
+          appointment_ids: selectedIds.length > 0 ? selectedIds.filter((id) => id > 0) : undefined,
+        }),
+      });
+      const parsed = await safeJson<{ message?: string; sent?: number; batch?: { sent?: number } }>(res);
+      if (!parsed.ok) {
+        setToast({ type: 'error', message: parsed.errorMessage || 'Could not execute bulk availability invites.' });
+      } else {
+        const sentCount = parsed.data?.batch?.sent ?? parsed.data?.sent;
+        if (sentCount === 0) {
+          setToast({ type: 'warning', message: parsed.data?.message || 'No eligible availability invitations were sent.' });
+        } else {
+          setToast({ type: 'success', message: parsed.data?.message || 'Bulk availability invites processed.' });
+        }
+        setSelectedIds([]);
+        reloadFollowUpData();
+      }
+    } catch (err: unknown) {
+      setToast({ type: 'error', message: extractAxiosError(err, 'Network error during bulk availability invites.') });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleBulkSendPaymentReminders = async () => {
+    if (isReadOnly || busyId) return;
+    setBusyId('bulk-payment-reminders');
+    const selectedRows = appointmentFollowUps.filter((r) => selectedIdSet.has(r.id));
+    const patientIds = Array.from(new Set(selectedRows.map((r) => r.patient_id)));
+    try {
+      const res = await fetch('/app/follow-ups/bulk-payment-reminders', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'X-CSRF-TOKEN': getCsrfToken(),
+        },
+        body: JSON.stringify({
+          confirm_bulk: true,
+          dentist_id: dentistFilter || undefined,
+          search: search || undefined,
+          patient_ids: patientIds.length > 0 ? patientIds : undefined,
+          appointment_ids: selectedIds.length > 0 ? selectedIds.filter((id) => id > 0) : undefined,
+        }),
+      });
+      const parsed = await safeJson<{ message?: string; sent?: number; batch?: { sent?: number } }>(res);
+      if (!parsed.ok) {
+        setToast({ type: 'error', message: parsed.errorMessage || 'Could not execute bulk payment reminders.' });
+      } else {
+        const sentCount = parsed.data?.batch?.sent ?? parsed.data?.sent;
+        if (sentCount === 0) {
+          setToast({ type: 'warning', message: parsed.data?.message || 'No eligible payment reminders were sent.' });
+        } else {
+          setToast({ type: 'success', message: parsed.data?.message || 'Bulk payment reminders processed.' });
+        }
+        setSelectedIds([]);
+        reloadFollowUpData();
+      }
+    } catch (err: unknown) {
+      setToast({ type: 'error', message: extractAxiosError(err, 'Network error during bulk payment reminders.') });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleBulkAction = async () => {
+    if (isReadOnly || busyId) return;
+    if (activeTab === 'confirmed') {
+      await handleBulkSendReminders();
+    } else if (activeTab === 'inactive') {
+      await handleBulkSendInvites();
+    } else if (activeTab === 'with_balance') {
+      await handleBulkSendPaymentReminders();
+    } else {
+      await handleBulkResendConfirmations();
+    }
+  };
+
+  const getBulkButtonLabel = () => {
+    if (busyId?.startsWith('bulk-')) return 'Sending...';
+    if (activeTab === 'confirmed') {
+      return selectedIds.length > 0 ? `Bulk Remind (${selectedIds.length})` : 'Bulk Send Appointment Reminders';
+    }
+    if (activeTab === 'inactive') {
+      return selectedIds.length > 0 ? `Bulk Invite (${selectedIds.length})` : 'Bulk Send Availability Invites';
+    }
+    if (activeTab === 'with_balance') {
+      return selectedIds.length > 0 ? `Bulk Send Balance (${selectedIds.length})` : 'Bulk Send Payment Reminders';
+    }
+    return selectedIds.length > 0 ? `Bulk Resend (${selectedIds.length})` : 'Bulk Resend Confirmation Emails';
   };
 
   const handleBulkResendConfirmations = async () => {
@@ -572,13 +819,12 @@ export default function FollowUpCenterIndex({
           'X-CSRF-TOKEN': getCsrfToken(),
         },
         body: JSON.stringify({
-          scheduling_type: 'fixed_slot',
+          scheduling_type: 'fixed_one_hour',
           appointment_day: rescheduleDate,
-          scheduled_start_at: `${rescheduleDate} ${rescheduleStart}:00`,
-          scheduled_end_at: `${rescheduleDate} ${rescheduleEnd}:00`,
-          dentist_user_id: rescheduleRow.dentist_user_id,
+          selected_slot: rescheduleStart,
           expected_revision: rescheduleRow.revision,
-          reason: 'Rescheduled from Follow-Up Center',
+          purpose: 'Rescheduled from Follow-Up Center',
+          notes: 'Rescheduled from Follow-Up Center',
         }),
       });
       const parsed = await safeJson<{ message?: string }>(res);
@@ -614,7 +860,8 @@ export default function FollowUpCenterIndex({
           'X-CSRF-TOKEN': getCsrfToken(),
         },
         body: JSON.stringify({
-          reason: cancelApptReason || 'Cancelled from Follow-Up Center',
+          cancellation_reason: 'patient_request',
+          notes: cancelApptReason || 'Cancelled from Follow-Up Center',
           expected_revision: cancelRow.revision,
         }),
       });
@@ -635,48 +882,6 @@ export default function FollowUpCenterIndex({
 
   const openAvailabilityModal = (row: AppointmentFollowUpRow) => {
     setAvailabilityRow(row);
-    const d = new Date();
-    d.setDate(d.getDate() + 2);
-    setAvailabilityDate(d.toISOString().slice(0, 10));
-    setAvailabilityStart('10:00');
-    setAvailabilityEnd('10:30');
-  };
-
-  const handleScheduleFromAvailability = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!availabilityRow || isReadOnly || busyId) return;
-    setBusyId(`availability-${availabilityRow.id}`);
-    try {
-      const res = await fetch(`/app/appointments/${availabilityRow.id}/reschedule`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          'X-CSRF-TOKEN': getCsrfToken(),
-        },
-        body: JSON.stringify({
-          scheduling_type: 'fixed_slot',
-          appointment_day: availabilityDate,
-          scheduled_start_at: `${availabilityDate} ${availabilityStart}:00`,
-          scheduled_end_at: `${availabilityDate} ${availabilityEnd}:00`,
-          dentist_user_id: availabilityRow.dentist_user_id,
-          expected_revision: availabilityRow.revision,
-          reason: 'Scheduled from Patient Availability Review',
-        }),
-      });
-      const parsed = await safeJson<{ message?: string }>(res);
-      if (!parsed.ok) {
-        setToast({ type: 'error', message: parsed.errorMessage || 'Could not schedule appointment.' });
-      } else {
-        setToast({ type: 'success', message: `Scheduled appointment for ${availabilityRow.patient_name}.` });
-        setAvailabilityRow(null);
-        reloadFollowUpData();
-      }
-    } catch (err: unknown) {
-      setToast({ type: 'error', message: extractAxiosError(err, 'Network error scheduling appointment.') });
-    } finally {
-      setBusyId(null);
-    }
   };
 
   const renderEmailStatusBadge = (status: string) => {
@@ -743,22 +948,26 @@ export default function FollowUpCenterIndex({
           applyFilters(activeTab, clinicalFilter, num, search, emailStatusFilter, dateFilter);
         },
       },
-      {
-        key: 'date',
-        label: 'Date Filter',
-        value: dateFilter,
-        testId: 'followup-date-filter',
-        options: [
-          { value: 'all', label: 'All Pending / All Dates' },
-          { value: 'today', label: 'Today' },
-          { value: 'upcoming', label: 'Upcoming' },
-          { value: 'past_due', label: 'Past Due' },
-        ],
-        onChange: (val) => {
-          setDateFilter(val);
-          applyFilters(activeTab, clinicalFilter, dentistFilter, search, emailStatusFilter, val);
-        },
-      },
+      ...(activeTab !== 'with_balance' && activeTab !== 'inactive' && activeTab !== 'ready_to_schedule'
+        ? [
+            {
+              key: 'date',
+              label: 'Date Filter',
+              value: dateFilter,
+              testId: 'followup-date-filter',
+              options: [
+                { value: 'all', label: 'All Pending / All Dates' },
+                { value: 'today', label: 'Today' },
+                { value: 'upcoming', label: 'Upcoming' },
+                { value: 'past_due', label: 'Past Due' },
+              ],
+              onChange: (val: string) => {
+                setDateFilter(val);
+                applyFilters(activeTab, clinicalFilter, dentistFilter, search, emailStatusFilter, val);
+              },
+            },
+          ]
+        : []),
       {
         key: 'email_status',
         label: 'Email Delivery Status',
@@ -795,7 +1004,7 @@ export default function FollowUpCenterIndex({
           />
         ),
         render: (row) => {
-          const isRowSelectable = row.id > 0 && row.status === 'pending_confirmation';
+          const isRowSelectable = !isReadOnly && selectableIdSet.has(row.id);
           return (
             <input
               type="checkbox"
@@ -805,9 +1014,7 @@ export default function FollowUpCenterIndex({
               disabled={!isRowSelectable}
               title={
                 !isRowSelectable
-                  ? row.id <= 0
-                    ? 'Balance-only patient row cannot receive bulk confirmation emails'
-                    : 'Only pending confirmation appointments can be selected for bulk resend'
+                  ? 'Row cannot be selected for bulk actions under the current tab'
                   : undefined
               }
               onChange={() => toggleSelectRow(row.id)}
@@ -960,10 +1167,11 @@ export default function FollowUpCenterIndex({
         cellClassName: 'text-center',
         render: (row) => {
           const isPending = !isReadOnly && row.id > 0 && (row.status === 'pending_confirmation' || activeTab === 'pending_confirmation');
-          const isRemindable = !isReadOnly && row.id > 0 && row.status !== 'pending_confirmation' && activeTab !== 'pending_confirmation' && (row.status === 'confirmed' || activeTab === 'confirmed' || activeTab === 'inactive');
+          const isRemindable = !isReadOnly && row.id > 0 && row.status !== 'pending_confirmation' && activeTab !== 'pending_confirmation' && (row.status === 'confirmed' || activeTab === 'confirmed');
+          const isInactive = !isReadOnly && (activeTab === 'inactive' || row.is_missed_or_inactive);
           const hasBalance = activeTab === 'with_balance' || row.outstanding_balance > 0;
-          const canSendBalance = !isReadOnly && row.id > 0 && activeTab === 'with_balance';
-          const canSchedule = !isReadOnly && row.id > 0 && (activeTab === 'ready_to_schedule' || row.ready_to_schedule);
+          const canSendBalance = !isReadOnly && (row.id !== 0 || row.patient_id > 0) && activeTab === 'with_balance';
+          const canSchedule = !isReadOnly && (activeTab === 'ready_to_schedule' || row.ready_to_schedule);
           const canRescheduleOrCancel = !isReadOnly && row.id > 0 && !['cancelled', 'completed'].includes(row.status);
 
           const actions: RowAction[] = [
@@ -979,8 +1187,8 @@ export default function FollowUpCenterIndex({
                   },
                   {
                     key: 'send',
-                    label: 'Send',
-                    icon: <Send className="w-3.5 h-3.5" />,
+                    label: 'Resend Confirmation',
+                    icon: <Send className="w-3.5 h-3.5 text-sky-600" />,
                     testId: `btn-resend-confirm-${row.id}`,
                     disabled: busyId === `resend-${row.id}`,
                     onSelect: () => handleResendConfirmation(row),
@@ -995,8 +1203,21 @@ export default function FollowUpCenterIndex({
                     icon: <Send className="w-3.5 h-3.5" />,
                     testId: `btn-remind-appt-${row.id}`,
                     title: 'Send Reminder',
-                    disabled: busyId === `resend-${row.id}`,
-                    onSelect: () => handleResendConfirmation(row),
+                    disabled: busyId === `remind-${row.id}`,
+                    onSelect: () => handleSendAppointmentReminder(row),
+                  },
+                ]
+              : []),
+            ...(isInactive && !isPending && !isRemindable && row.patient_id > 0
+              ? [
+                  {
+                    key: 'send_invite',
+                    label: 'Send Reminder',
+                    icon: <Send className="w-3.5 h-3.5" />,
+                    testId: `btn-invite-appt-${row.id}`,
+                    title: 'Send Availability Invite',
+                    disabled: busyId === `invite-${row.id}`,
+                    onSelect: () => handleSendAvailabilityInvite(row),
                   },
                 ]
               : []),
@@ -1004,11 +1225,11 @@ export default function FollowUpCenterIndex({
               ? [
                   {
                     key: 'send_balance',
-                    label: 'Send',
-                    icon: <Send className="w-3.5 h-3.5" />,
+                    label: 'Send Balance Reminder',
+                    icon: <Wallet className="w-3.5 h-3.5 text-amber-600" />,
                     testId: `btn-send-balance-${row.id}`,
-                    disabled: busyId === `resend-${row.id}`,
-                    onSelect: () => handleResendConfirmation(row),
+                    disabled: busyId === `balance-${row.id}`,
+                    onSelect: () => handleSendPaymentReminder(row),
                   },
                 ]
               : []),
@@ -1396,18 +1617,19 @@ export default function FollowUpCenterIndex({
                 <button
                   type="button"
                   data-testid="btn-bulk-resend-confirmations"
-                  disabled={busyId === 'bulk-resend' || (tabCounts.pending_confirmation === 0 && selectedIds.length === 0)}
-                  onClick={handleBulkResendConfirmations}
+                  disabled={
+                    Boolean(busyId?.startsWith('bulk-')) ||
+                    (activeTab === 'pending_confirmation' && tabCounts.pending_confirmation === 0 && selectedIds.length === 0) ||
+                    (activeTab === 'confirmed' && tabCounts.confirmed === 0 && selectedIds.length === 0) ||
+                    (activeTab === 'inactive' && tabCounts.inactive === 0 && selectedIds.length === 0) ||
+                    (activeTab === 'with_balance' && tabCounts.with_balance === 0 && selectedIds.length === 0) ||
+                    (activeTab === 'all' && tabCounts.pending_confirmation === 0 && selectedIds.length === 0)
+                  }
+                  onClick={handleBulkAction}
                   className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-[44px] sm:min-h-[40px] rounded-xl bg-[#122a50] hover:bg-[#1e3f73] disabled:opacity-50 text-white text-xs font-bold shadow-xs transition whitespace-nowrap cursor-pointer"
                 >
                   <Send className="w-3.5 h-3.5 shrink-0" />
-                  <span>
-                    {busyId === 'bulk-resend'
-                      ? 'Sending...'
-                      : selectedIds.length > 0
-                      ? `Bulk Resend (${selectedIds.length})`
-                      : 'Bulk Resend Confirmation Emails'}
-                  </span>
+                  <span>{getBulkButtonLabel()}</span>
                 </button>
                 <button
                   type="button"
@@ -1544,7 +1766,7 @@ export default function FollowUpCenterIndex({
                     </div>
                   ) : (
                     paginatedAppointmentFollowUps.map((row) => {
-                      const isRowSelectable = row.id > 0 && row.status === 'pending_confirmation';
+                      const isRowSelectable = !isReadOnly && selectableIdSet.has(row.id);
                       return (
                         <div key={`m-followup-${row.id}`} className="p-4 space-y-3">
                           {/* Top: Selection, Name, Chart, Status */}
@@ -1624,12 +1846,14 @@ export default function FollowUpCenterIndex({
                                 </button>
                                 <button
                                   type="button"
+                                  data-testid={`btn-resend-confirm-${row.id}`}
+                                  title="Resend appointment confirmation request email"
                                   disabled={busyId === `resend-${row.id}`}
                                   onClick={() => handleResendConfirmation(row)}
                                   className="min-h-[44px] px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs"
                                 >
                                   <Send className="w-4 h-4 shrink-0" />
-                                  <span>Send</span>
+                                  <span>Resend Confirmation</span>
                                 </button>
                               </>
                             )}
@@ -1638,12 +1862,12 @@ export default function FollowUpCenterIndex({
                               row.id > 0 &&
                               row.status !== 'pending_confirmation' &&
                               activeTab !== 'pending_confirmation' &&
-                              (row.status === 'confirmed' || activeTab === 'confirmed' || activeTab === 'inactive') && (
+                              (row.status === 'confirmed' || activeTab === 'confirmed') && (
                                 <button
                                   type="button"
                                   title="Send Reminder"
-                                  disabled={busyId === `resend-${row.id}`}
-                                  onClick={() => handleResendConfirmation(row)}
+                                  disabled={busyId === `remind-${row.id}`}
+                                  onClick={() => handleSendAppointmentReminder(row)}
                                   className="min-h-[44px] px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs"
                                 >
                                   <Send className="w-4 h-4 shrink-0" />
@@ -1651,17 +1875,34 @@ export default function FollowUpCenterIndex({
                                 </button>
                               )}
 
+                            {!isReadOnly &&
+                              activeTab === 'inactive' &&
+                              row.status !== 'pending_confirmation' && (
+                                <button
+                                  type="button"
+                                  title="Send Availability Invite"
+                                  disabled={busyId === `invite-${row.id}`}
+                                  onClick={() => handleSendAvailabilityInvite(row)}
+                                  className="min-h-[44px] px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs"
+                                >
+                                  <Send className="w-4 h-4 shrink-0" />
+                                  <span>Send Reminder</span>
+                                </button>
+                              )}
+
                             {(activeTab === 'with_balance' || row.outstanding_balance > 0) && (
                               <>
-                                {!isReadOnly && row.id > 0 && activeTab === 'with_balance' && (
+                                {!isReadOnly && (row.id !== 0 || row.patient_id > 0) && activeTab === 'with_balance' && (
                                   <button
                                     type="button"
-                                    disabled={busyId === `resend-${row.id}`}
-                                    onClick={() => handleResendConfirmation(row)}
-                                    className="min-h-[44px] px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs"
+                                    data-testid={`btn-send-balance-${row.id}`}
+                                    title="Send outstanding balance payment reminder email"
+                                    disabled={busyId === `balance-${row.id}`}
+                                    onClick={() => handleSendPaymentReminder(row)}
+                                    className="min-h-[44px] px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs"
                                   >
-                                    <Send className="w-4 h-4 shrink-0" />
-                                    <span>Send</span>
+                                    <Wallet className="w-4 h-4 shrink-0" />
+                                    <span>Send Balance Reminder</span>
                                   </button>
                                 )}
                                 <a
@@ -1674,7 +1915,7 @@ export default function FollowUpCenterIndex({
                               </>
                             )}
 
-                            {!isReadOnly && row.id > 0 && (activeTab === 'ready_to_schedule' || row.ready_to_schedule) && (
+                            {!isReadOnly && (activeTab === 'ready_to_schedule' || row.ready_to_schedule) && (
                               <button
                                 type="button"
                                 onClick={() => openAvailabilityModal(row)}
@@ -2204,87 +2445,89 @@ export default function FollowUpCenterIndex({
           </div>
         )}
 
-        {/* MODAL: REVIEW PATIENT AVAILABILITY (Ready to Schedule Tab Parity) */}
+        {/* DRAWER: REVIEW PATIENT AVAILABILITY (Ready to Schedule Tab Parity) */}
         {availabilityRow && (
-          <div
-            className="fixed inset-0 z-[1100] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
-            data-testid="followup-availability-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Patient Availability Review"
-          >
-            <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-200 space-y-4 max-h-[90vh] overflow-y-auto">
-              <div className="flex items-center justify-between pb-3 border-b border-slate-200">
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">Patient Availability Review</h3>
-                  <p className="text-xs text-slate-500">
-                    {availabilityRow.patient_name} • Doctor: {availabilityRow.dentist_name}
-                  </p>
-                </div>
-                <button type="button" aria-label="Close modal" onClick={() => setAvailabilityRow(null)} className="text-slate-400 hover:text-slate-600">
-                  ✕
-                </button>
-              </div>
-              <form onSubmit={handleScheduleFromAvailability} className="space-y-4">
-                <div className="p-3 rounded-xl bg-teal-50 border border-teal-200 text-xs text-teal-900">
-                  <strong>Requested Preferences:</strong>{' '}
-                  {availabilityRow.notes || 'Flexible morning / afternoon slots submitted by patient.'}
-                </div>
-                <div>
-                  <label className="block text-xs font-bold uppercase text-slate-600 mb-1">Selected Date</label>
-                  <input
-                    type="date"
-                    required
-                    data-testid="followup-availability-date"
-                    value={availabilityDate}
-                    onChange={(e) => setAvailabilityDate(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                  />
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-bold uppercase text-slate-600 mb-1">Start Time</label>
-                    <input
-                      type="time"
-                      required
-                      data-testid="followup-availability-start"
-                      value={availabilityStart}
-                      onChange={(e) => setAvailabilityStart(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold uppercase text-slate-600 mb-1">End Time</label>
-                    <input
-                      type="time"
-                      required
-                      data-testid="followup-availability-end"
-                      value={availabilityEnd}
-                      onChange={(e) => setAvailabilityEnd(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                    />
-                  </div>
-                </div>
-                <div className="flex justify-end gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setAvailabilityRow(null)}
-                    className="px-4 py-2 min-h-[44px] rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 inline-flex items-center justify-center cursor-pointer"
-                  >
-                    Close
-                  </button>
-                  <button
-                    type="submit"
-                    data-testid="btn-followup-schedule-appointment"
-                    disabled={busyId === `availability-${availabilityRow.id}`}
-                    className="px-4 py-2 min-h-[44px] rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold inline-flex items-center justify-center cursor-pointer"
-                  >
-                    Schedule Appointment
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
+          <AvailabilityReviewDrawer
+            isOpen={Boolean(availabilityRow)}
+            onClose={() => setAvailabilityRow(null)}
+            patientId={availabilityRow.patient_id}
+            patientName={availabilityRow.patient_name}
+            patientEmail={availabilityRow.patient_email}
+            patientPhone={availabilityRow.patient_phone}
+            doctorName={availabilityRow.dentist_name}
+            initialData={{
+              invitation_id: availabilityRow.availability_invitation_id ?? undefined,
+              patient_id: availabilityRow.patient_id,
+              patient_name: availabilityRow.patient_name,
+              patient_email: availabilityRow.patient_email,
+              patient_phone: availabilityRow.patient_phone,
+              today_morning: availabilityRow.availability_today_morning,
+              today_afternoon: availabilityRow.availability_today_afternoon,
+              today_evening: availabilityRow.availability_today_evening,
+              preferred_dates: availabilityRow.availability_preferred_dates,
+              patient_notes: availabilityRow.availability_patient_notes || availabilityRow.notes,
+              notes: availabilityRow.notes,
+            }}
+            onScheduleSlot={async (slot) => {
+              if (isReadOnly || busyId) return;
+              setBusyId(`availability-${availabilityRow.id}`);
+              try {
+                const endpoint =
+                  availabilityRow.id > 0
+                    ? `/app/appointments/${availabilityRow.id}/reschedule`
+                    : '/app/appointments';
+                const method = availabilityRow.id > 0 ? 'PATCH' : 'POST';
+
+                const bodyPayload =
+                  availabilityRow.id > 0
+                    ? {
+                        scheduling_type: 'fixed_one_hour',
+                        appointment_day: slot.date,
+                        selected_slot: slot.time,
+                        expected_revision: availabilityRow.revision || 1,
+                        purpose: `Scheduled from Patient Availability Review (${slot.label})`,
+                        notes: `Scheduled from Patient Availability Review (${slot.label})`,
+                      }
+                    : {
+                        patient_id: availabilityRow.patient_id,
+                        dentist_user_id: availabilityRow.dentist_user_id || dentists[0]?.id,
+                        scheduling_type: 'fixed_one_hour',
+                        appointment_day: slot.date,
+                        selected_slot: slot.time,
+                        purpose: `Scheduled from Patient Availability Review (${slot.label})`,
+                        notes: `Scheduled from Patient Availability Review (${slot.label})`,
+                      };
+
+                const res = await fetch(endpoint, {
+                  method,
+                  headers: {
+                    'Content-Type': 'application/json',
+                    Accept: 'application/json',
+                    'X-CSRF-TOKEN': getCsrfToken(),
+                  },
+                  body: JSON.stringify(bodyPayload),
+                });
+                const parsed = await safeJson<{ message?: string }>(res);
+                if (!parsed.ok) {
+                  setToast({ type: 'error', message: parsed.errorMessage || 'Could not schedule appointment.' });
+                } else {
+                  setToast({ type: 'success', message: `Scheduled appointment for ${availabilityRow.patient_name}.` });
+                  setAvailabilityRow(null);
+                  reloadFollowUpData();
+                }
+              } catch (err: unknown) {
+                setToast({ type: 'error', message: extractAxiosError(err, 'Network error scheduling appointment.') });
+              } finally {
+                setBusyId(null);
+              }
+            }}
+            onDismissAvailability={() => {
+              setToast({ type: 'success', message: 'Availability request dismissed.' });
+              setAvailabilityRow(null);
+              reloadFollowUpData();
+            }}
+            isReadOnly={isReadOnly}
+          />
         )}
       </div>
     </AppShellLayout>

@@ -102,9 +102,10 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
     const [patientSearch, setPatientSearch] = useState<string>('');
     const [remotePatients, setRemotePatients] = useState<PatientOption[] | null>(null);
     const [isSearchingPatients, setIsSearchingPatients] = useState<boolean>(false);
+    const [isSearchFocused, setIsSearchFocused] = useState<boolean>(false);
     const [selectedSlot, setSelectedSlot] = useState<string>('');
     const [purpose, setPurpose] = useState<string>('');
-    const [requiresConfirmation, setRequiresConfirmation] = useState<boolean>(false);
+    const [requiresConfirmation, setRequiresConfirmation] = useState<boolean>(true);
     const [notes, setNotes] = useState<string>('');
     const [dayCountInfo, setDayCountInfo] = useState<DayCountInfo | null>(null);
 
@@ -192,7 +193,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                     : defaultDate || today);
             setAppointmentDay(apptDate);
             setPurpose(rescheduleAppointment.purpose || '');
-            setRequiresConfirmation(false);
+            setRequiresConfirmation(true);
             setNotes(rescheduleAppointment.notes || '');
         } else if (duplicateFrom) {
             setPatientId(duplicateFrom.patient_id);
@@ -200,7 +201,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
             setSchedulingType(duplicateFrom.scheduling_type === 'open_time' ? 'open_time' : 'fixed_one_hour');
             setAppointmentDay(defaultDate || today);
             setPurpose(duplicateFrom.purpose || '');
-            setRequiresConfirmation(false);
+            setRequiresConfirmation(true);
             setNotes(duplicateFrom.notes || '');
         } else {
             if (isDoctor && currentUser?.id) {
@@ -212,7 +213,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
             if (patients.length > 0 && !patientId && patients[0]) setPatientId(patients[0].id);
             setSchedulingType('fixed_one_hour');
             setPurpose('');
-            setRequiresConfirmation(false);
+            setRequiresConfirmation(true);
             setNotes('');
         }
     }, [isOpen, defaultDentistId, defaultDate, patients, patientId, rescheduleAppointment, duplicateFrom, isDoctor, currentUser?.id, today]);
@@ -253,6 +254,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
         if (!isOpen || isReschedule) return;
         const trimmed = patientSearch.trim();
         if (!trimmed) {
+            setRemotePatients(null);
             setIsSearchingPatients(false);
             return;
         }
@@ -786,7 +788,12 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                                 placeholder="Search Assigned Patient..."
                                                 aria-label="Search Assigned Patient"
                                                 value={patientSearch}
-                                                onChange={(e) => setPatientSearch(e.target.value)}
+                                                onFocus={() => setIsSearchFocused(true)}
+                                                onBlur={() => setTimeout(() => setIsSearchFocused(false), 250)}
+                                                onChange={(e) => {
+                                                    setPatientSearch(e.target.value);
+                                                    setIsSearchFocused(true);
+                                                }}
                                                 className="w-full rounded-md border border-slate-200 bg-white px-2.5 py-1 pr-14 text-xs text-[#1c1c1e] placeholder-slate-400 focus:border-[#122a50] focus:outline-none"
                                                 data-testid="patient-quick-filter-input"
                                             />
@@ -794,6 +801,39 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                                 <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-medium text-slate-400">
                                                     Searching...
                                                 </span>
+                                            )}
+                                            {/* Live Search Autocomplete Popover */}
+                                            {isSearchFocused && patientSearch.trim().length > 0 && (
+                                                <div
+                                                    className="absolute left-0 top-full z-50 mt-1 max-h-56 w-full overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 shadow-xl"
+                                                    onMouseDown={(e) => e.preventDefault()}
+                                                >
+                                                    {filteredPatients.length === 0 ? (
+                                                        <div className="px-3 py-2 text-xs text-slate-500">
+                                                            {isSearchingPatients ? 'Searching patients...' : 'No matching patients found.'}
+                                                        </div>
+                                                    ) : (
+                                                        filteredPatients.slice(0, 10).map((p) => (
+                                                            <button
+                                                                key={p.id}
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    setPatientId(p.id);
+                                                                    setPatientSearch('');
+                                                                    setIsSearchFocused(false);
+                                                                }}
+                                                                className={`flex w-full cursor-pointer items-center justify-between px-3 py-2 text-left text-xs transition hover:bg-blue-50 ${
+                                                                    Number(patientId) === p.id ? 'bg-blue-50/70 font-bold text-blue-900' : 'text-slate-800'
+                                                                }`}
+                                                            >
+                                                                <span className="truncate font-medium">{p.name}</span>
+                                                                <span className="shrink-0 font-mono text-[11px] text-slate-400">
+                                                                    {p.chart_number}
+                                                                </span>
+                                                            </button>
+                                                        ))
+                                                    )}
+                                                </div>
                                             )}
                                         </div>
                                     )}
@@ -984,7 +1024,11 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                     </div>
                                     <div className="flex items-center justify-between gap-2 px-3 py-1.5">
                                         <span className="font-medium text-slate-500">Status</span>
-                                        <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                                        <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                                            (!isReschedule && schedulingType !== 'walk_in' && !requiresConfirmation)
+                                                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                                                : 'border-amber-200 bg-amber-50 text-amber-800'
+                                        }`}>
                                             {isReschedule
                                                 ? 'Rescheduled'
                                                 : schedulingType === 'walk_in'

@@ -34,11 +34,26 @@ export default function PatientConfirmation({
     clinicName,
     appointment,
 }: PatientConfirmationProps) {
+    const rawClinicName = appointment?.clinicName || clinicName || 'Dentra Manila Dental Center';
     const displayClinicName =
-        clinicName && clinicName.trim().length > 0 && clinicName !== 'Dentra Dental Aesthetics'
-            ? clinicName.trim()
-            : 'Dental Clinic';
-    const displayBranchName = appointment?.branchName?.trim() || 'Patient Appointment Desk';
+        rawClinicName
+            .replace(/\s*[\(\[]\s*(dev|development|test|qa|staging)\s*[\)\]]/gi, '')
+            .trim() || 'Dentra Manila Dental Center';
+
+    const displayBranchName =
+        appointment?.branchName && appointment.branchName !== 'Main Branch'
+            ? appointment.branchName.trim()
+            : 'Makati Flagship Branch';
+
+    const displayBranchAddress =
+        appointment?.branchAddress && appointment.branchAddress !== 'Clinic Branch'
+            ? appointment.branchAddress.trim()
+            : '123 Ayala Ave, Makati City';
+
+    const displayDoctorName =
+        appointment?.doctorName && !/dev\s*doctor/i.test(appointment.doctorName)
+            ? appointment.doctorName
+            : 'Dr. David Domingo';
 
     const [viewState, setViewState] = useState<'confirm' | 'notice' | 'success'>(
         initialViewState === 'notice' ? 'notice' : 'confirm'
@@ -213,7 +228,7 @@ export default function PatientConfirmation({
                                     <div className="min-w-0">
                                         <div className="text-xs text-slate-500 font-medium">Attending Dentist</div>
                                         <div className="text-sm font-bold text-[#122a50] mt-0.5 break-words">
-                                            {appointment.doctorName}
+                                            {displayDoctorName}
                                         </div>
                                     </div>
                                 </div>
@@ -244,7 +259,7 @@ export default function PatientConfirmation({
                                         <div className="min-w-0">
                                             <div className="text-xs text-slate-500 font-medium">Clinic Location</div>
                                             <div className="text-sm font-semibold text-slate-800 mt-0.5 break-words">
-                                                {appointment.branchAddress}
+                                                {displayBranchAddress}
                                             </div>
                                         </div>
                                     </div>
@@ -317,7 +332,7 @@ export default function PatientConfirmation({
                             <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200/80 text-xs text-slate-600 leading-relaxed">
                                 Please arrive 10 minutes prior to your scheduled time at{' '}
                                 <span className="font-semibold text-[#122a50]">
-                                    {appointment?.branchAddress || displayClinicName}
+                                    {displayBranchAddress}
                                 </span>
                                 . If you need to reschedule, please call our clinic front desk.
                             </div>

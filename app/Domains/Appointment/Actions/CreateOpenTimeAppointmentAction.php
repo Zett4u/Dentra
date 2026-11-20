@@ -252,11 +252,19 @@ class CreateOpenTimeAppointmentAction
             // S1-07.4: Transactional confirmation token & queued email delivery
             if ($initialStatus === 'pending_confirmation') {
                 $tokenData = $this->tokenService->createConfirmationToken($appointment, $actor->id);
-                SendAppointmentConfirmationEmailJob::dispatch(
-                    (int) $appointment->id,
-                    (int) $tokenData['token_id'],
-                    (string) $tokenData['raw_token'],
-                    $tenantId
+                DB::afterCommit(function () use ($appointment, $tokenData, $tenantId) {
+                    SendAppointmentConfirmationEmailJob::dispatch(
+                        (int) $appointment->id,
+                        (int) $tokenData['token_id'],
+                        (string) $tokenData['raw_token'],
+                        $tenantId
+                    );
+                });
+            } else {
+                app(\App\Domains\Notification\Services\TransactionalEmailService::class)->dispatchAppointmentEmail(
+                    $appointment,
+                    'appointment.confirmed',
+                    $actor->id
                 );
             }
 

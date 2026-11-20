@@ -698,7 +698,7 @@ describe('S1-07.1 Legacy-First Appointment Calendar & Scheduling UI', () => {
         fireEvent.change(screen.getByTestId('appointment-purpose-input'), {
             target: { value: 'Root Canal Therapy' },
         });
-        fireEvent.click(screen.getByTestId('requires-confirmation-toggle'));
+        expect(screen.getByTestId('requires-confirmation-toggle')).toBeChecked();
         fireEvent.change(screen.getByLabelText(/Appointment Time Slot/i), {
             target: { value: '10:00:00' },
         });
@@ -831,7 +831,6 @@ describe('S1-07.1 Legacy-First Appointment Calendar & Scheduling UI', () => {
             expect(screen.getByTestId('quickViewSuccessAlert')).toHaveTextContent('Reminder queued.');
         });
 
-        fireEvent.click(screen.getByTestId('btnQuickViewMore'));
         fireEvent.click(screen.getByTestId('btnQuickViewDuplicate'));
         expect(onDuplicateMock).toHaveBeenCalledTimes(1);
 
@@ -887,10 +886,9 @@ describe('S1-07.1 Legacy-First Appointment Calendar & Scheduling UI', () => {
 
         await waitFor(() => {
             expect(screen.getByText('Dental Prophylaxis')).toBeInTheDocument();
-            expect(screen.getByTestId('btnQuickViewMore')).toBeInTheDocument();
+            expect(screen.getByTestId('btnQuickViewDuplicate')).toBeInTheDocument();
         });
 
-        fireEvent.click(screen.getByTestId('btnQuickViewMore'));
         fireEvent.click(screen.getByTestId('btnQuickViewDuplicate'));
 
         await waitFor(() => {

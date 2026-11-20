@@ -30,9 +30,9 @@ class StoreQueueTicketRequest extends FormRequest
             return true;
         }
 
-        // Strict legacy DCC parity: allow a doctor without queue.manage to directly check in
-        // ONLY their own scheduled appointment in the active tenant and branch (never walk-ins
-        // and never another dentist's appointment).
+        // Strict legacy DCC parity: allow a doctor without queue.manage to:
+        // 1. Directly admit a walk-in assigned to their own chair in DCC
+        // 2. Directly check in their own scheduled or unassigned branch appointment
         if ($tenantContext->getRole() !== 'doctor') {
             return false;
         }
@@ -41,20 +41,20 @@ class StoreQueueTicketRequest extends FormRequest
             return false;
         }
 
-        if (
-            $this->boolean('is_walk_in')
-            || $this->filled('walk_in_intake_id')
-            || $this->input('queue_type') === 'walk_in'
-        ) {
+        $dentistUserId = $this->filled('dentist_user_id') ? (int) $this->input('dentist_user_id') : null;
+        if ($dentistUserId !== null && $dentistUserId !== (int) $user->id) {
             return false;
         }
 
+        // Direct chairside walk-in admittance for the doctor's own chair in DCC
+        $isWalkIn = $this->boolean('is_walk_in') || $this->input('queue_type') === 'walk_in';
         $appointmentId = $this->integer('appointment_id');
-        if ($appointmentId <= 0) {
-            return false;
-        }
 
-        if ($this->filled('dentist_user_id') && (int) $this->input('dentist_user_id') !== (int) $user->id) {
+        if ($appointmentId <= 0) {
+            if ($isWalkIn && $dentistUserId === (int) $user->id && ! $this->filled('walk_in_intake_id')) {
+                return true;
+            }
+
             return false;
         }
 
@@ -62,7 +62,10 @@ class StoreQueueTicketRequest extends FormRequest
             ->where('id', $appointmentId)
             ->where('tenant_id', $tenantContext->getTenantId())
             ->where('branch_id', $branchContext->getBranchId())
-            ->where('dentist_user_id', (int) $user->id);
+            ->where(function ($query) use ($user) {
+                $query->where('dentist_user_id', (int) $user->id)
+                    ->orWhereNull('dentist_user_id');
+            });
 
         if ($this->filled('patient_id')) {
             $appointmentQuery->where('patient_id', $this->integer('patient_id'));

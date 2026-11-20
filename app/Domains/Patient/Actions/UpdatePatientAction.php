@@ -101,13 +101,13 @@ class UpdatePatientAction
                         }
                     }
 
-                    $currentValue = $patient->{$attr};
+                    $currentValue = $lockedPatient->{$attr};
                     if ($currentValue instanceof \DateTimeInterface) {
                         $currentValue = $currentValue->format('Y-m-d');
                     }
 
                     if ($newValue !== $currentValue) {
-                        $patient->{$attr} = $newValue;
+                        $lockedPatient->{$attr} = $newValue;
                         $changedFields[] = $attr;
                     }
                 }
@@ -117,12 +117,12 @@ class UpdatePatientAction
             if (array_key_exists('phone', $data) && ! empty($data['phone'])) {
                 $rawPhone = (string) $data['phone'];
                 $normalizedNewPhone = $this->phoneNormalizer->normalize($rawPhone, 'PH');
-                $currentDecryptedPhone = $this->cryptoService->decryptPhone($patient->phone_ciphertext);
+                $currentDecryptedPhone = $this->cryptoService->decryptPhone($lockedPatient->phone_ciphertext);
 
                 if ($normalizedNewPhone !== $currentDecryptedPhone) {
                     $phoneCrypto = $this->cryptoService->encryptPhone($normalizedNewPhone);
-                    $patient->phone_ciphertext = $phoneCrypto['ciphertext'];
-                    $patient->phone_lookup_hmac = $phoneCrypto['hmac'];
+                    $lockedPatient->phone_ciphertext = $phoneCrypto['ciphertext'];
+                    $lockedPatient->phone_lookup_hmac = $phoneCrypto['hmac'];
                     $changedFields[] = 'phone';
                 }
             }
@@ -130,18 +130,18 @@ class UpdatePatientAction
             // Sensitive Field 2: Email (AES-256-GCM + HMAC blind index)
             if (array_key_exists('email', $data)) {
                 $rawEmail = $data['email'] !== null ? strtolower(trim((string) $data['email'])) : '';
-                $currentDecryptedEmail = $this->cryptoService->decryptEmail($patient->email_ciphertext);
+                $currentDecryptedEmail = $this->cryptoService->decryptEmail($lockedPatient->email_ciphertext);
 
                 if ($rawEmail === '') {
-                    if ($patient->email_ciphertext !== null) {
-                        $patient->email_ciphertext = null;
-                        $patient->email_lookup_hmac = null;
+                    if ($lockedPatient->email_ciphertext !== null) {
+                        $lockedPatient->email_ciphertext = null;
+                        $lockedPatient->email_lookup_hmac = null;
                         $changedFields[] = 'email';
                     }
                 } elseif ($rawEmail !== strtolower((string) $currentDecryptedEmail)) {
                     $emailCrypto = $this->cryptoService->encryptEmail($rawEmail);
-                    $patient->email_ciphertext = $emailCrypto['ciphertext'];
-                    $patient->email_lookup_hmac = $emailCrypto['hmac'];
+                    $lockedPatient->email_ciphertext = $emailCrypto['ciphertext'];
+                    $lockedPatient->email_lookup_hmac = $emailCrypto['hmac'];
                     $changedFields[] = 'email';
                 }
             }
@@ -149,18 +149,18 @@ class UpdatePatientAction
             // Sensitive Field 3: Emergency Contact Phone (AES-256-GCM)
             if (array_key_exists('emergency_contact_phone', $data)) {
                 $rawEmergencyPhone = $data['emergency_contact_phone'] !== null ? trim((string) $data['emergency_contact_phone']) : '';
-                $currentDecryptedEmergencyPhone = $this->cryptoService->decryptEmergencyPhone($patient->emergency_contact_phone_ciphertext);
+                $currentDecryptedEmergencyPhone = $this->cryptoService->decryptEmergencyPhone($lockedPatient->emergency_contact_phone_ciphertext);
 
                 if ($rawEmergencyPhone === '') {
-                    if ($patient->emergency_contact_phone_ciphertext !== null) {
-                        $patient->emergency_contact_phone_ciphertext = null;
+                    if ($lockedPatient->emergency_contact_phone_ciphertext !== null) {
+                        $lockedPatient->emergency_contact_phone_ciphertext = null;
                         $changedFields[] = 'emergency_contact_phone';
                     }
                 } else {
                     $normalizedEmergencyPhone = $this->phoneNormalizer->normalize($rawEmergencyPhone, 'PH');
                     if ($normalizedEmergencyPhone !== $currentDecryptedEmergencyPhone) {
                         $emergencyCrypto = $this->cryptoService->encryptEmergencyPhone($normalizedEmergencyPhone);
-                        $patient->emergency_contact_phone_ciphertext = $emergencyCrypto['ciphertext'];
+                        $lockedPatient->emergency_contact_phone_ciphertext = $emergencyCrypto['ciphertext'];
                         $changedFields[] = 'emergency_contact_phone';
                     }
                 }
@@ -169,16 +169,16 @@ class UpdatePatientAction
             // Persist changes if any attributes modified
             if (! empty($changedFields)) {
                 try {
-                    $patient->save();
+                    $lockedPatient->save();
 
                     // Advance updated_at by at least 1 second to ensure atomic concurrency detection even within the same second
                     $now = now()->startOfSecond();
-                    $currentSecond = $patient->updated_at?->copy()->startOfSecond();
+                    $currentSecond = $lockedPatient->updated_at?->copy()->startOfSecond();
                     if ($currentSecond && $now->lessThanOrEqualTo($currentSecond)) {
                         $now = $currentSecond->copy()->addSecond();
                     }
-                    DB::table('patients')->where('id', $patient->id)->update(['updated_at' => $now]);
-                    $patient->updated_at = $now;
+                    DB::table('patients')->where('id', $lockedPatient->id)->update(['updated_at' => $now]);
+                    $lockedPatient->updated_at = $now;
                 } catch (UniqueConstraintViolationException $e) {
                     if (str_contains($e->getMessage(), 'uq_patients_tenant_email_hmac')) {
                         throw ValidationException::withMessages([
@@ -196,7 +196,7 @@ class UpdatePatientAction
                         action: 'patient.duplicate_override',
                         tenantId: $tenantId,
                         resourceType: 'patient',
-                        resourceId: (int) $patient->id,
+                        resourceId: (int) $lockedPatient->id,
                         context: [
                             'override_reason' => (string) ($data['duplicate_override_reason'] ?? ''),
                             'candidate_hash' => (string) ($data['duplicate_candidate_hash'] ?? ''),
@@ -212,9 +212,9 @@ class UpdatePatientAction
                     action: 'patient.updated',
                     tenantId: $tenantId,
                     resourceType: 'patient',
-                    resourceId: (int) $patient->id,
+                    resourceId: (int) $lockedPatient->id,
                     context: [
-                        'chart_number' => (string) $patient->chart_number,
+                        'chart_number' => (string) $lockedPatient->chart_number,
                         'branch_id' => $branchContext?->getBranchId(),
                         'changed_fields' => $changedFields,
                     ]
@@ -222,7 +222,7 @@ class UpdatePatientAction
             }
 
             // Return fresh, decrypted, authorized profile payload
-            return $this->profileService->getProfile($patient->fresh(), $actor, $tenantContext, $branchContext);
+            return $this->profileService->getProfile($lockedPatient->fresh(), $actor, $tenantContext, $branchContext);
         });
     }
 }

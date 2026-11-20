@@ -209,6 +209,8 @@
 div[role="dialog"][data-date] .fc-dentra-event-dot,
 .dentra-calendar-container [class*="fc-classic-lNM"],
 .dentra-calendar-container [class*="fc-classic-AAA"],
+.dentra-calendar-container .fc-dentra-event [class*="fc-classic-rif"],
+.dentra-calendar-container .fc-dentra-event [class*="fc-classic-lMo"],
 .fc-popover [class*="fc-classic-lNM"],
 .fc-dentra-popover [class*="fc-classic-lNM"] {
     display: none !important;

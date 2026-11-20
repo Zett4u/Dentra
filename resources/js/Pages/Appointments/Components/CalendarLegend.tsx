@@ -2,12 +2,14 @@ import React from 'react';
 
 export const CalendarLegend: React.FC = () => {
     const legends = [
-        { label: 'Scheduled', color: 'bg-[#354a78]' },
-        { label: 'Confirmed', color: 'bg-[#2897b3]' },
-        { label: 'In Progress', color: 'bg-[#c5a059]' },
-        { label: 'Completed', color: 'bg-[#10b981]' },
-        { label: 'Cancelled', color: 'bg-gray-400' },
-        { label: 'No-Show', color: 'bg-[#f43f5e]' },
+        { label: 'Pending Confirmation', color: 'bg-[#f59e0b]' },
+        { label: 'Confirmed', color: 'bg-[#10b981]' },
+        { label: 'Checked In', color: 'bg-[#0284c7]' },
+        { label: 'In Treatment', color: 'bg-[#8b5cf6]' },
+        { label: 'Needs Reschedule', color: 'bg-[#f97316]' },
+        { label: 'Completed', color: 'bg-[#06b6d4]' },
+        { label: 'Cancelled', color: 'bg-[#94a3b8]' },
+        { label: 'No-Show', color: 'bg-[#ef4444]' },
     ];
 
     return (

@@ -1,0 +1,36 @@
+Appointment Confirmation Request
+================================
+
+Hello {{ $patientName }},
+
+Your appointment at {{ $clinicName }} has been reserved. Please confirm your booking to secure your operatory slot.
+
+APPOINTMENT SCHEDULE DETAILS
+----------------------------
+- Clinic: {{ $clinicName }}@if(!empty($branchName)) ({{ $branchName }})@endif
+- Schedule: {{ $dateLabel }}
+@if(!empty($doctorName))- Attending Dentist: {{ $doctorName }}
+@endif
+@if(!empty($purpose))- Purpose: {{ $purpose }}
+@endif
+
+CONFIRM YOUR APPOINTMENT:
+{{ $confirmationUrl }}
+@if(!empty($expiresAtLabel))
+(This confirmation link expires on {{ $expiresAtLabel }}.)
+@endif
+
+Need to reschedule? Please contact {{ $clinicName }} directly.
+
+Warm regards,
+{{ $clinicName }}
+@if(!empty($branchName)){{ $branchName }}
+@endif
+@if(!empty($clinicAddress)){{ $clinicAddress }}
+@endif
+@if(!empty($clinicPhone))Tel: {{ $clinicPhone }}
+@endif
+@if(!empty($replyToEmail))Email: {{ $replyToEmail }}
+@endif
+
+(c) {{ date('Y') }} {{ $clinicName }}. Confidential clinical communication.

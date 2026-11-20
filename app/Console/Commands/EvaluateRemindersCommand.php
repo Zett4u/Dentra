@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Domains\Appointment\Services\AutomatedAppointmentReminderService;
 use App\Domains\Reminder\Contracts\ReminderEngineInterface;
 use Illuminate\Console\Command;
 
@@ -21,13 +22,14 @@ class EvaluateRemindersCommand extends Command
      */
     protected $description = 'Evaluate due patient reminder instances and schedule delivery attempts';
 
-    public function handle(ReminderEngineInterface $reminderEngine): int
+    public function handle(ReminderEngineInterface $reminderEngine, AutomatedAppointmentReminderService $autoReminderService): int
     {
         $this->info('Evaluating due appointment reminders...');
 
         $dispatched = $reminderEngine->evaluateDueReminders();
+        $autoDispatched = $autoReminderService->evaluateAutomatedReminders();
 
-        $this->info("Completed reminder evaluation. Dispatched: {$dispatched} reminder instance(s).");
+        $this->info("Completed reminder evaluation. Dispatched: {$dispatched} reminder instance(s), {$autoDispatched} milestone automated email(s).");
 
         return self::SUCCESS;
     }

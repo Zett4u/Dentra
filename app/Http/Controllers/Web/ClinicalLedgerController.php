@@ -209,7 +209,7 @@ class ClinicalLedgerController extends Controller
             'rows.*.tooth_number' => ['nullable', 'string', 'max:30'],
             'rows.*.finding' => ['required', 'string', 'max:500'],
             'rows.*.remarks' => ['nullable', 'string', 'max:500'],
-            'rows.*.status' => ['nullable', 'string', 'in:planned,in_progress,completed,locked'],
+            'rows.*.status' => ['nullable', 'string', 'in:planned,in_progress,completed,locked,pending,partial,scheduled'],
             'rows.*.fee' => ['required', 'numeric', 'min:0'],
             'rows.*.discount_amount' => ['nullable', 'numeric', 'min:0'],
             'rows.*.paid_amount' => ['nullable', 'numeric', 'min:0'],

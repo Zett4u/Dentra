@@ -32,7 +32,8 @@ class RecordPackagePaymentAction
         int $userId,
         string $remarks = '',
         string $paymentMethod = 'cash',
-        ?int $visitId = null
+        ?int $visitId = null,
+        ?string $idempotencyKey = null
     ): PackagePayment {
         $tenantId = (int) TenantContext::require()->getTenantId();
         $branchId = (int) BranchContext::require()->getBranchId();
@@ -43,7 +44,7 @@ class RecordPackagePaymentAction
             ]);
         }
 
-        return DB::transaction(function () use ($tenantId, $branchId, $patientPackageId, $amount, $userId, $remarks, $paymentMethod, $visitId) {
+        return DB::transaction(function () use ($tenantId, $branchId, $patientPackageId, $amount, $userId, $remarks, $paymentMethod, $visitId, $idempotencyKey) {
             /** @var PatientPackage $patientPackage */
             $patientPackage = PatientPackage::where('tenant_id', $tenantId)
                 ->with('package')
@@ -66,6 +67,20 @@ class RecordPackagePaymentAction
             if ($amount > $currentBalance) {
                 throw ValidationException::withMessages([
                     'amount' => "Payment amount (₱" . number_format($amount, 2) . ") cannot exceed remaining balance (₱" . number_format($currentBalance, 2) . ").",
+                ]);
+            }
+
+            // Rapid duplicate-submission guard (15-second window)
+            $recentDuplicate = PackagePayment::where('patient_package_id', $patientPackage->id)
+                ->where('recorded_by_user_id', $userId)
+                ->where('amount_paid', $amount)
+                ->where('status', '!=', 'voided')
+                ->where('created_at', '>=', now()->subSeconds(15))
+                ->first();
+
+            if ($recentDuplicate) {
+                throw ValidationException::withMessages([
+                    'amount' => 'Duplicate package payment detected. Please wait before retrying.',
                 ]);
             }
 
@@ -138,6 +153,7 @@ class RecordPackagePaymentAction
                 'new_payment_status' => 'paid',
                 'recorded_by_user_id' => $userId,
                 'reason' => "Package Installment: {$remarksClean}",
+                'notes' => $idempotencyKey ? "[idempotency:{$idempotencyKey}]" : null,
                 'recorded_at' => now(),
             ]);
 

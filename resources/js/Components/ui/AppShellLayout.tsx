@@ -26,42 +26,43 @@ export interface AppShellLayoutProps {
     navigation?: NavigationModel | null;
     effectiveAccess?: EffectiveAccessProjection | null;
     hideBottomNav?: boolean;
+    contentClassName?: string;
     activeSection?:
-        | 'home'
-        | 'more'
-        | 'foundation'
-        | 'dashboard'
-        | 'overview'
-        | 'patients'
-        | 'calendar'
-        | 'reception'
-        | 'dcc'
-        | 'follow-up'
-        | 'packages'
-        | 'billing'
-        | 'audit'
-        | 'admin-dashboard'
-        | 'admin-staff'
-        | 'admin-team'
-        | 'admin-invitations'
-        | 'admin-doctors'
-        | 'admin-schedules'
-        | 'admin-staff-matrix'
-        | 'admin-branches'
-        | 'admin-roles'
-        | 'admin-reports'
-        | 'admin-settings'
-        | 'admin-preferences'
-        | 'admin-exports'
-        | 'platform-integrations'
-        | 'platform-overview'
-        | 'platform-connection'
-        | 'platform-monitoring'
-        | 'platform-accounts'
-        | 'platform-clinics'
-        | 'platform-support'
-        | 'platform-audit'
-        | 'platform-settings';
+    | 'home'
+    | 'more'
+    | 'foundation'
+    | 'dashboard'
+    | 'overview'
+    | 'patients'
+    | 'calendar'
+    | 'reception'
+    | 'dcc'
+    | 'follow-up'
+    | 'packages'
+    | 'billing'
+    | 'audit'
+    | 'admin-dashboard'
+    | 'admin-staff'
+    | 'admin-team'
+    | 'admin-invitations'
+    | 'admin-doctors'
+    | 'admin-schedules'
+    | 'admin-staff-matrix'
+    | 'admin-branches'
+    | 'admin-roles'
+    | 'admin-reports'
+    | 'admin-settings'
+    | 'admin-preferences'
+    | 'admin-exports'
+    | 'platform-integrations'
+    | 'platform-overview'
+    | 'platform-connection'
+    | 'platform-monitoring'
+    | 'platform-accounts'
+    | 'platform-clinics'
+    | 'platform-support'
+    | 'platform-audit'
+    | 'platform-settings';
     title?: string;
     subtitle?: string;
     children: React.ReactNode;
@@ -105,6 +106,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
     activeSection = 'foundation',
     title,
     hideBottomNav,
+    contentClassName,
     children,
 }) => {
     const page = usePage<SharedInertiaProps>();
@@ -322,55 +324,55 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
         (activeSection === 'home'
             ? 'Home'
             : activeSection === 'more'
-              ? 'More'
-              : activeSection === 'patients'
-                ? 'Patient Records'
-                : activeSection === 'calendar'
-                  ? 'Calendar'
-                  : activeSection === 'follow-up'
-                    ? 'Follow-Up Center'
-                    : activeSection === 'billing'
-                      ? 'Billing & Settlements'
-                      : activeSection === 'packages'
-                        ? 'Clinic Packages'
-                        : activeSection === 'audit'
-                          ? 'Audit & Activity Logs'
-                          : activeSection === 'admin-dashboard'
-                            ? 'Clinic Admin Dashboard'
-                            : activeSection === 'admin-staff' ||
-                                activeSection === 'admin-team' ||
-                                activeSection === 'admin-invitations' ||
-                                activeSection === 'admin-staff-matrix'
-                              ? 'Staff Management'
-                              : activeSection === 'admin-doctors'
-                                ? 'Doctors & Verification'
-                                : activeSection === 'admin-schedules'
-                                  ? 'Workforce Schedules'
-                                  : activeSection === 'admin-branches'
-                                    ? 'Branch Management'
-                                    : activeSection === 'admin-roles'
-                                      ? 'Roles & Permissions'
-                                      : activeSection === 'admin-reports' || activeSection === 'admin-exports'
-                                        ? 'Management Reports'
-                                        : activeSection === 'admin-settings' || activeSection === 'admin-preferences'
-                                          ? 'Clinic Settings'
-                                          : activeSection === 'platform-overview'
-                                            ? 'Platform Overview'
-                                            : activeSection === 'platform-connection' || activeSection === 'platform-integrations'
-                                              ? 'Xoftware X Connection'
-                                              : activeSection === 'platform-monitoring'
-                                                ? 'DENTRA Monitoring'
-                                                : activeSection === 'platform-accounts'
-                                                  ? 'Account Management'
-                                                  : activeSection === 'platform-clinics'
-                                                    ? 'Clinics & Branches'
-                                                    : activeSection === 'platform-support'
-                                                      ? 'Support & Messages'
-                                                      : activeSection === 'platform-audit'
-                                                        ? 'Audit & Security'
-                                                        : activeSection === 'platform-settings'
-                                                          ? 'Platform Settings'
-                                                          : 'Dashboard');
+                ? 'More'
+                : activeSection === 'patients'
+                    ? 'Patient Records'
+                    : activeSection === 'calendar'
+                        ? 'Calendar'
+                        : activeSection === 'follow-up'
+                            ? 'Follow-Up Center'
+                            : activeSection === 'billing'
+                                ? 'Billing & Settlements'
+                                : activeSection === 'packages'
+                                    ? 'Clinic Packages'
+                                    : activeSection === 'audit'
+                                        ? 'Audit & Activity Logs'
+                                        : activeSection === 'admin-dashboard'
+                                            ? 'Clinic Admin Dashboard'
+                                            : activeSection === 'admin-staff' ||
+                                                activeSection === 'admin-team' ||
+                                                activeSection === 'admin-invitations' ||
+                                                activeSection === 'admin-staff-matrix'
+                                                ? 'Staff Management'
+                                                : activeSection === 'admin-doctors'
+                                                    ? 'Doctors & Verification'
+                                                    : activeSection === 'admin-schedules'
+                                                        ? 'Workforce Schedules'
+                                                        : activeSection === 'admin-branches'
+                                                            ? 'Branch Management'
+                                                            : activeSection === 'admin-roles'
+                                                                ? 'Roles & Permissions'
+                                                                : activeSection === 'admin-reports' || activeSection === 'admin-exports'
+                                                                    ? 'Management Reports'
+                                                                    : activeSection === 'admin-settings' || activeSection === 'admin-preferences'
+                                                                        ? 'Clinic Settings'
+                                                                        : activeSection === 'platform-overview'
+                                                                            ? 'Platform Overview'
+                                                                            : activeSection === 'platform-connection' || activeSection === 'platform-integrations'
+                                                                                ? 'Xoftware X Connection'
+                                                                                : activeSection === 'platform-monitoring'
+                                                                                    ? 'DENTRA Monitoring'
+                                                                                    : activeSection === 'platform-accounts'
+                                                                                        ? 'Account Management'
+                                                                                        : activeSection === 'platform-clinics'
+                                                                                            ? 'Clinics & Branches'
+                                                                                            : activeSection === 'platform-support'
+                                                                                                ? 'Support & Messages'
+                                                                                                : activeSection === 'platform-audit'
+                                                                                                    ? 'Audit & Security'
+                                                                                                    : activeSection === 'platform-settings'
+                                                                                                        ? 'Platform Settings'
+                                                                                                        : 'Dashboard');
 
     const userCaps = resolvedCapabilities || {};
     const isAdmin = resolvedEffectiveAccess
@@ -427,43 +429,43 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
     const desktopHomeHref = isPlatformOperator
         ? '/app/platform'
         : isAdmin && canSeeAdmin && canSeeDashboard
-          ? '/app/admin'
-          : isDoctor && canSeeDcc
-            ? '/app/dcc'
-            : canSeeReception
-              ? '/app/staff/dashboard'
-              : canSeeDashboard
-                ? '/app/foundation'
-                : canSeeCalendar
-                  ? '/app/calendar'
-                  : '/app/patients';
+            ? '/app/admin'
+            : isDoctor && canSeeDcc
+                ? '/app/dcc'
+                : canSeeReception
+                    ? '/app/staff/dashboard'
+                    : canSeeDashboard
+                        ? '/app/foundation'
+                        : canSeeCalendar
+                            ? '/app/calendar'
+                            : '/app/patients';
 
     const clinicalItems: SidebarNavItem[] = [
         ...(canSeeDashboard
             ? [
-                  {
-                      id: 'home',
-                      label: 'Home',
-                      href: '/app/home',
-                      icon: 'bi-house-door',
-                      active: activeSection === 'home',
-                      implemented: true,
-                      mobileOnly: true,
-                  },
-              ]
+                {
+                    id: 'home',
+                    label: 'Home',
+                    href: '/app/home',
+                    icon: 'bi-house-door',
+                    active: activeSection === 'home',
+                    implemented: true,
+                    mobileOnly: true,
+                },
+            ]
             : []),
         ...(!isAdmin && canSeeDashboard
             ? [
-                  {
-                      id: 'dashboard',
-                      label: 'Dashboard',
-                      href: isDoctor ? '/app/dcc' : '/app/foundation',
-                      icon: 'bi-speedometer2',
-                      active: isNonAdminDashboardActive,
-                      implemented: true,
-                      mobileOnly: true,
-                  },
-              ]
+                {
+                    id: 'dashboard',
+                    label: 'Dashboard',
+                    href: isDoctor ? '/app/dcc' : '/app/foundation',
+                    icon: 'bi-speedometer2',
+                    active: isNonAdminDashboardActive,
+                    implemented: true,
+                    mobileOnly: true,
+                },
+            ]
             : []),
         ...(canSeeReception ? [{ id: 'reception', label: 'Reception', href: '/app/staff/dashboard', icon: 'bi-clipboard2-pulse', active: activeSection === 'reception', implemented: true }] : []),
         ...(canSeeDcc ? [{ id: 'dcc', label: 'Doctor Command Center', href: '/app/dcc', icon: 'bi-hospital', active: activeSection === 'dcc', implemented: true }] : []),
@@ -480,160 +482,160 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
     const adminItems: SidebarNavItem[] = [
         ...(canSeeAdmin
             ? [
-                  ...(canSeeDashboard
-                      ? [
-                            {
-                                id: 'dashboard',
-                                label: 'Admin Dashboard',
-                                href: '/app/admin',
-                                icon: 'bi-speedometer2',
-                                active: isAdminDashboardActive,
-                                implemented: true,
-                                mobileOnly: true,
-                            },
-                        ]
-                      : []),
-                  {
-                      id: 'admin-team',
-                      label: 'Staff Management',
-                      href: '/app/admin/staff',
-                      icon: 'bi-people',
-                      active:
-                          activeSection === 'admin-staff' ||
-                          activeSection === 'admin-team' ||
-                          activeSection === 'admin-invitations' ||
-                          activeSection === 'admin-staff-matrix',
-                      implemented: true,
-                  },
-                  {
-                      id: 'admin-doctors',
-                      label: 'Doctors & Verification',
-                      href: '/app/admin/doctors',
-                      icon: 'bi-person-badge',
-                      active: activeSection === 'admin-doctors',
-                      implemented: true,
-                  },
-                  {
-                      id: 'admin-schedules',
-                      label: 'Workforce Schedules',
-                      href: '/app/admin/schedules',
-                      icon: 'bi-calendar2-range',
-                      active: activeSection === 'admin-schedules',
-                      implemented: true,
-                  },
-                  {
-                      id: 'admin-branches',
-                      label: 'Branch Management',
-                      href: '/app/admin/branches',
-                      icon: 'bi-building',
-                      active: activeSection === 'admin-branches',
-                      implemented: true,
-                  },
-                  {
-                      id: 'admin-roles',
-                      label: 'Roles & Permissions',
-                      href: '/app/admin/roles',
-                      icon: 'bi-shield-lock',
-                      active: activeSection === 'admin-roles',
-                      implemented: true,
-                  },
-                  ...(canSeeReports
-                      ? [
-                            {
-                                id: 'admin-reports',
-                                label: 'Management Reports',
-                                href: '/app/admin/reports',
-                                icon: 'bi-bar-chart-line',
-                                active: activeSection === 'admin-reports' || activeSection === 'admin-exports',
-                                implemented: true,
-                            },
-                        ]
-                      : []),
-                  ...(canSeeSettings
-                      ? [
-                            {
-                                id: 'admin-settings',
-                                label: 'Clinic Settings',
-                                href: '/app/admin/settings',
-                                icon: 'bi-sliders2',
-                                active: activeSection === 'admin-settings' || activeSection === 'admin-preferences',
-                                implemented: true,
-                            },
-                        ]
-                      : []),
-              ]
+                ...(canSeeDashboard
+                    ? [
+                        {
+                            id: 'dashboard',
+                            label: 'Admin Dashboard',
+                            href: '/app/admin',
+                            icon: 'bi-speedometer2',
+                            active: isAdminDashboardActive,
+                            implemented: true,
+                            mobileOnly: true,
+                        },
+                    ]
+                    : []),
+                {
+                    id: 'admin-team',
+                    label: 'Staff Management',
+                    href: '/app/admin/staff',
+                    icon: 'bi-people',
+                    active:
+                        activeSection === 'admin-staff' ||
+                        activeSection === 'admin-team' ||
+                        activeSection === 'admin-invitations' ||
+                        activeSection === 'admin-staff-matrix',
+                    implemented: true,
+                },
+                {
+                    id: 'admin-doctors',
+                    label: 'Doctors & Verification',
+                    href: '/app/admin/doctors',
+                    icon: 'bi-person-badge',
+                    active: activeSection === 'admin-doctors',
+                    implemented: true,
+                },
+                {
+                    id: 'admin-schedules',
+                    label: 'Workforce Schedules',
+                    href: '/app/admin/schedules',
+                    icon: 'bi-calendar2-range',
+                    active: activeSection === 'admin-schedules',
+                    implemented: true,
+                },
+                {
+                    id: 'admin-branches',
+                    label: 'Branch Management',
+                    href: '/app/admin/branches',
+                    icon: 'bi-building',
+                    active: activeSection === 'admin-branches',
+                    implemented: true,
+                },
+                {
+                    id: 'admin-roles',
+                    label: 'Roles & Permissions',
+                    href: '/app/admin/roles',
+                    icon: 'bi-shield-lock',
+                    active: activeSection === 'admin-roles',
+                    implemented: true,
+                },
+                ...(canSeeReports
+                    ? [
+                        {
+                            id: 'admin-reports',
+                            label: 'Management Reports',
+                            href: '/app/admin/reports',
+                            icon: 'bi-bar-chart-line',
+                            active: activeSection === 'admin-reports' || activeSection === 'admin-exports',
+                            implemented: true,
+                        },
+                    ]
+                    : []),
+                ...(canSeeSettings
+                    ? [
+                        {
+                            id: 'admin-settings',
+                            label: 'Clinic Settings',
+                            href: '/app/admin/settings',
+                            icon: 'bi-sliders2',
+                            active: activeSection === 'admin-settings' || activeSection === 'admin-preferences',
+                            implemented: true,
+                        },
+                    ]
+                    : []),
+            ]
             : []),
         ...(canSeeAudit ? [{ id: 'audit-logs', label: 'Audit & Activity Logs', href: '/app/audit-logs', icon: 'bi-shield-check', active: activeSection === 'audit', implemented: true }] : []),
     ];
 
     const platformItems: SidebarNavItem[] = isPlatformOperator
         ? [
-              {
-                  id: 'platform-overview',
-                  label: 'Overview',
-                  href: '/app/platform',
-                  icon: 'bi-grid-1x2',
-                  active: activeSection === 'platform-overview' || activeSection === 'overview',
-                  implemented: true,
-              },
-              {
-                  id: 'platform-clinics',
-                  label: 'Clinics & Branches',
-                  href: '/app/platform/clinics',
-                  icon: 'bi-building',
-                  active: activeSection === 'platform-clinics',
-                  implemented: true,
-              },
-              {
-                  id: 'platform-accounts',
-                  label: 'Account Management',
-                  href: '/app/platform/accounts',
-                  icon: 'bi-people',
-                  active: activeSection === 'platform-accounts',
-                  implemented: true,
-              },
-              {
-                  id: 'platform-support',
-                  label: 'Support & Messages',
-                  href: '/app/platform/support',
-                  icon: 'bi-chat-left-text',
-                  active: activeSection === 'platform-support',
-                  implemented: true,
-              },
-              {
-                  id: 'platform-monitoring',
-                  label: 'Monitoring',
-                  href: '/app/platform/monitoring',
-                  icon: 'bi-activity',
-                  active: activeSection === 'platform-monitoring' || activeSection === 'platform-audit',
-                  implemented: true,
-              },
-          ]
+            {
+                id: 'platform-overview',
+                label: 'Overview',
+                href: '/app/platform',
+                icon: 'bi-grid-1x2',
+                active: activeSection === 'platform-overview' || activeSection === 'overview',
+                implemented: true,
+            },
+            {
+                id: 'platform-clinics',
+                label: 'Clinics & Branches',
+                href: '/app/platform/clinics',
+                icon: 'bi-building',
+                active: activeSection === 'platform-clinics',
+                implemented: true,
+            },
+            {
+                id: 'platform-accounts',
+                label: 'Account Management',
+                href: '/app/platform/accounts',
+                icon: 'bi-people',
+                active: activeSection === 'platform-accounts',
+                implemented: true,
+            },
+            {
+                id: 'platform-support',
+                label: 'Support & Messages',
+                href: '/app/platform/support',
+                icon: 'bi-chat-left-text',
+                active: activeSection === 'platform-support',
+                implemented: true,
+            },
+            {
+                id: 'platform-monitoring',
+                label: 'Monitoring',
+                href: '/app/platform/monitoring',
+                icon: 'bi-activity',
+                active: activeSection === 'platform-monitoring' || activeSection === 'platform-audit',
+                implemented: true,
+            },
+        ]
         : [];
 
     const platformSystemItems: SidebarNavItem[] = isPlatformOperator
         ? [
-              {
-                  id: 'platform-settings',
-                  label: 'Platform Settings',
-                  href: '/app/platform/settings',
-                  icon: 'bi-sliders2',
-                  active: activeSection === 'platform-settings' || activeSection === 'platform-connection',
-                  implemented: true,
-              },
-          ]
+            {
+                id: 'platform-settings',
+                label: 'Platform Settings',
+                href: '/app/platform/settings',
+                icon: 'bi-sliders2',
+                active: activeSection === 'platform-settings' || activeSection === 'platform-connection',
+                implemented: true,
+            },
+        ]
         : [];
 
     const sections: SidebarNavSection[] = isPlatformOperator
         ? [
-              { label: 'Platform Operations', items: platformItems },
-              { label: 'System & Settings', items: platformSystemItems },
-          ]
+            { label: 'Platform Operations', items: platformItems },
+            { label: 'System & Settings', items: platformSystemItems },
+        ]
         : [
-              ...(clinicalItems.length > 0 ? [{ label: 'Clinical Operations', items: clinicalItems }] : []),
-              ...(patientAndBillingItems.length > 0 ? [{ label: 'Patients & Billing', items: patientAndBillingItems }] : []),
-              ...(adminItems.length > 0 ? [{ label: 'Administration', items: adminItems }] : []),
-          ];
+            ...(clinicalItems.length > 0 ? [{ label: 'Clinical Operations', items: clinicalItems }] : []),
+            ...(patientAndBillingItems.length > 0 ? [{ label: 'Patients & Billing', items: patientAndBillingItems }] : []),
+            ...(adminItems.length > 0 ? [{ label: 'Administration', items: adminItems }] : []),
+        ];
 
     const capabilityPills = useMemo(() => {
         if (isPlatformOperator) {
@@ -733,6 +735,9 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
     return (
         <MotionProvider>
             <div
+                style={{
+                    '--app-sidebar-width': desktopSidebarOpen ? '268px' : '72px',
+                } as React.CSSProperties}
                 className={`min-h-screen max-w-full overflow-x-clip ${activeSection === 'calendar' ? 'h-screen overflow-hidden' : ''} bg-[#f7fafc] text-[#122a50] flex flex-col font-sans`}
             >
                 <a
@@ -829,377 +834,377 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                                 </h1>
                             </div>
 
-                        {/* RIGHT: Subscription Indicator (Authorized Owners/Admins) + NotificationBell + Account Menu */}
-                        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-                            {resolvedSubscriptionSummary && (
-                                <div className="hidden md:inline-flex shrink-0">
-                                    <SubscriptionBadge
-                                        subscription={resolvedSubscriptionSummary}
-                                        variant="compact"
-                                        className="hidden md:inline-flex"
-                                    />
-                                </div>
-                            )}
-
-                            {!isPlatformOperator && (
-                                <NotificationBell initialUnreadCount={unreadNotificationsCount} />
-                            )}
-
-                            <div ref={userMenuContainerRef} className="relative flex items-center shrink-0">
-                                <button
-                                    ref={userMenuButtonRef}
-                                    type="button"
-                                    data-testid="user-menu-button"
-                                    onClick={() => {
-                                        setUserMenuOpen((prev) => {
-                                            if (!prev) setMobileSidebarOpen(false);
-                                            return !prev;
-                                        });
-                                    }}
-                                    aria-expanded={userMenuOpen}
-                                    aria-controls="user-menu-panel"
-                                    aria-haspopup="menu"
-                                    aria-label="Account and clinic session menu"
-                                    className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center sm:justify-start gap-2 rounded-full sm:rounded-xl border border-slate-200/90 bg-white/80 hover:bg-slate-100/90 active:bg-slate-200/70 px-1.5 sm:px-2.5 py-1 text-sm font-semibold text-slate-900 shadow-2xs transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#0d9488]"
-                                >
-                                    <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#122a50] text-xs font-bold text-[#c5a059]">
-                                        {userName.charAt(0).toUpperCase() || 'U'}
-                                    </span>
-                                    <span
-                                        className="hidden sm:inline max-w-28 md:max-w-36 truncate text-xs font-semibold text-slate-900"
-                                        title={userName}
-                                    >
-                                        {shortName}
-                                    </span>
-                                    <svg
-                                        width="14"
-                                        height="14"
-                                        viewBox="0 0 20 20"
-                                        fill="currentColor"
-                                        aria-hidden="true"
-                                        focusable="false"
-                                        className={`hidden sm:inline shrink-0 text-slate-500 transition-transform duration-150 ${
-                                            userMenuOpen ? 'rotate-180' : ''
-                                        }`}
-                                    >
-                                        <path
-                                            fillRule="evenodd"
-                                            d="M5.23 7.21a.75.75 0 0 1 1.06.02L10 11.168l3.71-3.938a.75.75 0 1 1 1.08 1.04l-4.25 4.5a.75.75 0 0 1-1.08 0l-4.25-4.5a.75.75 0 0 1 .02-1.06Z"
-                                            clipRule="evenodd"
+                            {/* RIGHT: Subscription Indicator (Authorized Owners/Admins) + NotificationBell + Account Menu */}
+                            <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+                                {resolvedSubscriptionSummary && (
+                                    <div className="hidden md:inline-flex shrink-0">
+                                        <SubscriptionBadge
+                                            subscription={resolvedSubscriptionSummary}
+                                            variant="compact"
+                                            className="hidden md:inline-flex"
                                         />
-                                    </svg>
-                                </button>
+                                    </div>
+                                )}
 
-                                {/* Rebuilt Premium Account, Clinic/Branch Context & Session Menu */}
-                                <div
-                                    id="user-menu-panel"
-                                    role="menu"
-                                    data-testid="user-menu-panel"
-                                    hidden={!userMenuOpen}
-                                    inert={!userMenuOpen}
-                                    aria-hidden={!userMenuOpen}
-                                    className={
-                                        userMenuOpen
-                                            ? 'dentra-scrollbar-hidden absolute right-0 top-full z-[1070] mt-2 w-[min(calc(100vw-1.5rem),22rem)] max-h-[calc(100dvh-5.5rem)] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-0 shadow-2xl'
-                                            : 'hidden'
-                                    }
-                                >
-                                    {/* A. Identity Header: [Avatar] User Name [Role Badge] / email underneath */}
-                                    <div className="border-b border-slate-200/80 bg-slate-50/90 p-4">
-                                        <div className="flex items-center gap-3">
-                                            <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#122a50] text-sm font-bold text-[#c5a059] shadow-2xs">
-                                                {userInitials}
-                                            </span>
-                                            <div className="min-w-0 flex-1">
-                                                <div className="flex items-center justify-between gap-2 flex-wrap sm:flex-nowrap">
-                                                    <span
-                                                        className="text-sm font-bold text-[#122a50] leading-snug break-words"
-                                                        data-testid="user-menu-name"
-                                                        title={userName}
-                                                    >
-                                                        {userName}
-                                                    </span>
-                                                    <span
-                                                        data-testid="role-context-badge"
-                                                        className={`inline-flex shrink-0 items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${
-                                                            isPlatformOperator
+                                {!isPlatformOperator && (
+                                    <NotificationBell initialUnreadCount={unreadNotificationsCount} />
+                                )}
+
+                                <div ref={userMenuContainerRef} className="relative flex items-center shrink-0">
+                                    <button
+                                        ref={userMenuButtonRef}
+                                        type="button"
+                                        data-testid="user-menu-button"
+                                        onClick={() => {
+                                            setUserMenuOpen((prev) => {
+                                                if (!prev) setMobileSidebarOpen(false);
+                                                return !prev;
+                                            });
+                                        }}
+                                        aria-expanded={userMenuOpen}
+                                        aria-controls="user-menu-panel"
+                                        aria-haspopup="menu"
+                                        aria-label="Account and clinic session menu"
+                                        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center sm:justify-start gap-2 rounded-full sm:rounded-xl border border-slate-200/90 bg-white/80 hover:bg-slate-100/90 active:bg-slate-200/70 px-1.5 sm:px-2.5 py-1 text-sm font-semibold text-slate-900 shadow-2xs transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#0d9488]"
+                                    >
+                                        <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#122a50] text-xs font-bold text-[#c5a059]">
+                                            {userName.charAt(0).toUpperCase() || 'U'}
+                                        </span>
+                                        <span
+                                            className="hidden sm:inline max-w-28 md:max-w-36 truncate text-xs font-semibold text-slate-900"
+                                            title={userName}
+                                        >
+                                            {shortName}
+                                        </span>
+                                        <svg
+                                            width="14"
+                                            height="14"
+                                            viewBox="0 0 20 20"
+                                            fill="currentColor"
+                                            aria-hidden="true"
+                                            focusable="false"
+                                            className={`hidden sm:inline shrink-0 text-slate-500 transition-transform duration-150 ${userMenuOpen ? 'rotate-180' : ''
+                                                }`}
+                                        >
+                                            <path
+                                                fillRule="evenodd"
+                                                d="M5.23 7.21a.75.75 0 0 1 1.06.02L10 11.168l3.71-3.938a.75.75 0 1 1 1.08 1.04l-4.25 4.5a.75.75 0 0 1-1.08 0l-4.25-4.5a.75.75 0 0 1 .02-1.06Z"
+                                                clipRule="evenodd"
+                                            />
+                                        </svg>
+                                    </button>
+
+                                    {/* Rebuilt Premium Account, Clinic/Branch Context & Session Menu */}
+                                    <div
+                                        id="user-menu-panel"
+                                        role="menu"
+                                        data-testid="user-menu-panel"
+                                        hidden={!userMenuOpen}
+                                        inert={!userMenuOpen}
+                                        aria-hidden={!userMenuOpen}
+                                        className={
+                                            userMenuOpen
+                                                ? 'dentra-scrollbar-hidden absolute right-0 top-full z-[1070] mt-2 w-[min(calc(100vw-1.5rem),22rem)] max-h-[calc(100dvh-5.5rem)] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-0 shadow-2xl'
+                                                : 'hidden'
+                                        }
+                                    >
+                                        {/* A. Identity Header: [Avatar] User Name [Role Badge] / email underneath */}
+                                        <div className="border-b border-slate-200/80 bg-slate-50/90 p-4">
+                                            <div className="flex items-center gap-3">
+                                                <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#122a50] text-sm font-bold text-[#c5a059] shadow-2xs">
+                                                    {userInitials}
+                                                </span>
+                                                <div className="min-w-0 flex-1">
+                                                    <div className="flex items-center justify-between gap-2 flex-wrap sm:flex-nowrap">
+                                                        <span
+                                                            className="text-sm font-bold text-[#122a50] leading-snug break-words"
+                                                            data-testid="user-menu-name"
+                                                            title={userName}
+                                                        >
+                                                            {userName}
+                                                        </span>
+                                                        <span
+                                                            data-testid="role-context-badge"
+                                                            className={`inline-flex shrink-0 items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${isPlatformOperator
                                                                 ? 'bg-purple-50 text-purple-800 border-purple-200/80'
                                                                 : 'bg-teal-50 text-teal-800 border-teal-200/80'
-                                                        }`}
-                                                    >
-                                                        {formattedRole}
-                                                    </span>
-                                                </div>
-                                                {resolvedUser?.email && (
-                                                    <div
-                                                        className="truncate text-xs text-slate-500 mt-0.5"
-                                                        data-testid="user-menu-email"
-                                                        title={resolvedUser.email}
-                                                    >
-                                                        {resolvedUser.email}
-                                                    </div>
-                                                )}
-                                            </div>
-                                        </div>
-                                    </div>
-
-                                    {/* B. Organization Context & Switchers */}
-                                    <div className="flex flex-col gap-2.5 border-b border-slate-200/80 px-4 py-3 bg-white">
-                                        {isPlatformOperator ? (
-                                            <div className="space-y-1">
-                                                <span
-                                                    data-testid="tenant-context-badge"
-                                                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-purple-700"
-                                                >
-                                                    <span className="h-2 w-2 rounded-full bg-purple-500 shrink-0" aria-hidden="true" />
-                                                    <span className="truncate">Central Xoftware X Control Plane</span>
-                                                </span>
-                                                <div className="text-[11px] text-slate-500">
-                                                    Authenticated via Central OIDC &amp; Verified MFA
-                                                </div>
-                                            </div>
-                                        ) : (
-                                            resolvedTenant && (
-                                                <div className="space-y-2">
-                                                    <div className="flex items-center justify-between gap-2">
-                                                        <span
-                                                            data-testid="tenant-context-badge"
-                                                            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 max-w-full"
+                                                                }`}
                                                         >
-                                                            <span className="h-2 w-2 rounded-full bg-emerald-500 shrink-0" aria-hidden="true" />
-                                                            <span className="truncate">Clinic: {resolvedTenant.name}</span>
+                                                            {formattedRole}
                                                         </span>
                                                     </div>
-                                                    {availableTenants.length > 1 && (
+                                                    {resolvedUser?.email && (
+                                                        <div
+                                                            className="truncate text-xs text-slate-500 mt-0.5"
+                                                            data-testid="user-menu-email"
+                                                            title={resolvedUser.email}
+                                                        >
+                                                            {resolvedUser.email}
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        {/* B. Organization Context & Switchers */}
+                                        <div className="flex flex-col gap-2.5 border-b border-slate-200/80 px-4 py-3 bg-white">
+                                            {isPlatformOperator ? (
+                                                <div className="space-y-1">
+                                                    <span
+                                                        data-testid="tenant-context-badge"
+                                                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-purple-700"
+                                                    >
+                                                        <span className="h-2 w-2 rounded-full bg-purple-500 shrink-0" aria-hidden="true" />
+                                                        <span className="truncate">Central Xoftware X Control Plane</span>
+                                                    </span>
+                                                    <div className="text-[11px] text-slate-500">
+                                                        Authenticated via Central OIDC &amp; Verified MFA
+                                                    </div>
+                                                </div>
+                                            ) : (
+                                                resolvedTenant && (
+                                                    <div className="space-y-2">
+                                                        <div className="flex items-center justify-between gap-2">
+                                                            <span
+                                                                data-testid="tenant-context-badge"
+                                                                className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 max-w-full"
+                                                            >
+                                                                <span className="h-2 w-2 rounded-full bg-emerald-500 shrink-0" aria-hidden="true" />
+                                                                <span className="truncate">Clinic: {resolvedTenant.name}</span>
+                                                            </span>
+                                                        </div>
+                                                        {availableTenants.length > 1 && (
+                                                            <div>
+                                                                <label
+                                                                    htmlFor="switch-tenant-select"
+                                                                    className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1"
+                                                                >
+                                                                    Switch Clinic Organization
+                                                                </label>
+                                                                <select
+                                                                    id="switch-tenant-select"
+                                                                    data-testid="switch-tenant-select"
+                                                                    disabled={isSwitchingContext}
+                                                                    value={resolvedTenant.id}
+                                                                    onChange={(e) => handleSwitchTenant(Number(e.target.value))}
+                                                                    className="w-full min-h-[38px] rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:border-[#0d9488] focus:outline-none cursor-pointer"
+                                                                >
+                                                                    {availableTenants.map((t) => (
+                                                                        <option key={t.id} value={t.id}>
+                                                                            {t.name} ({formatRoleLabel(t.role)})
+                                                                        </option>
+                                                                    ))}
+                                                                </select>
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                )
+                                            )}
+
+                                            {resolvedBranch && (
+                                                <div className="space-y-2 pt-1 border-t border-slate-100">
+                                                    <div className="flex items-center justify-between gap-2">
+                                                        <span
+                                                            data-testid="branch-context-badge"
+                                                            className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-900 max-w-full"
+                                                        >
+                                                            <i className="bi bi-geo-alt-fill text-amber-600 text-[11px] shrink-0" aria-hidden="true" />
+                                                            <span className="truncate">Branch: {resolvedBranch.name}</span>
+                                                        </span>
+                                                    </div>
+                                                    {availableBranches.length > 1 && (
                                                         <div>
                                                             <label
-                                                                htmlFor="switch-tenant-select"
+                                                                htmlFor="switch-branch-select"
                                                                 className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1"
                                                             >
-                                                                Switch Clinic Organization
+                                                                Switch Active Branch
                                                             </label>
                                                             <select
-                                                                id="switch-tenant-select"
-                                                                data-testid="switch-tenant-select"
+                                                                id="switch-branch-select"
+                                                                data-testid="switch-branch-select"
                                                                 disabled={isSwitchingContext}
-                                                                value={resolvedTenant.id}
-                                                                onChange={(e) => handleSwitchTenant(Number(e.target.value))}
+                                                                value={resolvedBranch.id}
+                                                                onChange={(e) => handleSwitchBranch(Number(e.target.value))}
                                                                 className="w-full min-h-[38px] rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:border-[#0d9488] focus:outline-none cursor-pointer"
                                                             >
-                                                                {availableTenants.map((t) => (
-                                                                    <option key={t.id} value={t.id}>
-                                                                        {t.name} ({formatRoleLabel(t.role)})
+                                                                {availableBranches.map((b) => (
+                                                                    <option key={b.id} value={b.id}>
+                                                                        {b.name}
                                                                     </option>
                                                                 ))}
                                                             </select>
                                                         </div>
                                                     )}
                                                 </div>
-                                            )
-                                        )}
+                                            )}
 
-                                        {resolvedBranch && (
-                                            <div className="space-y-2 pt-1 border-t border-slate-100">
-                                                <div className="flex items-center justify-between gap-2">
-                                                    <span
-                                                        data-testid="branch-context-badge"
-                                                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-900 max-w-full"
-                                                    >
-                                                        <i className="bi bi-geo-alt-fill text-amber-600 text-[11px] shrink-0" aria-hidden="true" />
-                                                        <span className="truncate">Branch: {resolvedBranch.name}</span>
-                                                    </span>
+                                            {/* Compact Subscription Indicator for Mobile Owners/Admins */}
+                                            {resolvedSubscriptionSummary && (
+                                                <div className="md:hidden pt-1">
+                                                    <SubscriptionBadge
+                                                        subscription={resolvedSubscriptionSummary}
+                                                        variant="compact"
+                                                        className="md:hidden w-full"
+                                                    />
                                                 </div>
-                                                {availableBranches.length > 1 && (
-                                                    <div>
-                                                        <label
-                                                            htmlFor="switch-branch-select"
-                                                            className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1"
-                                                        >
-                                                            Switch Active Branch
-                                                        </label>
-                                                        <select
-                                                            id="switch-branch-select"
-                                                            data-testid="switch-branch-select"
-                                                            disabled={isSwitchingContext}
-                                                            value={resolvedBranch.id}
-                                                            onChange={(e) => handleSwitchBranch(Number(e.target.value))}
-                                                            className="w-full min-h-[38px] rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:border-[#0d9488] focus:outline-none cursor-pointer"
-                                                        >
-                                                            {availableBranches.map((b) => (
-                                                                <option key={b.id} value={b.id}>
-                                                                    {b.name}
-                                                                </option>
-                            ))}
-                                                        </select>
-                                                    </div>
-                                                )}
-                                            </div>
-                                        )}
-
-                                        {/* Compact Subscription Indicator for Mobile Owners/Admins */}
-                                        {resolvedSubscriptionSummary && (
-                                            <div className="md:hidden pt-1">
-                                                <SubscriptionBadge
-                                                    subscription={resolvedSubscriptionSummary}
-                                                    variant="compact"
-                                                    className="md:hidden w-full"
-                                                />
-                                            </div>
-                                        )}
-                                    </div>
-
-                                    {/* C. Operational Capabilities */}
-                                    <div className="border-b border-slate-200/80 px-4 py-3 bg-white" data-testid="user-menu-capabilities">
-                                        <div className="mb-2 flex items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                                            <span>{isPlatformOperator ? 'Platform Authority' : 'Operational Capabilities'}</span>
-                                            <span className="rounded-md bg-teal-50 px-1.5 py-0.5 text-[10px] font-semibold normal-case tracking-normal text-teal-800">
-                                                {isPlatformOperator
-                                                    ? 'Zero-PHI Operations'
-                                                    : isDoctor && Boolean(userCaps['queue.manage'])
-                                                      ? 'All-in-One Dentist'
-                                                      : formattedRole}
-                                            </span>
+                                            )}
                                         </div>
-                                        <div className="flex flex-wrap gap-1">
-                                            {capabilityPills.map((cap) => (
-                                                <span
-                                                    key={cap.key}
-                                                    className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-medium ${cap.tone}`}
-                                                >
-                                                    {cap.label}
+
+                                        {/* C. Operational Capabilities */}
+                                        <div className="border-b border-slate-200/80 px-4 py-3 bg-white" data-testid="user-menu-capabilities">
+                                            <div className="mb-2 flex items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                                                <span>{isPlatformOperator ? 'Platform Authority' : 'Operational Capabilities'}</span>
+                                                <span className="rounded-md bg-teal-50 px-1.5 py-0.5 text-[10px] font-semibold normal-case tracking-normal text-teal-800">
+                                                    {isPlatformOperator
+                                                        ? 'Zero-PHI Operations'
+                                                        : isDoctor && Boolean(userCaps['queue.manage'])
+                                                            ? 'All-in-One Dentist'
+                                                            : formattedRole}
                                                 </span>
-                                            ))}
-                                        </div>
-                                    </div>
-
-                                    {/* D. Account Actions */}
-                                    <div className="p-2 space-y-1 bg-white">
-                                        {isPlatformOperator ? (
-                                            <>
-                                                <Link
-                                                    href="/app/platform"
-                                                    data-testid="menu-platform-control-link"
-                                                    onClick={() => setUserMenuOpen(false)}
-                                                    className="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-purple-900 hover:bg-purple-50 transition-colors no-underline"
-                                                >
-                                                    <i className="bi bi-shield-lock text-sm text-purple-600" aria-hidden="true" />
-                                                    <span>Platform Control Center</span>
-                                                </Link>
-                                                <Link
-                                                    href="/app/platform/settings"
-                                                    data-testid="menu-platform-settings-link"
-                                                    onClick={() => setUserMenuOpen(false)}
-                                                    className="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition-colors no-underline"
-                                                >
-                                                    <i className="bi bi-sliders2 text-sm text-slate-500" aria-hidden="true" />
-                                                    <span>Platform Settings</span>
-                                                </Link>
-                                            </>
-                                        ) : (
-                                            <>
-                                                {/* My Profile */}
-                                                <Link
-                                                    href="/app/profile"
-                                                    data-testid="menu-my-profile-link"
-                                                    onClick={() => setUserMenuOpen(false)}
-                                                    className="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 hover:text-[#122a50] transition-colors no-underline"
-                                                >
-                                                    <i className="bi bi-person-circle text-sm text-slate-500" aria-hidden="true" />
-                                                    <span>My Profile</span>
-                                                </Link>
-
-                                                {/* Clinic Administration & Team, when authorized */}
-                                                {canSeeAdmin && (
-                                                    <Link
-                                                        href="/app/admin/staff"
-                                                        data-testid="menu-clinic-admin-link"
-                                                        onClick={() => setUserMenuOpen(false)}
-                                                        className="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 hover:text-[#122a50] transition-colors no-underline"
+                                            </div>
+                                            <div className="flex flex-wrap gap-1">
+                                                {capabilityPills.map((cap) => (
+                                                    <span
+                                                        key={cap.key}
+                                                        className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-medium ${cap.tone}`}
                                                     >
-                                                        <i className="bi bi-people text-sm text-slate-500" aria-hidden="true" />
-                                                        <span>Clinic Administration &amp; Team</span>
-                                                    </Link>
-                                                )}
+                                                        {cap.label}
+                                                    </span>
+                                                ))}
+                                            </div>
+                                        </div>
 
-                                                {canSeeSettings && (
+                                        {/* D. Account Actions */}
+                                        <div className="p-2 space-y-1 bg-white">
+                                            {isPlatformOperator ? (
+                                                <>
                                                     <Link
-                                                        href="/app/admin/settings"
-                                                        data-testid="menu-clinic-settings-link"
+                                                        href="/app/platform"
+                                                        data-testid="menu-platform-control-link"
+                                                        onClick={() => setUserMenuOpen(false)}
+                                                        className="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-purple-900 hover:bg-purple-50 transition-colors no-underline"
+                                                    >
+                                                        <i className="bi bi-shield-lock text-sm text-purple-600" aria-hidden="true" />
+                                                        <span>Platform Control Center</span>
+                                                    </Link>
+                                                    <Link
+                                                        href="/app/platform/settings"
+                                                        data-testid="menu-platform-settings-link"
                                                         onClick={() => setUserMenuOpen(false)}
                                                         className="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition-colors no-underline"
                                                     >
                                                         <i className="bi bi-sliders2 text-sm text-slate-500" aria-hidden="true" />
-                                                        <span>Clinic Preferences &amp; Settings</span>
+                                                        <span>Platform Settings</span>
                                                     </Link>
-                                                )}
-                                            </>
-                                        )}
+                                                </>
+                                            ) : (
+                                                <>
+                                                    {/* My Profile */}
+                                                    <Link
+                                                        href="/app/profile"
+                                                        data-testid="menu-my-profile-link"
+                                                        onClick={() => setUserMenuOpen(false)}
+                                                        className="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 hover:text-[#122a50] transition-colors no-underline"
+                                                    >
+                                                        <i className="bi bi-person-circle text-sm text-slate-500" aria-hidden="true" />
+                                                        <span>My Profile</span>
+                                                    </Link>
 
-                                        {/* Visually Distinct Destructive Sign Out */}
-                                        <div className="pt-1 mt-1 border-t border-slate-100">
-                                            <button
-                                                type="button"
-                                                data-testid="menu-logout-button"
-                                                disabled={isLoggingOut}
-                                                onClick={handleLogout}
-                                                className="flex min-h-[42px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50 active:bg-rose-100 transition-colors text-left disabled:opacity-50 cursor-pointer"
-                                            >
-                                                <i className="bi bi-box-arrow-right text-sm text-rose-600" aria-hidden="true" />
-                                                <span>{isLoggingOut ? 'Signing Out...' : 'Sign Out'}</span>
-                                            </button>
+                                                    {/* Clinic Administration & Team, when authorized */}
+                                                    {canSeeAdmin && (
+                                                        <Link
+                                                            href="/app/admin/staff"
+                                                            data-testid="menu-clinic-admin-link"
+                                                            onClick={() => setUserMenuOpen(false)}
+                                                            className="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 hover:text-[#122a50] transition-colors no-underline"
+                                                        >
+                                                            <i className="bi bi-people text-sm text-slate-500" aria-hidden="true" />
+                                                            <span>Clinic Administration &amp; Team</span>
+                                                        </Link>
+                                                    )}
+
+                                                    {canSeeSettings && (
+                                                        <Link
+                                                            href="/app/admin/settings"
+                                                            data-testid="menu-clinic-settings-link"
+                                                            onClick={() => setUserMenuOpen(false)}
+                                                            className="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition-colors no-underline"
+                                                        >
+                                                            <i className="bi bi-sliders2 text-sm text-slate-500" aria-hidden="true" />
+                                                            <span>Clinic Preferences &amp; Settings</span>
+                                                        </Link>
+                                                    )}
+                                                </>
+                                            )}
+
+                                            {/* Visually Distinct Destructive Sign Out */}
+                                            <div className="pt-1 mt-1 border-t border-slate-100">
+                                                <button
+                                                    type="button"
+                                                    data-testid="menu-logout-button"
+                                                    disabled={isLoggingOut}
+                                                    onClick={handleLogout}
+                                                    className="flex min-h-[42px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50 active:bg-rose-100 transition-colors text-left disabled:opacity-50 cursor-pointer"
+                                                >
+                                                    <i className="bi bi-box-arrow-right text-sm text-rose-600" aria-hidden="true" />
+                                                    <span>{isLoggingOut ? 'Signing Out...' : 'Sign Out'}</span>
+                                                </button>
+                                            </div>
                                         </div>
                                     </div>
                                 </div>
                             </div>
-                        </div>
-                    </header>
+                        </header>
 
-                    {subscriptionAlert && (
-                        <div className="px-4 pt-4 sm:px-6" data-testid="realtime-subscription-alert">
-                            <AlertBanner
-                                tone={subscriptionAlert.tone}
-                                title={subscriptionAlert.title}
-                                action={
-                                    <button
-                                        type="button"
-                                        onClick={dismissAlert}
-                                        className="text-xs font-semibold underline hover:opacity-80 cursor-pointer"
-                                    >
-                                        Dismiss
-                                    </button>
-                                }
-                            >
-                                {subscriptionAlert.message}
-                            </AlertBanner>
-                        </div>
-                    )}
+                        {subscriptionAlert && (
+                            <div className="px-4 pt-4 sm:px-6" data-testid="realtime-subscription-alert">
+                                <AlertBanner
+                                    tone={subscriptionAlert.tone}
+                                    title={subscriptionAlert.title}
+                                    action={
+                                        <button
+                                            type="button"
+                                            onClick={dismissAlert}
+                                            className="text-xs font-semibold underline hover:opacity-80 cursor-pointer"
+                                        >
+                                            Dismiss
+                                        </button>
+                                    }
+                                >
+                                    {subscriptionAlert.message}
+                                </AlertBanner>
+                            </div>
+                        )}
 
-                    {showBanner && banner && (
-                        <div className="px-4 pt-4 sm:px-6">
-                            <AlertBanner
-                                tone={banner.type}
-                                title={`Subscription Status: ${resolvedNavigation?.subscription_state ?? 'Notice'}`}
-                            >
-                                {banner.message}
-                            </AlertBanner>
-                        </div>
-                    )}
+                        {showBanner && banner && (
+                            <div className="px-4 pt-4 sm:px-6">
+                                <AlertBanner
+                                    tone={banner.type}
+                                    title={`Subscription Status: ${resolvedNavigation?.subscription_state ?? 'Notice'}`}
+                                >
+                                    {banner.message}
+                                </AlertBanner>
+                            </div>
+                        )}
 
-                    <main
-                        id="main-clinical-workspace"
-                        className={
-                            activeSection === 'calendar'
-                                ? 'flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden p-0'
-                                : [
-                                      'flex-1 min-w-0 overflow-x-hidden p-4 sm:p-6 lg:p-8',
-                                      !shouldHideBottomNav ? 'pb-24 lg:pb-8' : '',
-                                  ]
-                                      .filter(Boolean)
-                                      .join(' ')
-                        }
-                    >
-                        {children}
-                    </main>
+                        <main
+                            id="main-clinical-workspace"
+                            className={
+                                contentClassName !== undefined
+                                    ? contentClassName
+                                    : activeSection === 'calendar'
+                                        ? 'flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden p-0'
+                                        : [
+                                            'flex-1 min-w-0 overflow-x-hidden p-4 sm:p-6 lg:p-8',
+                                            !shouldHideBottomNav ? 'pb-24 lg:pb-8' : '',
+                                        ]
+                                            .filter(Boolean)
+                                            .join(' ')
+                            }
+                        >
+                            {children}
+                        </main>
                     </div>
                 </div>
 

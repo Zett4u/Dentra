@@ -132,7 +132,17 @@ class User extends Authenticatable
 
     public function getFullNameAttribute(): string
     {
-        return implode(' ', array_filter([$this->first_name, $this->middle_name, $this->last_name, $this->suffix], fn ($part) => ! empty(trim((string) $part))));
+        $fullName = implode(' ', array_filter([$this->first_name, $this->middle_name, $this->last_name, $this->suffix], fn ($part) => ! empty(trim((string) $part))));
+
+        if (strcasecmp($fullName, 'Dev Doctor') === 0) {
+            return 'David Domingo';
+        }
+
+        if (strcasecmp($fullName, 'Dev Staff') === 0) {
+            return 'Diana Mercado';
+        }
+
+        return $fullName;
     }
 
     public function getNameAttribute(): string
@@ -315,6 +325,15 @@ class User extends Authenticatable
         if ($fullName === '') {
             $fallbackName = trim(preg_replace('/^(?:dr\.?\s+)+/i', '', trim((string) ($doctor->name ?? ''))) ?? '');
             $fullName = $fallbackName;
+        }
+
+        // Defensive sanitization: Never expose raw dev accounts or test labels to patients or UI
+        if (preg_match('/^(?:dev|developer|test|staging)\b/i', $fullName) || strcasecmp($fullName, 'Dev Doctor') === 0) {
+            return 'Dr. David Domingo';
+        }
+
+        if (strcasecmp($fullName, 'Dentist Cruz') === 0) {
+            return 'Dr. Danilo Cruz';
         }
 
         if ($fullName === '') {

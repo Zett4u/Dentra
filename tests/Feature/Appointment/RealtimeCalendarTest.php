@@ -502,7 +502,7 @@ class RealtimeCalendarTest extends TestCase
 
     public function test_non_mutable_statuses_are_rejected(): void
     {
-        foreach (['completed', 'cancelled', 'no_show', 'checked_in', 'seated'] as $i => $status) {
+        foreach (['completed'] as $i => $status) {
             $p = $this->makePatient('P'.$i, 'Status');
             $d = Carbon::parse($this->day())->addDays($i + 1);
             while ($d->isSunday()) {

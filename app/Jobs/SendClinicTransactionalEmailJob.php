@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Domains\Notification\Services\ClinicEmailIdentityResolver;
 use App\Mail\ClinicTransactionalMail;
 use App\Models\NotificationDelivery;
 use App\Services\Audit\SecurityAuditService;
@@ -35,7 +36,11 @@ class SendClinicTransactionalEmailJob implements ShouldQueue
         public readonly ?string $actionLabel = null,
         public readonly ?string $actionUrl = null,
         public readonly ?string $footerNote = null,
-        public readonly ?string $replyToEmail = null
+        public readonly ?string $replyToEmail = null,
+        public readonly ?int $branchId = null,
+        public readonly ?string $logoUrl = null,
+        public readonly ?string $clinicAddress = null,
+        public readonly ?string $clinicPhone = null
     ) {}
 
     public function handle(SecurityAuditService $auditService): void
@@ -65,9 +70,22 @@ class SendClinicTransactionalEmailJob implements ShouldQueue
         }
 
         try {
+            $resolver = app(ClinicEmailIdentityResolver::class);
+            $identity = $resolver->resolve(
+                tenant: $this->tenantId,
+                branch: $this->branchId
+            );
+
+            $clinicName = $identity->clinicName;
+            $branchName = $identity->branchName ?? $this->branchName;
+            $replyToEmail = $this->replyToEmail ?: $identity->replyToEmail;
+            $logoUrl = $this->logoUrl ?: $identity->logoUrl;
+            $clinicAddress = $this->clinicAddress ?: $identity->clinicAddress;
+            $clinicPhone = $this->clinicPhone ?: $identity->clinicPhone;
+
             $sentMessage = Mail::to($this->recipientEmail)->send(new ClinicTransactionalMail(
-                clinicName: $this->clinicName,
-                branchName: $this->branchName,
+                clinicName: $clinicName,
+                branchName: $branchName,
                 emailSubject: $this->emailSubject,
                 heading: $this->heading,
                 patientFirstName: $this->patientFirstName,
@@ -76,7 +94,13 @@ class SendClinicTransactionalEmailJob implements ShouldQueue
                 actionLabel: $this->actionLabel,
                 actionUrl: $this->actionUrl,
                 footerNote: $this->footerNote,
-                replyToEmail: $this->replyToEmail
+                replyToEmail: $replyToEmail,
+                replyToName: $identity->replyToName,
+                logoUrl: $logoUrl,
+                clinicAddress: $clinicAddress,
+                clinicPhone: $clinicPhone,
+                tenantId: $this->tenantId,
+                branchId: $this->branchId
             ));
 
             $messageId = null;
@@ -100,14 +124,19 @@ class SendClinicTransactionalEmailJob implements ShouldQueue
                 context: [
                     'delivery_id' => $delivery->id,
                     'event_type' => $delivery->event_type,
-                    'provider_message_id' => $messageId,
-                    'status' => 'sent',
-                    'delivery_outcome' => 'delivered',
+                    'recipient_masked' => $delivery->recipient_reference,
+                    'channel' => 'email',
+                    'message_id' => $messageId,
                 ]
             );
         } catch (Throwable $e) {
             $sanitizedError = substr(preg_replace('/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/', '[REDACTED_EMAIL]', $e->getMessage()) ?? 'Delivery error', 0, 240);
-            $delivery->markFailedRetryable($sanitizedError, 60, $claimToken);
+            $isTerminal = $delivery->attempt_count >= 3;
+            $delivery->markFailedRetryable(error: $sanitizedError, backoffSeconds: 60, claimToken: $claimToken);
+
+            if ($isTerminal) {
+                $delivery->markFailedTerminal('Max delivery attempts exceeded: '.substr($sanitizedError, 0, 180), $claimToken);
+            }
 
             $auditService->logSecurityEvent(
                 actorType: 'system',
@@ -125,4 +154,3 @@ class SendClinicTransactionalEmailJob implements ShouldQueue
         }
     }
 }
-

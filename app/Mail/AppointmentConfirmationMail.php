@@ -2,6 +2,7 @@
 
 namespace App\Mail;
 
+use App\Domains\Notification\Services\ClinicEmailIdentityResolver;
 use App\Models\Appointment;
 use App\Models\AppointmentToken;
 use App\Models\User;
@@ -27,34 +28,42 @@ class AppointmentConfirmationMail extends Mailable
 
     public function envelope(): Envelope
     {
-        $clinicName = $this->appointment->tenant?->name ?? 'Dental Clinic';
-        $branchName = $this->appointment->branch?->name ?? '';
-        $senderName = $branchName !== '' ? "{$clinicName} — {$branchName}" : $clinicName;
+        $resolver = app(ClinicEmailIdentityResolver::class);
+        $identity = $resolver->resolve(
+            tenant: $this->appointment->tenant,
+            branch: $this->appointment->branch
+        );
 
         $replyTo = [];
-        if (! empty($this->replyToEmail) && filter_var($this->replyToEmail, FILTER_VALIDATE_EMAIL)) {
-            $replyTo[] = new Address($this->replyToEmail, $senderName);
+        $resolvedReplyTo = $this->replyToEmail ?: $identity->replyToEmail;
+        if (! empty($resolvedReplyTo) && filter_var($resolvedReplyTo, FILTER_VALIDATE_EMAIL)) {
+            $replyTo[] = new Address($resolvedReplyTo, $identity->senderName);
         } elseif ($globalReplyTo = config('mail.reply_to.address')) {
-            $replyTo[] = new Address($globalReplyTo, config('mail.reply_to.name', $senderName));
+            $replyTo[] = new Address($globalReplyTo, config('mail.reply_to.name', $identity->senderName));
         }
 
         return new Envelope(
+            from: new Address($identity->senderEmail, $identity->senderName),
             replyTo: $replyTo,
-            subject: "Please Confirm Your Upcoming Appointment — {$clinicName}",
+            subject: "Please Confirm Your Upcoming Appointment — {$identity->clinicName}",
         );
     }
 
     public function content(): Content
     {
-        $tenant = $this->appointment->tenant;
-        $branch = $this->appointment->branch;
+        $this->appointment->loadMissing(['tenant', 'branch', 'patient', 'dentist']);
+
+        $resolver = app(ClinicEmailIdentityResolver::class);
+        $identity = $resolver->resolve(
+            tenant: $this->appointment->tenant,
+            branch: $this->appointment->branch
+        );
+
         $patient = $this->appointment->patient;
         $dentist = $this->appointment->dentist;
 
         $patientName = $patient ? $patient->first_name : 'Valued Patient';
         $doctorName = User::formatDoctorName($dentist, 'Attending Dentist');
-        $clinicName = $tenant?->name ?? 'Dental Clinic';
-        $branchName = $branch?->name ?? 'Main Branch';
         $purpose = $this->appointment->purpose ?: 'Dental Consultation & Assessment';
 
         // Format date and time
@@ -73,15 +82,21 @@ class AppointmentConfirmationMail extends Mailable
 
         return new Content(
             view: 'emails.appointment_confirmation',
+            text: 'emails.appointment_confirmation_text',
             with: [
-                'clinicName' => $clinicName,
-                'branchName' => $branchName,
+                'clinicName' => $identity->clinicName,
+                'branchName' => $identity->branchName,
+                'senderName' => $identity->senderName,
                 'patientName' => $patientName,
                 'doctorName' => $doctorName,
                 'dateLabel' => $dateLabel,
                 'purpose' => $purpose,
                 'confirmationUrl' => $confirmationUrl,
                 'expiresAtLabel' => $expiresAtLabel,
+                'logoUrl' => $identity->logoUrl,
+                'clinicAddress' => $identity->clinicAddress,
+                'clinicPhone' => $identity->clinicPhone,
+                'replyToEmail' => $this->replyToEmail ?: $identity->replyToEmail,
             ],
         );
     }

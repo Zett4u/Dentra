@@ -1,0 +1,345 @@
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import FollowUpCenterIndex from '@/Pages/FollowUp/Index';
+import { AvailabilityReviewDrawer } from '@/Pages/FollowUp/Components/AvailabilityReviewDrawer';
+import PatientAvailability from '@/Pages/Public/PatientAvailability';
+
+vi.mock('@inertiajs/react', async () => {
+  const actual = await vi.importActual('@inertiajs/react');
+  return {
+    ...actual,
+    Head: ({ title }: { title: string }) => <title>{title}</title>,
+    router: {
+      get: vi.fn(),
+      post: vi.fn(),
+      patch: vi.fn(),
+      reload: vi.fn(),
+    },
+    usePage: () => ({
+      url: '/app/follow-ups',
+      props: {
+        auth: {
+          user: { id: 1, name: 'Admin Staff', role: 'admin' },
+        },
+        tenant: { id: 1, name: 'Smile Studio Dental', slug: 'smile-studio' },
+        branch: { id: 10, name: 'Main Branch' },
+        capabilities: {},
+        navigation: null,
+        effectiveAccess: null,
+      },
+    }),
+  };
+});
+
+describe('Follow-Up Center Phase 4 Parity & Frontend Tests', () => {
+  const baseFollowUps = [
+    {
+      id: 101,
+      patient_id: 1,
+      patient_name: 'Confirmed Patient',
+      patient_chart_number: 'CH-101',
+      patient_email: 'p1@example.com',
+      patient_phone: '09171111111',
+      dentist_user_id: 2,
+      dentist_name: 'Dr. Santos',
+      scheduling_type: 'fixed_slot',
+      appointment_day: '2026-11-20',
+      time_label: '10:00 AM',
+      status: 'confirmed',
+      revision: 1,
+      notes: 'Post-op checkup',
+      outstanding_balance: 0,
+      invoice_balance: 0,
+      package_balance: 0,
+      is_missed_or_inactive: false,
+      ready_to_schedule: false,
+      email_status: 'sent',
+      last_email_at: null,
+      last_email_error: null,
+    },
+    {
+      id: -55, // Debtor row with negative ID
+      patient_id: 55,
+      patient_name: 'Debtor Patient',
+      patient_chart_number: 'CH-055',
+      patient_email: 'debtor@example.com',
+      patient_phone: '09175555555',
+      dentist_user_id: 2,
+      dentist_name: 'Dr. Santos',
+      scheduling_type: 'fixed_slot',
+      appointment_day: 'No Upcoming Appt',
+      time_label: '—',
+      status: 'scheduled',
+      revision: 1,
+      notes: 'Ledger liability',
+      outstanding_balance: 4500,
+      invoice_balance: 4500,
+      package_balance: 0,
+      is_missed_or_inactive: false,
+      ready_to_schedule: false,
+      email_status: 'not_sent',
+      last_email_at: null,
+      last_email_error: null,
+    },
+    {
+      id: 103,
+      patient_id: 3,
+      patient_name: 'Inactive Patient',
+      patient_chart_number: 'CH-103',
+      patient_email: 'inactive@example.com',
+      patient_phone: '09173333333',
+      dentist_user_id: 2,
+      dentist_name: 'Dr. Santos',
+      scheduling_type: 'fixed_slot',
+      appointment_day: '2026-10-15',
+      time_label: '02:00 PM',
+      status: 'no_show',
+      revision: 1,
+      notes: 'Missed root canal',
+      outstanding_balance: 0,
+      invoice_balance: 0,
+      package_balance: 0,
+      is_missed_or_inactive: true,
+      ready_to_schedule: false,
+      email_status: 'not_sent',
+      last_email_at: null,
+      last_email_error: null,
+    },
+  ];
+
+  const defaultProps = {
+    tenant: { id: 1, name: 'Smile Studio Dental', slug: 'smile-studio' },
+    branch: { id: 10, name: 'Main Branch', timezone: 'Asia/Manila' },
+    activeTab: 'all',
+    clinicalFilter: 'all',
+    dentistFilter: 0,
+    searchQuery: '',
+    emailStatusFilter: 'all',
+    tabCounts: {
+      all: 3,
+      pending_confirmation: 0,
+      confirmed: 1,
+      inactive: 1,
+      with_balance: 1,
+      ready_to_schedule: 0,
+    },
+    clinicalCounts: {
+      all: 0,
+      due_today: 0,
+      overdue: 0,
+      upcoming: 0,
+      closed: 0,
+    },
+    appointmentFollowUps: baseFollowUps,
+    clinicalFollowUps: [],
+    emailDeliveries: [],
+    dentists: [{ id: 2, name: 'Dr. Santos', specialization: 'Orthodontics' }],
+    workforceUsers: [],
+    patients: [],
+    isReadOnly: false,
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('suppresses Date Filter dropdown on with_balance and inactive tabs, but keeps it on all', () => {
+    // 1. On "all" tab, Date Filter should be rendered
+    const { unmount } = render(<FollowUpCenterIndex {...defaultProps} activeTab="all" />);
+    expect(screen.getByTestId('followup-date-filter')).toBeInTheDocument();
+    unmount();
+
+    // 2. On "with_balance" tab, Date Filter must be suppressed
+    const { unmount: unmountBalance } = render(<FollowUpCenterIndex {...defaultProps} activeTab="with_balance" />);
+    expect(screen.queryByTestId('followup-date-filter')).not.toBeInTheDocument();
+    unmountBalance();
+
+    // 3. On "inactive" tab, Date Filter must be suppressed
+    render(<FollowUpCenterIndex {...defaultProps} activeTab="inactive" />);
+    expect(screen.queryByTestId('followup-date-filter')).not.toBeInTheDocument();
+  });
+
+  it('wires Remind action on confirmed appointment to /app/appointments/{id}/remind', async () => {
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      headers: { get: () => 'application/json' },
+      json: async () => ({ success: true, message: 'Appointment reminder email queued.' }),
+    });
+    global.fetch = mockFetch;
+
+    render(<FollowUpCenterIndex {...defaultProps} activeTab="confirmed" />);
+
+    const remindBtn = screen.getByTestId('btn-remind-appt-101');
+    fireEvent.click(remindBtn);
+
+    await waitFor(() => {
+      expect(mockFetch).toHaveBeenCalledWith(
+        '/app/appointments/101/remind',
+        expect.objectContaining({ method: 'POST' })
+      );
+    });
+  });
+
+  it('allows send balance for debtor rows with negative IDs and posts to /app/follow-ups/payment-remind', async () => {
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      headers: { get: () => 'application/json' },
+      json: async () => ({ success: true, message: 'Payment reminder queued.' }),
+    });
+    global.fetch = mockFetch;
+
+    render(<FollowUpCenterIndex {...defaultProps} activeTab="with_balance" />);
+
+    const sendBalanceBtn = screen.getByTestId('btn-send-balance--55');
+    fireEvent.click(sendBalanceBtn);
+
+    await waitFor(() => {
+      expect(mockFetch).toHaveBeenCalledWith(
+        '/app/follow-ups/payment-remind',
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({ patient_id: 55 }),
+        })
+      );
+    });
+  });
+
+  it('updates bulk action bar dynamically across confirmed, inactive, and with_balance tabs', async () => {
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      headers: { get: () => 'application/json' },
+      json: async () => ({ success: true, sent: 1 }),
+    });
+    global.fetch = mockFetch;
+
+    // 1. Confirmed tab -> Bulk Remind
+    const { unmount } = render(<FollowUpCenterIndex {...defaultProps} activeTab="confirmed" />);
+    const bulkBtnConfirmed = screen.getByTestId('btn-bulk-resend-confirmations');
+    expect(bulkBtnConfirmed).toHaveTextContent(/Bulk Send Appointment Reminders/);
+
+    fireEvent.click(screen.getByTestId('followup-select-row-101'));
+    expect(bulkBtnConfirmed).toHaveTextContent(/Bulk Remind \(1\)/);
+
+    fireEvent.click(bulkBtnConfirmed);
+    await waitFor(() => {
+      expect(mockFetch).toHaveBeenCalledWith(
+        '/app/follow-ups/bulk-remind',
+        expect.objectContaining({
+          method: 'POST',
+          body: expect.stringContaining('"appointment_ids":[101]'),
+        })
+      );
+    });
+    unmount();
+
+    // 2. With Balance tab -> Bulk Send Payment Reminders
+    render(<FollowUpCenterIndex {...defaultProps} activeTab="with_balance" />);
+    const bulkBtnBalance = screen.getByTestId('btn-bulk-resend-confirmations');
+    expect(bulkBtnBalance).toHaveTextContent(/Bulk Send Payment Reminders/);
+
+    fireEvent.click(screen.getByTestId('followup-select-row--55'));
+    expect(bulkBtnBalance).toHaveTextContent(/Bulk Send Balance \(1\)/);
+
+    fireEvent.click(bulkBtnBalance);
+    await waitFor(() => {
+      expect(mockFetch).toHaveBeenCalledWith(
+        '/app/follow-ups/bulk-payment-reminders',
+        expect.objectContaining({
+          method: 'POST',
+          body: expect.stringContaining('"patient_ids":[55]'),
+        })
+      );
+    });
+  });
+
+  it('renders AvailabilityReviewDrawer with Apple/iOS style slots and enables scheduling on selection', () => {
+    const onScheduleSlot = vi.fn();
+    const onClose = vi.fn();
+
+    render(
+      <AvailabilityReviewDrawer
+        isOpen={true}
+        onClose={onClose}
+        patientId={10}
+        patientName="Maria Santos"
+        patientEmail="maria@example.com"
+        patientPhone="09171234567"
+        doctorName="Dr. Santos"
+        initialData={{
+          patient_id: 10,
+          patient_name: 'Maria Santos',
+          today_morning: true,
+          today_afternoon: false,
+          today_evening: false,
+          preferred_dates: [{ date: '2026-11-28', time_of_day: 'morning' }],
+          patient_notes: 'Prefers morning cleaning',
+        }}
+        onScheduleSlot={onScheduleSlot}
+      />
+    );
+
+    expect(screen.getByTestId('followup-availability-modal')).toBeInTheDocument();
+    expect(screen.getAllByText('Maria Santos').length).toBeGreaterThan(0);
+    expect(screen.getByText(/Prefers morning cleaning/)).toBeInTheDocument();
+
+    const scheduleBtn = screen.getByTestId('btn-followup-schedule-appointment');
+    expect(scheduleBtn).toBeDisabled();
+
+    // Select the morning slot
+    const slotMorning = screen.getAllByTestId(/avail-slot-.*T09:00/)[0]!;
+    fireEvent.click(slotMorning);
+
+    expect(screen.getByTestId('avail-selected-slot-text')).toHaveTextContent(/Today · Morning/);
+    expect(scheduleBtn).not.toBeDisabled();
+
+    fireEvent.click(scheduleBtn);
+    expect(onScheduleSlot).toHaveBeenCalledWith(
+      expect.objectContaining({ timeOfDay: 'morning' }),
+      expect.any(Object)
+    );
+  });
+
+  it('renders PatientAvailability notice view when token is expired or invalid', () => {
+    const { unmount } = render(
+      <PatientAvailability
+        viewState="notice"
+        status="TOKEN_EXPIRED"
+        message="This link has expired."
+        clinicName="Smile Studio"
+      />
+    );
+    expect(screen.getByTestId('availability-expired-view')).toBeInTheDocument();
+    expect(screen.getByText('Link Expired')).toBeInTheDocument();
+    unmount();
+
+    render(
+      <PatientAvailability
+        viewState="notice"
+        status="TOKEN_NOT_FOUND"
+        message="Link not found."
+        clinicName="Smile Studio"
+      />
+    );
+    expect(screen.getByTestId('availability-invalid-view')).toBeInTheDocument();
+    expect(screen.getByText('Invalid Link')).toBeInTheDocument();
+  });
+
+  it('renders Send Reminder invite action on inactive tab even if row has outstanding balance', () => {
+    const inactiveWithBalance = [
+      {
+        ...baseFollowUps[2]!,
+        outstanding_balance: 1500,
+      },
+    ];
+
+    render(
+      <FollowUpCenterIndex
+        {...defaultProps}
+        activeTab="inactive"
+        appointmentFollowUps={inactiveWithBalance}
+      />
+    );
+
+    expect(screen.getByTestId('btn-invite-appt-103')).toBeInTheDocument();
+  });
+});

@@ -230,6 +230,16 @@ class Patient extends Model
         return $this->hasMany(VisitAttachment::class, 'patient_id')->orderByDesc('id');
     }
 
+    public function availabilityInvitations(): HasMany
+    {
+        return $this->hasMany(PatientAvailabilityInvitation::class, 'patient_id')->orderByDesc('id');
+    }
+
+    public function latestAvailabilityInvitation(): HasOne
+    {
+        return $this->hasOne(PatientAvailabilityInvitation::class, 'patient_id')->latestOfMany('id');
+    }
+
     public function medicalAlertsUpdatedBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'medical_alerts_updated_by_user_id');

@@ -2,6 +2,9 @@
 
 namespace App\Mail;
 
+use App\Domains\Notification\Services\ClinicEmailIdentityResolver;
+use App\Models\Branch;
+use App\Models\Tenant;
 use Illuminate\Bus\Queueable;
 use Illuminate\Mail\Mailable;
 use Illuminate\Mail\Mailables\Address;
@@ -28,20 +31,37 @@ class ClinicTransactionalMail extends Mailable
         public readonly ?string $actionUrl = null,
         public readonly ?string $footerNote = null,
         public readonly ?string $replyToEmail = null,
-        public readonly ?string $replyToName = null
+        public readonly ?string $replyToName = null,
+        public readonly ?string $logoUrl = null,
+        public readonly ?string $clinicAddress = null,
+        public readonly ?string $clinicPhone = null,
+        public readonly ?int $tenantId = null,
+        public readonly ?int $branchId = null
     ) {}
 
     public function envelope(): Envelope
     {
         $senderAddress = config('mail.from.address', 'dentra@xoftwarex.com');
-        $senderName = ! empty($this->branchName)
-            ? "{$this->clinicName} — {$this->branchName}"
-            : $this->clinicName;
+
+        // Centralized clinic sender identity resolution
+        $resolver = app(ClinicEmailIdentityResolver::class);
+        $identity = $resolver->resolve(
+            tenant: $this->tenantId ?: null,
+            branch: $this->branchId ?: null
+        );
+
+        $senderName = $identity->senderName;
+        // Include branch name if available and not redundant
+        $activeBranchName = $identity->branchName ?? $this->branchName;
+        if (! empty($activeBranchName) && strcasecmp($activeBranchName, 'Main Branch') !== 0 && ! str_contains(strtolower($identity->clinicName), strtolower($activeBranchName))) {
+            $senderName = "{$identity->clinicName} — {$activeBranchName}";
+        }
 
         $replyTo = [];
-        if (! empty($this->replyToEmail) && filter_var($this->replyToEmail, FILTER_VALIDATE_EMAIL)) {
+        $resolvedReplyTo = $this->replyToEmail ?: $identity->replyToEmail;
+        if (! empty($resolvedReplyTo) && filter_var($resolvedReplyTo, FILTER_VALIDATE_EMAIL)) {
             $replyTo[] = new Address(
-                $this->replyToEmail,
+                $resolvedReplyTo,
                 $this->replyToName ?? $senderName
             );
         } elseif ($globalReplyTo = config('mail.reply_to.address')) {
@@ -60,11 +80,18 @@ class ClinicTransactionalMail extends Mailable
 
     public function content(): Content
     {
+        $cleanClinicName = trim((string) preg_replace('/\s*[\(\[]\s*(dev|development|test|qa|staging)\s*[\)\]]/i', '', $this->clinicName));
+        if ($cleanClinicName === '') {
+            $cleanClinicName = $this->clinicName;
+        }
+
         return new Content(
             view: 'emails.clinic_transactional',
+            text: 'emails.clinic_transactional_text',
             with: [
-                'clinicName' => $this->clinicName,
+                'clinicName' => $cleanClinicName,
                 'branchName' => $this->branchName,
+                'emailSubject' => $this->emailSubject,
                 'heading' => $this->heading,
                 'patientFirstName' => $this->patientFirstName,
                 'introMessage' => $this->introMessage,
@@ -72,8 +99,11 @@ class ClinicTransactionalMail extends Mailable
                 'actionLabel' => $this->actionLabel,
                 'actionUrl' => $this->actionUrl,
                 'footerNote' => $this->footerNote,
+                'logoUrl' => $this->logoUrl,
+                'clinicAddress' => $this->clinicAddress,
+                'clinicPhone' => $this->clinicPhone,
+                'replyToEmail' => $this->replyToEmail,
             ],
         );
     }
 }
-

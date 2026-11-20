@@ -84,6 +84,9 @@ export default function PublicSiteLayout({
     };
 
     const currentYear = new Date().getFullYear();
+    const sanitizedPortalClinicName = (portalClinicName || 'Dentra Manila Dental Center')
+        .replace(/\s*[\(\[]\s*(dev|development|test|qa|staging)\s*[\)\]]/gi, '')
+        .trim() || 'Dentra Manila Dental Center';
 
     return (
         <div className="min-h-screen flex flex-col bg-[#f8fafc] text-slate-900 font-sans antialiased selection:bg-[#C5A059] selection:text-slate-950">
@@ -104,7 +107,7 @@ export default function PublicSiteLayout({
                             <DentraMonogram size="sm" />
                             <div className="min-w-0">
                                 <div className="truncate text-sm sm:text-base font-extrabold tracking-tight text-[#122a50]">
-                                    {portalClinicName || 'Dental Clinic'}
+                                    {sanitizedPortalClinicName}
                                 </div>
                                 <div className="truncate text-[11px] font-semibold uppercase tracking-wider text-[#0f766e]">
                                     {portalSubtitle || 'Patient Appointment Portal'}
@@ -273,7 +276,7 @@ export default function PublicSiteLayout({
             {variant === 'patient-portal' ? (
                 <footer className="border-t border-slate-200/80 bg-white px-4 py-5 text-center text-xs text-slate-600">
                     <div className="mx-auto max-w-4xl">
-                        &copy; {currentYear} {portalClinicName || 'Dental Clinic'}. Confidential patient appointment
+                        &copy; {currentYear} {sanitizedPortalClinicName}. Confidential patient appointment
                         portal powered by <span className="font-semibold text-[#122a50]">DENTRA Clinical Platform</span>.
                     </div>
                 </footer>

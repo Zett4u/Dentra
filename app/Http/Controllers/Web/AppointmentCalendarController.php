@@ -325,12 +325,15 @@ class AppointmentCalendarController extends Controller
             $dentistName = User::formatDoctorName($dentist, 'Assigned Dentist');
 
             $colorPalette = match ($appt->status) {
-                'confirmed' => ['bg' => '#e7f5f9', 'border' => '#2897b3', 'text' => '#0e4b5c'],
-                'checked_in', 'seated', 'in_progress' => ['bg' => '#fef9c3', 'border' => '#c5a059', 'text' => '#785312'],
-                'completed' => ['bg' => '#d1fae5', 'border' => '#10b981', 'text' => '#065f46'],
-                'cancelled' => ['bg' => '#f3f4f6', 'border' => '#9ca3af', 'text' => '#6b7280'],
-                'no_show' => ['bg' => '#fee2e2', 'border' => '#f43f5e', 'text' => '#9f1239'],
-                default => ['bg' => '#f1f5f9', 'border' => '#354a78', 'text' => '#122a50'],
+                'pending_confirmation', 'pending', 'scheduled' => ['bg' => '#fef9c3', 'border' => '#f59e0b', 'text' => '#92400e'],
+                'confirmed' => ['bg' => '#ecfdf5', 'border' => '#10b981', 'text' => '#065f46'],
+                'checked_in', 'waiting', 'arrived', 'seated' => ['bg' => '#e0f2fe', 'border' => '#0284c7', 'text' => '#0369a1'],
+                'in_progress', 'in_treatment', 'in_chair', 'started' => ['bg' => '#f5f3ff', 'border' => '#8b5cf6', 'text' => '#6b21a8'],
+                'needs_reschedule', 'reschedule' => ['bg' => '#fff7ed', 'border' => '#f97316', 'text' => '#9a3412'],
+                'completed' => ['bg' => '#ecfeff', 'border' => '#06b6d4', 'text' => '#0e7490'],
+                'cancelled', 'transferred' => ['bg' => '#f8fafc', 'border' => '#94a3b8', 'text' => '#64748b'],
+                'no_show' => ['bg' => '#fef2f2', 'border' => '#ef4444', 'text' => '#991b1b'],
+                default => ['bg' => '#fef9c3', 'border' => '#f59e0b', 'text' => '#92400e'],
             };
 
             $isOpenTime = $appt->scheduling_type === 'open_time';

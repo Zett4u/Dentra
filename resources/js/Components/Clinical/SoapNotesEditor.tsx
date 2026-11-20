@@ -25,6 +25,7 @@ export interface ClinicalNoteData {
 
 export interface SoapNotesEditorHandle {
     saveDraft: () => Promise<boolean>;
+    insertQuickTag?: (field: 'subjective' | 'objective' | 'assessment' | 'plan', tag: string) => void;
 }
 
 interface SoapNotesEditorProps {
@@ -192,6 +193,9 @@ export const SoapNotesEditor = forwardRef<SoapNotesEditorHandle, SoapNotesEditor
                 return await persistNotes(false);
             }
             return true;
+        },
+        insertQuickTag: (field: 'subjective' | 'objective' | 'assessment' | 'plan', tag: string) => {
+            insertQuickTag(field, tag);
         },
     }), [isReadOnly, isLocked, persistNotes, saveStatus]);
 

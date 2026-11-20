@@ -425,13 +425,13 @@ export default function RegistryShell({
 
         hasAutoOpenedFromQuery.current = true;
         const rawTab = (params.get('tab') || 'overview').toLowerCase();
-        const tabMap: Record<string, ProfileTab> = {
+        const tabMap: Record<string, string> = {
             overview: 'overview',
             appointments: 'appointments',
             package: 'package',
             packages: 'package',
-            clinical: 'clinical',
-            ledger: 'clinical',
+            clinical: 'ledger',
+            ledger: 'ledger',
             billing: 'billing',
             invoices: 'billing',
             documents: 'documents',
@@ -439,28 +439,50 @@ export default function RegistryShell({
             activity: 'timeline',
         };
         const targetTab = tabMap[rawTab] ?? 'overview';
-        setActiveProfileTab(targetTab);
-        setIsProfileModalOpen(true);
-        void fetchLiveProfileById(parsedId);
-    }, [isLiveMode, fetchLiveProfileById]);
+        if (typeof router?.visit === 'function') {
+            router.visit(`/app/patients/${parsedId}?tab=${targetTab}`);
+        }
+    }, [isLiveMode]);
 
     // Open Profile Handler
     const handleOpenProfile = async (row: TablePatientRow, initialTab: ProfileTab = 'overview') => {
+        const tabMap: Record<string, string> = {
+            overview: 'overview',
+            appointments: 'appointments',
+            package: 'package',
+            packages: 'package',
+            clinical: 'ledger',
+            ledger: 'ledger',
+            billing: 'billing',
+            invoices: 'billing',
+            documents: 'documents',
+            timeline: 'timeline',
+            activity: 'timeline',
+        };
+        const targetTab = tabMap[initialTab] ?? 'overview';
+
+        if (row.__type === 'live') {
+            if (typeof router?.visit === 'function') {
+                router.visit(`/app/patients/${row.id}?tab=${targetTab}`);
+                return;
+            }
+            // Fallback for test environments without Inertia router.visit
+            void fetchLiveProfileById(row.id);
+            setActiveProfileTab(initialTab);
+            setIsProfileModalOpen(true);
+            return;
+        }
+
         setActiveProfileTab(initialTab);
         setIsProfileModalOpen(true);
         setEditSuccessNotice(null);
         setPatientTimeline([]);
         setPatientTimelineError(null);
 
-        if (row.__type === 'synthetic') {
-            setSelectedLiveProfile(null);
-            setSelectedSyntheticPatient(row);
-            setIsProfileLoading(false);
-            setProfileError(null);
-            return;
-        }
-
-        await fetchLiveProfileById(row.id);
+        setSelectedLiveProfile(null);
+        setSelectedSyntheticPatient(row);
+        setIsProfileLoading(false);
+        setProfileError(null);
     };
 
     const handleCloseProfile = () => {
@@ -986,7 +1008,7 @@ export default function RegistryShell({
                             <button
                                 type="button"
                                 aria-label="Open Drawer"
-                                title="Patient Record"
+                                title="Open Patient Record Workspace"
                                 data-testid={`patient-record-btn-${id}`}
                                 onClick={(e) => {
                                     e.stopPropagation();
@@ -998,38 +1020,7 @@ export default function RegistryShell({
                                 <span>Open Record</span>
                             </button>
 
-                            {/* 2. Workspace */}
-                            <button
-                                type="button"
-                                disabled={!isLiveMode}
-                                title={
-                                    isLiveMode
-                                        ? pt.__type === 'live' && pt.latest_visit_id
-                                            ? `Open Clinical Encounter #${pt.latest_visit_id}`
-                                            : 'Open Treatment Ledger & Chart'
-                                        : 'Workspace inactive in synthetic preview'
-                                }
-                                onClick={(e) => {
-                                    e.stopPropagation();
-                                    if (!isLiveMode) return;
-                                    if (pt.__type === 'live' && pt.latest_visit_id) {
-                                        window.location.href = `/app/clinical/encounters/${pt.latest_visit_id}`;
-                                    } else {
-                                        void handleOpenProfile(pt, 'clinical');
-                                    }
-                                }}
-                                className={[
-                                    'rounded-lg font-medium shadow-2xs inline-flex items-center justify-center gap-1 text-xs px-2.5 py-1.5 border border-cyan-300 text-cyan-700 whitespace-nowrap',
-                                    isLiveMode
-                                        ? 'hover:bg-cyan-50 hover:text-cyan-900 transition cursor-pointer'
-                                        : 'opacity-55 cursor-not-allowed',
-                                ].join(' ')}
-                            >
-                                <i className="bi bi-journal-medical" aria-hidden="true" />
-                                <span>Workspace</span>
-                            </button>
-
-                            {/* 3. Appt. */}
+                            {/* 2. Appt. */}
                             <button
                                 type="button"
                                 disabled={!isLiveMode || isReadOnly}
@@ -1056,13 +1047,31 @@ export default function RegistryShell({
                                 <span>Appt.</span>
                             </button>
 
-                            {/* 4. Assign */}
-                            {pt.__type === 'live' && canAssignThisRow && (
-                                <button
-                                    type="button"
-                                    data-testid={`assign-patient-btn-${pt.id}`}
-                                    onClick={(e) => {
-                                        e.stopPropagation();
+                            {/* 3. Transfer */}
+                            <button
+                                type="button"
+                                disabled={!isLiveMode || !canModifyAssignments || (effectiveRole === 'doctor' && assignedDocId !== null && !isOwnPatient)}
+                                data-testid={`transfer-patient-btn-${id}`}
+                                title={
+                                    !canModifyAssignments
+                                        ? 'No assignment modification permissions'
+                                        : assignedDocId
+                                        ? 'Transfer patient to another doctor'
+                                        : 'Assign or transfer patient to a doctor'
+                                }
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (!isLiveMode || !canModifyAssignments) return;
+                                    if (effectiveRole === 'doctor' && assignedDocId !== null && !isOwnPatient) return;
+                                    if (assignedDocId) {
+                                        openDoctorActionModal('transfer', {
+                                            id: pt.id,
+                                            name,
+                                            chart_number: chart,
+                                            assigned_doctor_id: assignedDocId,
+                                            assigned_doctor_name: assignedDocName,
+                                        });
+                                    } else {
                                         openDoctorActionModal('assign', {
                                             id: pt.id,
                                             name,
@@ -1070,56 +1079,53 @@ export default function RegistryShell({
                                             assigned_doctor_id: null,
                                             assigned_doctor_name: null,
                                         });
-                                    }}
-                                    className="rounded-lg font-medium shadow-2xs inline-flex items-center justify-center gap-1 text-xs px-2.5 py-1.5 bg-emerald-600 text-white hover:bg-emerald-700 transition cursor-pointer whitespace-nowrap"
-                                >
-                                    <i className="bi bi-person-plus" aria-hidden="true" />
-                                    <span>{effectiveRole === 'doctor' ? 'Assign to Me' : 'Assign'}</span>
-                                </button>
-                            )}
+                                    }
+                                }}
+                                className={[
+                                    'rounded-lg font-medium shadow-2xs inline-flex items-center justify-center gap-1 text-xs px-2.5 py-1.5 border border-[#354a78] text-[#354a78] whitespace-nowrap',
+                                    canModifyAssignments && (effectiveRole !== 'doctor' || assignedDocId === null || isOwnPatient)
+                                        ? 'hover:bg-[#354a78]/10 transition cursor-pointer'
+                                        : 'opacity-40 cursor-not-allowed',
+                                ].join(' ')}
+                            >
+                                <i className="bi bi-arrow-left-right" aria-hidden="true" />
+                                <span>Transfer</span>
+                            </button>
 
-                            {/* 5. Transfer & Release */}
-                            {pt.__type === 'live' && canTransferOrReleaseThisRow && (
-                                <>
-                                    <button
-                                        type="button"
-                                        data-testid={`transfer-patient-btn-${pt.id}`}
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            openDoctorActionModal('transfer', {
-                                                id: pt.id,
-                                                name,
-                                                chart_number: chart,
-                                                assigned_doctor_id: assignedDocId,
-                                                assigned_doctor_name: assignedDocName,
-                                            });
-                                        }}
-                                        className="rounded-lg font-medium shadow-2xs inline-flex items-center justify-center gap-1 text-xs px-2.5 py-1.5 border border-[#354a78] text-[#354a78] hover:bg-[#354a78]/10 transition cursor-pointer whitespace-nowrap"
-                                    >
-                                        <i className="bi bi-arrow-left-right" aria-hidden="true" />
-                                        <span>Transfer</span>
-                                    </button>
-
-                                    <button
-                                        type="button"
-                                        data-testid={`release-patient-btn-${pt.id}`}
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            openDoctorActionModal('release', {
-                                                id: pt.id,
-                                                name,
-                                                chart_number: chart,
-                                                assigned_doctor_id: assignedDocId,
-                                                assigned_doctor_name: assignedDocName,
-                                            });
-                                        }}
-                                        className="rounded-lg font-medium shadow-2xs inline-flex items-center justify-center gap-1 text-xs px-2.5 py-1.5 border border-red-300 text-red-700 hover:bg-red-50 transition cursor-pointer whitespace-nowrap"
-                                    >
-                                        <i className="bi bi-person-dash" aria-hidden="true" />
-                                        <span>Release</span>
-                                    </button>
-                                </>
-                            )}
+                            {/* 4. Release */}
+                            <button
+                                type="button"
+                                disabled={!isLiveMode || !canModifyAssignments || !assignedDocId || (effectiveRole === 'doctor' && !isOwnPatient)}
+                                data-testid={`release-patient-btn-${id}`}
+                                title={
+                                    !assignedDocId
+                                        ? 'No assigned doctor to release'
+                                        : !canModifyAssignments
+                                        ? 'No assignment modification permissions'
+                                        : 'Release assigned doctor'
+                                }
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (!isLiveMode || !canModifyAssignments || !assignedDocId) return;
+                                    if (effectiveRole === 'doctor' && !isOwnPatient) return;
+                                    openDoctorActionModal('release', {
+                                        id: pt.id,
+                                        name,
+                                        chart_number: chart,
+                                        assigned_doctor_id: assignedDocId,
+                                        assigned_doctor_name: assignedDocName,
+                                    });
+                                }}
+                                className={[
+                                    'rounded-lg font-medium shadow-2xs inline-flex items-center justify-center gap-1 text-xs px-2.5 py-1.5 border border-red-300 text-red-700 whitespace-nowrap',
+                                    canModifyAssignments && assignedDocId !== null && (effectiveRole !== 'doctor' || isOwnPatient)
+                                        ? 'hover:bg-red-50 transition cursor-pointer'
+                                        : 'opacity-40 cursor-not-allowed',
+                                ].join(' ')}
+                            >
+                                <i className="bi bi-person-dash" aria-hidden="true" />
+                                <span>Release</span>
+                            </button>
                         </RowActionsCell>
                     );
                 },

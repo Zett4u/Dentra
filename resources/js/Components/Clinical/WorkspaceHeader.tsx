@@ -83,7 +83,7 @@ export const WorkspaceHeader: React.FC<WorkspaceHeaderProps> = ({
 
     return (
         <header className="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-xs">
-            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5">
+            <div className="w-full max-w-full px-4 sm:px-6 lg:px-8 py-3.5">
                 <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
                     {/* Left: Back Link & Patient Identity */}
                     <div className="flex items-start sm:items-center gap-3">

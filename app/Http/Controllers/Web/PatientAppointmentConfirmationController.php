@@ -32,11 +32,16 @@ class PatientAppointmentConfirmationController extends Controller
         $validation = $tokenService->validateConfirmationToken($rawToken);
 
         if (! $validation['valid']) {
+            $tokenObj = $validation['token'] ?? null;
+            $tenant = $tokenObj?->tenant ?? ($tokenObj?->tenant_id ? Tenant::find($tokenObj->tenant_id) : null);
+            $identity = $tenant ? app(\App\Domains\Notification\Services\ClinicEmailIdentityResolver::class)->resolve($tenant) : null;
+            $clinicName = $identity?->clinicName ?? 'Dental Clinic';
+
             return Inertia::render('Appointments/PatientConfirmation', [
                 'viewState' => 'notice',
                 'status' => $validation['error'] ?? 'INVALID',
                 'message' => $validation['message'],
-                'clinicName' => 'Dental Clinic',
+                'clinicName' => $clinicName,
                 'appointment' => null,
             ]);
         }
@@ -48,9 +53,12 @@ class PatientAppointmentConfirmationController extends Controller
 
         $dentist = $appointment->dentist;
         $doctorName = User::formatDoctorName($dentist, 'Attending Dentist');
-        $clinicName = $appointment->tenant?->name ?? 'Dental Clinic';
-        $branchName = $appointment->branch?->name ?? 'Main Branch';
-        $branchAddress = $appointment->branch?->address ?? 'Clinic Branch';
+
+        $identity = app(\App\Domains\Notification\Services\ClinicEmailIdentityResolver::class)
+            ->resolve($appointment->tenant, $appointment->branch);
+        $clinicName = $identity->clinicName;
+        $branchName = $identity->branchName ?? ($appointment->branch?->name ?: 'Makati Flagship Branch');
+        $branchAddress = $identity->clinicAddress ?? ($appointment->branch?->address ?: '123 Ayala Ave, Makati City');
 
         if ($appointment->scheduling_type === 'open_time') {
             $dateLabel = $appointment->appointment_day?->format('l, F j, Y') . ' • Open Time (Visit Anytime)';

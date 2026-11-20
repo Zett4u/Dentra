@@ -17,6 +17,7 @@ use App\Models\DentistProfile;
 use App\Models\Invoice;
 use App\Models\NotificationDelivery;
 use App\Models\Patient;
+use App\Models\PatientAvailabilityInvitation;
 use App\Models\PatientDoctorAssignment;
 use App\Models\PatientPackage;
 use App\Models\PatientVisit;
@@ -367,6 +368,18 @@ class Slice6FollowUpCenterParityTest extends TestCase
             'created_by_user_id' => $this->staffA1->id,
         ]);
 
+        // Create a submitted patient availability invitation so ready_to_schedule tab matches
+        PatientAvailabilityInvitation::create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $pMissed->id,
+            'token_hash' => hash('sha256', 'test-token-' . uniqid()),
+            'expires_at' => now()->addDays(7),
+            'status' => PatientAvailabilityInvitation::STATUS_SUBMITTED,
+            'today_morning' => true,
+            'submitted_at' => now(),
+        ]);
+
         // Verify 6 legacy tab counts
         $indexRes = $this->actingAs($this->staffA1)->getJson('/app/follow-ups?tab=all');
         $indexRes->assertStatus(200);
@@ -527,6 +540,26 @@ class Slice6FollowUpCenterParityTest extends TestCase
             'confirm_bulk' => true,
         ])->assertStatus(403);
 
+        $this->actingAs($this->adminB)->postJson('/app/follow-ups/invite-patient', [
+            'patient_id' => $patientB->id,
+        ])->assertStatus(403);
+
+        $this->actingAs($this->adminB)->postJson('/app/follow-ups/payment-remind', [
+            'patient_id' => $patientB->id,
+        ])->assertStatus(403);
+
+        $this->actingAs($this->adminB)->postJson('/app/follow-ups/bulk-remind', [
+            'confirm_bulk' => true,
+        ])->assertStatus(403);
+
+        $this->actingAs($this->adminB)->postJson('/app/follow-ups/bulk-invite', [
+            'confirm_bulk' => true,
+        ])->assertStatus(403);
+
+        $this->actingAs($this->adminB)->postJson('/app/follow-ups/bulk-payment-reminders', [
+            'confirm_bulk' => true,
+        ])->assertStatus(403);
+
         $this->assertEquals('scheduled', $cfB->fresh()->status);
     }
 
@@ -585,6 +618,451 @@ class Slice6FollowUpCenterParityTest extends TestCase
         $accessibleIds = collect($docRes->json('patients'))->pluck('id')->all();
         $this->assertContains($handoffPatient->id, $accessibleIds);
         $this->assertNotContains($unrelatedPatient->id, $accessibleIds);
+    }
+
+    /**
+     * Test Patient Availability Invitation Lifecycle & Public Portal submission.
+     */
+    public function test_patient_availability_invitation_lifecycle_and_public_portal(): void
+    {
+        $this->setContext($this->tenantA, $this->branchA1, $this->staffA1);
+
+        $patient = $this->createPatient($this->tenantA->id, 'Clara', 'Availability', 'clara.avail@fup.test');
+
+        // 1. Staff dispatches availability invite
+        $inviteRes = $this->actingAs($this->staffA1)->postJson('/app/follow-ups/invite-patient', [
+            'patient_id' => $patient->id,
+        ]);
+        $inviteRes->assertStatus(200);
+        $inviteRes->assertJsonPath('success', true);
+        $invitationId = $inviteRes->json('invitation_id');
+        $url = $inviteRes->json('url');
+        $this->assertNotEmpty($url);
+
+        // Extract raw token from URL
+        $parts = explode('/portal/availability/', $url);
+        $rawToken = end($parts);
+
+        // Verify record in database with SHA-256 hash
+        $this->assertDatabaseHas('patient_availability_invitations', [
+            'id' => $invitationId,
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $patient->id,
+            'token_hash' => hash('sha256', $rawToken),
+            'status' => 'pending',
+        ]);
+
+        // Verify queued notification delivery
+        $this->assertDatabaseHas('notification_deliveries', [
+            'tenant_id' => $this->tenantA->id,
+            'patient_id' => $patient->id,
+            'event_type' => 'appointment.availability_invitation',
+        ]);
+
+        // 2. Public Portal Inspection
+        // Invalid token returns 404
+        $invalidRes = $this->getJson('/portal/availability/non-existent-token-12345');
+        $invalidRes->assertStatus(404);
+
+        // Valid token returns 200 with clinic info and patient first name (zero PHI leak)
+        $validRes = $this->getJson("/portal/availability/{$rawToken}");
+        $validRes->assertStatus(200);
+        $this->assertEquals('Clara', $validRes->json('invitation.patientFirstName'));
+        $this->assertFalse((bool) $validRes->json('invitation.isSubmitted'));
+
+        // 3. Public Form Submission
+        $submitRes = $this->postJson("/portal/availability/{$rawToken}", [
+            'today_morning' => true,
+            'today_afternoon' => false,
+            'today_evening' => true,
+            'preferred_dates' => [
+                ['date' => '2026-11-25', 'time_of_day' => 'morning'],
+            ],
+            'patient_notes' => 'Preferred doctor is Dr. One.',
+        ]);
+        $submitRes->assertStatus(200);
+        $submitRes->assertJsonPath('success', true);
+
+        // Verify updated database state
+        $invitation = PatientAvailabilityInvitation::find($invitationId);
+        $this->assertEquals('submitted', $invitation->status);
+        $this->assertTrue((bool) $invitation->today_morning);
+        $this->assertFalse((bool) $invitation->today_afternoon);
+        $this->assertTrue((bool) $invitation->today_evening);
+        $this->assertEquals('Preferred doctor is Dr. One.', $invitation->patient_notes);
+        $this->assertNotNull($invitation->submitted_at);
+
+        // 4. Staff fetches availability request details
+        $getRes = $this->actingAs($this->staffA1)->getJson("/app/follow-ups/availability/{$patient->id}");
+        $getRes->assertStatus(200);
+        $this->assertEquals('submitted', $getRes->json('invitation.status'));
+        $this->assertTrue((bool) $getRes->json('invitation.today_morning'));
+
+        // 5. Staff cancels availability request
+        $cancelRes = $this->actingAs($this->staffA1)->postJson("/app/follow-ups/availability/{$invitationId}/cancel");
+        $cancelRes->assertStatus(200);
+        $this->assertEquals('cancelled', $invitation->fresh()->status);
+        $this->assertNotNull($invitation->fresh()->revoked_at);
+
+        // Cancelled token returns 410 on public portal
+        $revokedRes = $this->getJson("/portal/availability/{$rawToken}");
+        $revokedRes->assertStatus(410);
+        $this->assertEquals('TOKEN_REVOKED', $revokedRes->json('error'));
+    }
+
+    /**
+     * Test ready_to_schedule tab queries real availability and excludes patients who have upcoming appointments.
+     */
+    public function test_ready_to_schedule_tab_queries_real_availability_and_excludes_scheduled(): void
+    {
+        $this->setContext($this->tenantA, $this->branchA1, $this->staffA1);
+
+        $patient = $this->createPatient($this->tenantA->id, 'Simoun', 'Ready', 'simoun.ready@fup.test');
+
+        // Create a submitted availability invitation
+        $invitation = PatientAvailabilityInvitation::create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $patient->id,
+            'token_hash' => hash('sha256', 'simoun-token-' . uniqid()),
+            'expires_at' => now()->addDays(7),
+            'status' => PatientAvailabilityInvitation::STATUS_SUBMITTED,
+            'today_morning' => true,
+            'today_afternoon' => true,
+            'submitted_at' => now(),
+            'patient_notes' => 'Available all day Friday.',
+        ]);
+
+        // Patient appears in ready_to_schedule tab
+        $res = $this->actingAs($this->staffA1)->getJson('/app/follow-ups?tab=ready_to_schedule');
+        $res->assertStatus(200);
+        $rows = collect($res->json('appointmentFollowUps'));
+        $matched = $rows->firstWhere('patient_id', $patient->id);
+        $this->assertNotNull($matched);
+        $this->assertTrue((bool) $matched['ready_to_schedule']);
+        $this->assertEquals('submitted', $matched['availability_status']);
+        $this->assertEquals($invitation->id, $matched['availability_invitation_id']);
+
+        // Now book a confirmed upcoming appointment for tomorrow
+        $tomorrow = Carbon::now('Asia/Manila')->addDay()->toDateString();
+        Appointment::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $patient->id,
+            'dentist_user_id' => $this->doctorA1->id,
+            'scheduling_type' => 'fixed_one_hour',
+            'appointment_day' => $tomorrow,
+            'scheduled_start_at' => "{$tomorrow} 10:00:00",
+            'scheduled_end_at' => "{$tomorrow} 11:00:00",
+            'status' => 'confirmed',
+            'created_by_user_id' => $this->staffA1->id,
+        ]);
+
+        // Patient is now excluded from ready_to_schedule because they have an active upcoming appointment
+        $resAfter = $this->actingAs($this->staffA1)->getJson('/app/follow-ups?tab=ready_to_schedule');
+        $resAfter->assertStatus(200);
+        $rowsAfter = collect($resAfter->json('appointmentFollowUps'));
+        $matchedAfter = $rowsAfter->firstWhere('patient_id', $patient->id);
+        $this->assertNull($matchedAfter);
+    }
+
+    /**
+     * Test single payment reminder dispatch and daily deduplication.
+     */
+    public function test_send_payment_reminder_and_daily_deduplication(): void
+    {
+        $this->setContext($this->tenantA, $this->branchA1, $this->staffA1);
+
+        $patient = $this->createPatient($this->tenantA->id, 'Debtor', 'Reminder', 'debtor.remind@fup.test');
+
+        // Patient with no balance returns 422
+        $noBalRes = $this->actingAs($this->staffA1)->postJson('/app/follow-ups/payment-remind', [
+            'patient_id' => $patient->id,
+        ]);
+        $noBalRes->assertStatus(422);
+        $this->assertEquals('NO_OUTSTANDING_BALANCE', $noBalRes->json('error'));
+
+        // Create finalized unpaid invoice
+        Invoice::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $patient->id,
+            'invoice_number' => 'INV-REMIND-01',
+            'invoice_status' => 'finalized',
+            'payment_status' => 'unpaid',
+            'subtotal' => 4500.00,
+            'discount_amount' => 0.00,
+            'total_amount' => 4500.00,
+            'amount_paid' => 0.00,
+            'balance_due' => 4500.00,
+            'created_by_user_id' => $this->staffA1->id,
+            'issued_at' => now(),
+        ]);
+
+        // Send payment reminder
+        $remindRes = $this->actingAs($this->staffA1)->postJson('/app/follow-ups/payment-remind', [
+            'patient_id' => $patient->id,
+        ]);
+        $remindRes->assertStatus(200);
+        $remindRes->assertJsonPath('success', true);
+        $deliveryId = $remindRes->json('delivery_id');
+
+        $this->assertDatabaseHas('notification_deliveries', [
+            'id' => $deliveryId,
+            'tenant_id' => $this->tenantA->id,
+            'patient_id' => $patient->id,
+            'event_type' => 'billing.payment_reminder',
+        ]);
+
+        // Second payment reminder on the same day is deduplicated (returns same delivery)
+        $secondRes = $this->actingAs($this->staffA1)->postJson('/app/follow-ups/payment-remind', [
+            'patient_id' => $patient->id,
+        ]);
+        $secondRes->assertStatus(200);
+        $this->assertEquals($deliveryId, $secondRes->json('delivery_id'));
+
+        $this->assertEquals(
+            1,
+            NotificationDelivery::where('patient_id', $patient->id)->where('event_type', 'billing.payment_reminder')->count()
+        );
+    }
+
+    /**
+     * Test multi-mode bulk operations: bulk-remind, bulk-invite, and bulk-payment-reminders.
+     */
+    public function test_multi_tab_bulk_operations(): void
+    {
+        $this->setContext($this->tenantA, $this->branchA1, $this->staffA1);
+
+        $tomorrow = Carbon::now('Asia/Manila')->addDay()->toDateString();
+
+        // 1. Bulk Confirmed Appointment Reminders
+        $pConfirmed1 = $this->createPatient($this->tenantA->id, 'Bulk', 'Conf1', 'bulk.conf1@fup.test');
+        $pConfirmed2 = $this->createPatient($this->tenantA->id, 'Bulk', 'Conf2', 'bulk.conf2@fup.test');
+
+        $appt1 = Appointment::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $pConfirmed1->id,
+            'dentist_user_id' => $this->doctorA1->id,
+            'scheduling_type' => 'fixed_one_hour',
+            'appointment_day' => $tomorrow,
+            'scheduled_start_at' => "{$tomorrow} 09:00:00",
+            'scheduled_end_at' => "{$tomorrow} 10:00:00",
+            'status' => 'confirmed',
+            'created_by_user_id' => $this->staffA1->id,
+        ]);
+
+        $appt2 = Appointment::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $pConfirmed2->id,
+            'dentist_user_id' => $this->doctorA1->id,
+            'scheduling_type' => 'fixed_one_hour',
+            'appointment_day' => $tomorrow,
+            'scheduled_start_at' => "{$tomorrow} 11:00:00",
+            'scheduled_end_at' => "{$tomorrow} 12:00:00",
+            'status' => 'confirmed',
+            'created_by_user_id' => $this->staffA1->id,
+        ]);
+
+        $bulkRemindRes = $this->actingAs($this->staffA1)->postJson('/app/follow-ups/bulk-remind', [
+            'confirm_bulk' => true,
+            'appointment_ids' => [$appt1->id, $appt2->id],
+        ]);
+        $bulkRemindRes->assertStatus(200);
+        $this->assertEquals(2, $bulkRemindRes->json('batch.sent'));
+
+        // Cooldown skips immediate retry
+        $secondBulkRemind = $this->actingAs($this->staffA1)->postJson('/app/follow-ups/bulk-remind', [
+            'confirm_bulk' => true,
+            'appointment_ids' => [$appt1->id, $appt2->id],
+        ]);
+        $secondBulkRemind->assertStatus(200);
+        $this->assertEquals(2, $secondBulkRemind->json('batch.skipped'));
+
+        // 2. Bulk Availability Invites
+        $pInactive = $this->createPatient($this->tenantA->id, 'Bulk', 'Inactive', 'bulk.inactive@fup.test');
+
+        $bulkInviteRes = $this->actingAs($this->staffA1)->postJson('/app/follow-ups/bulk-invite', [
+            'confirm_bulk' => true,
+            'patient_ids' => [$pInactive->id],
+        ]);
+        $bulkInviteRes->assertStatus(200);
+        $this->assertEquals(1, $bulkInviteRes->json('batch.sent'));
+
+        // 3. Bulk Payment Reminders
+        $pDebtor = $this->createPatient($this->tenantA->id, 'Bulk', 'Debtor', 'bulk.debtor@fup.test');
+        Invoice::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $pDebtor->id,
+            'invoice_number' => 'INV-BULK-PAY-01',
+            'invoice_status' => 'finalized',
+            'payment_status' => 'unpaid',
+            'subtotal' => 2500.00,
+            'discount_amount' => 0.00,
+            'total_amount' => 2500.00,
+            'amount_paid' => 0.00,
+            'balance_due' => 2500.00,
+            'created_by_user_id' => $this->staffA1->id,
+            'issued_at' => now(),
+        ]);
+
+        $bulkPayRes = $this->actingAs($this->staffA1)->postJson('/app/follow-ups/bulk-payment-reminders', [
+            'confirm_bulk' => true,
+            'patient_ids' => [$pDebtor->id],
+        ]);
+        $bulkPayRes->assertStatus(200);
+        $this->assertEquals(1, $bulkPayRes->json('batch.sent'));
+    }
+
+    /**
+     * Test Doctor Practitioner Scoping on availability and payment reminders (SEC-S6-05).
+     */
+    public function test_doctor_practitioner_scoping_on_availability_and_payment_reminders(): void
+    {
+        // Doctor A1 (branch A1) vs Doctor A2 (branch A2)
+        $otherPatient = $this->createPatient($this->tenantA->id, 'Other', 'BranchDoc', 'other.patient@fup.test');
+        $this->attachPatientBranch($otherPatient, $this->tenantA->id, $this->branchA2->id);
+
+        $this->setContext($this->tenantA, $this->branchA1, $this->doctorA1);
+
+        // Doctor A1 cannot invite Doctor A2's branch patient (returns 403)
+        $inviteRes = $this->actingAs($this->doctorA1)->postJson('/app/follow-ups/invite-patient', [
+            'patient_id' => $otherPatient->id,
+        ]);
+        $inviteRes->assertStatus(403);
+
+        // Doctor A1 cannot send payment reminder to unassigned other branch patient
+        $payRes = $this->actingAs($this->doctorA1)->postJson('/app/follow-ups/payment-remind', [
+            'patient_id' => $otherPatient->id,
+        ]);
+        $payRes->assertStatus(403);
+    }
+
+    /**
+     * Test same-branch cross-doctor isolation (DEF-FUP-03), same-minute resend idempotency (DEF-FUP-04),
+     * and debtor availability in ready_to_schedule tab (DEF-FUP-08).
+     */
+    public function test_same_branch_doctor_isolation_and_resend_idempotency_and_debtor_availability(): void
+    {
+        $this->setContext($this->tenantA, $this->branchA1, $this->staffA1);
+
+        // 1. DEF-FUP-03: Same-branch cross-doctor call
+        $sameBranchDoc2Patient = $this->createPatient($this->tenantA->id, 'SameBranch', 'Doc2Patient', 'doc2.patient@fup.test');
+        $this->attachPatientBranch($sameBranchDoc2Patient, $this->tenantA->id, $this->branchA1->id);
+
+        // Assign only to Doctor A2 via PatientDoctorAssignment
+        \App\Models\PatientDoctorAssignment::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $sameBranchDoc2Patient->id,
+            'doctor_id' => $this->doctorA2->id,
+            'is_active' => true,
+            'assigned_at' => now(),
+        ]);
+
+        $this->setContext($this->tenantA, $this->branchA1, $this->doctorA1);
+
+        // Doctor A1 calls invite-patient on Doctor A2's same-branch patient -> returns 403 (not 500 SQL error)
+        $doc1InviteRes = $this->actingAs($this->doctorA1)->postJson('/app/follow-ups/invite-patient', [
+            'patient_id' => $sameBranchDoc2Patient->id,
+        ]);
+        $doc1InviteRes->assertStatus(403);
+
+        // Doctor A1 calls payment-remind on Doctor A2's same-branch patient -> returns 403 (not 500 SQL error)
+        $doc1PayRes = $this->actingAs($this->doctorA1)->postJson('/app/follow-ups/payment-remind', [
+            'patient_id' => $sameBranchDoc2Patient->id,
+        ]);
+        $doc1PayRes->assertStatus(403);
+
+        // 2. DEF-FUP-04: Same-minute resend idempotency in TransactionalEmailService
+        $this->setContext($this->tenantA, $this->branchA1, $this->staffA1);
+        $emailService = app(\App\Domains\Notification\Services\TransactionalEmailService::class);
+        $delivery1 = $emailService->dispatchAvailabilityInvitationEmail(
+            $sameBranchDoc2Patient,
+            'https://dentra.local/portal/availability/test-token-1',
+            $this->staffA1->id,
+            $this->branchA1->id
+        );
+        $this->assertNotNull($delivery1->id);
+
+        // Immediate resend in the same minute returns the existing delivery or creates safely without SQL 23000 error
+        $delivery2 = $emailService->dispatchAvailabilityInvitationEmail(
+            $sameBranchDoc2Patient,
+            'https://dentra.local/portal/availability/test-token-2',
+            $this->staffA1->id,
+            $this->branchA1->id
+        );
+        $this->assertEquals($delivery1->id, $delivery2->id);
+
+        // 3. DEF-FUP-08: Debtor patient with submitted availability appears in ready_to_schedule tab
+        $debtorAvailPatient = $this->createPatient($this->tenantA->id, 'Debtor', 'WithAvailability', 'debtor.avail@fup.test');
+        $this->attachPatientBranch($debtorAvailPatient, $this->tenantA->id, $this->branchA1->id);
+
+        // Outstanding balance
+        Invoice::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $debtorAvailPatient->id,
+            'invoice_number' => 'INV-DEBTOR-AVAIL-01',
+            'invoice_status' => 'finalized',
+            'payment_status' => 'unpaid',
+            'subtotal' => 1500.00,
+            'discount_amount' => 0.00,
+            'total_amount' => 1500.00,
+            'amount_paid' => 0.00,
+            'balance_due' => 1500.00,
+            'created_by_user_id' => $this->staffA1->id,
+            'issued_at' => now(),
+        ]);
+
+        // Submitted availability invitation
+        PatientAvailabilityInvitation::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $debtorAvailPatient->id,
+            'token_hash' => hash('sha256', 'debtor-avail-token-12345'),
+            'status' => PatientAvailabilityInvitation::STATUS_SUBMITTED,
+            'expires_at' => now()->addDays(7),
+            'submitted_at' => now(),
+            'today_morning' => true,
+            'preferred_dates' => ['2026-11-25 morning'],
+            'patient_notes' => 'Prefer morning slots',
+            'invited_by_user_id' => $this->staffA1->id,
+        ]);
+
+        $this->setContext($this->tenantA, $this->branchA1, $this->staffA1);
+        $readyRes = $this->actingAs($this->staffA1)->getJson('/app/follow-ups?tab=ready_to_schedule');
+        $readyRes->assertStatus(200);
+
+        $matchingRows = collect($readyRes->json('appointmentFollowUps'))->where('patient_id', $debtorAvailPatient->id);
+        $this->assertNotEmpty($matchingRows, 'Debtor with submitted availability must appear in ready_to_schedule tab');
+        $row = $matchingRows->first();
+        $this->assertTrue((bool) $row['ready_to_schedule']);
+        $this->assertTrue((bool) $row['today_morning']);
+        $this->assertEquals(1500.00, (float) $row['outstanding_balance']);
+
+        // 4. DEF-FUP-07: Bulk payment reminders correctly resolves negative debtor row IDs and positive appointment IDs
+        $bulkPayRes = $this->actingAs($this->staffA1)->postJson('/app/follow-ups/bulk-payment-reminders', [
+            'confirm_bulk' => true,
+            'appointment_ids' => [-$debtorAvailPatient->id],
+        ]);
+        $bulkPayRes->assertStatus(200);
+        $this->assertEquals(1, $bulkPayRes->json('batch.sent'));
+    }
+
+    private function attachPatientBranch(Patient $patient, int $tenantId, int $branchId): void
+    {
+        \App\Models\PatientBranchAssignment::create([
+            'tenant_id' => $tenantId,
+            'branch_id' => $branchId,
+            'patient_id' => $patient->id,
+            'assigned_by_user_id' => $this->adminA->id,
+            'assigned_at' => now(),
+        ]);
     }
 
     // --- Helpers ---

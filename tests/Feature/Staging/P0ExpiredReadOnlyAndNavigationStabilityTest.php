@@ -68,7 +68,7 @@ class P0ExpiredReadOnlyAndNavigationStabilityTest extends TestCase
             ->where('effectiveAccess.actions.canCreatePatient', false)
         );
 
-        // 3. Direct browser navigation to /app/patients/{id} redirects cleanly to /app/patients?search={chart_number}
+        // 3. Direct browser navigation to /app/patients/{id} renders the canonical Patients/Workspace
         $directProfileResponse = $this->actingAs($ownerB)
             ->withSession([
                 'active_tenant_id' => $tenantB->id,
@@ -76,7 +76,12 @@ class P0ExpiredReadOnlyAndNavigationStabilityTest extends TestCase
             ])
             ->get("/app/patients/{$patientB->id}");
 
-        $directProfileResponse->assertRedirect("/app/patients?search={$patientB->chart_number}");
+        $directProfileResponse->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('Patients/Workspace')
+                ->where('patient.id', $patientB->id)
+                ->where('patient.chart_number', $patientB->chart_number)
+            );
 
         // 4. JSON fetch to /app/patients/{id} still returns JSON patient profile for drawers
         $jsonProfileResponse = $this->actingAs($ownerB)

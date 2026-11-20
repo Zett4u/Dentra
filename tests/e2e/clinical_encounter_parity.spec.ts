@@ -216,7 +216,7 @@ test.describe('DENTRA V2 S1-09.2 & S1-09.3 Clinical Workspace & Parity Verificat
         // -------------------------------------------------------------
         // Step 5: Test Treatment Ledger & Digital Index Card (Manual pp. 70–77)
         // -------------------------------------------------------------
-        await expect(page.getByText('Treatment Ledger & Digital Index Card')).toBeVisible();
+        await expect(page.getByRole('heading', { name: /Digital Index Card/i })).toBeVisible();
 
         const initialRowCount = await page.locator('tbody tr input[placeholder*="Procedure description"]').count();
 

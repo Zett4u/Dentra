@@ -2801,7 +2801,7 @@ class FrontendFoundationController extends Controller
         $tenant = Tenant::firstOrCreate(
             ['slug' => 'dentra-dev-clinic'],
             [
-                'name' => 'Dentra Manila Dental Center (Dev)',
+                'name' => 'Dentra Manila Dental Center',
                 'status' => 'active',
                 'timezone' => 'Asia/Manila',
                 'currency' => 'PHP',
@@ -2853,9 +2853,21 @@ class FrontendFoundationController extends Controller
         $email = "dev.{$role}@dentra.local";
         $user = User::findByEmail($email);
         if (! $user) {
+            $firstName = match ($role) {
+                'doctor' => 'David',
+                'staff' => 'Diana',
+                'admin', 'org_owner' => 'Victoria',
+                default => 'Staff',
+            };
+            $lastName = match ($role) {
+                'doctor' => 'Domingo',
+                'staff' => 'Mercado',
+                'admin', 'org_owner' => 'Dominguez',
+                default => 'Member',
+            };
             $user = new User([
-                'first_name' => 'Dev',
-                'last_name' => ucwords(str_replace('_', ' ', $role)),
+                'first_name' => $firstName,
+                'last_name' => $lastName,
                 'role' => $role === 'platform_operator' ? 'system' : 'staff',
                 'status' => 'active',
                 'password' => 'dev-only-non-production-session',
@@ -2864,6 +2876,25 @@ class FrontendFoundationController extends Controller
             $user->setEmailAddress($email);
             $user->save();
         } else {
+            // Guarantee clean names even if account was previously seeded with dev labels
+            $cleanFirst = match ($role) {
+                'doctor' => 'David',
+                'staff' => 'Diana',
+                'admin', 'org_owner' => 'Victoria',
+                default => 'Staff',
+            };
+            $cleanLast = match ($role) {
+                'doctor' => 'Domingo',
+                'staff' => 'Mercado',
+                'admin', 'org_owner' => 'Dominguez',
+                default => 'Member',
+            };
+            if ($user->first_name === 'Dev' || $user->last_name === 'Doctor' || $user->last_name === 'Staff') {
+                $user->first_name = $cleanFirst;
+                $user->last_name = $cleanLast;
+                $user->save();
+            }
+
             if ($role === 'platform_operator') {
                 $user->role = 'system';
                 $user->is_platform_operator = true;
@@ -2920,7 +2951,7 @@ class FrontendFoundationController extends Controller
         $devDoctorsConfig = [
             [
                 'email' => 'dev.doctor.cruz@dentra.local',
-                'first_name' => 'Dentist',
+                'first_name' => 'Danilo',
                 'last_name' => 'Cruz',
                 'license_number' => 'PRC-DENT-008472',
                 'specialization' => 'General Dentistry & Orthodontics',

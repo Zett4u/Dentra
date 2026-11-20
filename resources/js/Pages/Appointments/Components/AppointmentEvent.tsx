@@ -38,85 +38,129 @@ interface AppointmentEventComponentProps {
 
 export const getStatusColorClasses = (status: string) => {
     switch (status) {
-        case 'confirmed':
-            return {
-                bg: 'bg-[#e7f5f9]',
-                border: 'border-l-[3.5px] border-[#2897b3]',
-                text: 'text-[#0b3d4c]',
-                dot: 'bg-[#2897b3]',
-                label: 'Confirmed',
-            };
-        case 'in_progress':
-        case 'checked_in':
-        case 'seated':
+        case 'pending_confirmation':
+        case 'pending':
             return {
                 bg: 'bg-[#fef9c3]',
-                border: 'border-l-[3.5px] border-[#c5a059]',
-                text: 'text-[#63420b]',
-                dot: 'bg-[#c5a059]',
-                label: 'In Progress',
+                hexBg: '#fef9c3',
+                border: 'border-l-[3.5px] border-[#f59e0b]',
+                text: 'text-[#92400e]',
+                dot: 'bg-[#f59e0b]',
+                label: 'Pending Confirmation',
             };
-        case 'completed':
+        case 'confirmed':
             return {
-                bg: 'bg-[#d1fae5]',
+                bg: 'bg-[#ecfdf5]',
+                hexBg: '#ecfdf5',
                 border: 'border-l-[3.5px] border-[#10b981]',
                 text: 'text-[#065f46]',
                 dot: 'bg-[#10b981]',
+                label: 'Confirmed',
+            };
+        case 'checked_in':
+        case 'waiting':
+        case 'arrived':
+        case 'seated':
+            return {
+                bg: 'bg-[#e0f2fe]',
+                hexBg: '#e0f2fe',
+                border: 'border-l-[3.5px] border-[#0284c7]',
+                text: 'text-[#0369a1]',
+                dot: 'bg-[#0284c7]',
+                label: 'Checked In',
+            };
+        case 'in_progress':
+        case 'in_treatment':
+        case 'in_chair':
+        case 'started':
+            return {
+                bg: 'bg-[#f5f3ff]',
+                hexBg: '#f5f3ff',
+                border: 'border-l-[3.5px] border-[#8b5cf6]',
+                text: 'text-[#6b21a8]',
+                dot: 'bg-[#8b5cf6]',
+                label: 'In Treatment',
+            };
+        case 'needs_reschedule':
+        case 'reschedule':
+            return {
+                bg: 'bg-[#fff7ed]',
+                hexBg: '#fff7ed',
+                border: 'border-l-[3.5px] border-[#f97316]',
+                text: 'text-[#9a3412]',
+                dot: 'bg-[#f97316]',
+                label: 'Needs Reschedule',
+            };
+        case 'completed':
+            return {
+                bg: 'bg-[#ecfeff]',
+                hexBg: '#ecfeff',
+                border: 'border-l-[3.5px] border-[#06b6d4]',
+                text: 'text-[#0e7490]',
+                dot: 'bg-[#06b6d4]',
                 label: 'Completed',
             };
         case 'cancelled':
             return {
-                bg: 'bg-[#f3f4f6]',
-                border: 'border-l-[3.5px] border-gray-500',
-                text: 'text-gray-700 line-through',
-                dot: 'bg-gray-500',
+                bg: 'bg-[#f8fafc]',
+                hexBg: '#f8fafc',
+                border: 'border-l-[3.5px] border-[#94a3b8]',
+                text: 'text-[#64748b] line-through',
+                dot: 'bg-[#94a3b8]',
                 label: 'Cancelled',
             };
         case 'no_show':
             return {
-                bg: 'bg-[#fee2e2]',
-                border: 'border-l-[3.5px] border-[#f43f5e]',
-                text: 'text-[#9f1239]',
-                dot: 'bg-[#f43f5e]',
+                bg: 'bg-[#fef2f2]',
+                hexBg: '#fef2f2',
+                border: 'border-l-[3.5px] border-[#ef4444]',
+                text: 'text-[#991b1b]',
+                dot: 'bg-[#ef4444]',
                 label: 'No-Show',
-            };
-        case 'pending_confirmation':
-            return {
-                bg: 'bg-[#f1f5f9]',
-                border: 'border-l-[3.5px] border-[#354a78]',
-                text: 'text-[#122a50]',
-                dot: 'bg-[#354a78]',
-                label: 'Pending',
             };
         case 'scheduled':
         default:
             return {
-                bg: 'bg-[#f1f5f9]',
-                border: 'border-l-[3.5px] border-[#354a78]',
-                text: 'text-[#122a50]',
-                dot: 'bg-[#354a78]',
-                label: 'Scheduled',
+                bg: 'bg-[#fef9c3]',
+                hexBg: '#fef9c3',
+                border: 'border-l-[3.5px] border-[#f59e0b]',
+                text: 'text-[#92400e]',
+                dot: 'bg-[#f59e0b]',
+                label: 'Pending Confirmation',
             };
     }
 };
 
 export const getStatusHexColor = (status?: string): string => {
     switch (status) {
+        case 'pending_confirmation':
+        case 'pending':
+        case 'scheduled':
+            return '#f59e0b';
         case 'confirmed':
             return '#10b981';
-        case 'in_progress':
         case 'checked_in':
+        case 'waiting':
+        case 'arrived':
         case 'seated':
-            return '#f59e0b';
+            return '#0284c7';
+        case 'in_progress':
+        case 'in_treatment':
+        case 'in_chair':
+        case 'started':
+            return '#8b5cf6';
+        case 'needs_reschedule':
+        case 'reschedule':
+            return '#f97316';
         case 'completed':
             return '#06b6d4';
         case 'cancelled':
-            return '#ef4444';
+        case 'transferred':
+            return '#94a3b8';
         case 'no_show':
-            return '#f43f5e';
-        case 'scheduled':
+            return '#ef4444';
         default:
-            return '#64748b';
+            return '#f59e0b';
     }
 };
 
@@ -195,6 +239,7 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
     const ext = event.extendedProps;
     const status = ext?.status || 'scheduled';
     const styling = getStatusColorClasses(status);
+    const statusColor = getStatusHexColor(status);
     const timeLabel = ext?.time_label || '';
     const patientName = ext?.patient_name || event.title;
     const dentistName = ext?.dentist_name || '';
@@ -232,6 +277,7 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
                 {/* Clean, compact chip row with status accent left border and patient name only */}
                 <div
                     className={`flex w-full items-center overflow-hidden rounded px-1.5 py-0.5 text-left text-xs transition-opacity hover:opacity-90 shadow-2xs ${styling.bg} ${styling.border}`}
+                    style={{ backgroundColor: styling.hexBg, borderLeftColor: statusColor }}
                 >
                     <span className="truncate text-[11px] font-semibold leading-tight text-slate-800">
                         {patientName}
@@ -323,7 +369,6 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
     // On Mobile: Clean vertical Google Calendar blocks displaying LastName (prominent) and
     // FirstName/Time (secondary), with concurrent counter badge and tap-to-bottom-sheet.
     const isOpenTime = ext?.scheduling_type === 'open_time';
-    const statusColor = getStatusHexColor(status);
 
     // Open-Time Lane Appointments in TimeGrid (All-Day row)
     if (isOpenTime) {
@@ -357,7 +402,7 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
             >
                 <div
                     className={`flex h-full w-full items-center justify-between gap-1 overflow-hidden rounded-[4px] md:rounded-md px-1 md:px-1.5 py-0.5 shadow-2xs border-l-[3px] md:border-l-[3.5px] transition-all hover:shadow-xs cursor-pointer ${styling.bg} ${styling.border}`}
-                    style={{ borderLeftColor: statusColor }}
+                    style={{ backgroundColor: styling.hexBg, borderLeftColor: statusColor }}
                 >
                     {/* Desktop: OPEN badge + full patient name */}
                     <div className="hidden md:flex items-center gap-1.5 min-w-0">
@@ -424,7 +469,7 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
                     }
                 }}
                 className={`flex min-h-0 flex-1 flex-col overflow-hidden rounded-[5px] md:rounded-md p-1 md:p-1.5 shadow-2xs border-l-[3.5px] transition-all hover:shadow-xs cursor-pointer ${styling.bg} ${styling.border}`}
-                style={{ borderLeftColor: statusColor }}
+                style={{ backgroundColor: styling.hexBg, borderLeftColor: statusColor }}
             >
                 {/* Desktop / Tablet Layout (>= 768px): Google Calendar Full Card Format */}
                 <div className="hidden md:flex flex-col h-full justify-between min-w-0 w-full">

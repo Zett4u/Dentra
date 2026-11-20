@@ -518,6 +518,17 @@ export interface PatientProfileRecord {
     medical_alerts_summary: string | null;
     medical_alerts_updated_at?: string | null;
     medical_alerts_updated_by_name?: string | null;
+    latest_clinical_note?: {
+        id: number;
+        visit_id: number | null;
+        is_locked: boolean;
+        locked_at: string | null;
+        version: number;
+        subjective: string;
+        objective: string;
+        assessment: string;
+        plan: string;
+    } | null;
 }
 
 

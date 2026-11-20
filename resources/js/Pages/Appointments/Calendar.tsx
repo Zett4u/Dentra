@@ -787,8 +787,8 @@ export default function CalendarPage({
                 },
                 body: JSON.stringify({
                     appointment_day: newDateStr,
-                    scheduling_type: 'fixed_one_hour',
-                    selected_slot: newSlotStr,
+                    scheduling_type: appointment.scheduling_type || 'fixed_one_hour',
+                    selected_slot: appointment.scheduling_type === 'open_time' ? '' : newSlotStr,
                     purpose: appointment.purpose || null,
                     notes: appointment.notes || null,
                     expected_revision: appointment.revision || 1,
@@ -1280,6 +1280,28 @@ export default function CalendarPage({
                         duplicateFrom={duplicatingAppointment}
                         onAppointmentCreated={handleAppointmentCreated}
                     />
+                )}
+
+                {/* Floating Add Appointment Action Button (Legacy FAB Parity) */}
+                {effectiveCanCreate && !effectiveReadOnly && !isPrintMode && (
+                    <button
+                        type="button"
+                        id="btnFloatingAddAppointment"
+                        data-testid="floating-add-appointment-btn"
+                        aria-label="Add Appointment"
+                        title="New Appointment"
+                        onClick={() => {
+                            setReschedulingAppointment(null);
+                            setDuplicatingAppointment(null);
+                            setModalDefaultDate(activeDate);
+                            setModalDefaultSlot('');
+                            setIsCreateModalOpen(true);
+                        }}
+                        className="fixed bottom-6 right-6 z-40 flex items-center gap-2 rounded-full bg-blue-600 px-4 py-3 text-sm font-semibold text-white shadow-lg transition-all duration-200 hover:bg-blue-700 hover:shadow-xl hover:scale-105 active:scale-95 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
+                    >
+                        <i className="bi bi-plus-lg text-base" aria-hidden="true" />
+                        <span className="hidden sm:inline">New Appointment</span>
+                    </button>
                 )}
             </div>
         </AppShellLayout>

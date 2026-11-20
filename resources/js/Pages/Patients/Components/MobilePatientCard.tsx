@@ -40,6 +40,7 @@ export const MobilePatientCard: React.FC<MobilePatientCardProps> = ({
     onOpenProfile,
     isLiveMode,
     isReadOnly,
+    canModifyAssignments = false,
     canAssignThisRow,
     canTransferOrReleaseThisRow,
     effectiveRole,
@@ -172,38 +173,7 @@ export const MobilePatientCard: React.FC<MobilePatientCardProps> = ({
                         <span>Open Record</span>
                     </button>
 
-                    {/* 2. Workspace */}
-                    <button
-                        type="button"
-                        disabled={!isLiveMode}
-                        title={
-                            isLiveMode
-                                ? pt.__type === 'live' && pt.latest_visit_id
-                                    ? `Open Clinical Encounter #${pt.latest_visit_id}`
-                                    : 'Open Treatment Ledger & Chart'
-                                : 'Workspace inactive in synthetic preview'
-                        }
-                        onClick={(e) => {
-                            e.stopPropagation();
-                            if (!isLiveMode) return;
-                            if (pt.__type === 'live' && pt.latest_visit_id) {
-                                window.location.href = `/app/clinical/encounters/${pt.latest_visit_id}`;
-                            } else {
-                                onOpenProfile(pt, 'clinical');
-                            }
-                        }}
-                        className={[
-                            'flex-1 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-bold shadow-2xs transition-all active:scale-95',
-                            isLiveMode
-                                ? 'border-cyan-300 bg-cyan-50 text-cyan-800 hover:bg-cyan-100 cursor-pointer'
-                                : 'opacity-55 cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400',
-                        ].join(' ')}
-                    >
-                        <i className="bi bi-journal-medical text-sm" aria-hidden="true" />
-                        <span>Workspace</span>
-                    </button>
-
-                    {/* 3. Appt. */}
+                    {/* 2. Appt. */}
                     <button
                         type="button"
                         disabled={!isLiveMode || isReadOnly}
@@ -231,15 +201,24 @@ export const MobilePatientCard: React.FC<MobilePatientCardProps> = ({
                     </button>
                 </div>
 
-                {/* Assignment Controls (Assign / Transfer / Release) */}
-                {pt.__type === 'live' && (canAssignThisRow || canTransferOrReleaseThisRow) && (
+                {/* Assignment Controls (Transfer / Release) */}
+                {pt.__type === 'live' && canModifyAssignments && (
                     <div className="flex items-center gap-2 pt-1">
-                        {canAssignThisRow && (
-                            <button
-                                type="button"
-                                data-testid={`assign-patient-btn-${pt.id}`}
-                                onClick={(e) => {
-                                    e.stopPropagation();
+                        <button
+                            type="button"
+                            disabled={!isLiveMode || !canModifyAssignments || (effectiveRole === 'doctor' && assignedDocId !== null && (effectiveRole === 'doctor' && assignedDocId !== null && !canTransferOrReleaseThisRow))}
+                            data-testid={`transfer-patient-btn-${pt.id}`}
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                if (assignedDocId) {
+                                    onOpenDoctorActionModal('transfer', {
+                                        id: Number(pt.id),
+                                        name,
+                                        chart_number: chart,
+                                        assigned_doctor_id: assignedDocId,
+                                        assigned_doctor_name: assignedDocName,
+                                    });
+                                } else {
                                     onOpenDoctorActionModal('assign', {
                                         id: Number(pt.id),
                                         name,
@@ -247,54 +226,38 @@ export const MobilePatientCard: React.FC<MobilePatientCardProps> = ({
                                         assigned_doctor_id: null,
                                         assigned_doctor_name: null,
                                     });
-                                }}
-                                className="flex-1 inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white shadow-2xs hover:bg-emerald-700 active:scale-95 transition-all"
-                            >
-                                <i className="bi bi-person-plus text-sm" aria-hidden="true" />
-                                <span>{effectiveRole === 'doctor' ? 'Assign to Me' : 'Assign Doctor'}</span>
-                            </button>
-                        )}
-
-                        {canTransferOrReleaseThisRow && (
-                            <>
-                                <button
-                                    type="button"
-                                    data-testid={`transfer-patient-btn-${pt.id}`}
-                                    onClick={(e) => {
-                                        e.stopPropagation();
-                                        onOpenDoctorActionModal('transfer', {
-                                            id: Number(pt.id),
-                                            name,
-                                            chart_number: chart,
-                                            assigned_doctor_id: assignedDocId,
-                                            assigned_doctor_name: assignedDocName,
-                                        });
-                                    }}
-                                    className="flex-1 inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-1 rounded-xl border border-[#354a78] bg-white px-2.5 text-xs font-bold text-[#354a78] hover:bg-slate-50 active:scale-95 transition-all"
-                                >
-                                    <i className="bi bi-arrow-left-right text-xs" aria-hidden="true" />
-                                    <span>Transfer</span>
-                                </button>
-                                <button
-                                    type="button"
-                                    data-testid={`release-patient-btn-${pt.id}`}
-                                    onClick={(e) => {
-                                        e.stopPropagation();
-                                        onOpenDoctorActionModal('release', {
-                                            id: Number(pt.id),
-                                            name,
-                                            chart_number: chart,
-                                            assigned_doctor_id: assignedDocId,
-                                            assigned_doctor_name: assignedDocName,
-                                        });
-                                    }}
-                                    className="flex-1 inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-1 rounded-xl border border-red-300 bg-white px-2.5 text-xs font-bold text-red-700 hover:bg-red-50 active:scale-95 transition-all"
-                                >
-                                    <i className="bi bi-person-x text-xs" aria-hidden="true" />
-                                    <span>Release</span>
-                                </button>
-                            </>
-                        )}
+                                }
+                            }}
+                            className="flex-1 inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-1 rounded-xl border border-[#354a78] bg-white px-2.5 text-xs font-bold text-[#354a78] hover:bg-slate-50 active:scale-95 transition-all"
+                        >
+                            <i className="bi bi-arrow-left-right text-xs" aria-hidden="true" />
+                            <span>Transfer</span>
+                        </button>
+                        <button
+                            type="button"
+                            disabled={!isLiveMode || !canModifyAssignments || !assignedDocId || (effectiveRole === 'doctor' && !canTransferOrReleaseThisRow)}
+                            data-testid={`release-patient-btn-${pt.id}`}
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                if (!assignedDocId) return;
+                                onOpenDoctorActionModal('release', {
+                                    id: Number(pt.id),
+                                    name,
+                                    chart_number: chart,
+                                    assigned_doctor_id: assignedDocId,
+                                    assigned_doctor_name: assignedDocName,
+                                });
+                            }}
+                            className={[
+                                'flex-1 inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl border px-2.5 text-xs font-bold active:scale-95 transition-all',
+                                assignedDocId
+                                    ? 'cursor-pointer border-red-300 bg-white text-red-700 hover:bg-red-50'
+                                    : 'opacity-40 cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400',
+                            ].join(' ')}
+                        >
+                            <i className="bi bi-person-x text-xs" aria-hidden="true" />
+                            <span>Release</span>
+                        </button>
                     </div>
                 )}
             </div>

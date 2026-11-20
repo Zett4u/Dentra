@@ -11,6 +11,10 @@ Artisan::command('inspire', function () {
     ->everyFifteenMinutes()
     ->withoutOverlapping();
 
+\Illuminate\Support\Facades\Schedule::command('appointments:send-automated-reminders')
+    ->hourly()
+    ->withoutOverlapping();
+
 
 \Illuminate\Support\Facades\Schedule::command('calendar:prune-changes')
     ->hourly()

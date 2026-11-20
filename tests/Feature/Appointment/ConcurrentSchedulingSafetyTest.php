@@ -571,8 +571,8 @@ class ConcurrentSchedulingSafetyTest extends TestCase
             'selected_slot' => '09:00:00',
         ], $this->receptionist, $tCtx, $bCtx);
 
-        // Another action marks appointment cancelled
-        $appt->update(['status' => 'cancelled']);
+        // Another action marks appointment completed
+        $appt->update(['status' => 'completed']);
 
         try {
             $rescheduleAction->execute($appt, [
@@ -580,7 +580,7 @@ class ConcurrentSchedulingSafetyTest extends TestCase
                 'selected_slot' => '14:00:00',
                 'expected_revision' => (int) $appt->revision,
             ], $this->receptionist, $tCtx, $bCtx);
-            $this->fail('Reschedule of cancelled appointment should have failed with 422');
+            $this->fail('Reschedule of completed appointment should have failed with 422');
         } catch (HttpResponseException $e) {
             $this->assertSame(422, $e->getResponse()->getStatusCode());
             $json = json_decode($e->getResponse()->getContent(), true);
@@ -588,7 +588,7 @@ class ConcurrentSchedulingSafetyTest extends TestCase
         }
 
         $fresh = $appt->fresh();
-        $this->assertSame('cancelled', $fresh->status);
+        $this->assertSame('completed', $fresh->status);
     }
 
     /**

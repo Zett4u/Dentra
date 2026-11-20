@@ -2,7 +2,7 @@
 
 namespace App\Jobs;
 
-use App\Context\TenantContext;
+use App\Domains\Notification\Services\ClinicEmailIdentityResolver;
 use App\Domains\Notification\Services\TransactionalEmailService;
 use App\Mail\AppointmentConfirmationMail;
 use App\Models\Appointment;
@@ -39,40 +39,44 @@ class SendAppointmentConfirmationEmailJob implements ShouldQueue
             return;
         }
 
-        $prevContext = TenantContext::current();
-        TenantContext::set(new TenantContext(
-            tenantId: (int) $tenant->id,
-            tenantSlug: (string) $tenant->slug,
-            tenantName: (string) $tenant->name,
-            status: (string) $tenant->status,
-            userId: 0,
-            role: 'system',
-            timezone: $tenant->timezone ?? 'Asia/Manila',
-            currency: $tenant->currency ?? 'PHP',
-            tenant: $tenant,
-        ));
-
+        $prevContext = \App\Context\TenantContext::current();
         try {
-            $appointment = Appointment::with(['patient', 'dentist', 'tenant', 'branch'])
-                ->where('tenant_id', $this->tenantId)
-                ->find($this->appointmentId);
+            \App\Context\TenantContext::set(new \App\Context\TenantContext(
+                tenantId: (int) $tenant->id,
+                tenantSlug: $tenant->slug ?? 'tenant',
+                tenantName: $tenant->name ?? 'Clinic',
+                status: $tenant->status ?? 'active',
+                userId: 0,
+                role: 'system',
+                timezone: $tenant->timezone ?? 'Asia/Manila',
+                currency: $tenant->currency ?? 'PHP',
+                tenant: $tenant
+            ));
 
+            $appointment = Appointment::with(['patient', 'branch', 'dentist', 'tenant'])->find($this->appointmentId);
             if (! $appointment) {
                 Log::warning("SendAppointmentConfirmationEmailJob: Appointment {$this->appointmentId} not found for tenant {$this->tenantId}.");
                 return;
             }
 
-            $token = AppointmentToken::where('tenant_id', $this->tenantId)
-                ->where('id', $this->tokenId)
+            $token = AppointmentToken::where('id', $this->tokenId)
+                ->where('appointment_id', $this->appointmentId)
+                ->active()
                 ->first();
 
-            if (! $token || $token->isRevoked() || $token->isUsed() || $token->isExpired()) {
+            if (! $token) {
                 Log::info("SendAppointmentConfirmationEmailJob: Token {$this->tokenId} is no longer active for appointment {$this->appointmentId}.");
                 return;
             }
 
+            $resolver = app(ClinicEmailIdentityResolver::class);
+            $identity = $resolver->resolve(
+                tenant: $appointment->tenant,
+                branch: $appointment->branch
+            );
+            $clinicName = $identity->clinicName;
+
             $patientEmail = $appointment->patient?->email;
-            $clinicName = $appointment->tenant?->name ?? 'Dental Clinic';
             $idempotencyKey = substr(hash('sha256', "confirm_email|{$this->tenantId}|{$appointment->id}|{$token->id}"), 0, 64);
 
             $delivery = NotificationDelivery::updateOrCreate(
@@ -101,7 +105,7 @@ class SendAppointmentConfirmationEmailJob implements ShouldQueue
                 return;
             }
 
-            $replyToEmail = app(TransactionalEmailService::class)->resolveReplyToEmail($appointment->branch, $appointment->tenant);
+            $replyToEmail = $identity->replyToEmail;
 
             try {
                 $sent = Mail::to($patientEmail)->send(new AppointmentConfirmationMail(
@@ -125,24 +129,25 @@ class SendAppointmentConfirmationEmailJob implements ShouldQueue
             }
 
             $auditService->logSecurityEvent(
-                actorType: 'system',
-                actorId: 0,
+                actorType: $token->created_by ? 'user' : 'system',
+                actorId: (int) ($token->created_by ?? 0),
                 action: 'appointment.confirmation_email_dispatched',
                 tenantId: $this->tenantId,
                 resourceType: 'appointment',
-                resourceId: $appointment->id,
+                resourceId: (int) $appointment->id,
                 context: [
                     'appointment_id' => $appointment->id,
                     'token_id' => $token->id,
                     'delivery_id' => $delivery->id,
-                    'expires_at' => $token->expires_at?->toIso8601String(),
+                    'recipient_masked' => TransactionalEmailService::maskEmail($patientEmail),
+                    'sender_name' => $identity->senderName,
                 ]
             );
         } finally {
-            if ($prevContext !== null) {
-                TenantContext::set($prevContext);
+            if ($prevContext) {
+                \App\Context\TenantContext::set($prevContext);
             } else {
-                TenantContext::clear();
+                \App\Context\TenantContext::clear();
             }
         }
     }

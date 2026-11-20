@@ -63,11 +63,14 @@ export interface AvailablePackageItem {
     contract_amount: string | number;
 }
 
-interface PatientPackageTabProps {
+export interface PatientPackageTabProps {
     patientId: number;
     patientName: string;
-    visitId?: number;
+    visitId?: number | null;
     isReadOnly?: boolean;
+    initialActivePackage?: ActivePackageData | null;
+    initialPackageHistory?: ActivePackageData[];
+    initialAvailablePackages?: AvailablePackageItem[];
     onPaymentRecorded?: () => void;
     triggerAction?: 'enroll' | 'payment' | null;
     onTriggerActionHandled?: () => void;
@@ -80,21 +83,25 @@ const MONTH_OPTIONS = [
     'Downpayment', 'Retention Fee', 'Mid-Treatment Installment'
 ];
 
-export default function PatientPackageTab({
+export function PatientPackageTab({
     patientId,
     patientName,
     visitId,
     isReadOnly = false,
+    initialActivePackage,
+    initialPackageHistory,
+    initialAvailablePackages,
     onPaymentRecorded,
     triggerAction,
     onTriggerActionHandled,
     onActivePackageChange,
 }: PatientPackageTabProps) {
-    const [isLoading, setIsLoading] = useState(true);
+    const hasInitialData = initialActivePackage !== undefined || initialAvailablePackages !== undefined;
+    const [isLoading, setIsLoading] = useState(!hasInitialData);
     const [loadError, setLoadError] = useState<string | null>(null);
-    const [activePackage, setActivePackage] = useState<ActivePackageData | null>(null);
-    const [packageHistory, setPackageHistory] = useState<ActivePackageData[]>([]);
-    const [availablePackages, setAvailablePackages] = useState<AvailablePackageItem[]>([]);
+    const [activePackage, setActivePackage] = useState<ActivePackageData | null>(() => initialActivePackage || null);
+    const [packageHistory, setPackageHistory] = useState<ActivePackageData[]>(() => initialPackageHistory || []);
+    const [availablePackages, setAvailablePackages] = useState<AvailablePackageItem[]>(() => initialAvailablePackages || []);
 
     // Modals
     const [isEnrollModalOpen, setIsEnrollModalOpen] = useState(false);
@@ -157,10 +164,28 @@ export default function PatientPackageTab({
     };
 
     useEffect(() => {
-        if (patientId) {
+        if (patientId && !hasInitialData) {
             fetchPackageDetails();
         }
-    }, [patientId]);
+    }, [patientId, hasInitialData]);
+
+    useEffect(() => {
+        if (initialActivePackage !== undefined) {
+            setActivePackage(initialActivePackage);
+        }
+    }, [initialActivePackage]);
+
+    useEffect(() => {
+        if (initialPackageHistory !== undefined) {
+            setPackageHistory(initialPackageHistory);
+        }
+    }, [initialPackageHistory]);
+
+    useEffect(() => {
+        if (initialAvailablePackages !== undefined) {
+            setAvailablePackages(initialAvailablePackages);
+        }
+    }, [initialAvailablePackages]);
 
     useEffect(() => {
         if (!isEnrollModalOpen && !isPaymentModalOpen) return;
@@ -246,6 +271,15 @@ export default function PatientPackageTab({
         setIsPaying(true);
 
         try {
+            const paymentPayload: Record<string, unknown> = {
+                amount: Number(payAmount) || 0,
+                remarks: payRemarks,
+                payment_method: payMethod,
+            };
+            if (visitId) {
+                paymentPayload.visit_id = visitId;
+            }
+
             const res = await fetch(`/app/patients/packages/${activePackage.id}/payments`, {
                 method: 'POST',
                 headers: {
@@ -253,12 +287,7 @@ export default function PatientPackageTab({
                     Accept: 'application/json',
                     'X-CSRF-TOKEN': getCsrfToken(),
                 },
-                body: JSON.stringify({
-                    amount: Number(payAmount) || 0,
-                    remarks: payRemarks,
-                    payment_method: payMethod,
-                    visit_id: visitId,
-                }),
+                body: JSON.stringify(paymentPayload),
             });
 
             const parsed = await safeJson<{
@@ -778,4 +807,6 @@ export default function PatientPackageTab({
         </div>
     );
 }
+
+export default PatientPackageTab;
 

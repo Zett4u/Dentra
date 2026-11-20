@@ -56,7 +56,7 @@ interface PendingDropConfirmation {
     revert: () => void;
 }
 
-const NON_DRAGGABLE_STATUSES = ['completed', 'cancelled', 'checked_in', 'seated', 'in_progress'];
+const NON_DRAGGABLE_STATUSES = ['completed', 'cancelled'];
 
 export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
     (
@@ -199,7 +199,7 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
             if (!isTimeGrid) {
                 return events.map((appt) => {
                     const isOpenTime = appt.scheduling_type === 'open_time';
-                    const isDraggable = canEdit && !isOpenTime && !NON_DRAGGABLE_STATUSES.includes((appt.status || '').toLowerCase());
+                    const isDraggable = canEdit && !NON_DRAGGABLE_STATUSES.includes((appt.status || '').toLowerCase());
                     const startStr = appt.scheduled_start_at
                         ? appt.scheduled_start_at.replace(' ', 'T')
                         : `${appt.appointment_day}T09:00:00`;
@@ -342,9 +342,13 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                         },
                         timeGridWeek: {
                             dayHeaderFormat: { weekday: 'short' },
+                            eventConstraint: 'businessHours',
+                            selectConstraint: 'businessHours',
                         },
                         timeGridDay: {
                             dayHeaderFormat: { weekday: 'long' },
+                            eventConstraint: 'businessHours',
+                            selectConstraint: 'businessHours',
                         },
                     }}
                     dayHeaderContent={(arg) => {
@@ -411,7 +415,7 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                     slotLaneClass="fc-dentra-slot-lane"
                     eventClass="fc-dentra-event"
                     eventInnerClass="fc-dentra-event-inner"
-                    eventBeforeClass="fc-dentra-event-dot"
+                    
                     moreLinkClass="fc-dentra-more-link"
                     popoverClass="fc-dentra-popover"
                     popoverCloseClass="fc-dentra-popover-close"
@@ -425,6 +429,14 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                     eventStartEditable={canEdit}
                     eventDurationEditable={false}
                     eventResizableFromStart={false}
+                    businessHours={{
+                        daysOfWeek: [1, 2, 3, 4, 5, 6],
+                        startTime: '08:00',
+                        endTime: '18:00',
+                    }}
+                    eventAllow={(dropInfo) => {
+                        return dropInfo.start.getTime() >= Date.now() - 60000;
+                    }}
                     // Navigation links & date/event click handlers
                     navLinks={true}
                     navLinkDayClick={(date) => {
@@ -534,9 +546,11 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                     eventDrop={(info) => {
                         const ext = info.event.extendedProps as CalendarEventProps;
                         const statusKey = (ext.status || '').toLowerCase();
+                        const isOpenTime = ext.scheduling_type === 'open_time';
+                        // In timeGrid, open_time cannot be dropped into an hourly slot; but in dayGridMonth, it can be moved across days
                         if (
                             !canEdit ||
-                            ext.scheduling_type === 'open_time' ||
+                            (isOpenTime && info.view.type !== 'dayGridMonth') ||
                             NON_DRAGGABLE_STATUSES.includes(statusKey) ||
                             !info.event.start
                         ) {
@@ -552,21 +566,27 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                         const min = String(d.getMinutes()).padStart(2, '0');
 
                         const newDateStr = `${yyyy}-${mm}-${dd}`;
-                        // In dayGridMonth, keep original slot time if dragged across days
+                        // In dayGridMonth, keep original slot time if dragged across days; for open_time, no slot
                         const origSlot = ext.scheduled_start_at
                             ? ext.scheduled_start_at.slice(11, 19)
-                            : '09:00:00';
+                            : (isOpenTime ? '' : '09:00:00');
                         const newSlotStr =
-                            info.view.type === 'dayGridMonth' ? origSlot : `${hh}:${min}:00`;
+                            isOpenTime
+                                ? ''
+                                : info.view.type === 'dayGridMonth'
+                                ? origSlot
+                                : `${hh}:${min}:00`;
 
-                        const formattedNewSchedule = d.toLocaleString('en-US', {
-                            weekday: 'short',
-                            month: 'short',
-                            day: 'numeric',
-                            year: 'numeric',
-                            hour: 'numeric',
-                            minute: '2-digit',
-                        });
+                        const formattedNewSchedule = isOpenTime
+                            ? `${d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })} (Open Time)`
+                            : d.toLocaleString('en-US', {
+                                weekday: 'short',
+                                month: 'short',
+                                day: 'numeric',
+                                year: 'numeric',
+                                hour: 'numeric',
+                                minute: '2-digit',
+                            });
 
                         setPendingDrop({
                             appointment: ext,
