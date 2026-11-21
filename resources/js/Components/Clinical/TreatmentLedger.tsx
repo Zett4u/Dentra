@@ -1091,15 +1091,11 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
 
             {/* SCREEN HEADER BAR */}
             <div className="no-print print:hidden px-5 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between flex-wrap gap-3">
-                <div className="flex items-center gap-3">
-                    <div className="w-9 h-9 rounded-xl bg-[#122a50] text-[#c5a059] flex items-center justify-center shadow-xs">
-                        <i className="bi bi-card-checklist text-lg" aria-hidden="true" />
-                    </div>
-                    <div>
-                        <div className="flex items-center gap-2.5 flex-wrap">
-                            <h2 className="text-base font-bold text-slate-900" data-testid="heading-digital-index-card">
-                                Treatment Ledger
-                            </h2>
+                <div>
+                    <div className="flex items-center gap-2.5 flex-wrap">
+                        <h2 className="text-base font-bold text-slate-900" data-testid="heading-digital-index-card">
+                            Treatment Ledger
+                        </h2>
                             <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-200 text-slate-700">
                                 {allPatientRecordRows.length} {allPatientRecordRows.length === 1 ? 'procedure' : 'procedures'}
                             </span>
@@ -1124,7 +1120,6 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                             Canonical longitudinal clinical procedures, tooth entries, and payment allocations
                         </p>
                     </div>
-                </div>
 
                 <div className="flex items-center gap-2.5 flex-wrap">
                     {/* View Grouping Toggle */}
@@ -1195,8 +1190,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
 
             {/* LIFETIME FINANCIAL METRICS BAR */}
             <div className="no-print print:hidden px-5 py-3 bg-gradient-to-r from-slate-50 via-slate-50 to-blue-50/20 border-b border-slate-200 flex items-center justify-between flex-wrap gap-4 text-xs font-mono">
-                <div className="font-sans font-bold text-slate-700 flex items-center gap-1.5">
-                    <span className="text-[#c5a059]">❖</span>
+                <div className="font-sans font-bold text-slate-700">
                     <span>Lifetime Ledger Totals:</span>
                 </div>
                 <div className="flex items-center gap-5 sm:gap-6 flex-wrap">
