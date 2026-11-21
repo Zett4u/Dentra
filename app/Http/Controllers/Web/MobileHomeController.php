@@ -65,6 +65,7 @@ class MobileHomeController extends Controller
 
         $branch = $branchContext?->getBranch() ?: Branch::where('tenant_id', $tenantId)->find($branchId);
         $branchTz = $branch?->getTimezone() ?? ($tenantContext->getTimezone() ?: 'Asia/Manila');
+        $timezone = $branchTz;
 
         $nowLocal = CarbonImmutable::now($branchTz);
         $today = $nowLocal->toDateString();
