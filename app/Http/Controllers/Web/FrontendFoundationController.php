@@ -1526,14 +1526,6 @@ class FrontendFoundationController extends Controller
 
         return redirect()->route('login', [
             'notice' => 'workforce_invitation_ready',
-        ])->with([
-            'login_hint' => $invitation->email,
-            'invitation_token' => $token,
-            'invitation_clinic' => $invitation->tenant?->name,
-            'invitation_role' => $invitation->role,
-            'invitation_category' => $invitation->staff_category,
-            'invitation_first_name' => $invitation->first_name,
-            'invitation_last_name' => $invitation->last_name,
         ]);
     }
 
