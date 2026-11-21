@@ -119,10 +119,11 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
     }, [currentDate, title]);
 
     return (
-        <div
-            className="relative flex h-[52px] min-h-[52px] shrink-0 items-center justify-between gap-1.5 border-b border-slate-200 bg-white px-2.5 md:h-auto md:gap-2 md:px-3 md:py-2 lg:gap-3.5 lg:px-5 lg:py-3"
-            title={`Authoritative Clinic Timezone: ${timezone}`}
-        >
+        <div className="flex flex-col shrink-0 border-b border-slate-200 bg-white">
+            <div
+                className="relative flex h-[52px] min-h-[52px] shrink-0 items-center justify-between gap-1.5 px-2.5 md:h-auto md:gap-2 md:px-3 md:py-2 lg:gap-3.5 lg:px-5 lg:py-3"
+                title={`Authoritative Clinic Timezone: ${timezone}`}
+            >
             {/* Left: sidebar toggle, create, today, arrows, title */}
             <div className="flex min-w-0 items-center gap-1.5 md:gap-1.5 lg:gap-3">
                 <button
@@ -410,6 +411,36 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
                     />
                 </div>
             )}
+            </div>
+
+            {/* Mobile View switcher segmented control: Day / Week / Month / Agenda (< 768px) */}
+            <div className="flex md:hidden w-full items-center justify-between border-t border-slate-100 bg-slate-50/90 px-2.5 py-1.5">
+                <div
+                    className="inline-flex w-full justify-between gap-1 rounded-xl border border-slate-200 bg-white p-1 shadow-2xs"
+                    aria-label="Mobile calendar view switcher"
+                >
+                    {VIEWS.map((v) => {
+                        const active = currentView === v.view;
+                        return (
+                            <button
+                                key={v.view}
+                                type="button"
+                                data-testid={`calendar-view-mobile-${v.view}`}
+                                aria-pressed={active}
+                                onClick={() => onViewChange(v.view)}
+                                className={[
+                                    'flex-1 cursor-pointer rounded-lg py-1.5 text-center text-xs font-bold transition-all',
+                                    active
+                                        ? 'bg-[#122a50] text-white shadow-2xs'
+                                        : 'text-slate-600 hover:text-[#122a50] hover:bg-slate-50',
+                                ].join(' ')}
+                            >
+                                {v.label}
+                            </button>
+                        );
+                    })}
+                </div>
+            </div>
         </div>
     );
 };

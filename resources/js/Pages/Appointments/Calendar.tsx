@@ -1177,8 +1177,8 @@ export default function CalendarPage({
                             ref={swipeContainerRef}
                             className="calendar-grid-container flex min-w-0 min-h-0 flex-1 flex-col overflow-hidden relative"
                         >
-                            {/* Mobile Agenda View (< 768px) vs Desktop FullCalendar View (>= 768px) */}
-                            {isMobile ? (
+                            {/* In Agenda mode on mobile, render MobileAgendaView; otherwise, render FullCalendar Google Calendar experience */}
+                            {isMobile && currentView === 'listWeek' ? (
                                 <MobileAgendaView
                                     activeDate={activeDate}
                                     onSelectDate={handleJumpToDate}
@@ -1213,6 +1213,25 @@ export default function CalendarPage({
                                         onDatesSet={handleDatesSet}
                                     />
                                 </div>
+                            )}
+
+                            {/* Mobile Floating Action Button (FAB) for Creating Appointments */}
+                            {effectiveCanCreate && (
+                                <button
+                                    type="button"
+                                    data-testid="btnMobileFabNewAppointment"
+                                    onClick={() => {
+                                        setReschedulingAppointment(null);
+                                        setDuplicatingAppointment(null);
+                                        setModalDefaultSlot(`${activeDate}T09:00:00`);
+                                        setIsCreateModalOpen(true);
+                                    }}
+                                    className="fixed right-5 bottom-24 z-30 inline-flex md:hidden h-14 w-14 items-center justify-center rounded-full bg-[#122a50] text-white shadow-xl shadow-[#122a50]/30 active:scale-95 transition-transform cursor-pointer"
+                                    aria-label="Create Appointment"
+                                    title="Create Appointment"
+                                >
+                                    <i className="bi bi-plus-lg text-2xl text-white" aria-hidden="true" />
+                                </button>
                             )}
                         </div>
                     </div>

@@ -271,6 +271,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
 
     const [isAuditHistoryOpen, setIsAuditHistoryOpen] = useState<boolean>(false);
     const [expandedMobileRows, setExpandedMobileRows] = useState<Record<string, boolean>>({});
+    const [editingMobileRows, setEditingMobileRows] = useState<Record<string, boolean>>({});
     const [recordSearch, setRecordSearch] = useState<string>('');
     const [recordStatusFilter, setRecordStatusFilter] = useState<'ALL' | AutomatedRowStatus>('ALL');
     const [recordGrouping, setRecordGrouping] = useState<'visit' | 'flat'>('visit');
@@ -1063,6 +1064,266 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
         );
     };
 
+    const renderMobileCard = (row: TreatmentLedgerRow, index: number, isHistorical = false) => {
+        const rowKey = getRowStableKey(row, index);
+        const isExpanded = Boolean(expandedMobileRows[rowKey]);
+        const isEditing = Boolean(editingMobileRows[rowKey]);
+        const fee = Number(row.fee) || 0;
+        const discount = Number(row.discount_amount) || 0;
+        const net = Math.max(0, fee - discount);
+        const paid = Number(row.paid_amount) || 0;
+        const balance = Math.max(0, net - paid);
+        const { displayStatus, isRowLocked } = computeRowStatus(row, { isReadOnly, isEncounterLocked: isLocked });
+
+        return (
+            <div
+                key={`mobile-${rowKey}`}
+                data-testid={`ledger-mobile-card-${index}`}
+                className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden transition-all"
+            >
+                {/* Mobile Card Header Banner / Tap Target */}
+                <button
+                    type="button"
+                    data-testid={`ledger-mobile-toggle-${index}`}
+                    aria-expanded={isExpanded}
+                    onClick={() =>
+                        setExpandedMobileRows((prev) => ({
+                            ...prev,
+                            [rowKey]: !prev[rowKey],
+                        }))
+                    }
+                    className="w-full p-4 text-left flex items-start justify-between gap-3 hover:bg-slate-50/70 transition-colors cursor-pointer"
+                >
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                        <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
+                            <span className="font-mono font-semibold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md">
+                                {row.ledger_date || '—'}
+                            </span>
+                            {row.tooth_number && (
+                                <span className="px-2 py-0.5 rounded-md bg-cyan-50 text-cyan-800 border border-cyan-200 font-mono font-bold text-[10px]">
+                                    T#{row.tooth_number}
+                                </span>
+                            )}
+                            {renderLedgerStatusBadge(displayStatus)}
+                            {isHistorical && (
+                                <span className="text-[10px] font-semibold text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">
+                                    Prior Visit
+                                </span>
+                            )}
+                        </div>
+
+                        <div className="text-sm font-bold text-slate-900 leading-snug">
+                            {row.finding || 'Untitled Procedure'}
+                        </div>
+
+                        {row.doctor_name && (
+                            <div className="text-[11px] text-slate-500">
+                                Doctor: <span className="font-semibold text-slate-700">{row.doctor_name}</span>
+                            </div>
+                        )}
+
+                        <div className="flex items-center gap-2.5 text-xs font-mono text-slate-600 flex-wrap pt-0.5">
+                            <span className="font-medium">Fee: <strong className="text-slate-900">{formatPeso(fee)}</strong></span>
+                            {discount > 0 && <span className="text-amber-700 font-medium">Disc: -{formatPeso(discount)}</span>}
+                            <span className="text-emerald-700 font-medium">Paid: {formatPeso(paid)}</span>
+                            <span className={balance > 0 ? 'text-rose-600 font-bold' : 'text-emerald-700 font-bold'}>
+                                Bal: {formatPeso(balance)}
+                            </span>
+                        </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0 pt-0.5">
+                        <span className="text-slate-400 text-xs font-bold">
+                            {isExpanded ? '▲' : '▼'}
+                        </span>
+                    </div>
+                </button>
+
+                {/* Expanded Details & Mobile Actions */}
+                {isExpanded && (
+                    <div className="px-4 pb-4 pt-3 bg-slate-50/80 border-t border-slate-100 space-y-3 text-xs">
+                        {isEditing && !isRowLocked ? (
+                            /* Inline Mobile Edit Form */
+                            <div className="space-y-2.5 p-3 rounded-xl bg-white border border-slate-200 shadow-2xs">
+                                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1">
+                                    Edit Treatment Entry
+                                </span>
+                                <div>
+                                    <label className="text-[11px] font-semibold text-slate-600 block mb-1">Treatment Date</label>
+                                    <input
+                                        type="date"
+                                        value={row.ledger_date || ''}
+                                        onChange={(e) => handleUpdateAnyRow(row, 'ledger_date', e.target.value)}
+                                        className="w-full text-xs font-mono rounded-lg border border-slate-300 p-2 bg-white"
+                                    />
+                                </div>
+                                <div className="grid grid-cols-2 gap-2">
+                                    <div>
+                                        <label className="text-[11px] font-semibold text-slate-600 block mb-1">Tooth #</label>
+                                        <input
+                                            type="text"
+                                            value={row.tooth_number || ''}
+                                            placeholder="e.g. 16 or —"
+                                            onChange={(e) => handleUpdateAnyRow(row, 'tooth_number', e.target.value)}
+                                            className="w-full text-xs font-mono rounded-lg border border-slate-300 p-2 bg-white"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="text-[11px] font-semibold text-slate-600 block mb-1">Fee (₱)</label>
+                                        <input
+                                            type="number"
+                                            step="0.01"
+                                            min="0"
+                                            value={row.fee}
+                                            onChange={(e) => handleUpdateAnyRow(row, 'fee', parseFloat(e.target.value) || 0)}
+                                            className="w-full text-xs font-mono font-bold rounded-lg border border-slate-300 p-2 bg-white"
+                                        />
+                                    </div>
+                                </div>
+                                <div>
+                                    <label className="text-[11px] font-semibold text-slate-600 block mb-1">Procedure / Finding</label>
+                                    <input
+                                        type="text"
+                                        value={row.finding || ''}
+                                        placeholder="Procedure description..."
+                                        onChange={(e) => handleUpdateAnyRow(row, 'finding', e.target.value)}
+                                        className="w-full text-xs font-medium rounded-lg border border-slate-300 p-2 bg-white"
+                                    />
+                                </div>
+                                <div className="grid grid-cols-2 gap-2">
+                                    <div>
+                                        <label className="text-[11px] font-semibold text-slate-600 block mb-1">Discount (₱)</label>
+                                        <input
+                                            type="number"
+                                            step="0.01"
+                                            min="0"
+                                            value={row.discount_amount || 0}
+                                            onChange={(e) => handleUpdateAnyRow(row, 'discount_amount', parseFloat(e.target.value) || 0)}
+                                            className="w-full text-xs font-mono rounded-lg border border-slate-300 p-2 bg-white"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="text-[11px] font-semibold text-slate-600 block mb-1">Dentist Name</label>
+                                        <input
+                                            type="text"
+                                            value={row.doctor_name || ''}
+                                            placeholder="Dr. Name"
+                                            onChange={(e) => handleUpdateAnyRow(row, 'doctor_name', e.target.value)}
+                                            className="w-full text-xs rounded-lg border border-slate-300 p-2 bg-white"
+                                        />
+                                    </div>
+                                </div>
+                                <div className="flex justify-end pt-2">
+                                    <button
+                                        type="button"
+                                        onClick={() =>
+                                            setEditingMobileRows((prev) => ({
+                                                ...prev,
+                                                [rowKey]: false,
+                                            }))
+                                        }
+                                        className="px-3 py-1.5 rounded-lg bg-[#122a50] text-white text-xs font-bold shadow-2xs hover:bg-[#1a3a6c] cursor-pointer"
+                                    >
+                                        Done Editing
+                                    </button>
+                                </div>
+                            </div>
+                        ) : (
+                            /* Read-only breakdown & action toolbar */
+                            <div className="space-y-3">
+                                <div className="grid grid-cols-4 gap-2 p-2.5 rounded-xl bg-white border border-slate-200 text-center font-mono">
+                                    <div>
+                                        <span className="text-[9px] uppercase font-sans text-slate-400 block font-bold">Gross</span>
+                                        <span className="text-slate-800 text-xs font-semibold">{formatPeso(fee)}</span>
+                                    </div>
+                                    <div>
+                                        <span className="text-[9px] uppercase font-sans text-slate-400 block font-bold">Discount</span>
+                                        <span className="text-amber-700 text-xs font-semibold">{discount > 0 ? `-${formatPeso(discount)}` : '₱0'}</span>
+                                    </div>
+                                    <div>
+                                        <span className="text-[9px] uppercase font-sans text-slate-400 block font-bold">Net</span>
+                                        <span className="text-blue-900 text-xs font-bold">{formatPeso(net)}</span>
+                                    </div>
+                                    <div>
+                                        <span className="text-[9px] uppercase font-sans text-slate-400 block font-bold">Due</span>
+                                        <span className={`text-xs font-bold ${balance > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
+                                            {formatPeso(balance)}
+                                        </span>
+                                    </div>
+                                </div>
+
+                                <div className="flex items-center justify-between flex-wrap gap-2 pt-1 border-t border-slate-200/60">
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                        {!isRowLocked && balance > 0 && (
+                                            <button
+                                                type="button"
+                                                data-testid={`btn-mobile-pay-row-${index}`}
+                                                onClick={() => handleOpenRowPayment(row)}
+                                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 text-xs font-bold shadow-2xs transition-all cursor-pointer"
+                                            >
+                                                <i className="bi bi-cash-stack text-xs" />
+                                                <span>Record Payment</span>
+                                            </button>
+                                        )}
+
+                                        {!isRowLocked && (
+                                            <button
+                                                type="button"
+                                                data-testid={`btn-mobile-edit-row-${index}`}
+                                                onClick={() =>
+                                                    setEditingMobileRows((prev) => ({
+                                                        ...prev,
+                                                        [rowKey]: true,
+                                                    }))
+                                                }
+                                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 text-xs font-semibold shadow-2xs transition-all cursor-pointer"
+                                            >
+                                                <i className="bi bi-pencil text-xs" />
+                                                <span>Edit</span>
+                                            </button>
+                                        )}
+
+                                        <button
+                                            type="button"
+                                            data-testid={`btn-mobile-audit-row-${index}`}
+                                            onClick={() => {
+                                                setSelectedRowForAudit(row);
+                                                setIsAuditHistoryOpen(true);
+                                            }}
+                                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 text-xs font-semibold shadow-2xs transition-all cursor-pointer"
+                                            title="View Audit Trail"
+                                        >
+                                            <i className="bi bi-clock-history text-xs text-blue-600" />
+                                            <span>Audit</span>
+                                        </button>
+                                    </div>
+
+                                    {!isRowLocked && (
+                                        <button
+                                            type="button"
+                                            data-testid={`btn-mobile-delete-row-${index}`}
+                                            onClick={() => {
+                                                if (!isHistorical && index < rows.length) {
+                                                    handleRemoveRow(index);
+                                                } else {
+                                                    promptCancelRow(row, index);
+                                                }
+                                            }}
+                                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 text-xs font-semibold shadow-2xs transition-all cursor-pointer"
+                                        >
+                                            <i className="bi bi-trash text-xs" />
+                                            <span>Delete Row</span>
+                                        </button>
+                                    )}
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                )}
+            </div>
+        );
+    };
+
     return (
         <div
             className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden print-landscape"
@@ -1309,7 +1570,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
             )}
 
             {/* STANDARDIZED DIGITAL INDEX CARD TABLE CONTAINER (11 Columns Contract) */}
-            <div data-testid="record-screen-table-container" className="overflow-x-auto">
+            <div data-testid="record-screen-table-container" className="hidden md:block overflow-x-auto">
                 {recordGrouping === 'visit' ? (
                     /* GROUP BY VISIT ACCORDION */
                     <div className="divide-y divide-slate-200">
@@ -1489,79 +1750,116 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                 )}
             </div>
 
-            {/* Mobile View: Collapsible Cards (< md) */}
-            <div className="md:hidden divide-y divide-slate-200 border-t border-slate-200" data-testid="ledger-mobile-cards-list">
-                {rows.map((row, index) => {
-                    const rowKey = getRowStableKey(row, index);
-                    const isExpanded = Boolean(expandedMobileRows[rowKey]);
-                    const fee = Number(row.fee) || 0;
-                    const discount = Number(row.discount_amount) || 0;
-                    const net = Math.max(0, fee - discount);
-                    const paid = Number(row.paid_amount) || 0;
-                    const balance = Math.max(0, net - paid);
-                    const { displayStatus, isRowLocked } = computeRowStatus(row, { isReadOnly, isEncounterLocked: isLocked });
+            {/* Mobile View: Structured Clinical Treatment Cards (< md) */}
+            <div className="md:hidden border-t border-slate-200" data-testid="ledger-mobile-cards-list">
+                {recordGrouping === 'visit' ? (
+                    /* GROUP BY VISIT ACCORDION ON MOBILE */
+                    <div className="divide-y divide-slate-200">
+                        {recordVisitGroups.length === 0 ? (
+                            <div className="p-8 text-center text-slate-400 text-xs">
+                                No clinical procedures found matching the current search and filters.
+                            </div>
+                        ) : (
+                            recordVisitGroups.map((group) => {
+                                const isCollapsed = Boolean(recordCollapsedVisits[group.key]);
+                                return (
+                                    <div key={`mobile-group-${group.key}`} className="bg-slate-50/50">
+                                        {/* Visit Group Header Accordion */}
+                                        <div
+                                            className="px-4 py-3 bg-slate-100/90 border-b border-slate-200 flex items-center justify-between cursor-pointer hover:bg-slate-200/70 transition-colors"
+                                            onClick={() =>
+                                                setRecordCollapsedVisits((prev) => ({
+                                                    ...prev,
+                                                    [group.key]: !prev[group.key],
+                                                }))
+                                            }
+                                        >
+                                            <div className="flex items-center gap-2.5 min-w-0">
+                                                <i className={`bi bi-chevron-${isCollapsed ? 'right' : 'down'} text-slate-400 text-xs shrink-0`} />
+                                                <div className="min-w-0">
+                                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                                        <span className="font-bold text-[#122a50] text-xs">
+                                                            {group.visitId ? `Visit #${group.visitId}` : 'Clinical History'}
+                                                        </span>
+                                                        <span className="text-[11px] font-mono text-slate-500">
+                                                            {group.visitDate}
+                                                        </span>
+                                                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-200 text-slate-700">
+                                                            {group.rows.length} {group.rows.length === 1 ? 'proc' : 'procs'}
+                                                        </span>
+                                                    </div>
+                                                    <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+                                                        Doctor: <strong className="text-slate-700">{group.doctorName}</strong>
+                                                    </p>
+                                                </div>
+                                            </div>
 
-                    return (
-                        <div key={`mobile-${rowKey}`} data-testid={`ledger-mobile-card-${index}`} className="bg-white">
-                            <button
-                                type="button"
-                                data-testid={`ledger-mobile-toggle-${index}`}
-                                aria-expanded={isExpanded}
-                                onClick={() =>
-                                    setExpandedMobileRows((prev) => ({
-                                        ...prev,
-                                        [rowKey]: !prev[rowKey],
-                                    }))
-                                }
-                                className="w-full px-4 py-3 text-left flex items-center justify-between gap-2 hover:bg-slate-50 transition-colors cursor-pointer"
-                            >
-                                <div className="min-w-0 flex-1 space-y-1">
-                                    <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
-                                        <span className="font-mono font-semibold text-slate-600">
-                                            {row.ledger_date || '—'}
-                                        </span>
-                                        {row.tooth_number && (
-                                            <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-mono font-bold text-[10px]">
-                                                T#{row.tooth_number}
-                                            </span>
-                                        )}
-                                        {renderLedgerStatusBadge(displayStatus)}
-                                    </div>
-                                    <div className="text-xs font-bold text-slate-900 truncate">
-                                        {row.finding || 'Untitled Procedure'}
-                                    </div>
-                                    <div className="flex items-center gap-3 text-[11px] font-mono text-slate-600 flex-wrap">
-                                        <span>Fee: {formatPeso(fee)}</span>
-                                        <span className="text-emerald-700">Paid: {formatPeso(paid)}</span>
-                                        <span className={balance > 0 ? 'text-rose-600 font-bold' : 'text-emerald-700 font-bold'}>
-                                            Bal: {formatPeso(balance)}
-                                        </span>
-                                    </div>
-                                </div>
-                                <span className="text-slate-400 text-xs font-bold shrink-0">
-                                    {isExpanded ? '▲' : '▼'}
-                                </span>
-                            </button>
-
-                            {isExpanded && (
-                                <div className="px-4 pb-4 pt-2 bg-slate-50/70 border-t border-slate-100 space-y-3 text-xs">
-                                    {!isRowLocked && (
-                                        <div className="flex items-center justify-end gap-2 pt-1">
-                                            <button
-                                                type="button"
-                                                data-testid={`btn-mobile-delete-row-${index}`}
-                                                onClick={() => handleRemoveRow(index)}
-                                                className="px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 text-[11px] font-semibold cursor-pointer"
-                                            >
-                                                Delete Row
-                                            </button>
+                                            <div className="text-right text-xs font-mono shrink-0 pl-2">
+                                                <span className="text-[10px] uppercase text-slate-400 font-sans block">Balance</span>
+                                                <strong className={group.totals.balance > 0 ? 'text-rose-600 font-bold' : 'text-emerald-700 font-bold'}>
+                                                    {formatPeso(group.totals.balance)}
+                                                </strong>
+                                            </div>
                                         </div>
-                                    )}
-                                </div>
-                            )}
-                        </div>
-                    );
-                })}
+
+                                        {/* Visit Rows Cards */}
+                                        {!isCollapsed && (
+                                            <div className="p-3 space-y-3 bg-slate-50/40">
+                                                {group.rows.map((row, rIdx) =>
+                                                    renderMobileCard(
+                                                        row,
+                                                        rIdx,
+                                                        Boolean(visitId && row.visit_id && row.visit_id !== visitId)
+                                                    )
+                                                )}
+
+                                                {/* Visit Subtotal Footer Card */}
+                                                <div className="p-3 rounded-xl bg-white border border-slate-200 shadow-2xs text-xs font-mono">
+                                                    <span className="text-[10px] uppercase font-bold text-slate-500 font-sans block mb-1">
+                                                        Visit Totals
+                                                    </span>
+                                                    <div className="grid grid-cols-3 gap-2 text-center pt-1 border-t border-slate-100">
+                                                        <div>
+                                                            <span className="text-[9px] uppercase text-slate-400 font-sans block">Net</span>
+                                                            <span className="font-bold text-blue-900">{formatPeso(group.totals.net)}</span>
+                                                        </div>
+                                                        <div>
+                                                            <span className="text-[9px] uppercase text-slate-400 font-sans block">Paid</span>
+                                                            <span className="font-bold text-emerald-700">{formatPeso(group.totals.paid)}</span>
+                                                        </div>
+                                                        <div>
+                                                            <span className="text-[9px] uppercase text-slate-400 font-sans block">Balance</span>
+                                                            <span className={`font-bold ${group.totals.balance > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
+                                                                {formatPeso(group.totals.balance)}
+                                                            </span>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        )}
+                                    </div>
+                                );
+                            })
+                        )}
+                    </div>
+                ) : (
+                    /* CHRONOLOGICAL CARDS ON MOBILE */
+                    <div className="p-3 space-y-3">
+                        {filteredRecordRows.length === 0 ? (
+                            <div className="p-8 text-center text-slate-400 text-xs">
+                                No clinical procedures found matching the current search and filters.
+                            </div>
+                        ) : (
+                            filteredRecordRows.map((row, rIdx) =>
+                                renderMobileCard(
+                                    row,
+                                    rIdx,
+                                    Boolean(visitId && row.visit_id && row.visit_id !== visitId)
+                                )
+                            )
+                        )}
+                    </div>
+                )}
             </div>
 
             {/* ROW PAYMENT ALLOCATION MODAL */}
