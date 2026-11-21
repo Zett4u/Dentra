@@ -200,6 +200,11 @@ export default function LoginNotice({
         if (isRedirecting || isLoggingIn || isActivating) return;
         setIsRedirecting(true);
         let targetUrl = ssoUrl || '/auth/xoftware-redirect';
+        const trimmedEmail = email.trim();
+        if (trimmedEmail) {
+            const sep = targetUrl.includes('?') ? '&' : '?';
+            targetUrl = `${targetUrl}${sep}login_hint=${encodeURIComponent(trimmedEmail)}`;
+        }
         if (typeof window !== 'undefined') {
             const searchParams = new URLSearchParams(window.location.search);
             const redirectTo = searchParams.get('redirect_to');
@@ -217,6 +222,10 @@ export default function LoginNotice({
         const effectiveSsoUrl = ssoUrl || '/auth/xoftware-redirect';
         const separator = effectiveSsoUrl.includes('?') ? '&' : '?';
         let targetUrl = `${effectiveSsoUrl}${separator}provider=google`;
+        const trimmedEmail = email.trim();
+        if (trimmedEmail) {
+            targetUrl = `${targetUrl}&login_hint=${encodeURIComponent(trimmedEmail)}`;
+        }
         if (typeof window !== 'undefined') {
             const searchParams = new URLSearchParams(window.location.search);
             const redirectTo = searchParams.get('redirect_to');
@@ -230,19 +239,36 @@ export default function LoginNotice({
     const handleDirectLogin = (e: React.FormEvent) => {
         e.preventDefault();
         if (isLoggingIn || isRedirecting || isActivating) return;
-        const trimmedEmail = email.trim();
-        if (!trimmedEmail) return;
 
-        setIsLoggingIn(true);
-        const payload: { email: string; password?: string } = { email: trimmedEmail };
+        const trimmedEmail = email.trim();
+
+        // 1. Password provided -> authenticate directly via local credential check
         if (password) {
-            payload.password = password;
+            if (!trimmedEmail) return;
+            setIsLoggingIn(true);
+            const search = typeof window !== 'undefined' ? window.location.search : '';
+            router.post(`/login${search}`, { email: trimmedEmail, password }, {
+                onFinish: () => setIsLoggingIn(false),
+            });
+            return;
         }
 
-        const search = typeof window !== 'undefined' ? window.location.search : '';
-        router.post(`/login${search}`, payload, {
-            onFinish: () => setIsLoggingIn(false),
-        });
+        // 2. No password -> instant top-level navigation to Central Single Sign-On (Xoftware X)
+        setIsRedirecting(true);
+        let targetUrl = ssoUrl || '/auth/xoftware-redirect';
+        if (trimmedEmail) {
+            const sep = targetUrl.includes('?') ? '&' : '?';
+            targetUrl = `${targetUrl}${sep}login_hint=${encodeURIComponent(trimmedEmail)}`;
+        }
+        if (typeof window !== 'undefined') {
+            const searchParams = new URLSearchParams(window.location.search);
+            const redirectTo = searchParams.get('redirect_to');
+            if (redirectTo && !targetUrl.includes('redirect_to=')) {
+                const sep = targetUrl.includes('?') ? '&' : '?';
+                targetUrl = `${targetUrl}${sep}redirect_to=${encodeURIComponent(redirectTo)}`;
+            }
+        }
+        window.location.href = targetUrl;
     };
 
     const handleSetupInvitation = (e: React.FormEvent) => {

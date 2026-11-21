@@ -36,7 +36,7 @@ class XoftwareOAuthController extends Controller
      * Initiate OIDC Authorization Code Flow with PKCE S256.
      * Generates state, nonce, and PKCE verifier, storing them strictly in server session.
      */
-    public function redirect(Request $request): RedirectResponse
+    public function redirect(Request $request): RedirectResponse|\Symfony\Component\HttpFoundation\Response
     {
         if (! config('services.xoftware_x.enabled', false)) {
             return redirect()->route('login')->with('error', 'XOFTWARE_INTEGRATION_DISABLED')
@@ -102,8 +102,13 @@ class XoftwareOAuthController extends Controller
         }
 
         $query = http_build_query($params);
+        $authorizeUrl = "{$identityUrl}/oauth/authorize?{$query}";
 
-        return redirect("{$identityUrl}/oauth/authorize?{$query}");
+        if ($request->header('X-Inertia')) {
+            return \Inertia\Inertia::location($authorizeUrl);
+        }
+
+        return redirect($authorizeUrl);
     }
 
     /**
@@ -112,7 +117,7 @@ class XoftwareOAuthController extends Controller
      * forwarded as an OIDC login_hint; Central performs password, MFA, suspension and
      * revocation checks, and the callback enforces tenant membership.
      */
-    public function directLogin(Request $request): RedirectResponse
+    public function directLogin(Request $request): RedirectResponse|\Symfony\Component\HttpFoundation\Response
     {
         $data = $request->validate([
             'email' => ['required', 'string', 'email', 'max:255'],
@@ -148,10 +153,16 @@ class XoftwareOAuthController extends Controller
             return redirect()->intended(route('home'));
         }
 
-        return redirect()->route('web.auth.xoftware.redirect', array_filter([
+        $ssoTarget = route('web.auth.xoftware.redirect', array_filter([
             'login_hint' => $data['email'],
             'redirect_to' => $request->query('redirect_to') ?: $request->session()->get('url.intended'),
         ]));
+
+        if ($request->header('X-Inertia')) {
+            return \Inertia\Inertia::location($ssoTarget);
+        }
+
+        return redirect($ssoTarget);
     }
 
     /**
