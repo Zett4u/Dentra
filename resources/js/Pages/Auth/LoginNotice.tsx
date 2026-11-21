@@ -199,7 +199,16 @@ export default function LoginNotice({
     const handleSsoClick = () => {
         if (isRedirecting || isLoggingIn || isActivating) return;
         setIsRedirecting(true);
-        window.location.href = ssoUrl || '/auth/xoftware-redirect';
+        let targetUrl = ssoUrl || '/auth/xoftware-redirect';
+        if (typeof window !== 'undefined') {
+            const searchParams = new URLSearchParams(window.location.search);
+            const redirectTo = searchParams.get('redirect_to');
+            if (redirectTo && !targetUrl.includes('redirect_to=')) {
+                const sep = targetUrl.includes('?') ? '&' : '?';
+                targetUrl = `${targetUrl}${sep}redirect_to=${encodeURIComponent(redirectTo)}`;
+            }
+        }
+        window.location.href = targetUrl;
     };
 
     const handleGoogleLogin = () => {
@@ -207,7 +216,15 @@ export default function LoginNotice({
         setIsRedirecting(true);
         const effectiveSsoUrl = ssoUrl || '/auth/xoftware-redirect';
         const separator = effectiveSsoUrl.includes('?') ? '&' : '?';
-        window.location.href = `${effectiveSsoUrl}${separator}provider=google`;
+        let targetUrl = `${effectiveSsoUrl}${separator}provider=google`;
+        if (typeof window !== 'undefined') {
+            const searchParams = new URLSearchParams(window.location.search);
+            const redirectTo = searchParams.get('redirect_to');
+            if (redirectTo && !targetUrl.includes('redirect_to=')) {
+                targetUrl = `${targetUrl}&redirect_to=${encodeURIComponent(redirectTo)}`;
+            }
+        }
+        window.location.href = targetUrl;
     };
 
     const handleDirectLogin = (e: React.FormEvent) => {
@@ -222,7 +239,8 @@ export default function LoginNotice({
             payload.password = password;
         }
 
-        router.post('/login', payload, {
+        const search = typeof window !== 'undefined' ? window.location.search : '';
+        router.post(`/login${search}`, payload, {
             onFinish: () => setIsLoggingIn(false),
         });
     };

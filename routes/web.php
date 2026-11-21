@@ -132,6 +132,7 @@ Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.acce
     Route::post('/foundation/members/{userId}/suspend', [FrontendFoundationController::class, 'suspendMember'])->name('app.foundation.members.suspend');
     Route::post('/foundation/members/{userId}/restore', [FrontendFoundationController::class, 'restoreMember'])->name('app.foundation.members.restore');
     Route::post('/foundation/members/{userId}/revoke', [FrontendFoundationController::class, 'revokeMember'])->name('app.foundation.members.revoke');
+    Route::post('/foundation/members/{userId}/reset-password', [FrontendFoundationController::class, 'resetMemberPassword'])->name('app.foundation.members.reset-password');
     Route::post('/foundation/clinical-preferences', [FrontendFoundationController::class, 'updateClinicalPreferences'])->name('app.foundation.clinical-preferences');
     Route::post('/foundation/preferences', [FrontendFoundationController::class, 'updateClinicalPreferences'])->name('app.foundation.preferences');
     Route::post('/foundation/clinic-branding', [FrontendFoundationController::class, 'storeClinicBranding'])->name('app.foundation.clinic-branding');

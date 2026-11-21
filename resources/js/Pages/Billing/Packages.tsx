@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import axios from 'axios';
 import * as InertiaReact from '@inertiajs/react';
 import { Head, router } from '@inertiajs/react';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
@@ -160,31 +161,19 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
         setIsSubmitting(true);
 
         try {
-            const res = await fetch('/app/billing/packages', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    Accept: 'application/json',
-                    'X-CSRF-TOKEN': getCsrfToken(),
-                },
-                body: JSON.stringify({
-                    package_name: formName,
-                    payment_type: formPaymentType,
-                    discount_percent: Number(formDiscount) || 0,
-                    contract_amount: Number(formAmount) || 0,
-                }),
+            const res = await axios.post('/app/billing/packages', {
+                package_name: formName,
+                payment_type: formPaymentType,
+                discount_percent: Number(formDiscount) || 0,
+                contract_amount: Number(formAmount) || 0,
             });
 
-            const parsed = await safeJson<{ message?: string; errors?: Record<string, string[]> }>(res);
-            if (!parsed.ok) {
-                setFormError(parsed.errorMessage || 'Failed to create package.');
-                return;
+            if (res.status === 201 || res.data?.package) {
+                setIsCreateModalOpen(false);
+                router.reload({ only: ['packages'] });
             }
-
-            setIsCreateModalOpen(false);
-            router.reload({ only: ['packages'] });
         } catch (err: unknown) {
-            setFormError(extractAxiosError(err, 'Network error while creating package.'));
+            setFormError(extractAxiosError(err, 'Failed to create package.'));
         } finally {
             setIsSubmitting(false);
         }
@@ -197,31 +186,19 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
         setIsSubmitting(true);
 
         try {
-            const res = await fetch(`/app/billing/packages/${editingPackage.id}`, {
-                method: 'PUT',
-                headers: {
-                    'Content-Type': 'application/json',
-                    Accept: 'application/json',
-                    'X-CSRF-TOKEN': getCsrfToken(),
-                },
-                body: JSON.stringify({
-                    package_name: formName,
-                    payment_type: formPaymentType,
-                    discount_percent: Number(formDiscount) || 0,
-                    contract_amount: Number(formAmount) || 0,
-                }),
+            const res = await axios.put(`/app/billing/packages/${editingPackage.id}`, {
+                package_name: formName,
+                payment_type: formPaymentType,
+                discount_percent: Number(formDiscount) || 0,
+                contract_amount: Number(formAmount) || 0,
             });
 
-            const parsed = await safeJson<{ message?: string; errors?: Record<string, string[]> }>(res);
-            if (!parsed.ok) {
-                setFormError(parsed.errorMessage || 'Failed to update package.');
-                return;
+            if (res.data?.package) {
+                setEditingPackage(null);
+                router.reload({ only: ['packages'] });
             }
-
-            setEditingPackage(null);
-            router.reload({ only: ['packages'] });
         } catch (err: unknown) {
-            setFormError(extractAxiosError(err, 'Network error while updating package.'));
+            setFormError(extractAxiosError(err, 'Failed to update package.'));
         } finally {
             setIsSubmitting(false);
         }
@@ -233,26 +210,15 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
         setIsSubmitting(true);
 
         try {
-            const res = await fetch(`/app/billing/packages/${archivingPackage.id}/archive`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    Accept: 'application/json',
-                    'X-CSRF-TOKEN': getCsrfToken(),
-                },
-            });
+            const res = await axios.post(`/app/billing/packages/${archivingPackage.id}/archive`);
 
-            const parsed = await safeJson<{ message?: string; errors?: Record<string, string[]> }>(res);
-            if (!parsed.ok) {
-                setArchiveError(parsed.errorMessage || 'Failed to archive package.');
-                return;
+            if (res.data?.package) {
+                setArchivingPackage(null);
+                setArchiveError(null);
+                router.reload({ only: ['packages'] });
             }
-
-            setArchivingPackage(null);
-            setArchiveError(null);
-            router.reload({ only: ['packages'] });
         } catch (err: unknown) {
-            setArchiveError(extractAxiosError(err, 'Network error while archiving package.'));
+            setArchiveError(extractAxiosError(err, 'Failed to archive package.'));
         } finally {
             setIsSubmitting(false);
         }

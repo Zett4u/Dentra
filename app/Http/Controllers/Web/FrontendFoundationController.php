@@ -186,7 +186,9 @@ class FrontendFoundationController extends Controller
             'invitationCategory' => $request->session()->get('invitation_category'),
             'invitationFirstName' => $request->session()->get('invitation_first_name'),
             'invitationLastName' => $request->session()->get('invitation_last_name'),
-            'ssoUrl' => route('web.auth.xoftware.redirect'),
+            'ssoUrl' => route('web.auth.xoftware.redirect', array_filter([
+                'redirect_to' => $request->query('redirect_to') ?: $request->session()->get('url.intended'),
+            ])),
         ]);
     }
 
@@ -1868,6 +1870,7 @@ class FrontendFoundationController extends Controller
         $validated = $request->validate([
             'first_name' => 'nullable|string|max:120',
             'last_name' => 'nullable|string|max:120',
+            'email' => 'nullable|string|email|max:255',
             'phone' => 'nullable|string|max:40',
             'workforce_code' => 'nullable|string|max:64',
             'role' => 'nullable|string|in:org_owner,admin,branch_admin,doctor,staff',
@@ -1934,6 +1937,21 @@ class FrontendFoundationController extends Controller
             }
             if (! empty($userUpdates)) {
                 $targetUser->update($userUpdates);
+            }
+            if (! empty($validated['email'])) {
+                $normalizedNewEmail = WorkforceInvitation::normalizeEmail($validated['email']);
+                $newEmailHmac = WorkforceInvitation::computeEmailHmac($normalizedNewEmail);
+                if ($newEmailHmac !== $targetUser->email_lookup_hmac) {
+                    $conflict = User::withoutGlobalScopes()
+                        ->where('email_lookup_hmac', $newEmailHmac)
+                        ->where('id', '!=', $targetUser->id)
+                        ->exists();
+                    if ($conflict) {
+                        abort(422, 'EMAIL_ALREADY_EXISTS: A user with this email address already exists.');
+                    }
+                    $targetUser->setEmailAddress($normalizedNewEmail);
+                    $targetUser->save();
+                }
             }
         }
 
@@ -2302,6 +2320,90 @@ class FrontendFoundationController extends Controller
         }
 
         return redirect()->back()->with('success', 'Clinic membership revoked.');
+    }
+
+    /**
+     * Reset a clinic member's local password or initiate password reset dispatch.
+     * Enforces strict OIDC boundary: external-only accounts cannot have local passwords created or reset from DENTRA.
+     */
+    public function resetMemberPassword(Request $request, int $userId): JsonResponse
+    {
+        $tenantId = (int) TenantContext::current()->getTenantId();
+        $actor = $request->user();
+
+        $actorMembership = $actor?->getActiveTenantMembership($tenantId);
+        if (! $actorMembership || ! in_array($actorMembership->role, ['org_owner', 'admin'], true)) {
+            abort(403, 'UNAUTHORIZED_ADMIN: Clinic Administrator standing required to reset team passwords.');
+        }
+
+        $targetMembership = TenantMembership::where('tenant_id', $tenantId)
+            ->where('user_id', $userId)
+            ->firstOrFail();
+
+        $targetUser = User::withoutGlobalScopes()->findOrFail($userId);
+
+        // Check if user is an OIDC-only account
+        $hasExternal = \Illuminate\Support\Facades\DB::table('external_identities')->where('user_id', $targetUser->id)->exists();
+        $hasLocalPassword = ! empty($targetUser->password);
+
+        if ($hasExternal && ! $hasLocalPassword) {
+            return response()->json([
+                'success' => false,
+                'is_oidc_only' => true,
+                'message' => 'This account authenticates exclusively through Xoftware X Single Sign-On. External credentials cannot be reset from DENTRA. Please instruct the user to manage their credentials through the Xoftware X Identity Provider.',
+            ], 422);
+        }
+
+        // Generate standard single-use password reset token
+        \Illuminate\Support\Facades\Password::broker()->deleteToken($targetUser);
+        $token = \Illuminate\Support\Facades\Password::broker()->createToken($targetUser);
+        $resetUrl = url('/reset-password/'.$token.'?email='.urlencode($targetUser->email));
+
+        $emailSent = false;
+        try {
+            $clinicName = TenantContext::current()->getTenant()?->name ?? 'DENTRA Clinic';
+            \Illuminate\Support\Facades\Mail::to($targetUser->email)->send(new \App\Mail\ClinicTransactionalMail(
+                clinicName: $clinicName,
+                branchName: 'Staff Administration',
+                emailSubject: 'Password Reset Request — DENTRA',
+                heading: 'Reset Your DENTRA Password',
+                patientFirstName: $targetUser->first_name ?: 'Team Member',
+                introMessage: 'A password reset was requested for your DENTRA staff account by a clinic administrator. Click the button below to establish a new password. This secure link is valid for 60 minutes.',
+                details: [
+                    'Account Email' => $targetUser->email,
+                    'Clinic' => $clinicName,
+                    'Requested By' => $actor->name,
+                    'Expires In' => '60 Minutes',
+                ],
+                actionLabel: 'Reset Password Now',
+                actionUrl: $resetUrl,
+                footerNote: 'If you did not request this password reset, please notify your clinic administrator immediately.'
+            ));
+            $emailSent = true;
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('Staff password reset email dispatch failed: '.$e->getMessage());
+        }
+
+        app(SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'clinic_admin',
+            actorId: (int) $actor->id,
+            action: 'staff.password_reset_dispatched',
+            tenantId: $tenantId,
+            resourceType: 'user',
+            resourceId: (string) $targetUser->id,
+            context: [
+                'target_email_masked' => \App\Domains\Notification\Services\TransactionalEmailService::maskEmail($targetUser->email),
+                'email_sent' => $emailSent,
+                'is_oidc_only' => false,
+            ]
+        );
+
+        return response()->json([
+            'success' => true,
+            'is_oidc_only' => false,
+            'email_sent' => $emailSent,
+            'message' => "Password reset instructions have been dispatched to {$targetUser->email}.",
+        ]);
     }
 
     /**

@@ -45,7 +45,7 @@ class XoftwareOAuthController extends Controller
 
         $identityUrl = rtrim((string) (config('services.xoftware_x.identity_url') ?: config('services.xoftware_x.issuer', '')), '/');
         $clientId = (string) config('services.xoftware_x.client_id');
-        $redirectUri = (string) config('services.xoftware_x.redirect_uri');
+        $redirectUri = (string) (config('services.xoftware_x.redirect_uri') ?: route('web.auth.xoftware.callback.get'));
 
         if (empty($identityUrl) || empty($clientId) || empty($redirectUri)) {
             Log::error('Xoftware OAuth redirect failed: missing identity_url, client_id, or redirect_uri configuration.');
@@ -61,11 +61,27 @@ class XoftwareOAuthController extends Controller
         $codeVerifier = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
         $codeChallenge = rtrim(strtr(base64_encode(hash('sha256', $codeVerifier, true)), '+/', '-_'), '=');
 
-        $request->session()->put('xoftware_oauth', [
+        // Capture intended destination for post-authentication redirect
+        $intendedRaw = $request->query('redirect_to') ?: $request->session()->get('url.intended');
+        $intendedUrl = null;
+        if (is_string($intendedRaw) && ! empty($intendedRaw)) {
+            $parsedPath = parse_url($intendedRaw, PHP_URL_PATH) ?: $intendedRaw;
+            if (str_starts_with($parsedPath, '/app/') && ! str_starts_with($parsedPath, '//')) {
+                $query = parse_url($intendedRaw, PHP_URL_QUERY);
+                $intendedUrl = $parsedPath . ($query ? '?' . $query : '');
+            }
+        }
+
+        $sessionData = [
             'state' => $state,
             'nonce' => $nonce,
             'code_verifier' => $codeVerifier,
-        ]);
+        ];
+        if ($intendedUrl) {
+            $sessionData['intended_url'] = $intendedUrl;
+        }
+
+        $request->session()->put('xoftware_oauth', $sessionData);
 
         $params = [
             'response_type' => 'code',
@@ -132,7 +148,10 @@ class XoftwareOAuthController extends Controller
             return redirect()->intended(route('home'));
         }
 
-        return redirect()->route('web.auth.xoftware.redirect', ['login_hint' => $data['email']]);
+        return redirect()->route('web.auth.xoftware.redirect', array_filter([
+            'login_hint' => $data['email'],
+            'redirect_to' => $request->query('redirect_to') ?: $request->session()->get('url.intended'),
+        ]));
     }
 
     /**
@@ -175,6 +194,7 @@ class XoftwareOAuthController extends Controller
 
         $codeVerifier = (string) $storedAuth['code_verifier'];
         $expectedNonce = (string) $storedAuth['nonce'];
+        $intendedUrl = $storedAuth['intended_url'] ?? $request->session()->get('url.intended');
         $request->session()->forget('xoftware_oauth');
 
         // Backchannel Token Exchange (POST /oauth/token per RFC 7636 Public PKCE)
@@ -262,6 +282,20 @@ class XoftwareOAuthController extends Controller
                 sub: (string) $claims['sub']
             );
 
+            // If an intended DENTRA clinic destination was preserved (such as /app/admin/staff):
+            if ($intendedUrl && is_string($intendedUrl) && str_starts_with($intendedUrl, '/app/') && ! str_starts_with($intendedUrl, '//')) {
+                // If user has clinical memberships, activate active_tenant_id so they can seamlessly view clinic screens
+                $activeMembership = $user->tenantMemberships()->where('status', 'active')->first();
+                if ($activeMembership) {
+                    $request->session()->put('active_tenant_id', (int) $activeMembership->tenant_id);
+                    if ($activeMembership->primary_branch_id) {
+                        $request->session()->put('active_branch_id', (int) $activeMembership->primary_branch_id);
+                    }
+                }
+
+                return redirect($intendedUrl);
+            }
+
             return redirect()->route('app.platform.integrations.xoftware');
         }
 
@@ -311,7 +345,21 @@ class XoftwareOAuthController extends Controller
             $request->session()->put('active_branch_id', $branch->id);
         }
 
-        // Redirect to role-appropriate workspace (Strict Fail-Closed)
+        // Return to preserved intended DENTRA destination if authorized, preventing open redirects
+        if ($intendedUrl && is_string($intendedUrl) && str_starts_with($intendedUrl, '/app/') && ! str_starts_with($intendedUrl, '//')) {
+            $isAuthorizedForIntended = match ($role) {
+                'org_owner', 'admin', 'branch_admin' => true,
+                'doctor' => ! str_starts_with($intendedUrl, '/app/admin/'),
+                'staff' => ! str_starts_with($intendedUrl, '/app/admin/'),
+                default => false,
+            };
+
+            if ($isAuthorizedForIntended) {
+                return redirect($intendedUrl);
+            }
+        }
+
+        // Redirect to role-appropriate workspace default (Strict Fail-Closed)
         return match ($role) {
             'doctor' => redirect()->route('app.dcc.index'),
             'staff' => redirect()->route('app.staff.dashboard'),
@@ -775,6 +823,7 @@ class XoftwareOAuthController extends Controller
 
         $codeVerifier = (string) $storedAuth['code_verifier'];
         $expectedNonce = (string) $storedAuth['nonce'];
+        $intendedUrl = $storedAuth['intended_url'] ?? $request->session()->get('url.intended');
         $request->session()->forget('xoftware_oauth');
 
         // 4. Server-to-server exchange: call Xoftware X token endpoint with PKCE & redirect_uri

@@ -732,6 +732,14 @@ class ClinicAdminWorkspaceService
             ->get()
             ->groupBy('actor_id');
 
+        $userIds = $memberships->pluck('user_id')->unique()->filter()->all();
+        $externalUserIds = \Illuminate\Support\Facades\DB::table('external_identities')
+            ->whereIn('user_id', $userIds)
+            ->pluck('user_id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+        $externalLookup = array_flip($externalUserIds);
+
         $tenantCtx = TenantContext::current();
         $branchCtx = BranchContext::current();
         $authorizedBranchIds = $ctx['authorized_branch_ids'];
@@ -777,6 +785,10 @@ class ClinicAdminWorkspaceService
                 ->values()
                 ->all();
 
+            $hasExternal = isset($externalLookup[$u->id]);
+            $hasPassword = ! empty($u->password);
+            $authType = ($hasExternal && ! $hasPassword) ? 'oidc_only' : ($hasExternal ? 'hybrid' : 'local');
+
             $rows[] = [
                 'user_id' => (int) $u->id,
                 'name' => $m->role === 'doctor' ? User::formatDoctorName($u, $u->name) : $u->name,
@@ -790,6 +802,9 @@ class ClinicAdminWorkspaceService
                 'operational_preset' => $m->operational_preset,
                 'status' => $m->status,
                 'suspension_reason' => $m->suspension_reason,
+                'has_local_password' => $hasPassword,
+                'is_oidc_only' => $hasExternal && ! $hasPassword,
+                'auth_type' => $authType,
                 'assigned_branch_ids' => $assignedBranchIds,
                 'primary_branch_id' => $m->primary_branch_id ? (int) $m->primary_branch_id : ($assignedBranchIds[0] ?? null),
                 'branch_assignments' => $userBranches->map(fn (BranchMembership $bm) => [

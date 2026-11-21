@@ -27,6 +27,7 @@ export const MemberDetailDrawer: React.FC<MemberDetailDrawerProps> = ({
 }) => {
     const [editFirstName, setEditFirstName] = useState('');
     const [editLastName, setEditLastName] = useState('');
+    const [editEmail, setEditEmail] = useState('');
     const [editPhone, setEditPhone] = useState('');
     const [editWorkforceCode, setEditWorkforceCode] = useState('');
     const [editRole, setEditRole] = useState('staff');
@@ -37,11 +38,15 @@ export const MemberDetailDrawer: React.FC<MemberDetailDrawerProps> = ({
     const [editCapabilityOverrides, setEditCapabilityOverrides] = useState<Record<string, boolean>>({});
     const [suspensionReason, setSuspensionReason] = useState('');
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const [isResettingPassword, setIsResettingPassword] = useState(false);
+    const [passwordResetMessage, setPasswordResetMessage] = useState<string | null>(null);
+    const [passwordResetError, setPasswordResetError] = useState<string | null>(null);
 
     useEffect(() => {
         if (!member) return;
         setEditFirstName(member.first_name ?? member.name.split(' ')[0] ?? '');
         setEditLastName(member.last_name ?? member.name.split(' ').slice(1).join(' ') ?? '');
+        setEditEmail(member.email ?? '');
         setEditPhone(member.phone ?? '');
         setEditWorkforceCode(member.workforce_code ?? '');
         setEditRole(member.tenant_role);
@@ -51,7 +56,28 @@ export const MemberDetailDrawer: React.FC<MemberDetailDrawerProps> = ({
         setEditPrimaryBranchId(member.primary_branch_id ?? member.assigned_branch_ids?.[0] ?? null);
         setEditCapabilityOverrides(member.capability_overrides ?? {});
         setSuspensionReason(member.suspension_reason ?? '');
+        setPasswordResetMessage(null);
+        setPasswordResetError(null);
+        setIsResettingPassword(false);
     }, [member]);
+
+    const handleResetPassword = async () => {
+        if (!member) return;
+        setIsResettingPassword(true);
+        setPasswordResetMessage(null);
+        setPasswordResetError(null);
+        try {
+            const res = await axios.post(`/app/foundation/members/${member.user_id}/reset-password`);
+            if (res.data?.success) {
+                setPasswordResetMessage(res.data.message || 'Password reset link sent successfully.');
+            }
+        } catch (err: unknown) {
+            const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+            setPasswordResetError(msg || 'Failed to initiate password reset.');
+        } finally {
+            setIsResettingPassword(false);
+        }
+    };
 
     const handleSaveMember = async (e?: React.FormEvent) => {
         e?.preventDefault();
@@ -61,6 +87,7 @@ export const MemberDetailDrawer: React.FC<MemberDetailDrawerProps> = ({
             const payload: Record<string, unknown> = {
                 first_name: editFirstName,
                 last_name: editLastName,
+                email: editEmail.trim(),
                 phone: editPhone || null,
                 workforce_code: editWorkforceCode || null,
                 staff_category: editStaffCategory,
@@ -183,6 +210,7 @@ export const MemberDetailDrawer: React.FC<MemberDetailDrawerProps> = ({
                             <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">First Name</label>
                             <input
                                 type="text"
+                                data-testid="input-member-first-name"
                                 disabled={isReadOnly}
                                 value={editFirstName}
                                 onChange={(e) => setEditFirstName(e.target.value)}
@@ -193,6 +221,7 @@ export const MemberDetailDrawer: React.FC<MemberDetailDrawerProps> = ({
                             <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">Last Name</label>
                             <input
                                 type="text"
+                                data-testid="input-member-last-name"
                                 disabled={isReadOnly}
                                 value={editLastName}
                                 onChange={(e) => setEditLastName(e.target.value)}
@@ -200,19 +229,32 @@ export const MemberDetailDrawer: React.FC<MemberDetailDrawerProps> = ({
                             />
                         </div>
                         <div>
+                            <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">Email Address</label>
+                            <input
+                                type="email"
+                                data-testid="input-member-email"
+                                disabled={isReadOnly}
+                                value={editEmail}
+                                onChange={(e) => setEditEmail(e.target.value)}
+                                className="w-full px-3 py-1.5 border border-slate-200 rounded-lg text-xs"
+                            />
+                        </div>
+                        <div>
                             <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">Phone</label>
                             <input
                                 type="text"
+                                data-testid="input-member-phone"
                                 disabled={isReadOnly}
                                 value={editPhone}
                                 onChange={(e) => setEditPhone(e.target.value)}
                                 className="w-full px-3 py-1.5 border border-slate-200 rounded-lg text-xs font-mono"
                             />
                         </div>
-                        <div>
+                        <div className="col-span-2">
                             <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">Workforce Code</label>
                             <input
                                 type="text"
+                                data-testid="input-member-workforce-code"
                                 disabled={isReadOnly}
                                 value={editWorkforceCode}
                                 onChange={(e) => setEditWorkforceCode(e.target.value)}
@@ -425,6 +467,55 @@ export const MemberDetailDrawer: React.FC<MemberDetailDrawerProps> = ({
                             </div>
                         </div>
                     )}
+
+                    <div className="pt-3 border-t border-slate-100 space-y-2">
+                        <label className="block text-[10px] font-bold uppercase text-slate-600">
+                            Authentication &amp; Password Management
+                        </label>
+                        {member.is_oidc_only ? (
+                            <div className="p-3 rounded-lg bg-sky-50 border border-sky-200 text-[11px] text-sky-900 space-y-1" data-testid="oidc-member-notice">
+                                <div className="flex items-center gap-1.5 font-bold text-sky-950">
+                                    <span className="inline-block w-2 h-2 rounded-full bg-sky-500" />
+                                    External Identity Provider Account (Xoftware X)
+                                </div>
+                                <p className="text-sky-800 leading-relaxed">
+                                    This team member authenticates exclusively using Xoftware X Single Sign-On. They do not have a local DENTRA password, and credentials cannot be reset from this clinic panel. Instruct the employee to recover or update their credentials directly at Xoftware X.
+                                </p>
+                            </div>
+                        ) : (
+                            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-2" data-testid="local-member-password-management">
+                                <div className="flex items-center justify-between gap-2 flex-wrap">
+                                    <div>
+                                        <div className="font-semibold text-slate-800">Local DENTRA Password</div>
+                                        <div className="text-[11px] text-slate-500">
+                                            Send a secure password reset link to <span className="font-mono text-slate-700">{member.email}</span> (valid for 60 minutes).
+                                        </div>
+                                    </div>
+                                    {!isReadOnly && (
+                                        <button
+                                            type="button"
+                                            data-testid={`btn-reset-password-${member.user_id}`}
+                                            disabled={isResettingPassword || isSubmitting}
+                                            onClick={handleResetPassword}
+                                            className="px-3 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold disabled:opacity-50"
+                                        >
+                                            {isResettingPassword ? 'Sending...' : 'Send Password Reset'}
+                                        </button>
+                                    )}
+                                </div>
+                                {passwordResetMessage && (
+                                    <div className="p-2 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium" data-testid="password-reset-success">
+                                        {passwordResetMessage}
+                                    </div>
+                                )}
+                                {passwordResetError && (
+                                    <div className="p-2 rounded bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium" data-testid="password-reset-error">
+                                        {passwordResetError}
+                                    </div>
+                                )}
+                            </div>
+                        )}
+                    </div>
 
                     {member.recent_activity && member.recent_activity.length > 0 && (
                         <div className="pt-3 border-t border-slate-100 space-y-2">

@@ -200,7 +200,18 @@ export default function AdminStaff({
                 sortValue: (m) => m.name,
                 render: (m) => (
                     <div data-testid={`team-member-row-${m.user_id}`}>
-                        <div className="font-semibold text-slate-900">{m.name}</div>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-semibold text-slate-900">{m.name}</span>
+                            {m.is_oidc_only ? (
+                                <span className="inline-flex items-center text-[10px] font-medium text-sky-700 bg-sky-50 px-1.5 py-0.5 rounded border border-sky-100" data-testid={`auth-badge-${m.user_id}`}>
+                                    Xoftware X SSO
+                                </span>
+                            ) : (
+                                <span className="inline-flex items-center text-[10px] font-medium text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded" data-testid={`auth-badge-${m.user_id}`}>
+                                    Local
+                                </span>
+                            )}
+                        </div>
                         <div className="text-[11px] font-mono text-slate-400">{m.email}</div>
                     </div>
                 ),

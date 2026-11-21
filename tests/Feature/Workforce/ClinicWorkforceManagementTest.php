@@ -910,4 +910,152 @@ class ClinicWorkforceManagementTest extends TestCase
         $badLoginRes->assertSessionHasErrors('email');
         $this->assertFalse(Auth::check());
     }
+
+    public function test_scenario_iv_admin_can_edit_staff_member_details_including_email_and_branches(): void
+    {
+        ['tenant' => $tenant, 'mainBranch' => $branch1, 'owner' => $admin] = $this->createProClinicFixture();
+
+        $branch2 = Branch::create([
+            'tenant_id' => $tenant->id,
+            'name' => 'Alabang Branch',
+            'slug' => 'alabang-'.uniqid(),
+            'status' => 'active',
+            'timezone' => 'Asia/Manila',
+        ]);
+
+        $staffUser = User::create([
+            'first_name' => 'Maria',
+            'last_name' => 'Santos',
+            'role' => 'staff',
+            'status' => 'active',
+            'password' => \Illuminate\Support\Facades\Hash::make('OldPassword123!'),
+        ]);
+        $staffUser->setEmailAddress('maria.santos@clinic.test');
+        $staffUser->save();
+
+        TenantMembership::create([
+            'tenant_id' => $tenant->id,
+            'user_id' => $staffUser->id,
+            'role' => 'staff',
+            'staff_category' => 'receptionist',
+            'status' => 'active',
+            'primary_branch_id' => $branch1->id,
+        ]);
+
+        BranchMembership::create([
+            'tenant_id' => $tenant->id,
+            'branch_id' => $branch1->id,
+            'user_id' => $staffUser->id,
+            'role' => 'staff',
+            'status' => 'active',
+        ]);
+
+        $this->actingAs($admin);
+        session(['active_tenant_id' => $tenant->id, 'active_branch_id' => $branch1->id]);
+
+        $updateRes = $this->patchJson("/app/foundation/members/{$staffUser->id}", [
+            'first_name' => 'Maria Clara',
+            'last_name' => 'Santos-Reyes',
+            'email' => 'maria.reyes@clinic.test',
+            'phone' => '+639171234567',
+            'workforce_code' => 'WF-REC-001',
+            'staff_category' => 'administrative_staff',
+            'primary_branch_id' => $branch2->id,
+            'branch_ids' => [$branch1->id, $branch2->id],
+            'operational_preset' => 'team_based',
+        ]);
+
+        $updateRes->assertStatus(200);
+        $updateRes->assertJson(['success' => true]);
+
+        $staffUser->refresh();
+        $this->assertSame('Maria Clara', $staffUser->first_name);
+        $this->assertSame('Santos-Reyes', $staffUser->last_name);
+        $this->assertSame('maria.reyes@clinic.test', $staffUser->email);
+        $this->assertSame('+639171234567', $staffUser->phone);
+
+        $this->assertDatabaseHas('branch_memberships', [
+            'tenant_id' => $tenant->id,
+            'branch_id' => $branch2->id,
+            'user_id' => $staffUser->id,
+            'status' => 'active',
+        ]);
+    }
+
+    public function test_scenario_v_admin_can_initiate_password_reset_for_local_credential_staff_member(): void
+    {
+        ['tenant' => $tenant, 'mainBranch' => $branch, 'owner' => $admin] = $this->createProClinicFixture();
+
+        $staffUser = User::create([
+            'first_name' => 'Carlo',
+            'last_name' => 'Mendoza',
+            'role' => 'staff',
+            'status' => 'active',
+            'password' => \Illuminate\Support\Facades\Hash::make('InitialPassword123!'),
+        ]);
+        $staffUser->setEmailAddress('carlo.mendoza@clinic.test');
+        $staffUser->save();
+
+        TenantMembership::create([
+            'tenant_id' => $tenant->id,
+            'user_id' => $staffUser->id,
+            'role' => 'staff',
+            'status' => 'active',
+            'primary_branch_id' => $branch->id,
+        ]);
+
+        $this->actingAs($admin);
+        session(['active_tenant_id' => $tenant->id, 'active_branch_id' => $branch->id]);
+
+        $resetRes = $this->postJson("/app/foundation/members/{$staffUser->id}/reset-password");
+        $resetRes->assertStatus(200);
+        $resetRes->assertJson(['success' => true, 'is_oidc_only' => false]);
+    }
+
+    public function test_scenario_vi_admin_password_reset_for_oidc_only_staff_is_rejected_with_explanatory_guidance(): void
+    {
+        ['tenant' => $tenant, 'mainBranch' => $branch, 'owner' => $admin] = $this->createProClinicFixture();
+
+        // OIDC-only user: has external identity and null local password
+        $oidcUser = User::create([
+            'first_name' => 'Sophia',
+            'last_name' => 'Tan',
+            'role' => 'staff',
+            'status' => 'active',
+            'password' => null,
+        ]);
+        $oidcUser->setEmailAddress('sophia.tan@xoftwarex.com');
+        $oidcUser->save();
+
+        \Illuminate\Support\Facades\DB::table('external_identities')->insert([
+            'user_id' => $oidcUser->id,
+            'issuer' => 'https://staging.xoftwarex.com',
+            'subject' => 'usr_xwx_sophia_'.uniqid(),
+            'linked_at' => now(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        TenantMembership::create([
+            'tenant_id' => $tenant->id,
+            'user_id' => $oidcUser->id,
+            'role' => 'staff',
+            'status' => 'active',
+            'primary_branch_id' => $branch->id,
+        ]);
+
+        $this->actingAs($admin);
+        session(['active_tenant_id' => $tenant->id, 'active_branch_id' => $branch->id]);
+
+        $resetRes = $this->postJson("/app/foundation/members/{$oidcUser->id}/reset-password");
+        $resetRes->assertStatus(422);
+        $resetRes->assertJson([
+            'success' => false,
+            'is_oidc_only' => true,
+        ]);
+        $this->assertStringContainsString('Xoftware X', $resetRes->json('message'));
+
+        $oidcUser->refresh();
+        $this->assertNull($oidcUser->password);
+    }
 }

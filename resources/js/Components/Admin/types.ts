@@ -128,6 +128,9 @@ export interface FoundationMember {
     operational_preset?: string | null;
     status: 'active' | 'suspended' | 'inactive' | string;
     suspension_reason?: string | null;
+    has_local_password?: boolean;
+    is_oidc_only?: boolean;
+    auth_type?: 'local' | 'oidc_only' | 'hybrid';
     assigned_branch_ids: number[];
     primary_branch_id?: number | null;
     branch_assignments?: Array<{

@@ -492,6 +492,70 @@ class XoftwareSSOFlowTest extends TestCase
         $this->assertSame('branch_admin', $bMembership->role);
     }
 
+    public function test_oidc_preserves_intended_destination_and_redirects_to_dentra_clinic_admin(): void
+    {
+        $tenant = Tenant::create([
+            'name' => 'Dentra Makati Admin',
+            'slug' => 'dentra-makati-admin-test',
+            'status' => 'active',
+            'timezone' => 'Asia/Manila',
+            'currency' => 'PHP',
+            'xoftware_org_id' => 'org-makati-uuid-999',
+        ]);
+
+        $branch = Branch::create([
+            'tenant_id' => $tenant->id,
+            'name' => 'Makati Flagship',
+            'slug' => 'makati-flagship',
+            'status' => 'active',
+            'timezone' => 'Asia/Manila',
+        ]);
+
+        // 1. Redirect preserves redirect_to query param
+        $redirectRes = $this->get('/auth/xoftware-redirect?redirect_to=/app/admin/staff');
+        $redirectRes->assertStatus(302);
+        $this->assertSame('/app/admin/staff', session('xoftware_oauth')['intended_url']);
+
+        $state = session('xoftware_oauth')['state'];
+        $nonce = session('xoftware_oauth')['nonce'];
+        $codeVerifier = session('xoftware_oauth')['code_verifier'];
+
+        // 2. Token with organization role = 'admin'
+        $idToken = $this->generateSignedIdToken([
+            'nonce' => $nonce,
+            'organizations' => [
+                [
+                    'uuid' => 'org-makati-uuid-999',
+                    'name' => 'Dentra Makati Admin',
+                    'role' => 'admin',
+                    'status' => 'active',
+                ],
+            ],
+        ]);
+
+        Http::fake([
+            'https://identity.xoftware.app/oauth/token' => Http::response([
+                'id_token' => $idToken,
+                'access_token' => 'xoft_at_admin',
+                'token_type' => 'Bearer',
+                'expires_in' => 3600,
+            ], 200),
+        ]);
+
+        // 3. Callback resolves user and redirects to preserved intended URL /app/admin/staff (NOT Xoftware X)
+        $response = $this->withSession(['xoftware_oauth' => [
+            'state' => $state,
+            'nonce' => $nonce,
+            'code_verifier' => $codeVerifier,
+            'intended_url' => '/app/admin/staff',
+        ]])->get("/auth/xoftware-callback?code=auth-code-valid&state={$state}");
+
+        $response->assertRedirect('/app/admin/staff');
+        $this->assertTrue(Auth::check());
+        $this->assertSame('admin', Auth::user()->role);
+        $this->assertSame((int) $tenant->id, (int) session('active_tenant_id'));
+    }
+
     public function test_callback_fails_closed_when_user_has_unknown_role(): void
     {
         $tenant = Tenant::create([
