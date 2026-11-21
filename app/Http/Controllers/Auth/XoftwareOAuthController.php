@@ -100,7 +100,37 @@ class XoftwareOAuthController extends Controller
     {
         $data = $request->validate([
             'email' => ['required', 'string', 'email', 'max:255'],
+            'password' => ['nullable', 'string'],
         ]);
+
+        if (! empty($data['password'])) {
+            $emailNormalized = WorkforceInvitation::normalizeEmail($data['email']);
+            $emailHmac = WorkforceInvitation::computeEmailHmac($emailNormalized);
+
+            $user = User::withoutGlobalScopes()->where('email_lookup_hmac', $emailHmac)->first();
+
+            if (! $user || empty($user->password) || ! Hash::check($data['password'], (string) $user->password)) {
+                return back()->withErrors(['email' => 'Invalid email or password.']);
+            }
+
+            if (($user->status ?? 'active') !== 'active') {
+                return back()->withErrors(['email' => 'Your account is currently inactive. Please contact your clinic administrator.']);
+            }
+
+            $membership = $user->tenantMemberships()->where('status', 'active')->first();
+            if (! $membership) {
+                return back()->withErrors(['email' => 'No active clinic membership found for this account.']);
+            }
+
+            Auth::guard('web')->login($user);
+            $request->session()->regenerate();
+            $request->session()->put('active_tenant_id', (int) $membership->tenant_id);
+            if ($membership->primary_branch_id) {
+                $request->session()->put('active_branch_id', (int) $membership->primary_branch_id);
+            }
+
+            return redirect()->intended(route('home'));
+        }
 
         return redirect()->route('web.auth.xoftware.redirect', ['login_hint' => $data['email']]);
     }
@@ -592,6 +622,82 @@ class XoftwareOAuthController extends Controller
                 'branch_id' => $branch?->id,
                 'role' => $membership->role,
             ];
+        }
+
+        // 3. Fall back to pending valid WorkforceInvitation matching user email
+        $claimEmail = (string) ($claims['email'] ?? $user->getEmailAddress() ?? '');
+        if ($claimEmail !== '') {
+            $emailHmac = WorkforceInvitation::computeEmailHmac($claimEmail);
+            $pendingInvite = WorkforceInvitation::with(['tenant'])
+                ->where('email_lookup_hmac', $emailHmac)
+                ->where('status', 'pending')
+                ->where('expires_at', '>', now())
+                ->orderByDesc('id')
+                ->first();
+
+            if ($pendingInvite && $pendingInvite->tenant && ! in_array((string) $pendingInvite->tenant->status, ['closed', 'suspended'], true)) {
+                $tenant = $pendingInvite->tenant;
+                $tenantRole = $pendingInvite->role;
+                $branchRole = in_array($tenantRole, ['org_owner', 'admin', 'branch_admin'], true) ? 'branch_admin' : $tenantRole;
+
+                TenantMembership::updateOrCreate(
+                    ['tenant_id' => $tenant->id, 'user_id' => $user->id],
+                    [
+                        'role' => $tenantRole,
+                        'staff_category' => $pendingInvite->staff_category ?? $tenantRole,
+                        'primary_branch_id' => $pendingInvite->primary_branch_id,
+                        'capability_overrides' => $pendingInvite->capability_overrides,
+                        'status' => 'active',
+                        'joined_at' => now(),
+                    ]
+                );
+
+                $validBranches = Branch::withoutGlobalScopes()
+                    ->where('tenant_id', $tenant->id)
+                    ->whereIn('id', is_array($pendingInvite->branch_ids) ? $pendingInvite->branch_ids : [])
+                    ->where('status', 'active')
+                    ->get();
+
+                foreach ($validBranches as $b) {
+                    BranchMembership::updateOrCreate(
+                        ['tenant_id' => $tenant->id, 'branch_id' => $b->id, 'user_id' => $user->id],
+                        ['role' => $branchRole, 'status' => 'active']
+                    );
+                }
+
+                $branch = $validBranches->firstWhere('id', $pendingInvite->primary_branch_id) ?? $validBranches->first()
+                    ?? Branch::withoutGlobalScopes()->where('tenant_id', $tenant->id)->where('status', 'active')->first();
+
+                if ($tenantRole === 'doctor') {
+                    $profile = DentistProfile::where('tenant_id', $tenant->id)->where('user_id', $user->id)->first();
+                    if (! $profile) {
+                        DentistProfile::create([
+                            'tenant_id' => $tenant->id,
+                            'user_id' => $user->id,
+                            'license_number' => $pendingInvite->license_number,
+                            'specialization' => $pendingInvite->specialization ?? 'General Clinical Dentistry',
+                            'primary_branch_id' => $branch?->id,
+                            'queue_status' => 'available',
+                            'can_prescribe' => false,
+                            'can_supervise' => false,
+                        ]);
+                    }
+                }
+
+                $pendingInvite->update([
+                    'status' => 'accepted',
+                    'accepted_at' => now(),
+                    'accepted_by_user_id' => $user->id,
+                ]);
+
+                return [
+                    'authorized' => true,
+                    'tenant' => $tenant,
+                    'branch' => $branch,
+                    'branch_id' => $branch?->id,
+                    'role' => $tenantRole,
+                ];
+            }
         }
 
         // Strict Phase 3 Fail-Closed: Never automatically grant Staff access as a fallback

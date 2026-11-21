@@ -38,8 +38,10 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rules\Password as PasswordRule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -178,6 +180,12 @@ class FrontendFoundationController extends Controller
             'notice' => $notice,
             'success' => $success,
             'loginHint' => $loginHint,
+            'invitationToken' => $request->session()->get('invitation_token'),
+            'invitationClinic' => $request->session()->get('invitation_clinic'),
+            'invitationRole' => $request->session()->get('invitation_role'),
+            'invitationCategory' => $request->session()->get('invitation_category'),
+            'invitationFirstName' => $request->session()->get('invitation_first_name'),
+            'invitationLastName' => $request->session()->get('invitation_last_name'),
             'ssoUrl' => route('web.auth.xoftware.redirect'),
         ]);
     }
@@ -1467,7 +1475,15 @@ class FrontendFoundationController extends Controller
 
         return redirect()->route('login', [
             'notice' => 'workforce_invitation_ready',
-        ])->with('login_hint', $invitation->email);
+        ])->with([
+            'login_hint' => $invitation->email,
+            'invitation_token' => $token,
+            'invitation_clinic' => $invitation->tenant?->name,
+            'invitation_role' => $invitation->role,
+            'invitation_category' => $invitation->staff_category,
+            'invitation_first_name' => $invitation->first_name,
+            'invitation_last_name' => $invitation->last_name,
+        ]);
     }
 
     /**
@@ -1629,6 +1645,174 @@ class FrontendFoundationController extends Controller
         }
 
         return redirect()->route('home')->with('success', 'Workforce invitation accepted.');
+    }
+
+    /**
+     * Set up and activate a workforce member account using a verified invitation token.
+     * Allows invited users (e.g. Doctors, Staff) to set their first name, last name, and password directly.
+     */
+    public function setupWorkforceAccount(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'token' => ['required', 'string'],
+            'first_name' => ['required', 'string', 'max:100'],
+            'last_name' => ['required', 'string', 'max:100'],
+            'password' => ['required', 'confirmed', PasswordRule::min(8)->letters()->mixedCase()->numbers()],
+        ]);
+
+        $rawToken = trim($validated['token']);
+        $tokenHash = hash('sha256', $rawToken);
+
+        $invitation = WorkforceInvitation::with(['tenant'])
+            ->where('token_hash', $tokenHash)
+            ->first();
+
+        if (! $invitation) {
+            return redirect()->route('login', ['error' => 'INVITATION_NOT_FOUND'])
+                ->with('error_description', 'Invalid or expired invitation token.');
+        }
+
+        if ($invitation->status === 'revoked') {
+            return redirect()->route('login', ['error' => 'INVITATION_REVOKED'])
+                ->with('error_description', 'This workforce invitation has been revoked by the clinic administrator.');
+        }
+
+        if ($invitation->status === 'accepted') {
+            return redirect()->route('login', ['error' => 'INVITATION_ACCEPTED'])
+                ->with('error_description', 'This invitation has already been accepted. Please sign in below.');
+        }
+
+        if ($invitation->isExpired()) {
+            $invitation->update(['status' => 'expired']);
+
+            return redirect()->route('login', ['error' => 'INVITATION_EXPIRED'])
+                ->with('error_description', 'This workforce invitation has expired. Please request a new invitation.');
+        }
+
+        if (! $invitation->tenant || in_array((string) $invitation->tenant->status, ['closed', 'suspended'], true)) {
+            return redirect()->route('login', ['error' => 'UNAUTHORIZED_TENANT'])
+                ->with('error_description', 'The clinic organization is no longer active.');
+        }
+
+        $tenantId = (int) $invitation->tenant_id;
+        $invitedEmail = WorkforceInvitation::normalizeEmail((string) $invitation->email);
+        $emailHmac = WorkforceInvitation::computeEmailHmac($invitedEmail);
+
+        [$user, $primaryBranch] = DB::transaction(function () use ($invitation, $tenantId, $invitedEmail, $emailHmac, $validated) {
+            $user = User::withoutGlobalScopes()->where('email_lookup_hmac', $emailHmac)->lockForUpdate()->first();
+
+            if (! $user) {
+                $user = new User([
+                    'first_name' => trim($validated['first_name']),
+                    'last_name' => trim($validated['last_name']),
+                    'role' => $invitation->role,
+                    'status' => 'active',
+                    'password' => Hash::make($validated['password']),
+                ]);
+                $user->setEmailAddress($invitedEmail);
+                $user->save();
+            } else {
+                $user->update([
+                    'first_name' => trim($validated['first_name']),
+                    'last_name' => trim($validated['last_name']),
+                    'password' => Hash::make($validated['password']),
+                    'status' => 'active',
+                ]);
+            }
+
+            // Create/update TenantMembership
+            TenantMembership::updateOrCreate(
+                ['tenant_id' => $tenantId, 'user_id' => $user->id],
+                [
+                    'role' => $invitation->role,
+                    'staff_category' => $invitation->staff_category,
+                    'primary_branch_id' => $invitation->primary_branch_id,
+                    'capability_overrides' => $invitation->capability_overrides,
+                    'status' => 'active',
+                    'suspension_reason' => null,
+                    'revoked_at' => null,
+                    'revoked_by_user_id' => null,
+                    'joined_at' => now(),
+                ]
+            );
+
+            // Create/update BranchMemberships
+            $branchRole = in_array($invitation->role, ['org_owner', 'admin', 'branch_admin'], true) ? 'branch_admin' : $invitation->role;
+            $branchIds = is_array($invitation->branch_ids) ? array_map('intval', $invitation->branch_ids) : [];
+
+            $validBranches = Branch::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->whereIn('id', $branchIds)
+                ->where('status', 'active')
+                ->get();
+
+            foreach ($validBranches as $b) {
+                BranchMembership::updateOrCreate(
+                    ['tenant_id' => $tenantId, 'branch_id' => $b->id, 'user_id' => $user->id],
+                    ['role' => $branchRole, 'status' => 'active']
+                );
+            }
+
+            $primaryBranch = $validBranches->firstWhere('id', $invitation->primary_branch_id) ?? $validBranches->first();
+
+            // If doctor, ensure DentistProfile exists (unverified per Section 5)
+            if ($invitation->role === 'doctor') {
+                DentistProfile::firstOrCreate(
+                    ['tenant_id' => $tenantId, 'user_id' => $user->id],
+                    [
+                        'license_number' => $invitation->license_number,
+                        'specialization' => $invitation->specialization ?? 'General Clinical Dentistry',
+                        'primary_branch_id' => $primaryBranch?->id,
+                        'verification_status' => DentistProfile::STATUS_UNVERIFIED,
+                        'queue_status' => 'available',
+                        'can_prescribe' => false,
+                        'can_supervise' => false,
+                    ]
+                );
+            }
+
+            // Mark invitation accepted
+            $invitation->update([
+                'status' => 'accepted',
+                'accepted_at' => now(),
+                'accepted_by_user_id' => $user->id,
+            ]);
+
+            return [$user, $primaryBranch];
+        });
+
+        $this->capabilityResolver->invalidateUser((int) $user->id);
+
+        app(SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'user',
+            actorId: (int) $user->id,
+            action: 'workforce.invitation.setup_completed',
+            tenantId: $tenantId,
+            resourceType: 'workforce_invitation',
+            resourceId: (int) $invitation->id,
+            context: [
+                'role' => $invitation->role,
+                'email_masked' => $invitation->email_masked,
+            ]
+        );
+
+        $request->session()->forget([
+            'invitation_token',
+            'invitation_clinic',
+            'invitation_role',
+            'invitation_category',
+            'invitation_first_name',
+            'invitation_last_name',
+        ]);
+
+        Auth::guard('web')->login($user);
+        $request->session()->regenerate();
+        $request->session()->put('active_tenant_id', $tenantId);
+        if ($primaryBranch) {
+            $request->session()->put('active_branch_id', (int) $primaryBranch->id);
+        }
+
+        return redirect()->route('home')->with('success', 'Account activated! Welcome to ' . ($invitation->tenant?->name ?? 'the clinic') . '.');
     }
 
     /**

@@ -83,6 +83,7 @@ Route::post('/dev/session-login', [FrontendFoundationController::class, 'establi
 // Workforce Invitation Inspection & Acceptance (Central-backed identity required for acceptance)
 Route::get('/invitations/workforce/{token}', [FrontendFoundationController::class, 'showWorkforceInvitation'])->middleware('throttle:20,1')->name('web.invitations.workforce.show');
 Route::post('/invitations/workforce/{token}/accept', [FrontendFoundationController::class, 'acceptWorkforceInvitation'])->middleware(['auth', 'throttle:20,1'])->name('web.invitations.workforce.accept');
+Route::post('/invitations/workforce/setup', [FrontendFoundationController::class, 'setupWorkforceAccount'])->middleware('throttle:10,1')->name('web.invitations.workforce.setup');
 
 // Authenticated Clinic Frontend Shell & Clinical Operations
 Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.access'])->prefix('app')->group(function () {

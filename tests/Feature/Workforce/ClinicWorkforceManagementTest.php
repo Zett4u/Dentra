@@ -23,6 +23,7 @@ use App\Models\Visit;
 use App\Models\WorkforceInvitation;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
 
@@ -802,5 +803,111 @@ class ClinicWorkforceManagementTest extends TestCase
                 ->where('action', 'workforce.member.revoked')
                 ->exists()
         );
+    }
+
+    /**
+     * Scenario I: Direct Workforce Account Activation & Password Authentication
+     * Verifies that an invited doctor can activate their account by setting their name and password,
+     * immediately enters the clinic, and can sign in with email and password subsequently.
+     */
+    public function test_scenario_i_invited_doctor_can_setup_account_with_password_and_login_directly(): void
+    {
+        $fx = $this->createProClinicFixture();
+        $tenant = $fx['tenant'];
+        $owner = $fx['owner'];
+        $branch = $fx['mainBranch'];
+
+        // 1. Admin issues doctor invitation
+        $rawToken = bin2hex(random_bytes(32));
+        $docEmail = 'dr.juan.delacruz@smilecraft.test';
+        $invitation = WorkforceInvitation::create([
+            'tenant_id' => $tenant->id,
+            'invited_by_user_id' => $owner->id,
+            'email' => $docEmail,
+            'email_lookup_hmac' => WorkforceInvitation::computeEmailHmac($docEmail),
+            'first_name' => 'Juan',
+            'last_name' => 'Dela Cruz',
+            'role' => 'doctor',
+            'staff_category' => 'dentist',
+            'branch_ids' => [$branch->id],
+            'primary_branch_id' => $branch->id,
+            'license_number' => 'PRC-0098765',
+            'specialization' => 'Orthodontics',
+            'token_hash' => hash('sha256', $rawToken),
+            'status' => 'pending',
+            'expires_at' => now()->addDays(7),
+        ]);
+
+        // 2. Visiting invitation link redirects to login with session invitation context
+        $visitRes = $this->get("/invitations/workforce/{$rawToken}");
+        $visitRes->assertRedirect('/login?notice=workforce_invitation_ready');
+        $visitRes->assertSessionHas('invitation_token', $rawToken);
+        $visitRes->assertSessionHas('login_hint', $docEmail);
+        $visitRes->assertSessionHas('invitation_clinic', $tenant->name);
+        $visitRes->assertSessionHas('invitation_role', 'doctor');
+
+        // 3. Complete setup with name and password
+        $setupRes = $this->post('/invitations/workforce/setup', [
+            'token' => $rawToken,
+            'first_name' => 'Dr. Juan',
+            'last_name' => 'Dela Cruz',
+            'password' => 'ClinicDoctor2026!',
+            'password_confirmation' => 'ClinicDoctor2026!',
+        ]);
+
+        $setupRes->assertRedirect(route('home'));
+        $this->assertTrue(Auth::check());
+        $authDoctor = Auth::user();
+        $this->assertSame('Dr. Juan', $authDoctor->first_name);
+        $this->assertSame('Dela Cruz', $authDoctor->last_name);
+        $this->assertSame('doctor', $authDoctor->role);
+
+        // Membership and DentistProfile created
+        $membership = TenantMembership::where('tenant_id', $tenant->id)->where('user_id', $authDoctor->id)->first();
+        $this->assertNotNull($membership);
+        $this->assertSame('active', $membership->status);
+        $this->assertSame('doctor', $membership->role);
+
+        $dentistProfile = DentistProfile::where('tenant_id', $tenant->id)->where('user_id', $authDoctor->id)->first();
+        $this->assertNotNull($dentistProfile);
+        $this->assertSame(DentistProfile::STATUS_UNVERIFIED, $dentistProfile->verification_status);
+        $this->assertSame('PRC-0098765', $dentistProfile->license_number);
+
+        // Invitation marked accepted and single-use enforced
+        $invitation->refresh();
+        $this->assertSame('accepted', $invitation->status);
+        $this->assertSame((int) $authDoctor->id, (int) $invitation->accepted_by_user_id);
+
+        $this->post('/invitations/workforce/setup', [
+            'token' => $rawToken,
+            'first_name' => 'Dr. Juan',
+            'last_name' => 'Dela Cruz',
+            'password' => 'ClinicDoctor2026!',
+            'password_confirmation' => 'ClinicDoctor2026!',
+        ])->assertRedirect('/login?error=INVITATION_ACCEPTED');
+
+        // 4. Doctor logs out
+        $this->post('/logout');
+        $this->assertFalse(Auth::check());
+
+        // 5. Doctor logs in with email and password
+        $loginRes = $this->post('/login', [
+            'email' => $docEmail,
+            'password' => 'ClinicDoctor2026!',
+        ]);
+        $loginRes->assertRedirect(route('home'));
+        $this->assertTrue(Auth::check());
+        $this->assertSame((int) $authDoctor->id, (int) Auth::id());
+
+        // 6. Incorrect password fails authentication
+        $this->post('/logout');
+        $this->assertFalse(Auth::check());
+
+        $badLoginRes = $this->post('/login', [
+            'email' => $docEmail,
+            'password' => 'WrongPassword999!',
+        ]);
+        $badLoginRes->assertSessionHasErrors('email');
+        $this->assertFalse(Auth::check());
     }
 }
