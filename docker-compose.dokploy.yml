@@ -94,6 +94,19 @@ services:
       SESSION_DRIVER: redis
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.1}
       RUN_MIGRATIONS: "true"
+      MAIL_MAILER: ${MAIL_MAILER:-smtp}
+      MAIL_SCHEME: ${MAIL_SCHEME:-}
+      MAIL_HOST: ${MAIL_HOST:-mail5009.site4now.net}
+      MAIL_PORT: ${MAIL_PORT:-587}
+      MAIL_USERNAME: ${MAIL_USERNAME:-noreply@xoftwarex.com}
+      MAIL_PASSWORD: ${MAIL_PASSWORD}
+      MAIL_ENCRYPTION: ${MAIL_ENCRYPTION:-tls}
+      MAIL_TIMEOUT: ${MAIL_TIMEOUT:-15}
+      MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS:-noreply@xoftwarex.com}
+      MAIL_FROM_NAME: ${MAIL_FROM_NAME:-"DENTRA V2 Staging"}
+      MAIL_REPLY_TO_ADDRESS: ${MAIL_REPLY_TO_ADDRESS:-inquiry@xoftwarex.com}
+      MAIL_REPLY_TO_NAME: ${MAIL_REPLY_TO_NAME:-"DENTRA Inquiries"}
+      MAIL_EHLO_DOMAIN: ${MAIL_EHLO_DOMAIN:-xoftwarex.com}
     depends_on:
       mysql:
         condition: service_healthy
@@ -154,6 +167,19 @@ services:
       QUEUE_CONNECTION: redis
       SESSION_DRIVER: redis
       RUN_MIGRATIONS: "false"
+      MAIL_MAILER: ${MAIL_MAILER:-smtp}
+      MAIL_SCHEME: ${MAIL_SCHEME:-}
+      MAIL_HOST: ${MAIL_HOST:-mail5009.site4now.net}
+      MAIL_PORT: ${MAIL_PORT:-587}
+      MAIL_USERNAME: ${MAIL_USERNAME:-noreply@xoftwarex.com}
+      MAIL_PASSWORD: ${MAIL_PASSWORD}
+      MAIL_ENCRYPTION: ${MAIL_ENCRYPTION:-tls}
+      MAIL_TIMEOUT: ${MAIL_TIMEOUT:-15}
+      MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS:-noreply@xoftwarex.com}
+      MAIL_FROM_NAME: ${MAIL_FROM_NAME:-"DENTRA V2 Staging"}
+      MAIL_REPLY_TO_ADDRESS: ${MAIL_REPLY_TO_ADDRESS:-inquiry@xoftwarex.com}
+      MAIL_REPLY_TO_NAME: ${MAIL_REPLY_TO_NAME:-"DENTRA Inquiries"}
+      MAIL_EHLO_DOMAIN: ${MAIL_EHLO_DOMAIN:-xoftwarex.com}
     depends_on:
       app:
         condition: service_healthy
@@ -210,6 +236,19 @@ services:
       QUEUE_CONNECTION: redis
       SESSION_DRIVER: redis
       RUN_MIGRATIONS: "false"
+      MAIL_MAILER: ${MAIL_MAILER:-smtp}
+      MAIL_SCHEME: ${MAIL_SCHEME:-}
+      MAIL_HOST: ${MAIL_HOST:-mail5009.site4now.net}
+      MAIL_PORT: ${MAIL_PORT:-587}
+      MAIL_USERNAME: ${MAIL_USERNAME:-noreply@xoftwarex.com}
+      MAIL_PASSWORD: ${MAIL_PASSWORD}
+      MAIL_ENCRYPTION: ${MAIL_ENCRYPTION:-tls}
+      MAIL_TIMEOUT: ${MAIL_TIMEOUT:-15}
+      MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS:-noreply@xoftwarex.com}
+      MAIL_FROM_NAME: ${MAIL_FROM_NAME:-"DENTRA V2 Staging"}
+      MAIL_REPLY_TO_ADDRESS: ${MAIL_REPLY_TO_ADDRESS:-inquiry@xoftwarex.com}
+      MAIL_REPLY_TO_NAME: ${MAIL_REPLY_TO_NAME:-"DENTRA Inquiries"}
+      MAIL_EHLO_DOMAIN: ${MAIL_EHLO_DOMAIN:-xoftwarex.com}
     depends_on:
       app:
         condition: service_healthy
