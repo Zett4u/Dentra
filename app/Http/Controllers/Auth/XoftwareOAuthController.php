@@ -81,6 +81,17 @@ class XoftwareOAuthController extends Controller
             $sessionData['intended_url'] = $intendedUrl;
         }
 
+        // Store multi-tab / rapid-launch states indexed by state hash to prevent concurrent launch clobbering
+        $states = $request->session()->get('xoftware_oauth_states', []);
+        if (! is_array($states)) {
+            $states = [];
+        }
+        if (count($states) >= 10) {
+            $states = array_slice($states, -8, 8, true);
+        }
+        $states[$state] = $sessionData;
+
+        $request->session()->put('xoftware_oauth_states', $states);
         $request->session()->put('xoftware_oauth', $sessionData);
 
         $params = [
@@ -179,8 +190,12 @@ class XoftwareOAuthController extends Controller
             return redirect()->route('login')->with('error', $error)->with('error_description', $description);
         }
 
-        $storedAuth = $request->session()->get('xoftware_oauth');
         $state = (string) $request->query('state');
+        $states = $request->session()->get('xoftware_oauth_states', []);
+        $storedAuth = (is_array($states) && ! empty($state) && isset($states[$state]))
+            ? $states[$state]
+            : $request->session()->get('xoftware_oauth');
+
         if (
             ! is_array($storedAuth)
             || empty($state)
@@ -189,6 +204,12 @@ class XoftwareOAuthController extends Controller
             || empty($storedAuth['code_verifier'])
             || empty($storedAuth['nonce'])
         ) {
+            Log::warning('Xoftware OAuth state verification failed', [
+                'has_stored_auth' => is_array($storedAuth),
+                'state_query' => $state,
+                'state_stored' => is_array($storedAuth) ? ($storedAuth['state'] ?? null) : null,
+                'active_states_count' => is_array($states) ? count($states) : 0,
+            ]);
             $request->session()->forget('xoftware_oauth');
 
             return redirect()->route('login')->with('error', 'INVALID_OAUTH_STATE')
@@ -206,6 +227,12 @@ class XoftwareOAuthController extends Controller
         $codeVerifier = (string) $storedAuth['code_verifier'];
         $expectedNonce = (string) $storedAuth['nonce'];
         $intendedUrl = $storedAuth['intended_url'] ?? $request->session()->get('url.intended');
+
+        // Cleanup used state
+        if (is_array($states) && isset($states[$state])) {
+            unset($states[$state]);
+            $request->session()->put('xoftware_oauth_states', $states);
+        }
         $request->session()->forget('xoftware_oauth');
 
         // Backchannel Token Exchange (POST /oauth/token per RFC 7636 Public PKCE)
