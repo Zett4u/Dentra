@@ -228,13 +228,13 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
             {mobileSidebarOpen && (
                 <div
                     data-testid="nav-drawer-backdrop"
-                    className="fixed inset-0 z-[1070] bg-slate-950/50 backdrop-blur-[2px] lg:hidden animate-fade-in"
+                    className="hidden fixed inset-0 z-[1070] bg-slate-950/50 backdrop-blur-[2px] lg:hidden animate-fade-in"
                     onClick={onCloseMobileSidebar}
                     aria-hidden="true"
                 />
             )}
 
-            {/* Persistent / Collapsible Desktop Sidebar (lg+) & Slide-Over Mobile Drawer (< lg) */}
+            {/* Persistent / Collapsible Desktop Sidebar (lg+) — Hidden on mobile mode (< lg) */}
             <aside
                 id="clinic-sidebar-nav"
                 aria-label="Primary navigation"
@@ -242,13 +242,10 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                 data-open={desktopSidebarOpen ? 'true' : 'false'}
                 data-mobile-open={mobileSidebarOpen ? 'true' : 'false'}
                 className={[
-                    'fixed inset-y-0 left-0 z-[1080] flex h-dvh lg:h-screen flex-col overflow-hidden border-r border-slate-200/80 bg-white text-slate-900 select-none',
+                    'hidden lg:flex fixed inset-y-0 left-0 z-[1080] h-screen flex-col overflow-hidden border-r border-slate-200/80 bg-white text-slate-900 select-none',
                     'transition-[width,transform] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
                     'lg:sticky lg:top-0 lg:translate-x-0 lg:shrink-0 lg:shadow-[1px_0_0_rgba(15,23,42,0.02)]',
                     desktopSidebarOpen ? 'lg:w-[268px]' : 'lg:w-[72px]',
-                    mobileSidebarOpen
-                        ? 'w-[min(85vw,288px)] translate-x-0 shadow-[0_24px_48px_-12px_rgba(15,23,42,0.32)]'
-                        : 'w-[min(85vw,288px)] -translate-x-full shadow-none',
                 ].join(' ')}
             >
                 {/* Brand Header & Desktop Collapse / Mobile Close Toggle */}

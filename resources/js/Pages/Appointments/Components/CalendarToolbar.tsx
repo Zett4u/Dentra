@@ -130,7 +130,7 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
                     type="button"
                     data-testid="btnSidebarToggle"
                     onClick={onToggleSidebar}
-                    className={iconBtn}
+                    className={`hidden lg:inline-flex ${iconBtn}`}
                     aria-label="Toggle Sidebar Menu"
                     title="Main Menu"
                 >

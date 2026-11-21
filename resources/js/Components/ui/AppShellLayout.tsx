@@ -814,7 +814,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                                     aria-expanded={mobileSidebarOpen}
                                     aria-controls="clinic-sidebar-nav"
                                     aria-label="Toggle navigation menu"
-                                    className="inline-flex min-h-[44px] min-w-[44px] h-11 w-11 shrink-0 items-center justify-center rounded-xl text-[#122a50] hover:bg-slate-900/5 active:bg-slate-900/10 transition-colors cursor-pointer lg:hidden focus-visible:outline-2 focus-visible:outline-[#0d9488]"
+                                    className="hidden"
                                 >
                                     <MenuDrawerIcon open={mobileSidebarOpen} />
                                 </button>
@@ -844,10 +844,10 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                                     )}
                                 </Link>
 
-                                <span className="hidden sm:block lg:hidden h-5 w-px shrink-0 bg-slate-200/90" aria-hidden="true" />
+                                <span className="hidden h-5 w-px shrink-0 bg-slate-200/90" aria-hidden="true" />
 
                                 <h1
-                                    className="truncate min-w-0 text-sm sm:text-[0.9375rem] font-semibold tracking-tight text-[#122a50]"
+                                    className="hidden lg:block truncate min-w-0 text-sm sm:text-[0.9375rem] font-semibold tracking-tight text-[#122a50]"
                                     title={typeof pageTitle === 'string' ? pageTitle : undefined}
                                 >
                                     {pageTitle}
@@ -894,7 +894,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                                             {userName.charAt(0).toUpperCase() || 'U'}
                                         </span>
                                         <span
-                                            className="hidden sm:inline max-w-28 md:max-w-36 truncate text-xs font-semibold text-slate-900"
+                                            className="hidden lg:inline max-w-28 md:max-w-36 truncate text-xs font-semibold text-slate-900"
                                             title={userName}
                                         >
                                             {shortName}
@@ -906,7 +906,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                                             fill="currentColor"
                                             aria-hidden="true"
                                             focusable="false"
-                                            className={`hidden sm:inline shrink-0 text-slate-500 transition-transform duration-150 ${userMenuOpen ? 'rotate-180' : ''
+                                            className={`hidden lg:inline shrink-0 text-slate-500 transition-transform duration-150 ${userMenuOpen ? 'rotate-180' : ''
                                                 }`}
                                         >
                                             <path
