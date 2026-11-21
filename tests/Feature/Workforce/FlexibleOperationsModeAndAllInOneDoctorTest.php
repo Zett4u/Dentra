@@ -554,5 +554,73 @@ class FlexibleOperationsModeAndAllInOneDoctorTest extends TestCase
             'operational_preset' => 'team_based',
         ]);
     }
+
+    public function test_solo_practice_mode_allows_receptionist_or_admin_to_call_next_without_verified_standing(): void
+    {
+        $fixture = $this->createSoloClinicFixture();
+        $tenant = $fixture['tenant'];
+        $makati = $fixture['makatiBranch'];
+        $owner = $fixture['owner'];
+
+        // Create an unverified receptionist/staff user
+        $receptionist = User::create([
+            'first_name' => 'Sara',
+            'last_name' => 'Reception',
+            'role' => 'staff',
+            'status' => 'active',
+        ]);
+        TenantMembership::create([
+            'tenant_id' => $tenant->id,
+            'user_id' => $receptionist->id,
+            'role' => 'staff',
+            'status' => 'active',
+            'joined_at' => now(),
+        ]);
+        BranchMembership::create([
+            'tenant_id' => $tenant->id,
+            'branch_id' => $makati->id,
+            'user_id' => $receptionist->id,
+            'role' => 'staff',
+            'status' => 'active',
+        ]);
+
+        $patient = Patient::create([
+            'tenant_id' => $tenant->id,
+            'chart_number' => 'PT-SOLO-CALL-01',
+            'first_name' => 'Pedro',
+            'last_name' => 'Penduko',
+            'date_of_birth' => '1995-05-15',
+            'gender' => 'male',
+        ]);
+
+        QueueTicket::create([
+            'tenant_id' => $tenant->id,
+            'branch_id' => $makati->id,
+            'patient_id' => $patient->id,
+            'queue_code' => 'W-001',
+            'queue_number' => 1,
+            'queue_date' => now($makati->getTimezone())->toDateString(),
+            'queue_type' => 'open_time',
+            'status' => 'waiting',
+            'is_walk_in' => true,
+            'check_in_time' => now(),
+            'checked_in_by_user_id' => $receptionist->id,
+        ]);
+
+        $this->actingAs($receptionist)->withSession([
+            'active_tenant_id' => $tenant->id,
+            'active_branch_id' => $makati->id,
+        ]);
+
+        // Receptionist calls next patient without verified dentist credentials in solo practice
+        $callRes = $this->postJson('/app/queue/call-next');
+        $callRes->assertOk()->assertJsonPath('success', true);
+        $this->assertDatabaseHas('queue_tickets', [
+            'tenant_id' => $tenant->id,
+            'branch_id' => $makati->id,
+            'patient_id' => $patient->id,
+            'status' => 'current',
+        ]);
+    }
 }
 

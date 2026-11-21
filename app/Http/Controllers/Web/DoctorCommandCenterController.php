@@ -18,6 +18,7 @@ use App\Models\Patient;
 use App\Models\PatientToothRecord;
 use App\Models\PatientVisit;
 use App\Models\QueueTicket;
+use App\Models\Tenant;
 use App\Models\User;
 use App\Models\VisitTreatmentLedger;
 use Carbon\CarbonImmutable;
@@ -96,7 +97,12 @@ class DoctorCommandCenterController extends Controller
         $actorRole = $tenantContext->getRole() ?: $user->role;
         $capabilityResolver = app(CapabilityResolver::class);
 
-        if ($actorRole === 'doctor') {
+        $tenantOperationsMode = $tenantContext->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'solo_practice';
+        $branchOperationsMode = $branchContext->getOperationsMode() ?? Branch::withoutGlobalScopes()->find($branchId)?->operations_mode ?? 'inherited';
+        $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
+        $isSoloPractice = ($effectiveMode === 'solo_practice');
+
+        if ($actorRole === 'doctor' && ! $isSoloPractice) {
             if (! $user->isVerifiedDentist($tenantId)) {
                 abort(403, 'UNAUTHORIZED_DCC_ACCESS: Your practitioner credentials must be verified before accessing Doctor Command Center.');
             }
@@ -114,8 +120,10 @@ class DoctorCommandCenterController extends Controller
             return [$tenantContext, $branchContext];
         }
 
-        $canAccessDcc = $capabilityResolver->can($user, 'visits.open', $tenantContext, $branchContext)
-            || $capabilityResolver->can($user, 'clinical_records.read', $tenantContext, $branchContext);
+        $canAccessDcc = ($actorRole === 'doctor')
+            || ($isSoloPractice && in_array($actorRole, ['org_owner', 'admin', 'branch_admin'], true))
+            || ($actorRole !== 'staff' && ($capabilityResolver->can($user, 'visits.open', $tenantContext, $branchContext)
+                || $capabilityResolver->can($user, 'clinical_records.read', $tenantContext, $branchContext)));
 
         if (! $canAccessDcc) {
             abort(403, 'UNAUTHORIZED_DCC_ACCESS: Doctor Command Center is restricted to licensed dentists and authorized clinicians.');

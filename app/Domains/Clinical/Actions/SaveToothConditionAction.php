@@ -8,6 +8,7 @@ use App\Models\Branch;
 use App\Models\Patient;
 use App\Models\PatientToothRecord;
 use App\Models\PatientVisit;
+use App\Models\Tenant;
 use App\Models\TenantMembership;
 use App\Models\User;
 use App\Models\VisitTreatmentLedger;
@@ -73,8 +74,13 @@ class SaveToothConditionAction
             throw new AccessDeniedHttpException('User does not belong to active tenant.');
         }
 
-        // 2. Role & Credential Authorization (Verified Dentist strictly required)
-        if (! $actor->isVerifiedDentist($tenantId)) {
+        // 2. Role & Credential Authorization (Verified Dentist strictly required in team mode; waived in Solo Practice mode)
+        $tenantOperationsMode = $tenantContext?->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'solo_practice';
+        $branchOperationsMode = $branchContext?->getOperationsMode() ?? Branch::withoutGlobalScopes()->find((int) ($visit?->branch_id ?? 0))?->operations_mode ?? 'inherited';
+        $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
+        $isSoloPractice = ($effectiveMode === 'solo_practice');
+
+        if (! $isSoloPractice && ! $actor->isVerifiedDentist($tenantId)) {
             throw new AccessDeniedHttpException('Only verified dental practitioners can update tooth conditions.');
         }
 

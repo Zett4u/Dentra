@@ -10,6 +10,7 @@ use App\Models\DentistChairSession;
 use App\Models\DentistProfile;
 use App\Models\PatientVisit;
 use App\Models\QueueTicket;
+use App\Models\Tenant;
 use App\Models\TenantMembership;
 use App\Models\User;
 use Carbon\CarbonImmutable;
@@ -35,47 +36,72 @@ class ClaimNextQueuePatientAction
         User $actor
     ): array {
         // 1. Fail-closed verification of target practitioner standing and availability
-        $hasTenantMembership = TenantMembership::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('user_id', $dentistUserId)
-            ->where('status', 'active')
-            ->exists();
+        $tenant = Tenant::withoutGlobalScopes()->find($tenantId);
+        $branch = Branch::withoutGlobalScopes()->find($branchId);
+        $effectiveMode = ($branch?->operations_mode && $branch->operations_mode !== 'inherited') ? $branch->operations_mode : ($tenant?->operations_mode ?? 'solo_practice');
+        $isSoloPractice = ($effectiveMode === 'solo_practice');
 
-        if (! $hasTenantMembership) {
-            throw new DomainException('Practitioner does not hold active membership in this clinic.');
-        }
-
-        $tenantTracksBranches = BranchMembership::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->exists();
-
-        if ($tenantTracksBranches) {
-            $hasBranchMembership = BranchMembership::withoutGlobalScopes()
+        if (! $isSoloPractice) {
+            $hasTenantMembership = TenantMembership::withoutGlobalScopes()
                 ->where('tenant_id', $tenantId)
-                ->where('branch_id', $branchId)
                 ->where('user_id', $dentistUserId)
                 ->where('status', 'active')
                 ->exists();
 
-            if (! $hasBranchMembership) {
-                throw new DomainException('Practitioner does not hold active membership in this branch.');
+            if (! $hasTenantMembership) {
+                throw new DomainException('Practitioner does not hold active membership in this clinic.');
             }
-        }
 
-        $profile = DentistProfile::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('user_id', $dentistUserId)
-            ->where('status', 'active')
-            ->where('verification_status', 'verified')
-            ->first();
+            $tenantTracksBranches = BranchMembership::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->exists();
 
-        if (! $profile) {
-            throw new DomainException('Verified active dentist profile is required to claim patients.');
-        }
+            if ($tenantTracksBranches) {
+                $hasBranchMembership = BranchMembership::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('branch_id', $branchId)
+                    ->where('user_id', $dentistUserId)
+                    ->where('status', 'active')
+                    ->exists();
 
-        if (in_array($profile->queue_status, ['break_time', 'rest_day'], true)) {
-            $formattedStatus = ucfirst(str_replace('_', ' ', $profile->queue_status));
-            throw new DomainException("Cannot call patient while on {$formattedStatus}.");
+                if (! $hasBranchMembership) {
+                    throw new DomainException('Practitioner does not hold active membership in this branch.');
+                }
+            }
+
+            $profile = DentistProfile::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('user_id', $dentistUserId)
+                ->where('status', 'active')
+                ->where('verification_status', 'verified')
+                ->first();
+
+            if (! $profile) {
+                throw new DomainException('Verified active dentist profile is required to claim patients.');
+            }
+
+            if (in_array($profile->queue_status, ['break_time', 'rest_day'], true)) {
+                $formattedStatus = ucfirst(str_replace('_', ' ', $profile->queue_status));
+                throw new DomainException("Cannot call patient while on {$formattedStatus}.");
+            }
+        } else {
+            // In Solo Practice (All-in-One) mode: Ensure dentist profile exists so chair sessions and ticket links are valid
+            DentistProfile::withoutGlobalScopes()->firstOrCreate(
+                [
+                    'tenant_id' => $tenantId,
+                    'user_id' => $dentistUserId,
+                ],
+                [
+                    'license_number' => 'SOLO-PRACTICE',
+                    'verification_status' => 'verified',
+                    'status' => 'active',
+                    'specialization' => 'General Clinical Dentistry',
+                    'can_prescribe' => true,
+                    'can_supervise' => true,
+                    'can_collect_payments' => true,
+                    'queue_status' => 'available',
+                ]
+            );
         }
 
         return DB::transaction(function () use ($dentistUserId, $tenantId, $branchId) {

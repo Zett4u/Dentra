@@ -68,12 +68,23 @@ class QueueTicketController extends Controller
     {
         $this->assertQueueWriteAllowed($tenantId);
 
+        $tenantContext = TenantContext::current();
+        $branchContext = BranchContext::current();
+        $tenantOperationsMode = $tenantContext?->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'solo_practice';
+        $branchOperationsMode = $branchContext?->getOperationsMode() ?? Branch::withoutGlobalScopes()->find($branchId)?->operations_mode ?? 'inherited';
+        $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
+        $isSoloPractice = ($effectiveMode === 'solo_practice');
+
+        // In All-in-One (Solo Practice) mode, standing requirements are waived: sole operators can do everything alone regardless of role
+        if ($isSoloPractice) {
+            return;
+        }
+
         $actor = $request->user();
         if (! $actor || ! $actor->isVerifiedDentist($tenantId)) {
             abort(403, 'UNVERIFIED_DENTIST: Active PRC license verification is required to call, claim, revert, or manage chair consultations.');
         }
 
-        $branchContext = BranchContext::current();
         $tenantTracksBranches = BranchMembership::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->exists();
@@ -92,10 +103,16 @@ class QueueTicketController extends Controller
     {
         $actor = $request->user();
         $tenantContext = TenantContext::current();
+        $branchContext = BranchContext::current();
         $actorRole = strtolower((string) ($tenantContext?->getRole() ?: ($actor?->role ?? '')));
         $requestedDentistId = $request->input('dentist_user_id');
 
-        if ($actorRole === 'doctor') {
+        $tenantOperationsMode = $tenantContext?->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'solo_practice';
+        $branchOperationsMode = $branchContext?->getOperationsMode() ?? Branch::withoutGlobalScopes()->find($branchId)?->operations_mode ?? 'inherited';
+        $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
+        $isSoloPractice = ($effectiveMode === 'solo_practice');
+
+        if ($actorRole === 'doctor' && ! $isSoloPractice) {
             if ($requestedDentistId !== null && $requestedDentistId !== '' && (int) $requestedDentistId !== (int) $actor->id) {
                 abort(403, 'UNAUTHORIZED_DENTIST_IMPERSONATION: A doctor may only call or claim patients for their own chair.');
             }
@@ -107,6 +124,28 @@ class QueueTicketController extends Controller
 
         if ($dentistUserId <= 0) {
             abort(422, 'INVALID_DENTIST: Target practitioner is invalid.');
+        }
+
+        // In All-in-One (Solo Practice) mode, ensure actor/practitioner has active membership and a dentist profile so chair sessions function
+        if ($isSoloPractice) {
+            DentistProfile::withoutGlobalScopes()->firstOrCreate(
+                [
+                    'tenant_id' => $tenantId,
+                    'user_id' => $dentistUserId,
+                ],
+                [
+                    'license_number' => 'SOLO-PRACTICE',
+                    'verification_status' => 'verified',
+                    'status' => 'active',
+                    'specialization' => 'General Clinical Dentistry',
+                    'can_prescribe' => true,
+                    'can_supervise' => true,
+                    'can_collect_payments' => true,
+                    'queue_status' => 'available',
+                ]
+            );
+
+            return $dentistUserId;
         }
 
         $hasTenantMembership = TenantMembership::withoutGlobalScopes()

@@ -17,6 +17,7 @@ use App\Models\DentistProfile;
 use App\Models\LedgerEditLog;
 use App\Models\PatientVisit;
 use App\Models\QueueTicket;
+use App\Models\Tenant;
 use App\Models\TenantMembership;
 use App\Models\User;
 use App\Models\VisitTreatmentLedger;
@@ -86,8 +87,13 @@ class CompleteClinicalEncounterAction
             throw new AccessDeniedHttpException('Actor is not a member of this clinic tenant.');
         }
 
-        // 2. Strict Verified Dentist Credential & Branch Membership Governance
-        if (! $actor->isVerifiedDentist($tenantId)) {
+        // 2. Strict Verified Dentist Credential & Branch Membership Governance (waived in Solo Practice mode)
+        $tenantOperationsMode = $tenantContext?->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'solo_practice';
+        $branchOperationsMode = $branchContext?->getOperationsMode() ?? Branch::withoutGlobalScopes()->find((int) $visit->branch_id)?->operations_mode ?? 'inherited';
+        $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
+        $isSoloPractice = ($effectiveMode === 'solo_practice');
+
+        if (! $isSoloPractice && ! $actor->isVerifiedDentist($tenantId)) {
             throw new AccessDeniedHttpException('Only a verified dentist may complete a clinical encounter.');
         }
 

@@ -145,7 +145,6 @@ class CapabilityResolverService implements CapabilityResolver
         'billing.view',
         'billing.write',
         'billing.process_payment',
-        'billing.void_invoice',
         'reports.view',
         'services.manage',
     ];
@@ -195,7 +194,7 @@ class CapabilityResolverService implements CapabilityResolver
         'billing.view' => ['staff', 'doctor', 'admin', 'org_owner'],
         'billing.view_own' => ['patient'],
         'billing.process_payment' => ['staff', 'admin', 'org_owner'],
-        'billing.void_invoice' => ['staff', 'doctor', 'admin', 'org_owner'],
+        'billing.void_invoice' => ['admin', 'org_owner'],
         'services.manage' => ['admin', 'org_owner'],
         'settings.manage' => ['admin', 'org_owner'],
         'reports.view' => ['staff', 'doctor', 'admin', 'org_owner'],
@@ -759,8 +758,15 @@ class CapabilityResolverService implements CapabilityResolver
                 ->exists();
         }
 
+        $tenantOpsMode = $dbTenant?->operations_mode ?? 'team_based';
+        $branchOpsMode = $dbBranch?->operations_mode ?? 'inherited';
+        $effectiveMode = ($branchOpsMode !== 'inherited' && ! empty($branchOpsMode)) ? $branchOpsMode : $tenantOpsMode;
+        $isSoloPractice = ($effectiveMode === 'solo_practice');
+
         $dentistProfile = $user->getDentistProfile($tenantId);
-        $isVerifiedDentist = $dentistProfile !== null && $dentistProfile->isVerified();
+        $userRole = $activeMembership?->role ?? $dbUser?->role;
+        $isSoloClinician = $isSoloPractice && in_array($userRole, ['org_owner', 'admin', 'branch_admin', 'doctor'], true);
+        $isVerifiedDentist = $isSoloClinician || ($dentistProfile !== null && $dentistProfile->isVerified());
         $effectiveAccess = $this->entitlementResolver->resolveForTenant($tenantId);
 
         return [

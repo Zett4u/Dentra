@@ -232,9 +232,19 @@ class NavigationCapabilityModel
         $isWorkforce = in_array($effectiveRole, ['org_owner', 'admin', 'branch_admin', 'doctor', 'staff'], true);
         $isAdminRole = in_array($effectiveRole, ['org_owner', 'admin', 'branch_admin'], true);
         $isTenantWideAdminRole = in_array($effectiveRole, ['org_owner', 'admin'], true);
-        $isVerifiedDentist = ($effectiveRole === 'doctor')
-            && $user->isVerifiedDentist($tenantId)
-            && ($branchContext === null || ! $branchContext->isOrgAdminBypass());
+        $tenantOperationsMode = $tenantContext?->getOperationsMode()
+            ?: ($tenantContext?->getTenant()?->operations_mode ?? 'team_based');
+        $branchOperationsMode = $branchContext?->getOperationsMode();
+        $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited')
+            ? $branchOperationsMode
+            : $tenantOperationsMode;
+        $isSoloPractice = ($effectiveMode === 'solo_practice');
+
+        $isSoloClinician = $isSoloPractice && in_array($effectiveRole, ['org_owner', 'admin', 'branch_admin', 'doctor'], true);
+        $isVerifiedDentist = $isSoloClinician
+            || (($effectiveRole === 'doctor')
+                && $user->isVerifiedDentist($tenantId)
+                && ($branchContext === null || ! $branchContext->isOrgAdminBypass()));
 
         $capabilities = $preResolvedCapabilities ?? $this->capabilityResolver->resolveCapabilities($user, $tenantContext, $branchContext);
         $can = static fn (string $cap): bool => ! empty($capabilities[$cap]);
@@ -248,13 +258,6 @@ class NavigationCapabilityModel
             ? $user->getActiveBranchMembership($tenantId, $branchContext->getBranchId())
             : null;
         $effectivePreset = $branchMembership?->operational_preset ?: $membership?->operational_preset;
-
-        $tenantOperationsMode = $tenantContext?->getOperationsMode()
-            ?: ($tenantContext?->getTenant()?->operations_mode ?? 'team_based');
-        $branchOperationsMode = $branchContext?->getOperationsMode();
-        $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited')
-            ? $branchOperationsMode
-            : $tenantOperationsMode;
 
         // In Team-Based mode, administrators focus strictly on administration and do not enter Reception or DCC.
         // In Solo Practice mode, administrators have an explicit operational override to access Reception and DCC.

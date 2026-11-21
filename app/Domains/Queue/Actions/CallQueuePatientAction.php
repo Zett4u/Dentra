@@ -9,6 +9,7 @@ use App\Models\DentistChairSession;
 use App\Models\DentistProfile;
 use App\Models\PatientVisit;
 use App\Models\QueueTicket;
+use App\Models\Tenant;
 use App\Models\TenantMembership;
 use App\Models\User;
 use Carbon\CarbonImmutable;
@@ -230,6 +231,30 @@ class CallQueuePatientAction
      */
     private function assertVerifiedPractitioner(int $tenantId, int $branchId, int $dentistUserId): DentistProfile
     {
+        $tenant = Tenant::withoutGlobalScopes()->find($tenantId);
+        $branch = Branch::withoutGlobalScopes()->find($branchId);
+        $effectiveMode = ($branch?->operations_mode && $branch->operations_mode !== 'inherited') ? $branch->operations_mode : ($tenant?->operations_mode ?? 'solo_practice');
+        $isSoloPractice = ($effectiveMode === 'solo_practice');
+
+        if ($isSoloPractice) {
+            return DentistProfile::withoutGlobalScopes()->firstOrCreate(
+                [
+                    'tenant_id' => $tenantId,
+                    'user_id' => $dentistUserId,
+                ],
+                [
+                    'license_number' => 'SOLO-PRACTICE',
+                    'verification_status' => 'verified',
+                    'status' => 'active',
+                    'specialization' => 'General Clinical Dentistry',
+                    'can_prescribe' => true,
+                    'can_supervise' => true,
+                    'can_collect_payments' => true,
+                    'queue_status' => 'available',
+                ]
+            );
+        }
+
         $hasTenantMembership = TenantMembership::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->where('user_id', $dentistUserId)
