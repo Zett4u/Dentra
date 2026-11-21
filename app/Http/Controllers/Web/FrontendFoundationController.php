@@ -173,6 +173,47 @@ class FrontendFoundationController extends Controller
             }
         }
 
+        $rawInvitationToken = $request->query('token')
+            ?? $request->query('invitation_token')
+            ?? $request->session()->get('invitation_token');
+
+        $invitationClinic = $request->session()->get('invitation_clinic');
+        $invitationRole = $request->session()->get('invitation_role');
+        $invitationCategory = $request->session()->get('invitation_category');
+        $invitationFirstName = $request->session()->get('invitation_first_name');
+        $invitationLastName = $request->session()->get('invitation_last_name');
+        $invitationToken = null;
+
+        if (is_string($rawInvitationToken) && trim($rawInvitationToken) !== '') {
+            $tokenClean = trim($rawInvitationToken);
+            $tokenHash = hash('sha256', $tokenClean);
+            $invite = WorkforceInvitation::with(['tenant'])
+                ->where('token_hash', $tokenHash)
+                ->first();
+
+            if ($invite && $invite->isPendingValid()) {
+                $invitationToken = $tokenClean;
+                $invitationClinic = $invite->tenant?->name;
+                $invitationRole = $invite->role;
+                $invitationCategory = $invite->staff_category;
+                $invitationFirstName = $invite->first_name;
+                $invitationLastName = $invite->last_name;
+                $loginHint = $invite->email;
+                $notice = 'workforce_invitation_ready';
+
+                $request->session()->put('invitation_token', $tokenClean);
+                $request->session()->put('login_hint', $invite->email);
+                $request->session()->put('invitation_clinic', $invite->tenant?->name);
+                $request->session()->put('invitation_role', $invite->role);
+                $request->session()->put('invitation_category', $invite->staff_category);
+                $request->session()->put('invitation_first_name', $invite->first_name);
+                $request->session()->put('invitation_last_name', $invite->last_name);
+            } elseif ($invite) {
+                $error = 'INVITATION_'.strtoupper($invite->status);
+                $errorDescription = "This workforce invitation is {$invite->status}.";
+            }
+        }
+
         return Inertia::render('Auth/LoginNotice', [
             'devAuthEnabled' => $this->isDevAuthAllowed(),
             'error' => $error,
@@ -180,12 +221,12 @@ class FrontendFoundationController extends Controller
             'notice' => $notice,
             'success' => $success,
             'loginHint' => $loginHint,
-            'invitationToken' => $request->session()->get('invitation_token'),
-            'invitationClinic' => $request->session()->get('invitation_clinic'),
-            'invitationRole' => $request->session()->get('invitation_role'),
-            'invitationCategory' => $request->session()->get('invitation_category'),
-            'invitationFirstName' => $request->session()->get('invitation_first_name'),
-            'invitationLastName' => $request->session()->get('invitation_last_name'),
+            'invitationToken' => $invitationToken,
+            'invitationClinic' => $invitationClinic,
+            'invitationRole' => $invitationRole,
+            'invitationCategory' => $invitationCategory,
+            'invitationFirstName' => $invitationFirstName,
+            'invitationLastName' => $invitationLastName,
             'ssoUrl' => route('web.auth.xoftware.redirect', array_filter([
                 'redirect_to' => $request->query('redirect_to') ?: $request->session()->get('url.intended'),
             ])),
@@ -1474,6 +1515,14 @@ class FrontendFoundationController extends Controller
                 'error' => 'INVITATION_'.strtoupper($invitation->status),
             ])->with('error_description', "This workforce invitation is {$invitation->status}.");
         }
+
+        $request->session()->put('invitation_token', $token);
+        $request->session()->put('login_hint', $invitation->email);
+        $request->session()->put('invitation_clinic', $invitation->tenant?->name);
+        $request->session()->put('invitation_role', $invitation->role);
+        $request->session()->put('invitation_category', $invitation->staff_category);
+        $request->session()->put('invitation_first_name', $invitation->first_name);
+        $request->session()->put('invitation_last_name', $invitation->last_name);
 
         return redirect()->route('login', [
             'notice' => 'workforce_invitation_ready',
