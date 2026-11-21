@@ -147,6 +147,57 @@ describe('Stage 7 Public Website & Authenticated UI Remediation Regression Suite
         expect(container.textContent).toMatch(/role|authorized|access/i);
     });
 
+    it('renders dedicated Create Workforce Account panel with password strength indicator and omits Enterprise SSO in invitation mode', () => {
+        const publicBaseProps = {
+            auth: null,
+            tenant: null,
+            branch: null,
+            capabilities: {} as Record<string, boolean>,
+            navigation: null,
+        };
+        const { container } = render(
+            <LoginNotice
+                {...publicBaseProps}
+                devAuthEnabled={false}
+                notice="workforce_invitation_ready"
+                invitationToken="test-invite-token"
+                invitationClinic="Zen Clinic"
+                invitationRole="doctor"
+                invitationFirstName="Zen"
+                invitationLastName="Gango"
+                ssoUrl="/auth/xoftware-redirect"
+            />
+        );
+
+        // Dedicated Create Workforce Account Panel
+        expect(screen.getByRole('heading', { name: /Create Workforce Account/i })).toBeInTheDocument();
+        expect(screen.getByText(/Set up your clinic credentials to activate your account/i)).toBeInTheDocument();
+        expect(screen.getAllByText(/Doctor/i).length).toBeGreaterThan(0);
+
+        // Omission of Enterprise SSO in invitation mode
+        expect(screen.queryByText(/Or Enterprise Single Sign-On/i)).not.toBeInTheDocument();
+        expect(screen.queryByTestId('xoftware-sso-button')).not.toBeInTheDocument();
+        expect(screen.queryByText(/Single Sign-On protected by PKCE/i)).not.toBeInTheDocument();
+
+        // Password Strength Indicator present, bullet text requirements omitted
+        const strengthBar = screen.getByTestId('password-strength');
+        expect(strengthBar).toBeInTheDocument();
+        expect(screen.queryByText(/At least one uppercase letter/i)).not.toBeInTheDocument();
+        expect(screen.queryByText(/At least one lowercase letter/i)).not.toBeInTheDocument();
+
+        // Live strength updates
+        const pwdInput = screen.getByTestId('invite-password-input');
+        fireEvent.change(pwdInput, { target: { value: 'short' } });
+        expect(screen.getByText('Weak')).toBeInTheDocument();
+
+        fireEvent.change(pwdInput, { target: { value: 'P@ssword123' } });
+        expect(screen.getByText('Strong')).toBeInTheDocument();
+
+        // Submit button and return link
+        expect(screen.getByTestId('activate-account-button')).toBeInTheDocument();
+        expect(screen.getByText(/Already set up\? Return to Sign In/i)).toBeInTheDocument();
+    });
+
     it('FE-PUB-04: ResetPassword renders h1, htmlFor labels, live password rule checklist, show/hide toggles, match indicator, and Return to Sign In link', () => {
         const { container } = render(
             <ResetPassword token="stage7-token" email="doctor@clinic.test" />

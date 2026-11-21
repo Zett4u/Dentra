@@ -178,8 +178,22 @@ export default function LoginNotice({
     const [firstName, setFirstName] = useState(invitationFirstName || '');
     const [lastName, setLastName] = useState(invitationLastName || '');
     const [showPassword, setShowPassword] = useState(false);
+    const [showConfirmPassword, setShowConfirmPassword] = useState(false);
     const [isLoggingIn, setIsLoggingIn] = useState(false);
     const [isActivating, setIsActivating] = useState(false);
+
+    const isInvitation = Boolean(notice === 'workforce_invitation_ready' && invitationToken);
+
+    const pwCriteria = [
+        { id: 'length', met: password.length >= 8 },
+        { id: 'case', met: /[a-z]/.test(password) && /[A-Z]/.test(password) },
+        { id: 'number', met: /\d/.test(password) },
+        { id: 'symbol', met: /[^A-Za-z0-9]/.test(password) },
+    ];
+    const pwMetCount = pwCriteria.filter((c) => c.met).length;
+    const pwStrengthLabel = password === '' ? '' : pwMetCount <= 1 ? 'Weak' : pwMetCount <= 3 ? 'Fair' : 'Strong';
+    const pwStrengthColor = pwMetCount <= 1 ? 'bg-rose-500' : pwMetCount <= 3 ? 'bg-amber-500' : 'bg-emerald-500';
+    const pwStrengthTextColor = pwMetCount <= 1 ? 'text-rose-600' : pwMetCount <= 3 ? 'text-amber-600' : 'text-emerald-600';
 
     useEffect(() => {
         const nextHint = resolveInitialLoginHint(loginHint);
@@ -211,26 +225,6 @@ export default function LoginNotice({
             if (redirectTo && !targetUrl.includes('redirect_to=')) {
                 const sep = targetUrl.includes('?') ? '&' : '?';
                 targetUrl = `${targetUrl}${sep}redirect_to=${encodeURIComponent(redirectTo)}`;
-            }
-        }
-        window.location.href = targetUrl;
-    };
-
-    const handleGoogleLogin = () => {
-        if (isRedirecting || isLoggingIn || isActivating) return;
-        setIsRedirecting(true);
-        const effectiveSsoUrl = ssoUrl || '/auth/xoftware-redirect';
-        const separator = effectiveSsoUrl.includes('?') ? '&' : '?';
-        let targetUrl = `${effectiveSsoUrl}${separator}provider=google`;
-        const trimmedEmail = email.trim();
-        if (trimmedEmail) {
-            targetUrl = `${targetUrl}&login_hint=${encodeURIComponent(trimmedEmail)}`;
-        }
-        if (typeof window !== 'undefined') {
-            const searchParams = new URLSearchParams(window.location.search);
-            const redirectTo = searchParams.get('redirect_to');
-            if (redirectTo && !targetUrl.includes('redirect_to=')) {
-                targetUrl = `${targetUrl}&redirect_to=${encodeURIComponent(redirectTo)}`;
             }
         }
         window.location.href = targetUrl;
@@ -558,19 +552,39 @@ export default function LoginNotice({
                         {/* Right Column: Workforce Authentication Card (#sign-in) */}
                         <div id="sign-in" className="min-w-0 lg:col-span-5 scroll-mt-20">
                             <div className="rounded-2xl border border-slate-200/90 bg-white p-6 sm:p-8 shadow-xl shadow-[#122a50]/5 space-y-5">
-                                <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-4">
-                                    <div>
-                                        <h2 className="text-lg font-extrabold tracking-tight text-[#122a50]">
-                                            Workforce Authentication
-                                        </h2>
-                                        <p className="text-xs text-slate-600 mt-0.5">
-                                            Sign in to access your authorized clinic branch workspace
-                                        </p>
+                                {isInvitation ? (
+                                    <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-4">
+                                        <div>
+                                            <h2 className="text-lg font-extrabold tracking-tight text-[#122a50]">
+                                                Create Workforce Account
+                                            </h2>
+                                            <p className="text-xs text-slate-600 mt-0.5">
+                                                Set up your clinic credentials to activate your account
+                                            </p>
+                                        </div>
+                                        <span className="shrink-0 rounded-full border border-teal-200 bg-[#f0fdfa] px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider text-[#0f766e]">
+                                            {invitationRole === 'doctor'
+                                                ? 'Doctor'
+                                                : invitationRole === 'admin'
+                                                  ? 'Administrator'
+                                                  : (invitationCategory ? invitationCategory.replace('_', ' ') : 'Staff')}
+                                        </span>
                                     </div>
-                                    <span className="shrink-0 rounded-full border border-teal-200 bg-[#f0fdfa] px-2.5 py-1 text-[11px] font-bold text-[#0f766e]">
-                                        Central SSO
-                                    </span>
-                                </div>
+                                ) : (
+                                    <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-4">
+                                        <div>
+                                            <h2 className="text-lg font-extrabold tracking-tight text-[#122a50]">
+                                                Workforce Authentication
+                                            </h2>
+                                            <p className="text-xs text-slate-600 mt-0.5">
+                                                Sign in to access your authorized clinic branch workspace
+                                            </p>
+                                        </div>
+                                        <span className="shrink-0 rounded-full border border-teal-200 bg-[#f0fdfa] px-2.5 py-1 text-[11px] font-bold text-[#0f766e]">
+                                            Central SSO
+                                        </span>
+                                    </div>
+                                )}
 
                                 {/* Notice Banner: Logout */}
                                 {notice === 'logged_out' && (
@@ -767,7 +781,7 @@ export default function LoginNotice({
                                                          required
                                                          value={password}
                                                          onChange={(e) => setPassword(e.target.value)}
-                                                         placeholder="Min. 8 characters (letters & numbers)"
+                                                         placeholder="Enter a secure password"
                                                          className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 pr-10 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0d9488] focus:outline-none focus:ring-2 focus:ring-[#0d9488]/25 transition-all"
                                                      />
                                                      <button
@@ -778,6 +792,22 @@ export default function LoginNotice({
                                                      >
                                                          <i className={`bi ${showPassword ? 'bi-eye-slash' : 'bi-eye'}`} />
                                                      </button>
+                                                 </div>
+                                                 {/* Password Strength Indicator (Bar + Label Only) */}
+                                                 <div className="mt-2" data-testid="password-strength">
+                                                     <div className="flex items-center gap-2">
+                                                         <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-200">
+                                                             <div
+                                                                 className={`h-full rounded-full transition-all duration-300 ${password ? pwStrengthColor : ''}`}
+                                                                 style={{ width: `${password ? (pwMetCount / pwCriteria.length) * 100 : 0}%` }}
+                                                             />
+                                                         </div>
+                                                         {pwStrengthLabel && (
+                                                             <span className={`w-12 text-right text-[11px] font-bold ${pwStrengthTextColor}`}>
+                                                                 {pwStrengthLabel}
+                                                             </span>
+                                                         )}
+                                                     </div>
                                                  </div>
                                                  {pageErrors.password && (
                                                      <p role="alert" className="mt-1 text-xs font-semibold text-rose-700">
@@ -793,16 +823,31 @@ export default function LoginNotice({
                                                  >
                                                      Confirm Password <span className="text-rose-600">*</span>
                                                  </label>
-                                                 <input
-                                                     id="invite-password-confirm"
-                                                     data-testid="invite-password-confirm-input"
-                                                     type={showPassword ? 'text' : 'password'}
-                                                     required
-                                                     value={passwordConfirmation}
-                                                     onChange={(e) => setPasswordConfirmation(e.target.value)}
-                                                     placeholder="Re-enter password"
-                                                     className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0d9488] focus:outline-none focus:ring-2 focus:ring-[#0d9488]/25 transition-all"
-                                                 />
+                                                 <div className="relative">
+                                                     <input
+                                                         id="invite-password-confirm"
+                                                         data-testid="invite-password-confirm-input"
+                                                         type={showConfirmPassword ? 'text' : 'password'}
+                                                         required
+                                                         value={passwordConfirmation}
+                                                         onChange={(e) => setPasswordConfirmation(e.target.value)}
+                                                         placeholder="Re-enter password"
+                                                         className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 pr-10 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0d9488] focus:outline-none focus:ring-2 focus:ring-[#0d9488]/25 transition-all"
+                                                     />
+                                                     <button
+                                                         type="button"
+                                                         onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                                                         className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-sm"
+                                                         aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
+                                                     >
+                                                         <i className={`bi ${showConfirmPassword ? 'bi-eye-slash' : 'bi-eye'}`} />
+                                                     </button>
+                                                 </div>
+                                                 {passwordConfirmation && password !== passwordConfirmation && (
+                                                     <p role="alert" className="mt-1 text-xs font-semibold text-rose-700">
+                                                         Passwords do not match.
+                                                     </p>
+                                                 )}
                                             </div>
 
                                             <Button
@@ -816,6 +861,15 @@ export default function LoginNotice({
                                             >
                                                  {isActivating ? 'Activating Account...' : 'Set Password & Enter Clinic'}
                                             </Button>
+
+                                            <div className="pt-2 text-center">
+                                                <a
+                                                    href="/login"
+                                                    className="text-xs font-semibold text-[#0d9488] hover:text-[#0f766e] transition-colors"
+                                                >
+                                                    Already set up? Return to Sign In
+                                                </a>
+                                            </div>
                                         </form>
                                     </div>
                                 ) : (
@@ -901,54 +955,58 @@ export default function LoginNotice({
                                     </form>
                                 )}
 
-                                {/* Divider */}
-                                <div className="relative my-3">
-                                    <div className="absolute inset-0 flex items-center" aria-hidden="true">
-                                        <div className="w-full border-t border-slate-200" />
-                                    </div>
-                                    <div className="relative flex justify-center text-xs">
-                                        <span className="bg-white px-3 font-semibold uppercase text-slate-500 tracking-wider">
-                                            Or Enterprise Single Sign-On
-                                        </span>
-                                    </div>
-                                </div>
+                                {!isInvitation && (
+                                    <>
+                                        {/* Divider */}
+                                        <div className="relative my-3">
+                                            <div className="absolute inset-0 flex items-center" aria-hidden="true">
+                                                <div className="w-full border-t border-slate-200" />
+                                            </div>
+                                            <div className="relative flex justify-center text-xs">
+                                                <span className="bg-white px-3 font-semibold uppercase text-slate-500 tracking-wider">
+                                                    Or Enterprise Single Sign-On
+                                                </span>
+                                            </div>
+                                        </div>
 
-                                {/* SSO Sign In Options */}
-                                <div className="space-y-3">
-                                    <Button
-                                        data-testid="xoftware-sso-button"
-                                        variant="primary"
-                                        size="lg"
-                                        className="w-full justify-center bg-[#122a50] hover:bg-[#0e2238] text-white py-3 text-sm font-semibold rounded-xl shadow-md transition-all gap-3"
-                                        onClick={handleSsoClick}
-                                        isLoading={isRedirecting}
-                                        disabled={isLoggingIn}
-                                        leftIcon={
-                                            !isRedirecting && (
-                                                <svg
-                                                    className="w-4 h-4 text-teal-300"
-                                                    viewBox="0 0 24 24"
-                                                    fill="none"
-                                                    stroke="currentColor"
-                                                    strokeWidth="2.2"
-                                                    strokeLinecap="round"
-                                                    strokeLinejoin="round"
-                                                >
-                                                    <rect width="18" height="18" x="3" y="3" rx="2" />
-                                                    <path d="M15 3v18" />
-                                                    <path d="m8 9 3 3-3 3" />
-                                                </svg>
-                                            )
-                                        }
-                                    >
-                                        {isRedirecting ? 'Connecting to Central Identity...' : 'Sign in with Xoftware X'}
-                                    </Button>
+                                        {/* SSO Sign In Options */}
+                                        <div className="space-y-3">
+                                            <Button
+                                                data-testid="xoftware-sso-button"
+                                                variant="primary"
+                                                size="lg"
+                                                className="w-full justify-center bg-[#122a50] hover:bg-[#0e2238] text-white py-3 text-sm font-semibold rounded-xl shadow-md transition-all gap-3"
+                                                onClick={handleSsoClick}
+                                                isLoading={isRedirecting}
+                                                disabled={isLoggingIn}
+                                                leftIcon={
+                                                    !isRedirecting && (
+                                                        <svg
+                                                            className="w-4 h-4 text-teal-300"
+                                                            viewBox="0 0 24 24"
+                                                            fill="none"
+                                                            stroke="currentColor"
+                                                            strokeWidth="2.2"
+                                                            strokeLinecap="round"
+                                                            strokeLinejoin="round"
+                                                        >
+                                                            <rect width="18" height="18" x="3" y="3" rx="2" />
+                                                            <path d="M15 3v18" />
+                                                            <path d="m8 9 3 3-3 3" />
+                                                        </svg>
+                                                    )
+                                                }
+                                            >
+                                                {isRedirecting ? 'Connecting to Central Identity...' : 'Sign in with Xoftware X'}
+                                            </Button>
 
-                                    <p className="text-center text-xs text-slate-600 flex items-center justify-center gap-1.5 pt-1">
-                                        <i className="bi bi-shield-lock-fill text-[#0d9488]" aria-hidden="true" />
-                                        <span>Single Sign-On protected by PKCE S256 &amp; Ed25519</span>
-                                    </p>
-                                </div>
+                                            <p className="text-center text-xs text-slate-600 flex items-center justify-center gap-1.5 pt-1">
+                                                <i className="bi bi-shield-lock-fill text-[#0d9488]" aria-hidden="true" />
+                                                <span>Single Sign-On protected by PKCE S256 &amp; Ed25519</span>
+                                            </p>
+                                        </div>
+                                    </>
+                                )}
 
                                 {/* Secure Separation Notice */}
                                 <div className="border-t border-slate-100 pt-4">
