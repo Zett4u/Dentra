@@ -161,7 +161,7 @@ export function TableToolbar({
             className={`table-toolbar print:hidden w-full max-w-full min-w-0 space-y-3 ${containerChrome} ${className}`}
         >
             {hasPrimaryRow && (
-                <div className="flex w-full min-w-0 flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                <div className="flex w-full min-w-0 flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
                     {/* Left: search + filters */}
                     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
                         {search && (
@@ -187,6 +187,7 @@ export function TableToolbar({
                                 <input
                                     id={searchId}
                                     type="text"
+                                    role="searchbox"
                                     value={localSearch}
                                     onChange={(e) => handleSearchInputChange(e.target.value)}
                                     placeholder={search.placeholder ?? 'Search…'}
@@ -208,6 +209,7 @@ export function TableToolbar({
                                         type="button"
                                         onClick={handleSearchClear}
                                         aria-label="Clear search"
+                                        data-testid={search.testId ? `${search.testId}-clear` : 'table-toolbar-search-clear'}
                                         className="absolute inset-y-0 right-0 flex items-center pr-3 text-slate-400 hover:text-slate-600 focus-visible:outline-none"
                                     >
                                         <i className="bi bi-x-lg text-xs" />
@@ -284,9 +286,20 @@ export function TableToolbar({
                         {children}
                     </div>
 
-                    {/* Right: actions */}
-                    {actions && (
-                        <div className="flex shrink-0 items-center gap-2">
+                    {/* Right: actions + reset */}
+                    {(actions || (hasActiveFilters && onResetFilters)) && (
+                        <div className="flex shrink-0 max-w-full flex-wrap items-end gap-2">
+                            {hasActiveFilters && onResetFilters && (
+                                <button
+                                    type="button"
+                                    onClick={onResetFilters}
+                                    data-testid={testId ? `${testId}-reset` : undefined}
+                                    className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-700 transition-colors cursor-pointer mb-2"
+                                >
+                                    <i className="bi bi-arrow-counterclockwise text-xs" />
+                                    {resetLabel}
+                                </button>
+                            )}
                             {actions}
                         </div>
                     )}

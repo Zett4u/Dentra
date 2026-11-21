@@ -824,7 +824,7 @@ class AppointmentCalendarController extends Controller
                 'total_amount' => round((float) $inv->total_amount, 2),
                 'amount_paid' => round((float) $inv->amount_paid, 2),
                 'balance_due' => round((float) $inv->balance_due, 2),
-                'issued_at' => ($inv->finalized_at ?? $inv->created_at)?->format('Y-m-d'),
+                'issued_at' => \App\Support\ClinicTimezone::formatInstant($inv->finalized_at ?? $inv->created_at, 'Y-m-d'),
             ])->values()->all(),
         ]);
     }

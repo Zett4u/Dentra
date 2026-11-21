@@ -180,7 +180,7 @@ class BillingInvoiceController extends Controller
                         $isPackage = $inv->items->contains(fn ($item) => $item->source_type === 'package');
                         $source = $isPackage ? 'PACKAGE' : 'CLINICAL';
                         $patientName = $inv->patient ? trim("{$inv->patient->first_name} {$inv->patient->last_name}") : 'Patient';
-                        $issuedAt = $inv->issued_at?->toIso8601String() ?? $inv->created_at?->toIso8601String() ?? '';
+                        $issuedAt = \App\Support\ClinicTimezone::toIso8601($inv->issued_at ?? $inv->created_at) ?? '';
 
                         fputcsv($file, [
                             CsvSanitizer::escapeCell($inv->invoice_number),
@@ -323,7 +323,7 @@ class BillingInvoiceController extends Controller
         $isReadOnly = $effectiveAccess->isReadOnly();
         $canRecordPayment = ! $isReadOnly && $this->capabilityResolver->can($user, 'billing.process_payment', $tenantContext, $branchContext);
         $canSendReceipt = ! $isReadOnly && ($canRecordPayment || $this->capabilityResolver->can($user, 'billing.write', $tenantContext, $branchContext));
-        $canVoidInvoice = ! $isReadOnly && $isAdmin;
+        $canVoidInvoice = ! $isReadOnly && $this->capabilityResolver->can($user, 'billing.void_invoice', $tenantContext, $branchContext);
 
         if ($request->wantsJson()) {
             return response()->json([
@@ -393,18 +393,25 @@ class BillingInvoiceController extends Controller
 
         $transformed = $this->transformInvoice($invoice);
         $isReadOnly = $effectiveAccess->isReadOnly();
+        $user = $request->user();
+        $canVoidInvoice = ! $isReadOnly && $user && $this->capabilityResolver->can($user, 'billing.void_invoice', $tenantContext, $branchContext);
+        $canRecordPayment = ! $isReadOnly && $user && $this->capabilityResolver->can($user, 'billing.process_payment', $tenantContext, $branchContext);
 
         if ($request->wantsJson()) {
             return response()->json([
                 'success' => true,
                 'invoice' => $transformed,
                 'isReadOnly' => $isReadOnly,
+                'canVoidInvoice' => $canVoidInvoice,
+                'canRecordPayment' => $canRecordPayment,
             ]);
         }
 
         return Inertia::render('Billing/InvoiceShow', [
             'invoice' => $transformed,
             'isReadOnly' => $isReadOnly,
+            'canVoidInvoice' => $canVoidInvoice,
+            'canRecordPayment' => $canRecordPayment,
         ]);
     }
 
@@ -534,7 +541,7 @@ class BillingInvoiceController extends Controller
                 'payment_method' => $result['payment']->payment_method,
                 'reference_number' => $result['payment']->reference_number,
                 'new_payment_status' => $result['payment']->new_payment_status,
-                'recorded_at' => $result['payment']->recorded_at?->toIso8601String(),
+                'recorded_at' => \App\Support\ClinicTimezone::toIso8601($result['payment']->recorded_at),
                 'email_delivery_status' => $emailDeliveryStatus,
             ],
             'message' => 'Payment of ₱'.number_format((float) $result['payment']->amount, 2).' recorded successfully.',
@@ -557,14 +564,8 @@ class BillingInvoiceController extends Controller
             throw new AccessDeniedHttpException('Unauthenticated.');
         }
 
-        $membership = $user->getActiveTenantMembership($tenantId);
-        $role = $membership?->role ?? $user->role ?? 'staff';
-        if (! in_array($role, ['org_owner', 'admin', 'branch_admin'], true)) {
-            abort(403, 'ADMINISTRATIVE_APPROVAL_REQUIRED: Only Clinic Administrators or Organization Owners can void or refund an official invoice.');
-        }
-
         if (! $this->capabilityResolver->can($user, 'billing.void_invoice', $tenantContext, $branchContext)) {
-            abort(403, 'ADMINISTRATIVE_APPROVAL_REQUIRED: Insufficient capability to void or refund an official invoice.');
+            abort(403, 'UNAUTHORIZED: Insufficient capability to void or refund an official invoice.');
         }
 
         $validated = $request->validate([
@@ -916,9 +917,9 @@ class BillingInvoiceController extends Controller
             'amount_paid' => (float) $inv->amount_paid,
             'balance_due' => (float) $inv->balance_due,
             'notes' => $inv->notes,
-            'issued_at' => $inv->issued_at?->toIso8601String() ?? $inv->created_at?->toIso8601String(),
-            'finalized_at' => $inv->finalized_at?->toIso8601String(),
-            'voided_at' => $inv->voided_at?->toIso8601String(),
+            'issued_at' => \App\Support\ClinicTimezone::toIso8601($inv->issued_at ?? $inv->created_at),
+            'finalized_at' => \App\Support\ClinicTimezone::toIso8601($inv->finalized_at),
+            'voided_at' => \App\Support\ClinicTimezone::toIso8601($inv->voided_at),
             'items' => $inv->items->map(fn ($item) => [
                 'id' => (int) $item->id,
                 'source_type' => $item->source_type ?? 'service',
@@ -940,8 +941,8 @@ class BillingInvoiceController extends Controller
                 'payment_method' => $p->payment_method,
                 'reference_number' => $p->reference_number,
                 'recorded_by' => $p->recordedBy?->name ?? 'Staff',
-                'recorded_at' => $p->recorded_at?->toIso8601String(),
-                'payment_date' => $p->recorded_at?->toIso8601String(),
+                'recorded_at' => \App\Support\ClinicTimezone::toIso8601($p->recorded_at),
+                'payment_date' => \App\Support\ClinicTimezone::toIso8601($p->recorded_at),
                 'reason' => $p->reason,
             ])->values()->all(),
         ];

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Head, Link, router, usePage } from '@inertiajs/react';
+import axios from 'axios';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
 import { RowActionMenu, type RowAction } from '@/Components/ui/RowActionMenu';
@@ -8,9 +9,9 @@ import { DEFAULT_PAGE_SIZE_OPTIONS, TablePagination } from '@/Components/ui/Tabl
 import { TableToolbar, type TableToolbarFilterBadge } from '@/Components/ui/TableToolbar';
 import { CreditCard, FileText, Mail, Ban } from 'lucide-react';
 import type { SharedInertiaProps } from '@/types/inertia';
-import { extractAxiosError, safeJson } from '@/lib/httpErrors';
-import { getCsrfToken } from '@/lib/csrf';
+import { extractAxiosError } from '@/lib/httpErrors';
 import { formatPeso } from '@/lib/formatPeso';
+import { formatClinicDateTime } from '@/lib/clinicTimezone';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { BirOfficialReceiptDocument } from '@/Components/Billing/BirOfficialReceiptDocument';
 
@@ -144,8 +145,10 @@ export default function BillingIndex({
   );
   const allowRecordPayment = !resolvedReadOnly && (canRecordPayment ?? effectiveAccess?.actions?.canRecordPayment ?? true);
   const allowSendReceipt = !resolvedReadOnly && (canSendReceipt ?? effectiveAccess?.actions?.canSendTransactionalEmail ?? true);
-  const allowVoidInvoice = !resolvedReadOnly && (canVoidInvoice ?? effectiveAccess?.actions?.canVoid ?? isAdmin);
-  const canUsePackagesModule = effectiveAccess?.modules?.packages ?? true;
+  const allowVoidInvoice = !resolvedReadOnly && (canVoidInvoice ?? effectiveAccess?.actions?.canVoid ?? true);
+  // Package management lives in the administrator-only "Clinic Packages & Services" console.
+  const canUsePackagesModule = effectiveAccess?.modules?.package_management ?? false;
+  const packagesLockedByPlan = effectiveAccess?.modules?.packages === false;
   const isMobile = useIsMobile(768);
   const [statusFilter, setStatusFilter] = useState(initialStatus || 'all');
   const [sourceFilter, setSourceFilter] = useState(initialSource || 'all');
@@ -248,28 +251,19 @@ export default function BillingIndex({
     if (!payModalInvoice) return;
     setBusyId(`pay-${payModalInvoice.id}`);
     try {
-      const res = await fetch(`/app/billing/invoices/${payModalInvoice.id}/payments`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          'X-CSRF-TOKEN': getCsrfToken(),
-        },
-        body: JSON.stringify({
-          amount: parseFloat(payAmount),
-          payment_method: payMethod,
-          reference_number: payReference || undefined,
-          reason: payReason,
-          send_receipt_email: sendReceiptEmail,
-        }),
+      const res = await axios.post(`/app/billing/invoices/${payModalInvoice.id}/payments`, {
+        amount: parseFloat(payAmount),
+        payment_method: payMethod,
+        reference_number: payReference || undefined,
+        reason: payReason,
+        send_receipt_email: sendReceiptEmail,
       });
-      const parsed = await safeJson<{ message?: string }>(res);
-      if (!parsed.ok) {
-        setToast({ type: 'error', message: parsed.errorMessage || 'Failed to record payment.' });
-      } else {
-        setToast({ type: 'success', message: parsed.data?.message || 'Payment recorded.' });
+      if (res.data?.success) {
+        setToast({ type: 'success', message: res.data?.message || 'Payment recorded.' });
         setPayModalInvoice(null);
         router.reload({ only: ['summary', 'invoices', 'enrolledPackages', 'packageSummary'] });
+      } else {
+        setToast({ type: 'error', message: res.data?.message || 'Failed to record payment.' });
       }
     } catch (err: unknown) {
       setToast({ type: 'error', message: extractAxiosError(err, 'Error recording payment.') });
@@ -283,26 +277,17 @@ export default function BillingIndex({
     if (!voidModalInvoice) return;
     setBusyId(`void-${voidModalInvoice.id}`);
     try {
-      const res = await fetch(`/app/billing/invoices/${voidModalInvoice.id}/void`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          'X-CSRF-TOKEN': getCsrfToken(),
-        },
-        body: JSON.stringify({
-          reason: voidReason,
-          action_type: voidActionType,
-        }),
+      const res = await axios.post(`/app/billing/invoices/${voidModalInvoice.id}/void`, {
+        reason: voidReason,
+        action_type: voidActionType,
       });
-      const parsed = await safeJson<{ message?: string }>(res);
-      if (!parsed.ok) {
-        setToast({ type: 'error', message: parsed.errorMessage || 'Failed to void invoice.' });
-      } else {
-        setToast({ type: 'success', message: parsed.data?.message || 'Invoice voided.' });
+      if (res.data?.success) {
+        setToast({ type: 'success', message: res.data?.message || 'Invoice voided.' });
         setVoidModalInvoice(null);
         setVoidReason('');
         router.reload({ only: ['summary', 'invoices', 'enrolledPackages', 'packageSummary'] });
+      } else {
+        setToast({ type: 'error', message: res.data?.message || 'Failed to void invoice.' });
       }
     } catch (err: unknown) {
       setToast({ type: 'error', message: extractAxiosError(err, 'Error voiding invoice.') });
@@ -314,19 +299,11 @@ export default function BillingIndex({
   const handleEmailReceipt = async (inv: InvoiceRecord) => {
     setBusyId(`email-${inv.id}`);
     try {
-      const res = await fetch(`/app/billing/invoices/${inv.id}/email-receipt`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          'X-CSRF-TOKEN': getCsrfToken(),
-        },
-      });
-      const parsed = await safeJson<{ message?: string }>(res);
-      if (!parsed.ok) {
-        setToast({ type: 'error', message: parsed.errorMessage || 'Failed to email receipt.' });
+      const res = await axios.post(`/app/billing/invoices/${inv.id}/email-receipt`);
+      if (res.data?.success) {
+        setToast({ type: 'success', message: res.data?.message || 'Official receipt emailed.' });
       } else {
-        setToast({ type: 'success', message: parsed.data?.message || 'Official receipt emailed.' });
+        setToast({ type: 'error', message: res.data?.message || 'Failed to email receipt.' });
       }
     } catch (err: unknown) {
       setToast({ type: 'error', message: extractAxiosError(err, 'Error dispatching receipt email.') });
@@ -424,7 +401,7 @@ export default function BillingIndex({
           <div data-testid={`billing-invoice-row-${inv.id}`}>
             <div className="font-mono font-bold text-slate-900">{inv.invoice_number}</div>
             <div className="text-[11px] text-slate-400 font-sans tabular-nums">
-              {inv.issued_at ? new Date(inv.issued_at).toLocaleString() : '—'}
+              {inv.issued_at ? formatClinicDateTime(inv.issued_at, { branch: sharedProps.branch, tenant: sharedProps.tenant }) : '—'}
             </div>
           </div>
         ),
@@ -505,7 +482,7 @@ export default function BillingIndex({
           const isVoid = inv.invoice_status === 'void';
           const canPay = allowRecordPayment && !isVoid && inv.balance_due > 0;
           const canEmail = allowSendReceipt && inv.patient_email && !isVoid;
-          const canVoid = allowVoidInvoice && isAdmin && !isVoid;
+          const canVoid = allowVoidInvoice && !isVoid;
 
           const actions: RowAction[] = [
             ...(canPay
@@ -542,7 +519,7 @@ export default function BillingIndex({
               ? [
                 {
                   key: 'void',
-                  label: inv.amount_paid > 0 ? 'Refund & Void Invoice' : 'Void Invoice',
+                  label: 'Void',
                   icon: <Ban className="h-3.5 w-3.5" />,
                   destructive: true,
                   separatorBefore: true,
@@ -759,13 +736,13 @@ export default function BillingIndex({
               <span className="text-[11px] text-slate-500"> Voided: {summary.void_count}</span>
               {canUsePackagesModule ? (
                 <Link
-                  href="/app/billing/packages"
+                  href="/app/admin/packages-services"
                   data-testid="billing-manage-packages-link"
                   className="px-3 py-1.5 rounded-lg bg-[#122a50] text-white text-xs font-bold hover:bg-slate-800 transition"
                 >
                   {resolvedReadOnly ? 'View Packages →' : 'Manage Packages →'}
                 </Link>
-              ) : (
+              ) : packagesLockedByPlan ? (
                 <span
                   data-testid="billing-packages-locked-badge"
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-slate-600 text-[11px] font-semibold"
@@ -773,7 +750,7 @@ export default function BillingIndex({
                   <i className="bi bi-lock-fill text-[10px]" aria-hidden="true" />
                   <span>Requires Pro Plan</span>
                 </span>
-              )}
+              ) : null}
             </div>
           </div>
         </div>
@@ -849,7 +826,7 @@ export default function BillingIndex({
                           {inv.invoice_number}
                         </div>
                         <div className="text-[10px] text-slate-400 font-sans tabular-nums">
-                          {inv.issued_at ? new Date(inv.issued_at).toLocaleString() : '—'}
+                          {inv.issued_at ? formatClinicDateTime(inv.issued_at, { branch: sharedProps.branch, tenant: sharedProps.tenant }) : '—'}
                         </div>
                       </div>
                       <div className="flex items-center gap-1.5 flex-wrap justify-end">
@@ -932,7 +909,7 @@ export default function BillingIndex({
                         </button>
                       )}
 
-                      {allowVoidInvoice && isAdmin && inv.invoice_status !== 'void' && (
+                      {allowVoidInvoice && inv.invoice_status !== 'void' && (
                         <button
                           type="button"
                           onClick={() => {
@@ -942,7 +919,7 @@ export default function BillingIndex({
                           }}
                           className="min-h-[44px] px-3 py-2 rounded-xl bg-rose-50 text-rose-700 font-semibold text-xs hover:bg-rose-100 border border-rose-200 flex items-center justify-center"
                         >
-                          Void Invoice
+                          Void
                         </button>
                       )}
                     </div>
@@ -1239,14 +1216,14 @@ export default function BillingIndex({
           data-testid="void-invoice-modal"
           role="dialog"
           aria-modal="true"
-          aria-label="Administrative Void or Refund Invoice"
+          aria-label="Void Invoice"
         >
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-rose-200 space-y-4 max-h-[90vh] overflow-y-auto">
             <h3 className="text-base font-bold text-rose-900">
-              Administrative Void / Refund ({voidModalInvoice.invoice_number})
+              Void Invoice ({voidModalInvoice.invoice_number})
             </h3>
             <p className="text-xs text-slate-600">
-              Voiding or refunding an official invoice requires Clinic Administrator standing and creates a permanent, tamper-evident audit log entry.
+              Voiding or refunding an official invoice creates a permanent, tamper-evident audit log entry.
             </p>
             <form onSubmit={handleVoidInvoice} className="space-y-4">
               <div>
@@ -1264,7 +1241,7 @@ export default function BillingIndex({
               </div>
               <div>
                 <label className="block text-xs font-bold uppercase text-slate-600 mb-1">
-                  Mandatory Administrative Reason *
+                  Reason for Voiding *
                 </label>
                 <textarea
                   rows={3}
@@ -1291,7 +1268,7 @@ export default function BillingIndex({
                   disabled={busyId === `void-${voidModalInvoice.id}` || voidReason.trim().length < 5}
                   className="px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-bold hover:bg-rose-700 disabled:opacity-50"
                 >
-                  Confirm Void / Refund
+                  {busyId === `void-${voidModalInvoice.id}` ? 'Voiding...' : 'Void'}
                 </button>
               </div>
             </form>

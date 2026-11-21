@@ -214,8 +214,47 @@ class CreateAppointmentAction
             $scheduledStartAt = $startDt->format('Y-m-d H:i:s');
             $scheduledEndAt = $endDt->format('Y-m-d H:i:s');
 
-            // Verify dentist schedule and working hours
+            // Verify branch operating schedule and dentist working hours
             $dayCode = strtolower($dayDate->format('D'));
+
+            // 6a. Branch Operating Schedule Validation (Canonical Branch Source of Truth)
+            $isBranchOpen = $branch ? $branch->isDayOpen($dayCode) : ($dayCode !== 'sun');
+            if (! $isBranchOpen) {
+                $branchName = $branch ? $branch->name : 'Branch';
+                throw new HttpResponseException(response()->json([
+                    'message' => "The branch '{$branchName}' is closed on this day.",
+                    'error' => 'BRANCH_CLOSED_ON_DAY',
+                ], 409));
+            }
+
+            $branchSchedule = $branch?->getDaySchedule($dayCode);
+            $branchStartStr = ($branchSchedule && ! empty($branchSchedule['start'])) ? (string) $branchSchedule['start'] : '09:00';
+            $branchEndStr = ($branchSchedule && ! empty($branchSchedule['end'])) ? (string) $branchSchedule['end'] : '18:00';
+            $branchBreakStartStr = $branchSchedule['break_start'] ?? null;
+            $branchBreakEndStr = $branchSchedule['break_end'] ?? null;
+
+            $branchOpenDt = Carbon::parse("{$appointmentDay} {$branchStartStr}", $timezone);
+            $branchCloseDt = Carbon::parse("{$appointmentDay} {$branchEndStr}", $timezone);
+
+            if ($startDt->lessThan($branchOpenDt) || $endDt->greaterThan($branchCloseDt)) {
+                throw new HttpResponseException(response()->json([
+                    'message' => "The selected time is outside branch operating hours ({$branchStartStr} - {$branchEndStr}).",
+                    'error' => 'OUTSIDE_BRANCH_OPERATING_HOURS',
+                ], 409));
+            }
+
+            if ($branchBreakStartStr && $branchBreakEndStr) {
+                $branchBreakStart = Carbon::parse("{$appointmentDay} {$branchBreakStartStr}", $timezone);
+                $branchBreakEnd = Carbon::parse("{$appointmentDay} {$branchBreakEndStr}", $timezone);
+                if ($startDt->lessThan($branchBreakEnd) && $endDt->greaterThan($branchBreakStart)) {
+                    throw new HttpResponseException(response()->json([
+                        'message' => 'The selected slot overlaps with the branch break period.',
+                        'error' => 'BRANCH_BREAK_CONFLICT',
+                    ], 409));
+                }
+            }
+
+            // 6b. Dentist Working Shift Validation
             $schedule = DentistSchedule::where('tenant_id', $tenantId)
                 ->where('dentist_user_id', $dentistUserId)
                 ->where(function ($q) use ($branchId) {

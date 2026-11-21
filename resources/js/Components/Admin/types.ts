@@ -8,6 +8,7 @@ export interface FoundationBranch {
     address: string | null;
     phone: string | null;
     reply_to_email?: string | null;
+    timezone?: string | null;
     operating_hours: string | null;
     structured_hours?: StructuredOperatingHours | null;
     operations_mode?: string | null;
@@ -142,6 +143,7 @@ export interface FoundationMember {
     capability_overrides?: Record<string, boolean>;
     effective_capabilities?: string[];
     dentist_profile?: FoundationDentist | null;
+    schedules?: DentistBranchSchedule[];
     joined_at?: string | null;
     revoked_at?: string | null;
     recent_activity?: Array<{
@@ -204,14 +206,17 @@ export interface SeatGovernanceProps {
         doctor_verified: string;
         doctor_unverified: string;
         receptionist: string;
-        dental_assistant: string;
-        administrative_staff: string;
+        dental_assistant?: string;
+        administrative_staff?: string;
     }>;
 }
 
 export interface FoundationExport {
     id: number;
     status: string;
+    scope?: string;
+    branch_id?: number | null;
+    branch_name?: string | null;
     checksum: string | null;
     file_size_bytes: number | null;
     created_at: string | null;
@@ -233,7 +238,8 @@ export interface ClinicSettings {
     name: string;
     timezone: string;
     currency: string;
-    default_clinical_chart: 'digital_index_card' | 'odontogram' | 'split';
+    /** @deprecated Legacy preference; the Digital Index Card is the only supported presentation. */
+    default_clinical_chart?: 'digital_index_card' | 'odontogram' | 'split';
     operations_mode?: 'solo_practice' | 'team_based' | 'custom';
     reply_to_email?: string | null;
 }

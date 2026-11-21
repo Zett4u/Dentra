@@ -6,32 +6,41 @@ use App\Context\BranchContext;
 use App\Context\TenantContext;
 use App\Domains\Billing\Actions\ArchiveClinicPackageAction;
 use App\Domains\Billing\Actions\CreateClinicPackageAction;
+use App\Domains\Admin\Services\ClinicAdminWorkspaceService;
 use App\Domains\Billing\Actions\UpdateClinicPackageAction;
+use App\Domains\Billing\Services\ClinicPackageListingService;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Http\Controllers\Controller;
 use App\Models\ClinicPackage;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Inertia\Inertia;
-use Inertia\Response;
 
 class ClinicPackageController extends Controller
 {
     public function __construct(
         private readonly CapabilityResolver $capabilityResolver,
         private readonly EntitlementResolver $entitlementResolver,
+        private readonly ClinicAdminWorkspaceService $adminWorkspace,
+        private readonly ClinicPackageListingService $listingService,
     ) {}
 
     /**
-     * List clinic packages with search, status filter, and pagination.
+     * Legacy package listing endpoint (administrator-only).
+     *
+     * Package management now lives inside the unified "Clinic Packages & Services" console. Authorized Clinic
+     * Administrators opening this legacy URL in a browser are redirected there; JSON callers keep the canonical
+     * listing contract. Reception and Doctor accounts (even with operational billing capabilities) receive 403.
      */
-    public function index(Request $request): JsonResponse|Response
+    public function index(Request $request): JsonResponse|RedirectResponse
     {
         $tenantContext = TenantContext::require();
         $branchContext = BranchContext::current();
         $tenantId = (int) $tenantContext->getTenantId();
         $user = $request->user();
+
+        $this->adminWorkspace->assertTenantWideAdmin($user, $tenantId);
 
         $effectiveAccess = $this->entitlementResolver->resolveForTenant($tenantId);
         if (! $effectiveAccess->hasFeature('clinic_billing') && ! $effectiveAccess->hasFeature('billing')) {
@@ -42,48 +51,20 @@ class ClinicPackageController extends Controller
             abort(403, 'Insufficient capability to view clinic packages.');
         }
 
+        if (! $request->wantsJson()) {
+            return redirect()->route('app.admin.packages-services', array_merge(
+                ['tab' => 'packages'],
+                $request->only(['search', 'status', 'payment_type', 'per_page', 'page'])
+            ));
+        }
+
         $isReadOnly = $effectiveAccess->isReadOnly();
         $canManagePackages = ! $isReadOnly && $this->capabilityResolver->can($user, 'billing.write', $tenantContext, $branchContext);
 
-        $search = trim((string) $request->query('search', ''));
-        $status = strtoupper(trim((string) $request->query('status', 'ALL')));
-        $paymentType = trim((string) $request->query('payment_type', 'ALL'));
-        $perPage = max(1, min(100, (int) $request->query('per_page', 15)));
+        $listing = $this->listingService->listing($request, $tenantId);
 
-        $query = ClinicPackage::where('tenant_id', $tenantId)
-            ->with('creator')
-            ->withCount('patientPackages');
-
-        if ($search !== '') {
-            $escapedSearch = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $search);
-            $query->whereRaw("package_name LIKE ? ESCAPE '!'", ["%{$escapedSearch}%"]);
-        }
-
-        if (in_array($status, ['ACTIVE', 'ARCHIVED'], true)) {
-            $query->where('status', $status);
-        }
-
-        if (in_array($paymentType, ['Installment', 'Full Payment'], true)) {
-            $query->where('payment_type', $paymentType);
-        }
-
-        $packages = $query->orderBy('package_name', 'asc')->paginate($perPage);
-
-        if ($request->wantsJson()) {
-            return response()->json([
-                'packages' => $packages,
-                'isReadOnly' => $isReadOnly,
-                'canManagePackages' => $canManagePackages,
-            ]);
-        }
-
-        return Inertia::render('Billing/Packages', [
-            'packages' => $packages,
-            'filters' => [
-                'search' => $search,
-                'status' => $status,
-                'payment_type' => $paymentType,
-            ],
+        return response()->json([
+            'packages' => $listing['packages'],
             'isReadOnly' => $isReadOnly,
             'canManagePackages' => $canManagePackages,
         ]);
@@ -157,6 +138,9 @@ class ClinicPackageController extends Controller
         $branchContext = BranchContext::current();
         $tenantId = (int) $tenantContext->getTenantId();
         $user = $request->user();
+
+        // Administrator-only: operational billing capability alone never grants package management.
+        $this->adminWorkspace->assertTenantWideAdmin($user, $tenantId);
 
         $effectiveAccess = $this->entitlementResolver->resolveForTenant($tenantId);
         if ($effectiveAccess->isReadOnly()) {

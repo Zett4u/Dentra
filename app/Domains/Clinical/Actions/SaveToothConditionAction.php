@@ -130,7 +130,7 @@ class SaveToothConditionAction
         $severity = ! empty($payload['severity']) ? trim((string) $payload['severity']) : null;
         $notes = ! empty($payload['notes']) ? trim((string) $payload['notes']) : null;
         $procedureName = ! empty($payload['procedure_name']) ? trim((string) $payload['procedure_name']) : null;
-        $syncToLedger = (bool) ($payload['sync_to_ledger'] ?? false);
+        $syncToLedger = isset($payload['sync_to_ledger']) ? (bool) $payload['sync_to_ledger'] : true;
         $fee = isset($payload['fee']) ? round((float) $payload['fee'], 2) : 0.00;
 
         // 6. Execute atomic persistence
@@ -182,6 +182,15 @@ class SaveToothConditionAction
                         'is_active' => true,
                     ]);
                 } else {
+                    $existingActive = PatientToothRecord::where('tenant_id', $tenantId)
+                        ->where('patient_id', $patientId)
+                        ->where('tooth_number', $tooth)
+                        ->where('visit_id', $visitId)
+                        ->where('is_active', true)
+                        ->first();
+
+                    $linkedLedgerId = $existingActive?->linked_ledger_id;
+
                     if ($surfaces === 'whole' || in_array($condition, ['missing', 'crown', 'implant'], true)) {
                         PatientToothRecord::where('tenant_id', $tenantId)
                             ->where('patient_id', $patientId)
@@ -190,7 +199,6 @@ class SaveToothConditionAction
                             ->update(['is_active' => false]);
                     }
 
-                    $linkedLedgerId = null;
                     if ($syncToLedger && $visitId && $branchId) {
                         $ledgerStatus = match ($treatmentStatus) {
                             'proposed' => 'planned',
@@ -202,25 +210,45 @@ class SaveToothConditionAction
                             ->where('tenant_id', $tenantId)
                             ->find($branchId);
                         $ledgerTimezone = $ledgerBranch?->getTimezone() ?? 'Asia/Manila';
-                        $ledgerRow = VisitTreatmentLedger::create([
-                            'tenant_id' => $tenantId,
-                            'branch_id' => $branchId,
-                            'patient_id' => $patientId,
-                            'doctor_id' => $actor->id,
-                            'visit_id' => $visitId,
-                            'ledger_date' => CarbonImmutable::now($ledgerTimezone)->toDateString(),
-                            'tooth_number' => (string) $tooth,
-                            'finding' => $findingText,
-                            'remarks' => $notes,
-                            'fee' => $fee,
-                            'discount_amount' => 0.00,
-                            'paid_amount' => 0.00, // Never fabricates a paid receipt from Odontogram charting
-                            'status' => $ledgerStatus,
-                            'signed_by_user_id' => $actor->id,
-                            'sort_order' => 99,
-                            'is_deleted' => false,
-                        ]);
-                        $linkedLedgerId = $ledgerRow->id;
+
+                        if ($linkedLedgerId) {
+                            $existingRow = VisitTreatmentLedger::where('id', $linkedLedgerId)
+                                ->where('tenant_id', $tenantId)
+                                ->where('is_deleted', false)
+                                ->first();
+                            if ($existingRow) {
+                                $existingRow->finding = $findingText;
+                                $existingRow->status = $ledgerStatus;
+                                if ($notes) {
+                                    $existingRow->remarks = $notes;
+                                }
+                                $existingRow->save();
+                            } else {
+                                $linkedLedgerId = null;
+                            }
+                        }
+
+                        if (! $linkedLedgerId) {
+                            $ledgerRow = VisitTreatmentLedger::create([
+                                'tenant_id' => $tenantId,
+                                'branch_id' => $branchId,
+                                'patient_id' => $patientId,
+                                'doctor_id' => $actor->id,
+                                'visit_id' => $visitId,
+                                'ledger_date' => CarbonImmutable::now($ledgerTimezone)->toDateString(),
+                                'tooth_number' => (string) $tooth,
+                                'finding' => $findingText,
+                                'remarks' => $notes,
+                                'fee' => $fee,
+                                'discount_amount' => 0.00,
+                                'paid_amount' => 0.00, // Never fabricates a paid receipt from Odontogram charting
+                                'status' => $ledgerStatus,
+                                'signed_by_user_id' => $actor->id,
+                                'sort_order' => 99,
+                                'is_deleted' => false,
+                            ]);
+                            $linkedLedgerId = $ledgerRow->id;
+                        }
                     }
 
                     PatientToothRecord::create([

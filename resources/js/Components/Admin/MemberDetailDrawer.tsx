@@ -272,10 +272,17 @@ export const MemberDetailDrawer: React.FC<MemberDetailDrawerProps> = ({
                                 data-testid="select-member-role"
                                 disabled={isReadOnly || member.user_id === currentUserId}
                                 value={editRole}
-                                onChange={(e) => setEditRole(e.target.value)}
+                                onChange={(e) => {
+                                    const nextRole = e.target.value;
+                                    setEditRole(nextRole);
+                                    if (nextRole === 'staff') setEditStaffCategory('receptionist');
+                                    else if (nextRole === 'doctor') setEditStaffCategory('dentist');
+                                    else if (nextRole === 'admin' || nextRole === 'branch_admin') setEditStaffCategory('clinic_manager');
+                                    else if (nextRole === 'org_owner') setEditStaffCategory('clinic_owner');
+                                }}
                                 className="w-full px-3 py-1.5 border border-slate-200 rounded-lg text-xs disabled:bg-slate-100"
                             >
-                                <option value="staff">Support Staff</option>
+                                <option value="staff">Receptionist</option>
                                 <option value="doctor">Doctor / Dentist</option>
                                 <option value="branch_admin">Branch Manager</option>
                                 <option value="admin">Clinic Administrator</option>
@@ -284,7 +291,7 @@ export const MemberDetailDrawer: React.FC<MemberDetailDrawerProps> = ({
                         </div>
                         <div>
                             <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
-                                Staff Sub-Category
+                                Staff Category
                             </label>
                             <select
                                 data-testid="select-member-staff-category"
@@ -294,10 +301,8 @@ export const MemberDetailDrawer: React.FC<MemberDetailDrawerProps> = ({
                                 className="w-full px-3 py-1.5 border border-slate-200 rounded-lg text-xs"
                             >
                                 <option value="receptionist">Receptionist</option>
-                                <option value="dental_assistant">Dental Assistant</option>
-                                <option value="administrative_staff">Administrative Staff</option>
-                                <option value="clinic_manager">Clinic / Branch Manager</option>
                                 <option value="dentist">Dentist</option>
+                                <option value="clinic_manager">Clinic / Branch Manager</option>
                                 <option value="clinic_owner">Clinic Owner</option>
                             </select>
                         </div>

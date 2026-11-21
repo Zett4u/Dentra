@@ -16,6 +16,7 @@ export interface ClinicalActionToolbarProps {
     hasQueueTicket?: boolean;
     isCompleted?: boolean;
     context?: 'dcc' | 'patient_record';
+    workspaceViewMode?: 'both' | 'odontogram' | 'index_card' | 'split' | 'digital_index_card';
     onAppointment?: () => void;
     onAddRow: () => void;
     onSave: () => void;
@@ -40,6 +41,7 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
     hasQueueTicket = false,
     isCompleted = false,
     context = 'dcc',
+    workspaceViewMode,
     onAppointment,
     onAddRow,
     onSave,
@@ -115,19 +117,19 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
                     </button>
                 )}
 
-                {/* 2. Enter Payment / Avail Package */}
-                {canUsePackages && onPackageAction && (
+                {/* 2. Avail Package (Enrollment only; payments are consolidated into Complete Visit checkout) */}
+                {canUsePackages && onPackageAction && !activePackage && (
                     <button
                         type="button"
                         id="dccStickyPackageBtn"
-                        data-testid={activePackage ? 'btnCwAddPayment' : 'btnCwAddPackage'}
+                        data-testid="btnCwAddPackage"
                         disabled={isReadOnly}
-                        onClick={() => onPackageAction(activePackage ? 'payment' : 'enroll')}
+                        onClick={() => onPackageAction('enroll')}
                         className="inline-flex h-8.5 items-center justify-center gap-1.5 px-3 sm:px-3.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs shrink-0 transition-colors cursor-pointer disabled:opacity-40"
-                        title={activePackage ? 'Record package installment payment' : 'Enroll patient in treatment package'}
+                        title="Enroll patient in treatment package"
                     >
-                        <i className="bi bi-cash text-xs" aria-hidden="true" />
-                        <span>Enter Payment</span>
+                        <i className="bi bi-box-seam text-xs" aria-hidden="true" />
+                        <span>Avail Package</span>
                     </button>
                 )}
 
@@ -191,19 +193,21 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
 
                 <div className="h-4.5 w-px bg-slate-200 mx-0.5 hidden md:block shrink-0" aria-hidden="true" />
 
-                {/* 7. Add Row */}
-                <button
-                    type="button"
-                    id="dccStickyAddRowBtn"
-                    data-testid="btnCwAddRow"
-                    disabled={isReadOnly || isEncounterLocked}
-                    onClick={onAddRow}
-                    className="inline-flex h-8.5 items-center justify-center gap-1 px-3 sm:px-3.5 rounded-full border border-blue-500 bg-white text-blue-600 hover:bg-blue-50 text-xs font-semibold shrink-0 transition-colors shadow-2xs cursor-pointer disabled:opacity-40"
-                    title="Add row to active treatment ledger"
-                >
-                    <i className="bi bi-plus-lg text-xs font-bold" aria-hidden="true" />
-                    <span>Add Row</span>
-                </button>
+                {/* 7. Add Row (Hidden in Odontogram-only mode) */}
+                {workspaceViewMode !== 'odontogram' && (
+                    <button
+                        type="button"
+                        id="dccStickyAddRowBtn"
+                        data-testid="btnCwAddRow"
+                        disabled={isReadOnly || isEncounterLocked}
+                        onClick={onAddRow}
+                        className="inline-flex h-8.5 items-center justify-center gap-1 px-3 sm:px-3.5 rounded-full border border-blue-500 bg-white text-blue-600 hover:bg-blue-50 text-xs font-semibold shrink-0 transition-colors shadow-2xs cursor-pointer disabled:opacity-40"
+                        title="Add row to active treatment ledger"
+                    >
+                        <i className="bi bi-plus-lg text-xs font-bold" aria-hidden="true" />
+                        <span>Add Row</span>
+                    </button>
+                )}
 
                 {/* 8. Save */}
                 <button

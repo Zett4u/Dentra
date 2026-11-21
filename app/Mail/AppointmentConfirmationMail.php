@@ -66,19 +66,23 @@ class AppointmentConfirmationMail extends Mailable
         $doctorName = User::formatDoctorName($dentist, 'Attending Dentist');
         $purpose = $this->appointment->purpose ?: 'Dental Consultation & Assessment';
 
-        // Format date and time
+        $branchTimezone = $this->appointment->branch?->getTimezone() ?? $this->appointment->tenant?->timezone ?? 'Asia/Manila';
+
+        // Format date and time in authoritative branch timezone
         if ($this->appointment->scheduling_type === 'open_time') {
             $dateLabel = $this->appointment->appointment_day?->format('l, F j, Y') . ' • Open Time (Visit Anytime)';
         } elseif ($this->appointment->scheduled_start_at && $this->appointment->scheduled_end_at) {
-            $start = Carbon::parse($this->appointment->scheduled_start_at);
-            $end = Carbon::parse($this->appointment->scheduled_end_at);
+            $start = Carbon::parse($this->appointment->scheduled_start_at)->setTimezone($branchTimezone);
+            $end = Carbon::parse($this->appointment->scheduled_end_at)->setTimezone($branchTimezone);
             $dateLabel = $start->format('l, F j, Y') . ' • ' . $start->format('g:i A') . ' - ' . $end->format('g:i A');
         } else {
             $dateLabel = $this->appointment->appointment_day?->format('l, F j, Y') ?? 'Scheduled Date';
         }
 
         $confirmationUrl = url("/confirm-appointment?token={$this->rawToken}");
-        $expiresAtLabel = $this->token->expires_at?->format('F j, Y \a\t g:i A');
+        $expiresAtLabel = $this->token->expires_at
+            ? Carbon::parse($this->token->expires_at)->setTimezone($branchTimezone)->format('F j, Y \a\t g:i A')
+            : null;
 
         return new Content(
             view: 'emails.appointment_confirmation',

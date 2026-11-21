@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Head, Link, router } from '@inertiajs/react';
 import axios from 'axios';
 import { AdminModuleNav } from '@/Components/Admin/AdminModuleNav';
-import type { AdminBaseProps, FoundationExport } from '@/Components/Admin/types';
+import type { AdminBaseProps, FoundationBranch, FoundationExport } from '@/Components/Admin/types';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
 import { RowActionsCell } from '@/Components/ui/RowActionMenu';
@@ -12,6 +12,7 @@ import { extractAxiosError } from '@/lib/httpErrors';
 
 interface AdminExportsProps extends AdminBaseProps {
     exports?: FoundationExport[];
+    branches?: FoundationBranch[];
 }
 
 export default function AdminExports({
@@ -23,6 +24,7 @@ export default function AdminExports({
     effectiveAccess,
     adminPermissions,
     exports = [],
+    branches = [],
     seatGovernance = null,
 }: AdminExportsProps) {
     const isReadOnly = Boolean(
@@ -33,13 +35,22 @@ export default function AdminExports({
     const [actionError, setActionError] = useState<string | null>(null);
     const [searchQuery, setSearchQuery] = useState('');
     const [statusFilter, setStatusFilter] = useState('');
+    const [selectedBranchId, setSelectedBranchId] = useState<number>(
+        branch?.id ?? (branches && branches.length > 0 ? (branches[0]?.id ?? 0) : 0)
+    );
 
-    const handleGenerateExport = async () => {
+    const handleGenerateExport = async (scope: 'business' | 'branch' = 'business') => {
         setIsGeneratingExport(true);
         setActionMessage(null);
         setActionError(null);
         try {
-            const res = await axios.post('/app/foundation/exports');
+            const payload: { scope: 'business' | 'branch'; branch_id?: number } = {
+                scope,
+            };
+            if (scope === 'branch' && selectedBranchId) {
+                payload.branch_id = selectedBranchId;
+            }
+            const res = await axios.post('/app/foundation/exports', payload);
             if (res.data?.success) {
                 setActionMessage(res.data.message || 'Export generated successfully.');
                 router.reload({ only: ['exports'] });
@@ -61,6 +72,8 @@ export default function AdminExports({
             return (
                 `#${exp.id}`.toLowerCase().includes(needle) ||
                 String(exp.id).includes(needle) ||
+                (exp.scope ?? '').toLowerCase().includes(needle) ||
+                (exp.branch_name ?? '').toLowerCase().includes(needle) ||
                 (exp.checksum ?? '').toLowerCase().includes(needle)
             );
         });
@@ -86,6 +99,25 @@ export default function AdminExports({
                 sortValue: (exp) => exp.id,
                 render: (exp) => (
                     <span className="font-mono text-xs font-semibold text-slate-900">#{exp.id}</span>
+                ),
+            },
+            {
+                key: 'scope',
+                header: 'Export Scope',
+                kind: 'text',
+                sortValue: (exp) => exp.scope ?? 'business',
+                render: (exp) => (
+                    <span
+                        data-testid={`export-scope-${exp.id}`}
+                        className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-semibold ${
+                            exp.scope === 'branch'
+                                ? 'bg-teal-50 text-teal-800 border border-teal-200'
+                                : 'bg-slate-100 text-slate-800 border border-slate-200'
+                        }`}
+                    >
+                        <i className={`bi ${exp.scope === 'branch' ? 'bi-building' : 'bi-buildings'}`} />
+                        <span>{exp.scope === 'branch' ? `Branch: ${exp.branch_name || '#' + exp.branch_id}` : 'Complete Business'}</span>
+                    </span>
                 ),
             },
             {
@@ -135,10 +167,10 @@ export default function AdminExports({
                             data-testid={`btn-download-export-${exp.id}`}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-[#122a50] shadow-2xs transition-colors hover:border-slate-300 hover:bg-slate-50 no-underline"
+                            className="inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-[#122a50] shadow-2xs transition-colors hover:border-slate-300 hover:bg-slate-50 no-underline cursor-pointer"
                         >
                             <i className="bi bi-download text-xs" aria-hidden="true" />
-                            <span>Download JSON</span>
+                            <span>Download ZIP</span>
                         </a>
                     </RowActionsCell>
                 ),
@@ -161,11 +193,14 @@ export default function AdminExports({
             <Head title="Cryptographic Data Exports · Clinic Administration" />
 
             <div className="space-y-5 min-w-0 max-w-full">
-                <header className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-2xs">
+                <header
+                    className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-2xs space-y-4"
+                    data-testid="export-scope-controls"
+                >
                     <nav
                         aria-label="Clinic Administration Breadcrumb"
                         data-testid="admin-breadcrumb"
-                        className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-100 text-xs"
+                        className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 text-xs"
                     >
                         <div className="flex items-center gap-1.5 text-slate-500 min-w-0">
                             <Link
@@ -173,8 +208,8 @@ export default function AdminExports({
                                 data-testid="breadcrumb-admin-home"
                                 className="inline-flex items-center gap-1.5 font-semibold text-[#122a50] hover:underline no-underline shrink-0"
                             >
-                                <i className="bi bi-speedometer2" aria-hidden="true" />
-                                <span>Admin Dashboard</span>
+                                <i className="bi bi-grid" aria-hidden="true" />
+                                <span>Admin Overview</span>
                             </Link>
                             <span className="text-slate-300" aria-hidden="true">/</span>
                             <span className="font-bold text-slate-800 truncate">Cryptographic Data Exports</span>
@@ -206,26 +241,50 @@ export default function AdminExports({
                         </div>
                     </nav>
 
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                        <div className="min-w-0 flex-1">
-                            <h1 className="text-lg font-bold tracking-tight text-[#122a50] sm:text-xl">
-                                Authoritative Cryptographic Data Exports
-                            </h1>
-                            <p className="mt-0.5 text-xs text-slate-500 max-w-2xl">
-                                Generate and download SHA-256 verified tenant data archives anytime, including in read-only mode.
-                            </p>
-                        </div>
-                        <div className="flex shrink-0 items-center w-full sm:w-auto">
+                    <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 pt-1">
+                        <p className="text-xs text-slate-600 font-medium leading-relaxed">
+                            Generate and download SHA-256 verified tenant data archives anytime, including in read-only mode.
+                        </p>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
                             <button
                                 type="button"
                                 data-testid="btn-hero-generate-export"
                                 disabled={isGeneratingExport}
-                                onClick={handleGenerateExport}
-                                className="px-4 py-2 min-h-[44px] md:min-h-9 bg-[#122a50] hover:bg-[#1a3a6c] text-white font-bold text-xs rounded-xl shadow-xs transition shrink-0 disabled:opacity-50 flex items-center justify-center gap-1.5 w-full sm:w-auto cursor-pointer"
+                                onClick={() => handleGenerateExport('business')}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 min-h-[38px] md:min-h-9 bg-[#122a50] hover:bg-[#1a3a6c] text-white font-bold text-xs rounded-xl shadow-xs transition disabled:opacity-50 cursor-pointer"
                             >
-                                <i className={`bi ${isGeneratingExport ? 'bi-arrow-repeat animate-spin' : 'bi-download'}`} aria-hidden="true" />
-                                <span>{isGeneratingExport ? 'Generating Export...' : 'Request Export Now'}</span>
+                                <i className={`bi ${isGeneratingExport ? 'bi-arrow-repeat animate-spin' : 'bi-buildings'}`} aria-hidden="true" />
+                                <span>{isGeneratingExport ? 'Generating Export...' : 'Export Complete Business'}</span>
                             </button>
+
+                            {branches && branches.length > 0 && (
+                                <div className="flex items-center gap-1.5">
+                                    <select
+                                        data-testid="select-export-branch"
+                                        value={selectedBranchId}
+                                        onChange={(e) => setSelectedBranchId(Number(e.target.value))}
+                                        aria-label="Filter export by branch"
+                                        className="px-2.5 py-1.5 min-h-[38px] md:min-h-9 border border-slate-300 rounded-xl text-xs bg-white text-slate-800"
+                                    >
+                                        {branches.map((b) => (
+                                            <option key={b.id} value={b.id}>
+                                                Branch: {b.name}
+                                            </option>
+                                        ))}
+                                    </select>
+                                    <button
+                                        type="button"
+                                        data-testid="btn-generate-branch-export"
+                                        disabled={isGeneratingExport || !selectedBranchId}
+                                        onClick={() => handleGenerateExport('branch')}
+                                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 min-h-[38px] md:min-h-9 border border-teal-600 bg-teal-50 hover:bg-teal-100 text-teal-800 font-bold text-xs rounded-xl shadow-2xs transition disabled:opacity-50 cursor-pointer"
+                                    >
+                                        <i className="bi bi-building" aria-hidden="true" />
+                                        <span>Export Selected Branch</span>
+                                    </button>
+                                </div>
+                            )}
                         </div>
                     </div>
                 </header>
@@ -240,20 +299,6 @@ export default function AdminExports({
                         isReadOnly={isReadOnly}
                     />
                 )}
-
-                <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                    <div>
-                        <div className="mb-1.5">
-                            <StatusBadge tone="success" icon="bi-shield-check" size="sm">
-                                Zero Data Hostage Guarantee
-                            </StatusBadge>
-                        </div>
-                        <h3 className="text-sm font-bold text-slate-900">Tenant Portability &amp; Backup Archive</h3>
-                        <p className="text-xs text-slate-500 mt-0.5 max-w-2xl">
-                            Export practice master data, branch layouts, and operational ledgers into a portable archive protected by SHA-256.
-                        </p>
-                    </div>
-                </div>
 
                 <DataTable<FoundationExport>
                     caption="Cryptographic Clinic Data Exports"

@@ -18,6 +18,14 @@ export interface CompleteVisitModalProps {
     };
     ledgerRows: TreatmentLedgerRow[];
     visitTotals: LedgerTotals;
+    activePackage?: {
+        id?: number;
+        package_name?: string;
+        name?: string;
+        remaining_balance?: number;
+        contract_amount?: number;
+        [key: string]: any;
+    } | null;
     onCompleteSuccess: (result: {
         success: boolean;
         show_receipt: boolean;
@@ -36,16 +44,25 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
     currentDoctor,
     ledgerRows,
     visitTotals,
+    activePackage,
     onCompleteSuccess,
 }) => {
+    const packageBalance = Number(activePackage?.remaining_balance) || 0;
+    const hasActivePackage = Boolean(activePackage && (packageBalance > 0 || activePackage.id));
+
     const [followUpDecision, setFollowUpDecision] = useState<'none' | 'scheduled' | 'recall'>('none');
     const [followUpDate, setFollowUpDate] = useState<string>('');
     const [followUpTime, setFollowUpTime] = useState<string>('09:00');
     const [schedulingType, setSchedulingType] = useState<'fixed_one_hour' | 'open_time'>('fixed_one_hour');
     const [followUpNotes, setFollowUpNotes] = useState<string>('');
     const [clinicalSummary, setClinicalSummary] = useState<string>('');
+
     const [recordPaymentNow, setRecordPaymentNow] = useState<boolean>(visitTotals.balance > 0);
     const [paymentAmount, setPaymentAmount] = useState<string>(visitTotals.balance > 0 ? String(visitTotals.balance) : '0');
+
+    const [recordPackagePayment, setRecordPackagePayment] = useState<boolean>(false);
+    const [packagePaymentAmount, setPackagePaymentAmount] = useState<string>('0');
+
     const [paymentMethod, setPaymentMethod] = useState<'cash' | 'gcash' | 'card' | 'bank_transfer' | 'other'>('cash');
     const [referenceNumber, setReferenceNumber] = useState<string>('');
     const [isSubmitting, setIsSubmitting] = useState(false);
@@ -54,9 +71,18 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
     useEffect(() => {
         if (!isOpen) return;
         setErrorMessage(null);
-        setRecordPaymentNow(visitTotals.balance > 0);
-        setPaymentAmount(visitTotals.balance > 0 ? String(visitTotals.balance) : '0');
-    }, [isOpen, visitTotals.balance]);
+        const hasTreatBal = visitTotals.balance > 0;
+        setRecordPaymentNow(hasTreatBal);
+        setPaymentAmount(hasTreatBal ? String(visitTotals.balance) : '0');
+
+        if (hasActivePackage && packageBalance > 0 && !hasTreatBal) {
+            setRecordPackagePayment(true);
+            setPackagePaymentAmount(String(Math.min(1000, packageBalance)));
+        } else {
+            setRecordPackagePayment(false);
+            setPackagePaymentAmount('0');
+        }
+    }, [isOpen, visitTotals.balance, hasActivePackage, packageBalance]);
 
     useEffect(() => {
         if (!isOpen) return;
@@ -107,8 +133,17 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
                 follow_up_dentist_id: currentDoctor.id,
             };
 
-            if (recordPaymentNow && parseFloat(paymentAmount) > 0) {
-                payload.payment_amount = parseFloat(paymentAmount);
+            const treatAmt = recordPaymentNow ? parseFloat(paymentAmount) || 0 : 0;
+            const pkgAmt = recordPackagePayment ? parseFloat(packagePaymentAmount) || 0 : 0;
+
+            if (treatAmt > 0) {
+                payload.payment_amount = treatAmt;
+            }
+            if (pkgAmt > 0 && activePackage?.id) {
+                payload.package_payment_amount = pkgAmt;
+                payload.patient_package_id = activePackage.id;
+            }
+            if (treatAmt > 0 || pkgAmt > 0) {
                 payload.payment_method = paymentMethod;
                 payload.reference_number = referenceNumber.trim() || null;
             }
@@ -256,70 +291,144 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
                             </div>
                         ) : null}
 
-                        {/* Checkout Payment Form Option */}
-                        {visitTotals.balance > 0 && (
+                        {/* Universal Checkout & Payment Section */}
+                        {(visitTotals.balance > 0 || hasActivePackage) && (
                             <div className="pt-3 border-t border-slate-200 space-y-3">
-                                <div className="flex items-center justify-between">
-                                    <label className="flex items-center gap-2 cursor-pointer">
-                                        <input
-                                            type="checkbox"
-                                            checked={recordPaymentNow}
-                                            onChange={(e) => setRecordPaymentNow(e.target.checked)}
-                                            className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
-                                        />
-                                        <span className="text-xs font-bold text-slate-800">
-                                            Record Payment at Checkout (Issue Official Receipt)
-                                        </span>
-                                    </label>
+                                <div className="flex items-center justify-between border-b border-slate-200/60 pb-2">
+                                    <span className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
+                                        <i className="bi bi-credit-card-2-front text-teal-600" />
+                                        <span>Universal Checkout &amp; Payment Options</span>
+                                    </span>
                                     <span className="text-[10px] font-bold uppercase tracking-wider text-teal-700 bg-teal-50 px-2 py-0.5 rounded-full border border-teal-200">
                                         Doctor POS
                                     </span>
                                 </div>
 
-                                {recordPaymentNow && (
-                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-white p-3 rounded-xl border border-slate-200">
-                                        <div>
-                                            <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                                                Amount Paid (₱) *
+                                {/* Option A: Today's Treatment Payment */}
+                                {visitTotals.balance > 0 && (
+                                    <div className="p-3 rounded-xl border border-slate-200 bg-white space-y-2">
+                                        <div className="flex items-center justify-between">
+                                            <label className="flex items-center gap-2 cursor-pointer">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={recordPaymentNow}
+                                                    onChange={(e) => setRecordPaymentNow(e.target.checked)}
+                                                    className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                                                />
+                                                <span className="text-xs font-bold text-slate-800">
+                                                    Collect Treatment Fee Payment
+                                                </span>
                                             </label>
-                                            <input
-                                                type="number"
-                                                step="0.01"
-                                                min="0.01"
-                                                max={visitTotals.balance}
-                                                required={recordPaymentNow}
-                                                value={paymentAmount}
-                                                onChange={(e) => setPaymentAmount(e.target.value)}
-                                                className="w-full text-xs font-mono font-bold rounded-lg border border-slate-200 p-2 focus:border-teal-500"
-                                            />
+                                            <span className="text-xs font-mono font-bold text-slate-700">
+                                                Balance: ₱{visitTotals.balance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                            </span>
                                         </div>
-                                        <div>
-                                            <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                                                Tender Method *
+
+                                        {recordPaymentNow && (
+                                            <div className="pt-2">
+                                                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                                                    Treatment Payment Amount (₱) *
+                                                </label>
+                                                <input
+                                                    type="number"
+                                                    step="0.01"
+                                                    min="0.01"
+                                                    max={visitTotals.balance}
+                                                    required={recordPaymentNow}
+                                                    value={paymentAmount}
+                                                    onChange={(e) => setPaymentAmount(e.target.value)}
+                                                    className="w-full text-xs font-mono font-bold rounded-lg border border-slate-200 p-2 focus:border-teal-500 bg-white"
+                                                />
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
+
+                                {/* Option B: Subscription / Package Installment Payment */}
+                                {hasActivePackage && (
+                                    <div className="p-3 rounded-xl border border-emerald-200 bg-emerald-50/40 space-y-2">
+                                        <div className="flex items-center justify-between">
+                                            <label className="flex items-center gap-2 cursor-pointer">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={recordPackagePayment}
+                                                    onChange={(e) => setRecordPackagePayment(e.target.checked)}
+                                                    className="rounded border-emerald-300 text-emerald-600 focus:ring-emerald-500"
+                                                />
+                                                <span className="text-xs font-bold text-emerald-950">
+                                                    Collect Package / Subscription Payment
+                                                </span>
                                             </label>
-                                            <select
-                                                value={paymentMethod}
-                                                onChange={(e) => setPaymentMethod(e.target.value as any)}
-                                                className="w-full text-xs rounded-lg border border-slate-200 p-2 focus:border-teal-500"
-                                            >
-                                                <option value="cash">Cash</option>
-                                                <option value="gcash">GCash / e-Wallet</option>
-                                                <option value="card">Credit / Debit Card</option>
-                                                <option value="bank_transfer">Bank Transfer</option>
-                                                <option value="other">Other / HMO</option>
-                                            </select>
+                                            <span className="text-xs font-mono font-bold text-emerald-800">
+                                                Remaining: ₱{packageBalance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                            </span>
                                         </div>
-                                        <div>
-                                            <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                                                Reference / Auth #
-                                            </label>
-                                            <input
-                                                type="text"
-                                                placeholder="e.g. GCash Ref / Approval"
-                                                value={referenceNumber}
-                                                onChange={(e) => setReferenceNumber(e.target.value)}
-                                                className="w-full text-xs font-mono rounded-lg border border-slate-200 p-2 focus:border-teal-500"
-                                            />
+                                        <p className="text-[11px] text-slate-600">
+                                            Package: <strong>{activePackage?.package_name || activePackage?.name || 'Clinic Package'}</strong>
+                                        </p>
+
+                                        {recordPackagePayment && (
+                                            <div className="pt-2">
+                                                <label className="block text-[10px] font-bold uppercase text-emerald-800 mb-1">
+                                                    Package Installment Amount (₱) *
+                                                </label>
+                                                <input
+                                                    type="number"
+                                                    step="0.01"
+                                                    min="0.01"
+                                                    max={packageBalance > 0 ? packageBalance : undefined}
+                                                    required={recordPackagePayment}
+                                                    value={packagePaymentAmount}
+                                                    onChange={(e) => setPackagePaymentAmount(e.target.value)}
+                                                    className="w-full text-xs font-mono font-bold rounded-lg border border-emerald-200 p-2 focus:border-emerald-500 bg-white"
+                                                />
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
+
+                                {/* Payment Method & Reference (If either treatment or package payment is selected) */}
+                                {(recordPaymentNow || recordPackagePayment) && (
+                                    <div className="pt-2 space-y-3 border-t border-slate-200/80">
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                            <div>
+                                                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                                                    Tender Method *
+                                                </label>
+                                                <select
+                                                    value={paymentMethod}
+                                                    onChange={(e) => setPaymentMethod(e.target.value as any)}
+                                                    className="w-full text-xs rounded-lg border border-slate-200 p-2 focus:border-teal-500 bg-white"
+                                                >
+                                                    <option value="cash">Cash</option>
+                                                    <option value="gcash">GCash / e-Wallet</option>
+                                                    <option value="card">Credit / Debit Card</option>
+                                                    <option value="bank_transfer">Bank Transfer</option>
+                                                    <option value="other">Other / HMO</option>
+                                                </select>
+                                            </div>
+                                            <div>
+                                                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                                                    Reference / Auth #
+                                                </label>
+                                                <input
+                                                    type="text"
+                                                    placeholder="e.g. GCash Ref / Approval"
+                                                    value={referenceNumber}
+                                                    onChange={(e) => setReferenceNumber(e.target.value)}
+                                                    className="w-full text-xs font-mono rounded-lg border border-slate-200 p-2 focus:border-teal-500 bg-white"
+                                                />
+                                            </div>
+                                        </div>
+
+                                        {/* Total Collected Banner */}
+                                        <div className="p-2.5 rounded-lg bg-teal-50 border border-teal-200 flex items-center justify-between">
+                                            <span className="text-xs font-bold text-teal-900">
+                                                Total Collected at Checkout:
+                                            </span>
+                                            <span className="text-sm font-mono font-bold text-teal-800">
+                                                ₱{((recordPaymentNow ? parseFloat(paymentAmount) || 0 : 0) + (recordPackagePayment ? parseFloat(packagePaymentAmount) || 0 : 0)).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                            </span>
                                         </div>
                                     </div>
                                 )}

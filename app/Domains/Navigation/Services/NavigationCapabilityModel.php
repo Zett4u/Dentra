@@ -231,6 +231,7 @@ class NavigationCapabilityModel
 
         $isWorkforce = in_array($effectiveRole, ['org_owner', 'admin', 'branch_admin', 'doctor', 'staff'], true);
         $isAdminRole = in_array($effectiveRole, ['org_owner', 'admin', 'branch_admin'], true);
+        $isTenantWideAdminRole = in_array($effectiveRole, ['org_owner', 'admin'], true);
         $isVerifiedDentist = ($effectiveRole === 'doctor')
             && $user->isVerifiedDentist($tenantId)
             && ($branchContext === null || ! $branchContext->isOrgAdminBypass());
@@ -247,10 +248,24 @@ class NavigationCapabilityModel
             ? $user->getActiveBranchMembership($tenantId, $branchContext->getBranchId())
             : null;
         $effectivePreset = $branchMembership?->operational_preset ?: $membership?->operational_preset;
-        $isReceptionEligible = in_array($effectiveRole, ['staff', 'admin', 'org_owner', 'branch_admin'], true)
-            || ($effectiveRole === 'doctor' && $effectivePreset === 'all_in_one');
+
+        $tenantOperationsMode = $tenantContext?->getOperationsMode()
+            ?: ($tenantContext?->getTenant()?->operations_mode ?? 'team_based');
+        $branchOperationsMode = $branchContext?->getOperationsMode();
+        $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited')
+            ? $branchOperationsMode
+            : $tenantOperationsMode;
+
+        // In Team-Based mode, administrators focus strictly on administration and do not enter Reception or DCC.
+        // In Solo Practice mode, administrators have an explicit operational override to access Reception and DCC.
+        $adminCanSeeReception = ($effectiveMode === 'solo_practice');
+        $adminCanSeeDcc = ($effectiveMode === 'solo_practice');
+
+        $isReceptionEligible = ($effectiveRole === 'staff')
+            || ($isAdminRole && $adminCanSeeReception);
         $canReadQueue = $isReceptionEligible && ($canManageQueue || ($isReadOnly && $can('queue.view')));
-        $canReadClinical = $can('clinical_records.read') || $can('visits.open');
+        $canReadClinical = ($effectiveRole === 'doctor' && ($can('clinical_records.read') || $can('visits.open')))
+            || ($isAdminRole && $adminCanSeeDcc && ($can('clinical_records.read') || $can('visits.open')));
         $canReadBilling = $can('billing.view') || $can('billing.write') || $can('billing.process_payment');
         $canReadFollowUp = $canReadAppointments || $can('reminders.manage') || ($isReadOnly && $isWorkforce && $can('patients.view'));
         $canReadAdmin = $isAdminRole || $can('settings.manage') || $can('users.manage') || $can('branches.manage') || $can('data.export');
@@ -272,6 +287,7 @@ class NavigationCapabilityModel
             'subscription_state' => $subState->value,
             'plan_code' => $planCode,
             'version' => (int) ($effectiveAccess->getVersion() ?? 0),
+            'operations_mode' => $effectiveMode,
             'entitlements' => $normalizedEntitlements,
             'role' => $effectiveRole,
             'branch_role' => $branchRole,
@@ -294,9 +310,9 @@ class NavigationCapabilityModel
                 'canUpdate' => $isOperational && ($can('patients.edit') || $can('appointments.reschedule') || $can('billing.write')),
                 'canSend' => $isOperational && ($can('reminders.email') || $can('reminders.manage') || $can('billing.write') || $can('billing.process_payment')),
                 'canVoid' => $isOperational && $can('billing.void_invoice'),
-                'canCreatePackage' => $isOperational && $can('billing.write'),
-                'canEditPackage' => $isOperational && $can('billing.write'),
-                'canArchivePackage' => $isOperational && $can('billing.write'),
+                'canCreatePackage' => $isOperational && $isTenantWideAdminRole && $can('billing.write'),
+                'canEditPackage' => $isOperational && $isTenantWideAdminRole && $can('billing.write'),
+                'canArchivePackage' => $isOperational && $isTenantWideAdminRole && $can('billing.write'),
                 'canCreatePatient' => $isOperational && $can('patients.create'),
                 'canEditPatient' => $isOperational && $can('patients.edit'),
                 'canCreateAppointment' => $isOperational && $can('appointments.create'),
@@ -328,7 +344,8 @@ class NavigationCapabilityModel
                 'followup_manage' => $isOperational && ($can('reminders.manage') || $can('appointments.manage_status') || $can('clinical_records.write')),
                 'followup_send' => $isOperational && ($can('reminders.email') || $can('reminders.manage')),
                 'packages_view' => $canReadBilling,
-                'packages_manage' => $isOperational && $can('billing.write'),
+                'packages_manage' => $isOperational && $isTenantWideAdminRole && $can('billing.write'),
+                'package_catalog_manage' => $isOperational && $isTenantWideAdminRole,
                 'billing_view' => $canReadBilling,
                 'billing_create' => $isOperational && $can('billing.write'),
                 'billing_payment' => $isOperational && $can('billing.process_payment'),
@@ -344,7 +361,10 @@ class NavigationCapabilityModel
                 'calendar' => $canReadAppointments,
                 'follow_up' => $canReadFollowUp,
                 'patients' => $canReadPatients,
+                // `packages` = patient-facing package information (enrollment, balances) — billing-capability based.
                 'packages' => $canReadBilling,
+                // `package_management` = administrator-only "Clinic Packages & Services" console (package + service fee catalog).
+                'package_management' => $isTenantWideAdminRole,
                 'billing' => $canReadBilling,
                 'admin' => $canReadAdmin,
                 'audit' => $canReadAudit,

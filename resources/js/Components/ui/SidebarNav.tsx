@@ -25,6 +25,7 @@ import {
     X,
     MapPin,
     Shield,
+    Download,
 } from 'lucide-react';
 import { SidebarTooltip } from './SidebarTooltip';
 
@@ -96,6 +97,7 @@ function getNavIcon(item: SidebarNavItem, active: boolean) {
 
     switch (item.id) {
         case 'home':
+        case 'admin-overview':
             return <Home className={iconClass} aria-hidden="true" />;
         case 'dashboard':
             return <LayoutDashboard className={iconClass} aria-hidden="true" />;
@@ -110,9 +112,11 @@ function getNavIcon(item: SidebarNavItem, active: boolean) {
         case 'patient-records':
             return <Users className={iconClass} aria-hidden="true" />;
         case 'clinic-packages':
+        case 'clinic-packages-services':
             return <Package className={iconClass} aria-hidden="true" />;
         case 'billing':
             return <CreditCard className={iconClass} aria-hidden="true" />;
+        case 'admin-workforce':
         case 'admin-team':
         case 'admin-staff':
             return <UserCheck className={iconClass} aria-hidden="true" />;
@@ -126,6 +130,8 @@ function getNavIcon(item: SidebarNavItem, active: boolean) {
             return <ShieldCheck className={iconClass} aria-hidden="true" />;
         case 'admin-reports':
             return <FileBarChart className={iconClass} aria-hidden="true" />;
+        case 'admin-exports':
+            return <Download className={iconClass} aria-hidden="true" />;
         case 'admin-settings':
             return <Settings className={iconClass} aria-hidden="true" />;
         case 'admin-audit':

@@ -50,8 +50,7 @@ class StaffDashboardController extends Controller
         $branchMembership = $user->getActiveBranchMembership($tenantId, $branchId);
         $effectiveRole = $membership?->role ?? $tenantContext->getRole();
         $effectivePreset = $branchMembership?->operational_preset ?: $membership?->operational_preset;
-        $isReceptionEligible = in_array($effectiveRole, ['staff', 'admin', 'org_owner', 'branch_admin'], true)
-            || ($effectiveRole === 'doctor' && $effectivePreset === 'all_in_one');
+        $isReceptionEligible = in_array($effectiveRole, ['staff', 'admin', 'org_owner', 'branch_admin'], true);
 
         if (! $canManageQueue && ! ($isReadOnly && $canViewQueue && $isReceptionEligible)) {
             abort(403, 'UNAUTHORIZED_RECEPTION: Reception & Queue access required.');
@@ -101,7 +100,7 @@ class StaffDashboardController extends Controller
             ->orderByRaw("FIELD(status, 'current', 'waiting', 'pending', 'done', 'cancelled')")
             ->orderBy('queue_number', 'asc')
             ->get()
-            ->map(function (QueueTicket $qt) {
+            ->map(function (QueueTicket $qt) use ($timezone) {
                 return [
                     'id' => (int) $qt->id,
                     'queue_code' => $qt->queue_code,
@@ -109,9 +108,9 @@ class StaffDashboardController extends Controller
                     'status' => $qt->status,
                     'queue_type' => $qt->queue_type,
                     'is_walk_in' => (bool) $qt->is_walk_in,
-                    'check_in_time' => $qt->check_in_time ? $qt->check_in_time->format('h:i A') : null,
-                    'started_at' => $qt->started_at ? $qt->started_at->format('h:i A') : null,
-                    'completed_time' => $qt->completed_time ? $qt->completed_time->format('h:i A') : null,
+                    'check_in_time' => \App\Support\ClinicTimezone::formatInstant($qt->check_in_time, 'h:i A', $timezone),
+                    'started_at' => \App\Support\ClinicTimezone::formatInstant($qt->started_at, 'h:i A', $timezone),
+                    'completed_time' => \App\Support\ClinicTimezone::formatInstant($qt->completed_time, 'h:i A', $timezone),
                     'patient_id' => (int) $qt->patient_id,
                     'patient_name' => $qt->patient ? trim("{$qt->patient->first_name} {$qt->patient->last_name}") : 'Unknown',
                     'patient_phone' => $qt->patient?->phone,

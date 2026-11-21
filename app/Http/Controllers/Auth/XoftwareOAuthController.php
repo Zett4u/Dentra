@@ -161,6 +161,13 @@ class XoftwareOAuthController extends Controller
                 $request->session()->put('active_branch_id', (int) $membership->primary_branch_id);
             }
 
+            $intended = $request->session()->get('url.intended');
+            if ($intended && is_string($intended)) {
+                if (in_array($membership->role, ['staff', 'doctor'], true) && (str_starts_with($intended, '/app/foundation') || str_starts_with($intended, '/app/admin'))) {
+                    $request->session()->forget('url.intended');
+                }
+            }
+
             return redirect()->intended(route('home'));
         }
 
@@ -387,14 +394,18 @@ class XoftwareOAuthController extends Controller
         if ($intendedUrl && is_string($intendedUrl) && str_starts_with($intendedUrl, '/app/') && ! str_starts_with($intendedUrl, '//')) {
             $isAuthorizedForIntended = match ($role) {
                 'org_owner', 'admin', 'branch_admin' => true,
-                'doctor' => ! str_starts_with($intendedUrl, '/app/admin/'),
-                'staff' => ! str_starts_with($intendedUrl, '/app/admin/'),
+                'doctor' => ! str_starts_with($intendedUrl, '/app/admin/') && ! str_starts_with($intendedUrl, '/app/foundation'),
+                'staff' => ! str_starts_with($intendedUrl, '/app/admin/') && ! str_starts_with($intendedUrl, '/app/foundation'),
                 default => false,
             };
 
             if ($isAuthorizedForIntended) {
                 return redirect($intendedUrl);
             }
+        }
+
+        if (\App\Http\Controllers\Web\FrontendFoundationController::isMobileDevice($request)) {
+            return redirect()->route('app.home');
         }
 
         // Redirect to role-appropriate workspace default (Strict Fail-Closed)

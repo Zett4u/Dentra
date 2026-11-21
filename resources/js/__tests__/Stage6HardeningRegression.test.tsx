@@ -240,6 +240,66 @@ describe('Stage 6 Hardening Frontend Regression Suite (FE-S6-01..12 & REQ-MODA-1
         expect(screen.getByText('Patient 11')).toBeInTheDocument();
     });
 
+    it('FE-STAFF-QUEUE-01: Walk-ins and waiting patients have Reassign/Cancel and omit Check In; In-Consultation patients omit Check In/Cancel', () => {
+        const appointments: any = [
+            {
+                id: 101,
+                time_display: 'Arrived 04:50 AM',
+                scheduling_type: 'walk_in',
+                status: 'current',
+                patient_id: 201,
+                patient_name: 'Maria Santos',
+                dentist_name: 'Dr. David Domingo',
+                has_active_ticket: true,
+                ticket: { id: 501, queue_code: 'W-01', status: 'current', patient_name: 'Maria Santos', dentist_user_id: 1, dentist_name: 'Dr. David Domingo' },
+            },
+            {
+                id: 102,
+                time_display: 'Arrived 02:14 AM',
+                scheduling_type: 'walk_in',
+                status: 'waiting',
+                patient_id: 202,
+                patient_name: 'Carlos Reyes',
+                dentist_name: 'Dr. Elena Santos',
+                has_active_ticket: true,
+                ticket: { id: 502, queue_code: 'W-02', status: 'waiting', patient_name: 'Carlos Reyes', dentist_user_id: 2, dentist_name: 'Dr. Elena Santos' },
+            },
+            {
+                id: 103,
+                time_display: '10:00 AM',
+                scheduling_type: 'scheduled',
+                status: 'confirmed',
+                patient_id: 203,
+                patient_name: 'Ana Ramos',
+                dentist_name: 'Dr. David Domingo',
+                has_active_ticket: false,
+            },
+        ];
+
+        render(
+            <StaffDashboard
+                metrics={{ waiting: 1, current: 1, confirmed: 1, done: 0 }}
+                queueTickets={([
+                    { id: 501, queue_code: 'W-01', status: 'current', patient_name: 'Maria Santos', dentist_user_id: 1, dentist_name: 'Dr. David Domingo', patient_id: 201, appointment_id: 101 },
+                    { id: 502, queue_code: 'W-02', status: 'waiting', patient_name: 'Carlos Reyes', dentist_user_id: 2, dentist_name: 'Dr. Elena Santos', patient_id: 202, appointment_id: 102 },
+                ] as any)}
+                appointments={appointments}
+                dentists={([{ id: 1, name: 'Dr. David Domingo', specialization: 'General' }, { id: 2, name: 'Dr. Elena Santos', specialization: 'Prosthodontics' }] as any)}
+                branch={{ id: 1, name: 'Makati Main' }}
+                currentDate="2026-11-21"
+                isReadOnly={false}
+            />
+        );
+
+        // Walk-in Carlos Reyes (waiting): has Reassign and Cancel, NEVER Check In
+        expect(screen.getByRole('button', { name: /Reassign/i })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /Cancel/i })).toBeInTheDocument();
+
+        // Scheduled Ana Ramos: has Check In (and ONLY Ana Ramos has Check In)
+        const checkInButtons = screen.getAllByRole('button', { name: /^Check In$/i });
+        expect(checkInButtons).toHaveLength(1);
+    });
+
     it('FE-S6-07 & PERF-03: DCC CommandCenter shows readonly banner, disables mutating controls, and attaches calendar.changed listener', () => {
         const props: any = {
             doctor: { id: 1, name: 'Dr. Chebed', specialization: 'General', queue_status: 'available' },
@@ -390,11 +450,9 @@ describe('Stage 6 Hardening Frontend Regression Suite (FE-S6-01..12 & REQ-MODA-1
         expect(screen.getByTestId('invoice-status-badge')).toHaveTextContent(/Voided/i);
         expect(screen.queryByTestId('open-payment-modal-btn')).not.toBeInTheDocument();
 
-        global.fetch = vi.fn().mockResolvedValueOnce({
-            ok: false,
-            status: 422,
-            json: async () => ({ message: 'Package is currently applied to active patients.' }),
-        }) as any;
+        (axios.post as any).mockRejectedValueOnce({
+            response: { data: { message: 'Package is currently applied to active patients.' } },
+        });
 
         render(
             <BillingPackages

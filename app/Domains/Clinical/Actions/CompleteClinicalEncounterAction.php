@@ -176,6 +176,57 @@ class CompleteClinicalEncounterAction
                 }
             }
 
+            // Apply subscription / package payment if recorded directly in completion modal
+            $packagePaymentRecord = null;
+            $pkgPaymentAmount = 0.0;
+            $patientPackage = null;
+            if (! empty($data['package_payment_amount']) && (float) $data['package_payment_amount'] > 0) {
+                $requestedPkgAmount = round((float) $data['package_payment_amount'], 2);
+                $packageQuery = \App\Models\PatientPackage::where('tenant_id', $visit->tenant_id)
+                    ->where('patient_id', $visit->patient_id)
+                    ->where('status', 'ACTIVE');
+
+                if (! empty($data['patient_package_id'])) {
+                    $packageQuery->where('id', (int) $data['patient_package_id']);
+                }
+
+                $patientPackage = $packageQuery->lockForUpdate()->first();
+
+                if ($patientPackage) {
+                    $pkgBalance = (float) $patientPackage->remaining_balance;
+                    $actualPkgPay = min($requestedPkgAmount, $pkgBalance);
+
+                    if ($actualPkgPay > 0) {
+                        $newPkgBal = max(0.00, round($pkgBalance - $actualPkgPay, 2));
+
+                        $packagePaymentRecord = \App\Models\PackagePayment::create([
+                            'tenant_id' => $visit->tenant_id,
+                            'branch_id' => $visit->branch_id,
+                            'patient_package_id' => $patientPackage->id,
+                            'amount_paid' => $actualPkgPay,
+                            'previous_balance' => $pkgBalance,
+                            'new_balance' => $newPkgBal,
+                            'status' => 'completed',
+                            'payment_date' => $nowBranch->toDateString(),
+                            'recorded_by_user_id' => $actor->id,
+                            'payment_method' => $data['payment_method'] ?? 'cash',
+                            'remarks' => 'Collected during clinical encounter completion #' . $visit->id,
+                            'visit_id' => $visit->id,
+                        ]);
+
+                        $patientPackage->remaining_balance = $newPkgBal;
+                        if ($newPkgBal <= 0.001) {
+                            $patientPackage->status = 'COMPLETED';
+                        }
+                        $patientPackage->save();
+
+                        $pkgPaymentAmount = $actualPkgPay;
+                        $totalBilled += $actualPkgPay;
+                        $totalPaid += $actualPkgPay;
+                    }
+                }
+            }
+
             $balanceDue = max(0, $totalBilled - $totalPaid);
 
             // Sign any unsigned ledger rows for this visit
@@ -355,11 +406,22 @@ class CompleteClinicalEncounterAction
             }
 
             // 6. Gate C Domain Invariant & S1-11.1 Formal Invoicing Engine
-            // Compile formal BIR-compliant invoice (INV-YYYYMMDD-XXXX) from treatment ledger
+            // Compile formal BIR-compliant invoice (INV-YYYYMMDD-XXXX) from treatment ledger and package installment
             $invoice = $this->createInvoiceAction->execute($lockedVisit, $actor, [
                 'payment_method' => $data['payment_method'] ?? 'cash',
                 'reference_number' => $data['reference_number'] ?? null,
+                'package_payment' => $packagePaymentRecord ? [
+                    'id' => $packagePaymentRecord->id,
+                    'patient_package_id' => $packagePaymentRecord->patient_package_id,
+                    'package_name' => $patientPackage?->package?->package_name ?? 'Treatment Package',
+                    'amount' => $pkgPaymentAmount,
+                ] : null,
             ]);
+
+            if ($packagePaymentRecord && $invoice) {
+                $packagePaymentRecord->invoice_id = $invoice->id;
+                $packagePaymentRecord->save();
+            }
 
             $receiptNumber = $invoice->invoice_number;
             $showReceipt = ($totalPaid > 0.001);
@@ -534,6 +596,18 @@ class CompleteClinicalEncounterAction
                     'net_fee' => $net,
                     'paid_amount' => (float) $row->paid_amount,
                     'balance' => $bal,
+                ];
+            }
+
+            if ($packagePaymentRecord && $pkgPaymentAmount > 0) {
+                $receiptItems[] = [
+                    'tooth_number' => null,
+                    'procedure_name' => ($patientPackage?->package?->package_name ?? 'Treatment Package') . ' (Installment)',
+                    'base_fee' => $pkgPaymentAmount,
+                    'discount_amount' => 0.0,
+                    'net_fee' => $pkgPaymentAmount,
+                    'paid_amount' => $pkgPaymentAmount,
+                    'balance' => 0.0,
                 ];
             }
 

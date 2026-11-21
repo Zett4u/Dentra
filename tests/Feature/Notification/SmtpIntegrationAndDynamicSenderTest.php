@@ -311,6 +311,8 @@ class SmtpIntegrationAndDynamicSenderTest extends TestCase
         $resp = $this->postJson('/app/foundation/branches', [
             'name' => 'Suburban Express',
             'slug' => 'suburban-express-'.uniqid(),
+            'address' => '123 Suburban Ave, Quezon City',
+            'phone' => '+63 2 8123 4567',
             'reply_to_email' => 'suburban@smilecraft.test',
         ]);
         $resp->assertOk();

@@ -10,7 +10,7 @@ interface DataExportAuthorization
     /**
      * Determine if a user is authorized to initiate a clinic data export.
      */
-    public function canRequestExport(User $user, int $tenantId): bool;
+    public function canRequestExport(User $user, int $tenantId, string $scope = 'business', ?int $branchId = null): bool;
 
     /**
      * Determine if a user is authorized to download a generated export archive.

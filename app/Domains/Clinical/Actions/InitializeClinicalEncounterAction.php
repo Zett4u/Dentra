@@ -68,8 +68,14 @@ class InitializeClinicalEncounterAction
         // Only licensed dentists (or an org_owner/admin who also holds a verified DentistProfile in this tenant)
         // may access the clinical encounter workspace. Non-practitioner owners/admins, receptionists/staff,
         // patients, and platform operators are forbidden.
+        $tenantOperationsMode = $tenantCtx->getOperationsMode();
+        $branchOperationsMode = $branchCtx?->getOperationsMode();
+        $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
+        $isSoloAdminOverride = ($effectiveMode === 'solo_practice' && in_array($actorRole, ['org_owner', 'admin', 'branch_admin'], true));
+
         $dentistProfile = $actor->getDentistProfile($tenantId);
         $isAuthorizedClinician = $actorRole === 'doctor'
+            || $isSoloAdminOverride
             || (in_array($actorRole, ['org_owner', 'admin', 'branch_admin'], true) && $dentistProfile && $dentistProfile->isVerified());
 
         if (! $isAuthorizedClinician) {
@@ -167,12 +173,10 @@ class InitializeClinicalEncounterAction
         $odontogramAction = new GetPatientOdontogramAction();
         $odontogramData = $odontogramAction->execute($visit->patient_id, $tenantId);
 
-        // Resolve clinic-selectable default chart mode ('digital_index_card', 'odontogram', 'split')
-        $tenant = \App\Models\Tenant::find($tenantId);
-        $defaultClinicalChart = $tenant?->default_clinical_chart ?? 'split';
-        if (! in_array($defaultClinicalChart, ['digital_index_card', 'odontogram', 'split'], true)) {
-            $defaultClinicalChart = 'split';
-        }
+        // The Digital Index Card is the only supported clinical workspace presentation. Any legacy
+        // `tenants.default_clinical_chart` value ('odontogram' | 'split' | ...) is intentionally ignored (never read),
+        // so a stale preference can never open an unsupported view. Historical odontogram data is preserved untouched.
+        $defaultClinicalChart = 'digital_index_card';
 
         // Previous outstanding balance before this visit
         $prevNet = max(0, (float) $patientHistoryLedger->sum('fee') - (float) $patientHistoryLedger->sum('discount_amount'));
@@ -212,8 +216,8 @@ class InitializeClinicalEncounterAction
                     'is_current' => (int) $pastVisit->id === (int) $visit->id,
                     'visit_type' => $pastVisit->visit_type,
                     'status' => $pastVisit->status,
-                    'started_at' => $pastVisit->started_at?->toIso8601String(),
-                    'completed_at' => $pastVisit->completed_at?->toIso8601String(),
+                    'started_at' => \App\Support\ClinicTimezone::toIso8601($pastVisit->started_at),
+                    'completed_at' => \App\Support\ClinicTimezone::toIso8601($pastVisit->completed_at),
                     'chief_complaint' => $pastVisit->chief_complaint,
                     'clinical_summary' => $pastVisit->clinical_summary,
                     'doctor_name' => $pastVisit->treatingDoctor
@@ -305,7 +309,7 @@ class InitializeClinicalEncounterAction
                 'file_size' => (int) $att->file_size,
                 'mime_type' => $att->mime_type,
                 'view_url' => route('app.clinical.attachments.show', ['visit' => $att->visit_id, 'attachment' => $att->id]),
-                'uploaded_at' => $att->created_at?->toIso8601String(),
+                'uploaded_at' => \App\Support\ClinicTimezone::toIso8601($att->created_at),
             ])
             ->values()
             ->all();
@@ -333,8 +337,8 @@ class InitializeClinicalEncounterAction
                 'branch_id' => $visit->branch_id,
                 'status' => $visit->status,
                 'visit_type' => $visit->visit_type,
-                'started_at' => $visit->started_at?->toIso8601String(),
-                'completed_at' => $visit->completed_at?->toIso8601String(),
+                'started_at' => \App\Support\ClinicTimezone::toIso8601($visit->started_at),
+                'completed_at' => \App\Support\ClinicTimezone::toIso8601($visit->completed_at),
                 'chief_complaint' => $visit->chief_complaint,
                 'clinical_summary' => $visit->clinical_summary,
                 'notes' => $visit->notes,
@@ -384,12 +388,12 @@ class InitializeClinicalEncounterAction
                 'ticket_number' => $visit->queueTicket->ticket_number,
                 'status' => $visit->queueTicket->status,
                 'is_walk_in' => (bool) $visit->queueTicket->is_walk_in,
-                'checkin_time' => $visit->queueTicket->checkin_time?->toIso8601String(),
+                'checkin_time' => \App\Support\ClinicTimezone::toIso8601($visit->queueTicket->checkin_time),
             ] : null,
             'appointment' => $visit->appointment ? [
                 'id' => $visit->appointment->id,
-                'scheduled_start_at' => $visit->appointment->scheduled_start_at?->toIso8601String(),
-                'scheduled_end_at' => $visit->appointment->scheduled_end_at?->toIso8601String(),
+                'scheduled_start_at' => \App\Support\ClinicTimezone::wallClockToIso8601($visit->appointment->scheduled_start_at),
+                'scheduled_end_at' => \App\Support\ClinicTimezone::wallClockToIso8601($visit->appointment->scheduled_end_at),
                 'service_name' => $visit->appointment->purpose ?? $visit->appointment->service_name ?? 'Consultation',
                 'purpose' => $visit->appointment->purpose ?? 'Consultation',
             ] : null,
@@ -400,7 +404,7 @@ class InitializeClinicalEncounterAction
                 'assessment' => $note->assessment ?? '',
                 'plan' => $note->plan ?? '',
                 'is_locked' => (bool) $note->is_locked,
-                'locked_at' => $note->locked_at?->toIso8601String(),
+                'locked_at' => \App\Support\ClinicTimezone::toIso8601($note->locked_at),
                 'signed_by_name' => $note->is_locked && $signerUser ? User::formatDoctorName($signerUser) : null,
                 'signed_by_license' => $signerProfile?->license_number,
                 'version' => $note->version,
@@ -408,7 +412,7 @@ class InitializeClinicalEncounterAction
                     'id' => $a->id,
                     'amendment_text' => $a->amendment_text,
                     'reason' => $a->reason,
-                    'signed_at' => $a->signed_at?->toIso8601String(),
+                    'signed_at' => \App\Support\ClinicTimezone::toIso8601($a->signed_at),
                     'doctor_name' => $a->doctor?->name ?? 'Attending Dentist',
                 ])->values()->all(),
             ],
@@ -421,7 +425,7 @@ class InitializeClinicalEncounterAction
                 'file_size' => $att->file_size,
                 'mime_type' => $att->mime_type,
                 'view_url' => route('app.clinical.attachments.show', ['visit' => $visit->id, 'attachment' => $att->id]),
-                'uploaded_at' => $att->created_at?->toIso8601String(),
+                'uploaded_at' => \App\Support\ClinicTimezone::toIso8601($att->created_at),
                 'uploader_name' => $att->uploader?->name,
             ])->values()->all(),
             'ledger' => [
@@ -446,7 +450,7 @@ class InitializeClinicalEncounterAction
                     'previous_balance' => round((float) ($r->previous_balance ?? $previousBalance), 2),
                     'remarks' => $r->remarks ?? $visit->clinical_summary ?? '',
                     'source' => ($r->created_at && $r->created_at->lt('2026-10-01')) ? 'legacy_v1' : 'v2_cloud',
-                    'created_at' => $r->created_at?->toIso8601String(),
+                    'created_at' => \App\Support\ClinicTimezone::toIso8601($r->created_at),
                 ])->values()->all(),
                 'visit_totals' => [
                     'fee' => round($visitFee, 2),
@@ -476,7 +480,7 @@ class InitializeClinicalEncounterAction
                     'previous_balance' => round((float) ($r->previous_balance ?? 0), 2),
                     'remarks' => $r->remarks ?? $r->visit?->clinical_summary ?? 'Routine consultation',
                     'source' => ($r->created_at && $r->created_at->lt('2026-10-01')) ? 'legacy_v1' : 'v2_cloud',
-                    'created_at' => $r->created_at?->toIso8601String(),
+                    'created_at' => \App\Support\ClinicTimezone::toIso8601($r->created_at),
                 ])->values()->all(),
                 'patient_balance_summary' => [
                     'previous_balance' => round($previousBalance, 2),
@@ -487,6 +491,11 @@ class InitializeClinicalEncounterAction
                     'running_balance' => round($runningBalance, 2),
                 ],
                 'edit_logs' => $editLogs,
+                'procedure_templates' => app(GetProcedureTemplatesAction::class)->execute(
+                    tenantId: $tenantId,
+                    doctorId: $visit->treating_doctor_id ? (int) $visit->treating_doctor_id : null,
+                    branchId: $branchId > 0 ? $branchId : null
+                ),
             ],
             'odontogram' => $odontogramData,
             'patient_history' => [

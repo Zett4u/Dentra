@@ -10,8 +10,7 @@ import { DEFAULT_PAGE_SIZE_OPTIONS, TablePagination } from '@/Components/ui/Tabl
 import { TableToolbar } from '@/Components/ui/TableToolbar';
 import { Pencil, Archive } from 'lucide-react';
 import type { SharedInertiaProps } from '@/types/inertia';
-import { extractAxiosError, safeJson } from '@/lib/httpErrors';
-import { getCsrfToken } from '@/lib/csrf';
+import { extractAxiosError } from '@/lib/httpErrors';
 import { formatPeso } from '@/lib/formatPeso';
 import { useIsMobile } from '@/hooks/useIsMobile';
 
@@ -53,7 +52,25 @@ interface PackagesProps {
     canManagePackages?: boolean;
 }
 
-export default function Packages({ packages, filters, isReadOnly, canManagePackages }: PackagesProps) {
+interface ClinicPackagesPanelProps extends PackagesProps {
+    /** Inertia URL used for filter/search/pagination visits. */
+    listingUrl?: string;
+    /** Extra query params preserved on every listing visit (e.g. `{ tab: 'packages' }`). */
+    listingParams?: Record<string, string>;
+}
+
+/**
+ * Package management panel (canonical package CRUD UI). Rendered inside the unified administrator-only
+ * "Clinic Packages & Services" console and, for backward compatibility, by the standalone Packages page.
+ */
+export function ClinicPackagesPanel({
+    packages,
+    filters,
+    isReadOnly,
+    canManagePackages,
+    listingUrl = '/app/billing/packages',
+    listingParams = {},
+}: ClinicPackagesPanelProps) {
     const pageProps = (typeof InertiaReact.usePage === 'function' ? InertiaReact.usePage<SharedInertiaProps>()?.props : null) ?? ({} as Partial<SharedInertiaProps>);
     const effectiveAccess = pageProps.effectiveAccess ?? pageProps.navigation?.effective_access ?? null;
     const resolvedReadOnly =
@@ -112,8 +129,9 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
         setStatusFilter(newStatus);
         setPaymentTypeFilter(newType);
         router.get(
-            '/app/billing/packages',
+            listingUrl,
             {
+                ...listingParams,
                 search: resolvedSearch || undefined,
                 status: newStatus !== 'ALL' ? newStatus : undefined,
                 payment_type: newType !== 'ALL' ? newType : undefined,
@@ -126,8 +144,9 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
     const handleSearchSubmit = (nextSearch?: string) => {
         const resolvedSearch = nextSearch !== undefined ? nextSearch : search;
         router.get(
-            '/app/billing/packages',
+            listingUrl,
             {
+                ...listingParams,
                 search: resolvedSearch || undefined,
                 status: statusFilter !== 'ALL' ? statusFilter : undefined,
                 payment_type: paymentTypeFilter !== 'ALL' ? paymentTypeFilter : undefined,
@@ -406,6 +425,7 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
     const packagesToolbar = (
         <TableToolbar
             embedded
+            testId="packages-toolbar"
             search={{
                 value: search,
                 onChange: setSearch,
@@ -419,6 +439,29 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                 setSearch('');
                 handleFilterChange('ALL', 'ALL', '');
             }}
+            actions={
+                canMutate ? (
+                    <button
+                        type="button"
+                        data-testid="btn-create-clinic-package"
+                        data-sidebar-action="create-package-btn"
+                        onClick={openCreateModal}
+                        className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-[44px] md:min-h-9 bg-[#0d9488] hover:bg-[#0f766e] text-white font-bold text-xs rounded-xl shadow-xs transition-all active:scale-95 cursor-pointer whitespace-nowrap"
+                    >
+                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+                        </svg>
+                        <span>Create Package</span>
+                    </button>
+                ) : (
+                    <span
+                        data-testid="packages-readonly-badge"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 border border-slate-200 text-slate-700 text-xs font-semibold whitespace-nowrap"
+                    >
+                        Historical Read-Only View
+                    </span>
+                )
+            }
         >
             {/* Status Filter */}
             <div className="inline-flex p-1 bg-slate-100 rounded-lg border border-slate-200 text-xs">
@@ -460,8 +503,9 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
 
     const packagesPaginationInertia = useMemo(
         () => ({
-            url: '/app/billing/packages',
+            url: listingUrl,
             params: {
+                ...listingParams,
                 search: search || undefined,
                 status: statusFilter !== 'ALL' ? statusFilter : undefined,
                 payment_type: paymentTypeFilter !== 'ALL' ? paymentTypeFilter : undefined,
@@ -470,56 +514,11 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
             preserveScroll: true,
             replace: true,
         }),
-        [search, statusFilter, paymentTypeFilter]
+        [search, statusFilter, paymentTypeFilter, listingUrl, listingParams]
     );
 
     return (
-        <AppShellLayout activeSection="packages" title="Clinic Packages & Installment Plans">
-            <Head title="Clinic Packages & Amortization Plans — DENTRA" />
-
-            {/* Header */}
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs text-[#122a50] mb-6">
-                <div className="p-5 sm:p-6 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-                    <div>
-                        <div className="flex items-center gap-2">
-                            <span className="text-[#0d9488] font-bold tracking-widest text-xs uppercase">Billing &amp; Financial Operations</span>
-                            <span className="text-slate-300">•</span>
-                            <span className="text-slate-600 text-xs">Multi-Visit Treatment Contracts</span>
-                        </div>
-                        <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#122a50] mt-1">
-                            Clinic Packages & Installment Plans
-                        </h1>
-                        <p className="text-slate-600 text-xs mt-0.5">
-                            Reusable orthodontic, cosmetic, and multi-visit treatment packages with structured installment plans.
-                        </p>
-                    </div>
-
-                    <div className="flex items-center gap-3 w-full sm:w-auto">
-                        {canMutate ? (
-                            <button
-                                type="button"
-                                data-testid="btn-create-clinic-package"
-                                data-sidebar-action="create-package-btn"
-                                onClick={openCreateModal}
-                                className="inline-flex items-center justify-center gap-2 px-4 py-2 min-h-[44px] md:min-h-9 w-full sm:w-auto bg-[#0d9488] hover:bg-[#0f766e] text-white font-bold text-xs rounded-xl shadow-xs transition-all active:scale-95 cursor-pointer"
-                            >
-                                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-                                </svg>
-                                <span>Create Package</span>
-                            </button>
-                        ) : (
-                            <span
-                                data-testid="packages-readonly-badge"
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 border border-slate-200 text-slate-700 text-xs font-semibold"
-                            >
-                                Historical Read-Only View
-                            </span>
-                        )}
-                    </div>
-                </div>
-            </div>
-
+        <div data-testid="clinic-packages-panel">
             {/* Main Content */}
             <div className="w-full max-w-full min-w-0 pb-6 flex-1">
                 {!isMobile ? (
@@ -985,7 +984,15 @@ export default function Packages({ packages, filters, isReadOnly, canManagePacka
                     </div>
                 </div>
             )}
-        </AppShellLayout>
+        </div>
     );
 }
 
+export default function Packages(props: PackagesProps) {
+    return (
+        <AppShellLayout activeSection="packages" title="Clinic Packages & Installment Plans">
+            <Head title="Clinic Packages & Amortization Plans — DENTRA" />
+            <ClinicPackagesPanel {...props} />
+        </AppShellLayout>
+    );
+}

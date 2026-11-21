@@ -15,10 +15,12 @@ use App\Models\BranchMembership;
 use App\Models\ClinicalNote;
 use App\Models\ClinicalNoteAmendment;
 use App\Models\Invoice;
+use App\Models\Patient;
 use App\Models\PatientVisit;
 use App\Models\User;
 use App\Services\Audit\SecurityAuditService;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
@@ -49,6 +51,65 @@ class ClinicalWorkspaceController extends Controller
         return Inertia::render('Clinical/Workspace', [
             'encounter' => $encounter,
         ]);
+    }
+
+    /**
+     * Resolve and navigate to canonical clinical workspace encounter for a patient.
+     * Ensures Patient Records and DCC entry points converge on the same visit encounter.
+     */
+    public function resolvePatientWorkspace(Request $request, int $patient): RedirectResponse
+    {
+        $tenantContext = TenantContext::current();
+        if (! $tenantContext) {
+            abort(403, 'TENANT_CONTEXT_REQUIRED');
+        }
+        $branchContext = BranchContext::current();
+        if (! $branchContext) {
+            abort(403, 'BRANCH_ACCESS_DENIED');
+        }
+        $tenantId = (int) $tenantContext->getTenantId();
+        $branchId = (int) $branchContext->getBranchId();
+
+        $patientModel = Patient::where('id', $patient)
+            ->where('tenant_id', $tenantId)
+            ->firstOrFail();
+
+        // 1. Check for active open or in_progress visit
+        $activeVisit = PatientVisit::where('tenant_id', $tenantId)
+            ->where('patient_id', $patientModel->id)
+            ->whereIn('status', ['open', 'checked_in', 'in_progress'])
+            ->latest('id')
+            ->first();
+
+        if ($activeVisit) {
+            return redirect()->route('app.clinical.encounters.show', ['visit' => $activeVisit->id]);
+        }
+
+        // 2. Check for latest completed visit
+        $latestVisit = PatientVisit::where('tenant_id', $tenantId)
+            ->where('patient_id', $patientModel->id)
+            ->latest('id')
+            ->first();
+
+        if ($latestVisit) {
+            return redirect()->route('app.clinical.encounters.show', ['visit' => $latestVisit->id]);
+        }
+
+        // 3. Create initial clinical encounter if zero visits exist
+        $actor = $request->user();
+        $newVisit = PatientVisit::create([
+            'tenant_id' => $tenantId,
+            'branch_id' => $branchId,
+            'patient_id' => $patientModel->id,
+            'doctor_id' => $actor?->id,
+            'treating_doctor_id' => $actor?->id,
+            'status' => 'open',
+            'visit_type' => 'consultation',
+            'started_at' => now(),
+            'chief_complaint' => 'Clinical consultation',
+        ]);
+
+        return redirect()->route('app.clinical.encounters.show', ['visit' => $newVisit->id]);
     }
 
     /**
@@ -268,7 +329,9 @@ class ClinicalWorkspaceController extends Controller
             'follow_up_dentist_id' => ['nullable', 'integer'],
             'clinical_summary' => ['nullable', 'string', 'max:2000'],
             'payment_amount' => ['nullable', 'numeric', 'min:0'],
-            'payment_method' => ['nullable', 'string', 'in:cash,card,gcash,bank_transfer,other'],
+            'package_payment_amount' => ['nullable', 'numeric', 'min:0'],
+            'patient_package_id' => ['nullable', 'integer'],
+            'payment_method' => ['nullable', 'string', 'in:cash,card,credit_card,debit_card,gcash,maya,bank_transfer,other'],
             'reference_number' => ['nullable', 'string', 'max:100'],
         ]);
 

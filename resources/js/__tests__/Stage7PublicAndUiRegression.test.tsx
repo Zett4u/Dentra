@@ -155,7 +155,7 @@ describe('Stage 7 Public Website & Authenticated UI Remediation Regression Suite
             capabilities: {} as Record<string, boolean>,
             navigation: null,
         };
-        const { container } = render(
+        render(
             <LoginNotice
                 {...publicBaseProps}
                 devAuthEnabled={false}

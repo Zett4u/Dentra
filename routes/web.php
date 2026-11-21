@@ -14,6 +14,7 @@ use App\Http\Controllers\Web\ClinicalLedgerController;
 use App\Http\Controllers\Web\ClinicalOdontogramController;
 use App\Http\Controllers\Web\ClinicalWorkspaceController;
 use App\Http\Controllers\Web\ClinicPackageController;
+use App\Http\Controllers\Web\ClinicPackagesServicesController;
 use App\Http\Controllers\Web\DentistStatusController;
 use App\Http\Controllers\Web\DoctorCommandCenterController;
 use App\Http\Controllers\Web\FollowUpCenterController;
@@ -87,6 +88,8 @@ Route::post('/invitations/workforce/setup', [FrontendFoundationController::class
 
 // Authenticated Clinic Frontend Shell & Clinical Operations
 Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.access'])->prefix('app')->group(function () {
+    Route::get('/', [FrontendFoundationController::class, 'root'])->name('app.index');
+
     // Stage 8 Mobile Navigation & Command Center
     Route::get('/home', [MobileHomeController::class, 'index'])->name('app.home');
     Route::get('/more', [MobileHomeController::class, 'more'])->name('app.more');
@@ -109,6 +112,7 @@ Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.acce
     Route::get('/foundation', [ClinicAdminController::class, 'dashboard'])->name('app.foundation');
     Route::prefix('admin')->name('app.admin.')->group(function () {
         Route::get('/', [ClinicAdminController::class, 'dashboard'])->name('dashboard');
+        Route::get('/workforce', [ClinicAdminController::class, 'workforce'])->name('workforce');
         Route::get('/staff', [ClinicAdminController::class, 'staff'])->name('staff');
         Route::get('/team', [ClinicAdminController::class, 'team'])->name('team');
         Route::get('/invitations', [ClinicAdminController::class, 'invitations'])->name('invitations');
@@ -121,6 +125,13 @@ Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.acce
         Route::get('/settings', [ClinicAdminController::class, 'settings'])->name('settings');
         Route::get('/preferences', [ClinicAdminController::class, 'preferences'])->name('preferences');
         Route::get('/exports', [ClinicAdminController::class, 'exports'])->name('exports');
+
+        // Unified administrator-only "Clinic Packages & Services" console (packages + service/procedure fee catalog).
+        Route::get('/packages-services', [ClinicPackagesServicesController::class, 'index'])->name('packages-services');
+        Route::post('/service-catalog', [ClinicPackagesServicesController::class, 'storeService'])->name('service-catalog.store');
+        Route::put('/service-catalog/{template}', [ClinicPackagesServicesController::class, 'updateService'])->name('service-catalog.update');
+        Route::delete('/service-catalog/{template}', [ClinicPackagesServicesController::class, 'destroyService'])->name('service-catalog.destroy');
+        Route::post('/service-catalog/{template}/active', [ClinicPackagesServicesController::class, 'setServiceActive'])->name('service-catalog.active');
     });
     Route::post('/foundation/branches', [FrontendFoundationController::class, 'storeBranch'])->name('app.foundation.branches.store');
     Route::match(['patch', 'post'], '/foundation/branches/{branchId}', [FrontendFoundationController::class, 'updateBranch'])->name('app.foundation.branches.update');
@@ -229,6 +240,7 @@ Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.acce
     Route::match(['post', 'patch'], '/dentists/status', [DentistStatusController::class, 'update'])->name('app.dentists.status.update');
 
     // S1-09 Clinical Workspace & Encounters
+    Route::get('/clinical/patients/{patient}/workspace', [ClinicalWorkspaceController::class, 'resolvePatientWorkspace'])->name('app.clinical.patients.workspace');
     Route::get('/clinical/encounters/{visit}', [ClinicalWorkspaceController::class, 'show'])->name('app.clinical.encounters.show');
     Route::post('/clinical/encounters/{visit}/notes', [ClinicalWorkspaceController::class, 'saveNotes'])->name('app.clinical.encounters.save-notes');
     Route::post('/clinical/encounters/{visit}/amendments', [ClinicalWorkspaceController::class, 'addAmendment'])->name('app.clinical.encounters.amendments');

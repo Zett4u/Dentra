@@ -39,9 +39,11 @@ export interface AppShellLayoutProps {
     | 'dcc'
     | 'follow-up'
     | 'packages'
+    | 'packages-services'
     | 'billing'
     | 'audit'
     | 'admin-dashboard'
+    | 'admin-workforce'
     | 'admin-staff'
     | 'admin-team'
     | 'admin-invitations'
@@ -210,10 +212,17 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
     useEffect(() => {
         if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
         const mql = window.matchMedia('(min-width: 1024px)');
+        const updateDeviceCookie = (isDesktop: boolean) => {
+            if (typeof document !== 'undefined') {
+                document.cookie = `device_type=${isDesktop ? 'desktop' : 'mobile'}; path=/; max-age=31536000; SameSite=Lax`;
+            }
+        };
+        updateDeviceCookie(mql.matches);
         const handleChange = (e: MediaQueryListEvent) => {
             if (e.matches) {
                 setMobileSidebarOpen(false);
             }
+            updateDeviceCookie(e.matches);
         };
         mql.addEventListener('change', handleChange);
         return () => mql.removeEventListener('change', handleChange);
@@ -333,29 +342,29 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                             ? 'Follow-Up Center'
                             : activeSection === 'billing'
                                 ? 'Billing & Settlements'
-                                : activeSection === 'packages'
-                                    ? 'Clinic Packages'
+                                : activeSection === 'packages' || activeSection === 'packages-services'
+                                    ? 'Clinic Packages & Services'
                                     : activeSection === 'audit'
-                                        ? 'Audit & Activity Logs'
+                                        ? 'Audit Logs'
                                         : activeSection === 'admin-dashboard'
                                             ? 'Clinic Admin Dashboard'
-                                            : activeSection === 'admin-staff' ||
+                                            : activeSection === 'admin-workforce' ||
+                                                activeSection === 'admin-staff' ||
                                                 activeSection === 'admin-team' ||
                                                 activeSection === 'admin-invitations' ||
-                                                activeSection === 'admin-staff-matrix'
-                                                ? 'Staff Management'
-                                                : activeSection === 'admin-doctors'
-                                                    ? 'Doctors & Verification'
-                                                    : activeSection === 'admin-schedules'
-                                                        ? 'Workforce Schedules'
+                                                activeSection === 'admin-staff-matrix' ||
+                                                activeSection === 'admin-doctors' ||
+                                                activeSection === 'admin-schedules' ||
+                                                activeSection === 'admin-roles'
+                                                ? 'Workforce Management'
                                                         : activeSection === 'admin-branches'
                                                             ? 'Branch Management'
-                                                            : activeSection === 'admin-roles'
-                                                                ? 'Roles & Permissions'
-                                                                : activeSection === 'admin-reports' || activeSection === 'admin-exports'
+                                                            : activeSection === 'admin-reports'
                                                                     ? 'Management Reports'
-                                                                    : activeSection === 'admin-settings' || activeSection === 'admin-preferences'
-                                                                        ? 'Clinic Settings'
+                                                                    : activeSection === 'admin-exports'
+                                                                        ? 'Data Portability & Exports'
+                                                                        : activeSection === 'admin-settings' || activeSection === 'admin-preferences'
+                                                                            ? 'Clinic Settings'
                                                                         : activeSection === 'platform-overview'
                                                                             ? 'Platform Overview'
                                                                             : activeSection === 'platform-connection' || activeSection === 'platform-integrations'
@@ -381,14 +390,17 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
     const isDoctor = effectiveRole === 'doctor';
     const serverModules = resolvedEffectiveAccess?.modules;
 
+    const opsMode = (resolvedEffectiveAccess as any)?.operations_mode ?? (resolvedTenant as any)?.operations_mode ?? 'team_based';
+    const isSoloMode = opsMode === 'solo_practice';
+
     // Server-authoritative effective-access module visibility (with deterministic fallback for isolated unit tests)
-    // Doctor account has a dedicated clinical workspace; Reception is hidden for doctor role
-    const canSeeReception = (serverModules
-        ? serverModules.reception
-        : Boolean(userCaps['queue.view'] || userCaps['queue.manage'])) && (!isDoctor || isAdmin);
+    // Doctor accounts use dedicated clinical workspaces (DCC / Calendar / Follow-ups); Reception is hidden for doctor role
+    const canSeeReception = (!isDoctor || isAdmin) && (serverModules
+        ? Boolean(serverModules.reception)
+        : (isAdmin ? isSoloMode : Boolean(userCaps['queue.view'] || userCaps['queue.manage'])));
     const canSeeDcc = serverModules
-        ? serverModules.dcc
-        : Boolean((isDoctor && userCaps['visits.open']) || userCaps['clinical_records.read']);
+        ? Boolean(serverModules.dcc)
+        : ((isDoctor || (isAdmin && isSoloMode)) && Boolean(userCaps['visits.open'] || userCaps['clinical_records.read']));
     const canSeeCalendar = serverModules
         ? serverModules.calendar
         : Boolean(userCaps['appointments.view'] || userCaps['appointments.create']);
@@ -398,9 +410,6 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
     const canSeePatients = serverModules
         ? serverModules.patients
         : Boolean(userCaps['patients.list'] || userCaps['patients.view']);
-    const canSeePackages = serverModules
-        ? serverModules.packages
-        : Boolean(userCaps['billing.view'] || userCaps['billing.write']);
     const canSeeBilling = serverModules
         ? serverModules.billing
         : Boolean(userCaps['billing.view'] || userCaps['billing.process_payment'] || userCaps['billing.write']);
@@ -411,7 +420,14 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
         ? serverModules.audit
         : Boolean(isAdmin || userCaps['settings.manage']);
     const isTenantWideAdminRole = ['org_owner', 'admin'].includes(effectiveRole);
+    // Package + service fee catalog MANAGEMENT is a Clinic Administrator-only console. Patient-facing package
+    // information (enrollment/balances) is governed separately by the `packages` module and is NOT affected.
+    const canSeePackageManagement =
+        serverModules?.package_management !== undefined
+            ? Boolean(serverModules.package_management)
+            : Boolean(canSeeAdmin && isTenantWideAdminRole && (serverModules?.packages ?? true));
     const canSeeReports = Boolean(canSeeAdmin && (userCaps['reports.view'] ?? true));
+    const canSeeExports = Boolean(canSeeAdmin && (userCaps['data.export'] ?? true));
     const canSeeSettings = Boolean(canSeeAdmin && isTenantWideAdminRole);
 
     const isAdminDashboardActive =
@@ -459,7 +475,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                 {
                     id: 'dashboard',
                     label: 'Dashboard',
-                    href: isDoctor ? '/app/dcc' : '/app/foundation',
+                    href: isDoctor ? '/app/dcc' : canSeeReception ? '/app/staff/dashboard' : '/app/foundation',
                     icon: 'bi-speedometer2',
                     active: isNonAdminDashboardActive,
                     implemented: true,
@@ -475,7 +491,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
 
     const patientAndBillingItems: SidebarNavItem[] = [
         ...(canSeePatients ? [{ id: 'patient-records', label: 'Patient Records', href: '/app/patients', icon: 'bi-person-vcard', active: activeSection === 'patients', implemented: true }] : []),
-        ...(canSeePackages ? [{ id: 'clinic-packages', label: 'Clinic Packages', href: '/app/billing/packages', icon: 'bi-box-seam', active: activeSection === 'packages', implemented: true }] : []),
+        ...((canSeePackageManagement || isAdmin) ? [{ id: 'clinic-packages', label: 'Clinic Packages', href: '/app/billing/packages', icon: 'bi-box-seam', active: activeSection === 'packages', implemented: true }] : []),
         ...(canSeeBilling ? [{ id: 'billing', label: 'Billing', href: '/app/billing', icon: 'bi-cash-coin', active: activeSection === 'billing', implemented: true }] : []),
     ];
 
@@ -486,41 +502,28 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                     ? [
                         {
                             id: 'dashboard',
-                            label: 'Admin Dashboard',
+                            label: 'Admin Overview',
                             href: '/app/admin',
                             icon: 'bi-speedometer2',
                             active: isAdminDashboardActive,
                             implemented: true,
-                            mobileOnly: true,
                         },
                     ]
                     : []),
                 {
-                    id: 'admin-team',
-                    label: 'Staff Management',
-                    href: '/app/admin/staff',
+                    id: 'admin-workforce',
+                    label: 'Workforce Management',
+                    href: '/app/admin/workforce',
                     icon: 'bi-people',
                     active:
+                        activeSection === 'admin-workforce' ||
                         activeSection === 'admin-staff' ||
                         activeSection === 'admin-team' ||
+                        activeSection === 'admin-doctors' ||
+                        activeSection === 'admin-schedules' ||
                         activeSection === 'admin-invitations' ||
-                        activeSection === 'admin-staff-matrix',
-                    implemented: true,
-                },
-                {
-                    id: 'admin-doctors',
-                    label: 'Doctors & Verification',
-                    href: '/app/admin/doctors',
-                    icon: 'bi-person-badge',
-                    active: activeSection === 'admin-doctors',
-                    implemented: true,
-                },
-                {
-                    id: 'admin-schedules',
-                    label: 'Workforce Schedules',
-                    href: '/app/admin/schedules',
-                    icon: 'bi-calendar2-range',
-                    active: activeSection === 'admin-schedules',
+                        activeSection === 'admin-staff-matrix' ||
+                        activeSection === 'admin-roles',
                     implemented: true,
                 },
                 {
@@ -531,14 +534,18 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                     active: activeSection === 'admin-branches',
                     implemented: true,
                 },
-                {
-                    id: 'admin-roles',
-                    label: 'Roles & Permissions',
-                    href: '/app/admin/roles',
-                    icon: 'bi-shield-lock',
-                    active: activeSection === 'admin-roles',
-                    implemented: true,
-                },
+                ...(canSeePackageManagement
+                    ? [
+                        {
+                            id: 'admin-packages-services',
+                            label: 'Clinic Packages & Services',
+                            href: '/app/admin/packages-services',
+                            icon: 'bi-box-seam',
+                            active: activeSection === 'packages' || activeSection === 'packages-services',
+                            implemented: true,
+                        },
+                    ]
+                    : []),
                 ...(canSeeReports
                     ? [
                         {
@@ -546,7 +553,19 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                             label: 'Management Reports',
                             href: '/app/admin/reports',
                             icon: 'bi-bar-chart-line',
-                            active: activeSection === 'admin-reports' || activeSection === 'admin-exports',
+                            active: activeSection === 'admin-reports',
+                            implemented: true,
+                        },
+                    ]
+                    : []),
+                ...(canSeeExports
+                    ? [
+                        {
+                            id: 'admin-exports',
+                            label: 'Data Portability & Exports',
+                            href: '/app/admin/exports',
+                            icon: 'bi-cloud-arrow-down',
+                            active: activeSection === 'admin-exports',
                             implemented: true,
                         },
                     ]
@@ -565,7 +584,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                     : []),
             ]
             : []),
-        ...(canSeeAudit ? [{ id: 'audit-logs', label: 'Audit & Activity Logs', href: '/app/audit-logs', icon: 'bi-shield-check', active: activeSection === 'audit', implemented: true }] : []),
+        ...(canSeeAudit ? [{ id: 'audit-logs', label: 'Audit Logs', href: '/app/audit-logs', icon: 'bi-shield-check', active: activeSection === 'audit', implemented: true }] : []),
     ];
 
     const platformItems: SidebarNavItem[] = isPlatformOperator
@@ -631,11 +650,15 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
             { label: 'Platform Operations', items: platformItems },
             { label: 'System & Settings', items: platformSystemItems },
         ]
-        : [
-            ...(clinicalItems.length > 0 ? [{ label: 'Clinical Operations', items: clinicalItems }] : []),
-            ...(patientAndBillingItems.length > 0 ? [{ label: 'Patients & Billing', items: patientAndBillingItems }] : []),
-            ...(adminItems.length > 0 ? [{ label: 'Administration', items: adminItems }] : []),
-        ];
+        : (isAdmin && !isSoloMode)
+            ? [
+                ...(adminItems.length > 0 ? [{ label: 'Administration', items: adminItems }] : []),
+            ]
+            : [
+                ...(clinicalItems.length > 0 ? [{ label: 'Clinical Operations', items: clinicalItems }] : []),
+                ...(patientAndBillingItems.length > 0 ? [{ label: 'Patients & Billing', items: patientAndBillingItems }] : []),
+                ...(adminItems.length > 0 ? [{ label: 'Administration', items: adminItems }] : []),
+            ];
 
     const capabilityPills = useMemo(() => {
         if (isPlatformOperator) {
@@ -1185,6 +1208,50 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                                 >
                                     {banner.message}
                                 </AlertBanner>
+                            </div>
+                        )}
+
+                        {(Boolean(resolvedEffectiveAccess?.is_read_only ?? resolvedNavigation?.effective_access?.is_read_only ?? resolvedNavigation?.is_read_only) ||
+                            resolvedEffectiveAccess?.subscription_state === 'expired' ||
+                            resolvedEffectiveAccess?.subscription_state === 'suspended' ||
+                            resolvedNavigation?.subscription_state === 'expired' ||
+                            resolvedNavigation?.subscription_state === 'suspended') && (
+                            <div className="px-4 pt-4 sm:px-6" data-testid="subscription-expired-banner">
+                                <div className="rounded-2xl border-2 border-amber-300 bg-amber-50 p-4 sm:p-5 shadow-xs">
+                                    <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                                        <div className="flex items-start gap-3">
+                                            <div className="rounded-xl bg-amber-100 p-2.5 text-amber-700 shrink-0">
+                                                <i className="bi bi-exclamation-triangle-fill text-xl" />
+                                            </div>
+                                            <div>
+                                                <h3 className="text-sm font-bold text-amber-900">
+                                                    Your DENTRA subscription has expired.
+                                                </h3>
+                                                <p className="text-xs text-amber-800 mt-0.5 leading-relaxed">
+                                                    Your clinic data is preserved and available in <strong>read-only mode</strong>. You can review your records and securely download your business data. Contact your subscription administrator or renew your plan to restore normal operations.
+                                                </p>
+                                            </div>
+                                        </div>
+                                        <div className="flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
+                                            <Link
+                                                href="/app/admin/exports?scope=business"
+                                                data-testid="btn-banner-download-business-data"
+                                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-900 hover:bg-amber-800 text-white text-xs font-bold shadow-2xs transition-colors no-underline cursor-pointer"
+                                            >
+                                                <i className="bi bi-download" />
+                                                <span>Download Business Data</span>
+                                            </Link>
+                                            <Link
+                                                href="/app/admin/exports?scope=branch"
+                                                data-testid="btn-banner-download-branch-data"
+                                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-amber-400 bg-white hover:bg-amber-50 text-amber-900 text-xs font-bold shadow-2xs transition-colors no-underline cursor-pointer"
+                                            >
+                                                <i className="bi bi-building-down" />
+                                                <span>Download Branch Data</span>
+                                            </Link>
+                                        </div>
+                                    </div>
+                                </div>
                             </div>
                         )}
 

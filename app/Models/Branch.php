@@ -22,6 +22,7 @@ class Branch extends Model
         'address',
         'phone',
         'reply_to_email',
+        'timezone',
         'operating_hours',
     ];
 
@@ -65,7 +66,33 @@ class Branch extends Model
 
     public function getTimezone(): string
     {
-        return $this->timezone ?? 'Asia/Manila';
+        $explicit = $this->attributes['timezone'] ?? null;
+        if (is_string($explicit) && \App\Support\ClinicTimezone::isValid($explicit)) {
+            return trim($explicit);
+        }
+
+        $hours = $this->operating_hours;
+        if (is_array($hours) && isset($hours['timezone']) && is_string($hours['timezone']) && \App\Support\ClinicTimezone::isValid($hours['timezone'])) {
+            return trim($hours['timezone']);
+        }
+
+        if ($this->relationLoaded('tenant') && $this->tenant && \App\Support\ClinicTimezone::isValid($this->tenant->timezone)) {
+            return trim((string) $this->tenant->timezone);
+        }
+
+        $tenantCtx = \App\Context\TenantContext::current();
+        if ($tenantCtx !== null && $tenantCtx->getTenantId() === (int) $this->tenant_id && \App\Support\ClinicTimezone::isValid($tenantCtx->getTimezone())) {
+            return trim($tenantCtx->getTimezone());
+        }
+
+        if (! empty($this->tenant_id)) {
+            $tenantTz = Tenant::withoutGlobalScopes()->whereKey($this->tenant_id)->value('timezone');
+            if (is_string($tenantTz) && \App\Support\ClinicTimezone::isValid($tenantTz)) {
+                return trim($tenantTz);
+            }
+        }
+
+        return \App\Support\ClinicTimezone::DEFAULT_TIMEZONE;
     }
 
     public function patients(): BelongsToMany
@@ -79,6 +106,25 @@ class Branch extends Model
         return $this->status === 'active';
     }
 
+    public function isDayOpen(string $dayCode): bool
+    {
+        $code = strtolower(substr($dayCode, 0, 3));
+        $hours = $this->getStructuredOperatingHours();
+
+        return ! empty($hours[$code]['open']);
+    }
+
+    /**
+     * @return ?array{open: bool, start: string, end: string, break_start: ?string, break_end: ?string}
+     */
+    public function getDaySchedule(string $dayCode): ?array
+    {
+        $code = strtolower(substr($dayCode, 0, 3));
+        $hours = $this->getStructuredOperatingHours();
+
+        return $hours[$code] ?? null;
+    }
+
     /**
      * Standard default 7-day operating hours schema.
      *
@@ -87,12 +133,12 @@ class Branch extends Model
     public static function getDefaultOperatingHours(): array
     {
         return [
-            'mon' => ['open' => true, 'start' => '09:00', 'end' => '18:00', 'break_start' => '12:00', 'break_end' => '13:00'],
-            'tue' => ['open' => true, 'start' => '09:00', 'end' => '18:00', 'break_start' => '12:00', 'break_end' => '13:00'],
-            'wed' => ['open' => true, 'start' => '09:00', 'end' => '18:00', 'break_start' => '12:00', 'break_end' => '13:00'],
-            'thu' => ['open' => true, 'start' => '09:00', 'end' => '18:00', 'break_start' => '12:00', 'break_end' => '13:00'],
-            'fri' => ['open' => true, 'start' => '09:00', 'end' => '18:00', 'break_start' => '12:00', 'break_end' => '13:00'],
-            'sat' => ['open' => true, 'start' => '09:00', 'end' => '18:00', 'break_start' => '12:00', 'break_end' => '13:00'],
+            'mon' => ['open' => true, 'start' => '09:00', 'end' => '18:00', 'break_start' => null, 'break_end' => null],
+            'tue' => ['open' => true, 'start' => '09:00', 'end' => '18:00', 'break_start' => null, 'break_end' => null],
+            'wed' => ['open' => true, 'start' => '09:00', 'end' => '18:00', 'break_start' => null, 'break_end' => null],
+            'thu' => ['open' => true, 'start' => '09:00', 'end' => '18:00', 'break_start' => null, 'break_end' => null],
+            'fri' => ['open' => true, 'start' => '09:00', 'end' => '18:00', 'break_start' => null, 'break_end' => null],
+            'sat' => ['open' => true, 'start' => '09:00', 'end' => '18:00', 'break_start' => null, 'break_end' => null],
             'sun' => ['open' => false, 'start' => '09:00', 'end' => '18:00', 'break_start' => null, 'break_end' => null],
         ];
     }

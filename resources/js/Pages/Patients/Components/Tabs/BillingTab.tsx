@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
+import axios from 'axios';
 import type { PatientProfileRecord, PatientProfileBillingRow } from '@/types/inertia';
 import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
 import { StatusBadge } from '@/Components/ui/StatusBadge';
 import { Modal } from '@/Components/ui/Modal';
 import { InputField, SelectField } from '@/Components/ui/InputField';
 import { formatPeso } from '@/lib/formatPeso';
-import { getCsrfToken } from '@/lib/csrf';
-import { safeJson } from '@/lib/httpErrors';
+import { extractAxiosError } from '@/lib/httpErrors';
 
 export interface BillingTabProps {
     patient: PatientProfileRecord;
@@ -51,15 +51,6 @@ export const BillingTab: React.FC<BillingTabProps> = ({
     // Selected Invoice for Details Modal
     const [detailInvoice, setDetailInvoice] = useState<PatientProfileBillingRow | null>(null);
 
-    const getCsrfHeaders = (): Record<string, string> => {
-        const token = getCsrfToken();
-        return {
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-            'X-Requested-With': 'XMLHttpRequest',
-            ...(token ? { 'X-CSRF-TOKEN': token } : {}),
-        };
-    };
 
     const handleOpenPaymentModal = (invoice: PatientProfileBillingRow) => {
         setPaymentModalInvoice(invoice);
@@ -79,36 +70,28 @@ export const BillingTab: React.FC<BillingTabProps> = ({
         const idempotencyKey = `pos-${paymentModalInvoice.id}-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
 
         try {
-            const res = await fetch(`/app/billing/invoices/${paymentModalInvoice.id}/payments`, {
-                method: 'POST',
+            const res = await axios.post(`/app/billing/invoices/${paymentModalInvoice.id}/payments`, {
+                amount: parseFloat(paymentAmount),
+                payment_method: paymentMethod,
+                reference_number: paymentRefNumber || undefined,
+                notes: paymentNotes || undefined,
+                reason: 'Patient Records Workspace Settlement',
+                idempotency_key: idempotencyKey,
+            }, {
                 headers: {
-                    ...getCsrfHeaders(),
                     'Idempotency-Key': idempotencyKey,
                 },
-                body: JSON.stringify({
-                    amount: parseFloat(paymentAmount),
-                    payment_method: paymentMethod,
-                    reference_number: paymentRefNumber || undefined,
-                    notes: paymentNotes || undefined,
-                    reason: 'Patient Records Workspace Settlement',
-                    idempotency_key: idempotencyKey,
-                }),
             });
 
-            const parsed = await safeJson<{ message?: string; transaction?: { payment_number: string } }>(res);
-            if (!parsed.ok) {
-                throw new Error(parsed.errorMessage || `Payment failed (${parsed.status})`);
-            }
-
-            const paymentNumber = parsed.data?.transaction?.payment_number;
+            const paymentNumber = res.data?.transaction?.payment_number;
             setActionNotice(
-                parsed.data?.message ||
+                res.data?.message ||
                     `Payment of ${formatPeso(parseFloat(paymentAmount))} recorded successfully! Reference: ${paymentNumber || 'Done'}`
             );
             setPaymentModalInvoice(null);
             onRefreshPatient?.();
         } catch (err: unknown) {
-            setActionError(err instanceof Error ? err.message : 'Error recording payment.');
+            setActionError(extractAxiosError(err, 'Error recording payment.'));
         } finally {
             setIsSubmittingPayment(false);
         }
@@ -121,26 +104,17 @@ export const BillingTab: React.FC<BillingTabProps> = ({
         setActionError(null);
 
         try {
-            const res = await fetch(`/app/billing/invoices/${voidModalInvoice.id}/void`, {
-                method: 'POST',
-                headers: getCsrfHeaders(),
-                body: JSON.stringify({
-                    reason: voidReason,
-                    action_type: 'void',
-                }),
+            const res = await axios.post(`/app/billing/invoices/${voidModalInvoice.id}/void`, {
+                reason: voidReason,
+                action_type: 'void',
             });
 
-            const parsed = await safeJson<{ message?: string }>(res);
-            if (!parsed.ok) {
-                throw new Error(parsed.errorMessage || `Failed to void invoice (${parsed.status})`);
-            }
-
-            setActionNotice(parsed.data?.message || `Invoice #${voidModalInvoice.invoice_number} voided successfully.`);
+            setActionNotice(res.data?.message || `Invoice #${voidModalInvoice.invoice_number} voided successfully.`);
             setVoidModalInvoice(null);
             setVoidReason('');
             onRefreshPatient?.();
         } catch (err: unknown) {
-            setActionError(err instanceof Error ? err.message : 'Error voiding invoice.');
+            setActionError(extractAxiosError(err, 'Error voiding invoice.'));
         } finally {
             setIsSubmittingVoid(false);
         }
@@ -152,19 +126,10 @@ export const BillingTab: React.FC<BillingTabProps> = ({
         setActionError(null);
 
         try {
-            const res = await fetch(`/app/billing/invoices/${invoiceId}/email-receipt`, {
-                method: 'POST',
-                headers: getCsrfHeaders(),
-            });
-
-            const parsed = await safeJson<{ message?: string }>(res);
-            if (!parsed.ok) {
-                throw new Error(parsed.errorMessage || `Failed to email receipt (${parsed.status})`);
-            }
-
-            setActionNotice(parsed.data?.message || 'Official receipt emailed to patient successfully.');
+            const res = await axios.post(`/app/billing/invoices/${invoiceId}/email-receipt`);
+            setActionNotice(res.data?.message || 'Official receipt emailed to patient successfully.');
         } catch (err: unknown) {
-            setActionError(err instanceof Error ? err.message : 'Error emailing receipt.');
+            setActionError(extractAxiosError(err, 'Error emailing receipt.'));
         } finally {
             setEmailingInvoiceId(null);
         }
@@ -317,7 +282,7 @@ export const BillingTab: React.FC<BillingTabProps> = ({
                                 type="button"
                                 onClick={() => setVoidModalInvoice(inv)}
                                 className="p-1 rounded-lg text-rose-500 hover:bg-rose-50 hover:text-rose-700 text-xs"
-                                title="Void Official Invoice"
+                                title="Void Invoice"
                             >
                                 <i className="bi bi-trash" />
                             </button>
@@ -504,7 +469,7 @@ export const BillingTab: React.FC<BillingTabProps> = ({
             <Modal
                 isOpen={Boolean(voidModalInvoice)}
                 onClose={() => setVoidModalInvoice(null)}
-                title="Void Official Invoice"
+                title="Void Invoice"
                 subtitle={`Invoice #${voidModalInvoice?.invoice_number} (Amount: ${formatPeso(voidModalInvoice?.total_amount || 0)})`}
                 size="md"
             >
@@ -536,7 +501,7 @@ export const BillingTab: React.FC<BillingTabProps> = ({
                             disabled={isSubmittingVoid || voidReason.trim().length < 5}
                             className="px-4 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition disabled:opacity-50 cursor-pointer"
                         >
-                            {isSubmittingVoid ? 'Voiding...' : 'Confirm Void Invoice'}
+                            {isSubmittingVoid ? 'Voiding...' : 'Void'}
                         </button>
                     </div>
                 </form>

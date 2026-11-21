@@ -138,49 +138,29 @@ export const InviteTeamModal: React.FC<InviteTeamModalProps> = ({
                         />
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div>
-                            <label className="block text-xs font-bold text-slate-700 uppercase mb-1">Clinic Role *</label>
-                            <select
-                                data-testid="select-invite-role"
-                                value={inviteRole}
-                                onChange={(e) => {
-                                    const r = e.target.value as 'doctor' | 'staff' | 'admin' | 'branch_admin';
-                                    setInviteRole(r);
-                                    if (r === 'doctor') setInviteStaffCategory('dentist');
-                                    else if (r === 'admin' || r === 'branch_admin') setInviteStaffCategory('clinic_manager');
-                                    else setInviteStaffCategory('receptionist');
-                                }}
-                                className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs"
-                            >
-                                <option value="staff">Clinic Support Staff</option>
-                                <option value="doctor">Doctor / Dentist</option>
-                                {allowAdminRoles && (
-                                    <>
-                                        <option value="branch_admin">Branch Manager</option>
-                                        <option value="admin">Clinic Administrator</option>
-                                    </>
-                                )}
-                            </select>
-                        </div>
-
-                        {inviteRole === 'staff' && (
-                            <div>
-                                <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
-                                    Staff Category *
-                                </label>
-                                <select
-                                    data-testid="select-invite-staff-category"
-                                    value={inviteStaffCategory}
-                                    onChange={(e) => setInviteStaffCategory(e.target.value)}
-                                    className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs"
-                                >
-                                    <option value="receptionist">Receptionist / Front Desk</option>
-                                    <option value="dental_assistant">Dental Assistant</option>
-                                    <option value="administrative_staff">Administrative / Billing Staff</option>
-                                </select>
-                            </div>
-                        )}
+                    <div>
+                        <label className="block text-xs font-bold text-slate-700 uppercase mb-1">Clinic Role *</label>
+                        <select
+                            data-testid="select-invite-role"
+                            value={inviteRole}
+                            onChange={(e) => {
+                                const r = e.target.value as 'doctor' | 'staff' | 'admin' | 'branch_admin';
+                                setInviteRole(r);
+                                if (r === 'doctor') setInviteStaffCategory('dentist');
+                                else if (r === 'admin' || r === 'branch_admin') setInviteStaffCategory('clinic_manager');
+                                else setInviteStaffCategory('receptionist');
+                            }}
+                            className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white text-slate-800"
+                        >
+                            <option value="staff">Receptionist</option>
+                            <option value="doctor">Doctor / Dentist</option>
+                            {allowAdminRoles && (
+                                <>
+                                    <option value="branch_admin">Branch Manager</option>
+                                    <option value="admin">Clinic Administrator</option>
+                                </>
+                            )}
+                        </select>
                     </div>
 
                     {inviteRole === 'doctor' && (

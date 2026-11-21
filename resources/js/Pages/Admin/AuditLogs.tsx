@@ -7,6 +7,7 @@ import { RowActionsCell } from '@/Components/ui/RowActionMenu';
 import { StatusBadge, type StatusTone } from '@/Components/ui/StatusBadge';
 import { TableToolbar } from '@/Components/ui/TableToolbar';
 import { formatRoleLabel } from '@/lib/roleLabels';
+import { formatClinicDateTime } from '@/lib/clinicTimezone';
 
 interface AuditEventRow {
   id: string;
@@ -51,11 +52,11 @@ const MODULE_TONE_MAP: Record<string, StatusTone> = {
 const MODULES = [
   { id: 'all', label: 'All Modules' },
   { id: 'patients', label: 'Patient Registry' },
-  { id: 'appointments', label: 'Appointments & Calendar' },
-  { id: 'queue', label: 'Live Queue & Intake' },
-  { id: 'clinical', label: 'Clinical & Index Card' },
+  { id: 'appointments', label: 'Appointments' },
+  { id: 'queue', label: 'Queue' },
+  { id: 'clinical', label: 'Workspace' },
   { id: 'follow_up', label: 'Follow-Up Center' },
-  { id: 'billing', label: 'Billing & Receipts' },
+  { id: 'billing', label: 'Billing' },
   { id: 'email', label: 'Email Deliveries' },
   { id: 'administration', label: 'Clinic Governance' },
 ] as const;
@@ -132,7 +133,7 @@ export default function AuditLogs({
         sortValue: (ev) => ev.occurred_at ?? '',
         render: (ev) => (
           <span className="text-xs text-slate-600">
-            {ev.occurred_at ? new Date(ev.occurred_at).toLocaleString() : '—'}
+            {ev.occurred_at ? formatClinicDateTime(ev.occurred_at, { branch, tenant }) : '—'}
           </span>
         ),
       },
@@ -215,17 +216,16 @@ export default function AuditLogs({
   return (
     <AppShellLayout
       activeSection="audit"
-      title="Tamper-Resistant Audit & Activity Logs"
-      subtitle={`${tenant.name} • ${branch.name} — ISO 27001 PHI-Scrubbed Clinical & Financial Audit Trail`}
+      title="Audit Logs"
     >
-      <Head title="Audit & Activity Logs · DENTRA V2" />
+      <Head title="Audit Logs · DENTRA" />
 
       <div className="space-y-5 min-w-0 max-w-full" data-testid="audit-logs-root">
-        <header className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-2xs">
+        <header className="rounded-2xl border border-slate-200 bg-white px-4 py-3 sm:px-5 shadow-2xs">
           <nav
             aria-label="Clinic Administration Breadcrumb"
             data-testid="admin-breadcrumb"
-            className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-100 text-xs"
+            className="flex flex-wrap items-center justify-between gap-2 text-xs"
           >
             <div className="flex items-center gap-1.5 text-slate-500 min-w-0">
               <Link
@@ -233,11 +233,11 @@ export default function AuditLogs({
                 data-testid="breadcrumb-admin-home"
                 className="inline-flex items-center gap-1.5 font-semibold text-[#122a50] hover:underline no-underline shrink-0"
               >
-                <i className="bi bi-speedometer2" aria-hidden="true" />
-                <span>Admin Dashboard</span>
+                <i className="bi bi-grid" aria-hidden="true" />
+                <span>Admin Overview</span>
               </Link>
               <span className="text-slate-300" aria-hidden="true">/</span>
-              <span className="font-bold text-slate-800 truncate">Audit &amp; Activity Logs</span>
+              <span className="font-bold text-slate-800 truncate">Audit Logs</span>
             </div>
             <Link
               href="/app/admin"
@@ -247,26 +247,10 @@ export default function AuditLogs({
               <span>Back to Overview</span>
             </Link>
           </nav>
-
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="min-w-0 flex-1">
-              <h1 className="text-lg font-bold tracking-tight text-[#122a50] sm:text-xl">
-                Tamper-Resistant Audit &amp; Activity Logs
-              </h1>
-              <p className="mt-0.5 text-xs text-slate-500 max-w-2xl">
-                PHI-scrubbed clinical and administrative activity trail for {tenant.name} ({branch.name}).
-              </p>
-            </div>
-            <div className="flex shrink-0 items-center">
-              <StatusBadge tone="success" icon="bi-shield-check">
-                PHI Scrubbed • Immutable
-              </StatusBadge>
-            </div>
-          </div>
         </header>
 
         <DataTable<AuditEventRow>
-          caption="Append-Only Clinical and Security Audit Stream"
+          caption="Audit Logs"
           columns={columns}
           data={events}
           getRowKey={(ev) => ev.id}
@@ -276,7 +260,7 @@ export default function AuditLogs({
           clientPagination={{
             initialPageSize: 25,
             pageSizeOptions: [10, 25, 50, 100],
-            itemLabel: 'audit events',
+            itemLabel: 'audit logs',
           }}
           toolbar={
             <TableToolbar
@@ -340,7 +324,7 @@ export default function AuditLogs({
               activeFilterSummary={
                 <div className="flex w-full flex-wrap items-center justify-between gap-2">
                   <span className="font-semibold text-slate-700">
-                    Append-Only Clinical &amp; Security Audit Stream ({events.length.toLocaleString()} events)
+                    Audit Logs ({events.length.toLocaleString()} records)
                   </span>
                   <StatusBadge tone="success" size="sm" dot>
                     PHI Scrubbed • Immutable
@@ -363,7 +347,7 @@ export default function AuditLogs({
                 <div className="min-w-0">
                   <div className="font-mono font-bold text-slate-900 truncate">{ev.action}</div>
                   <div className="text-[11px] text-slate-500 font-sans tabular-nums">
-                    {ev.occurred_at ? new Date(ev.occurred_at).toLocaleString() : '—'}
+                    {ev.occurred_at ? formatClinicDateTime(ev.occurred_at, { branch, tenant }) : '—'}
                   </div>
                 </div>
                 <StatusBadge tone={MODULE_TONE_MAP[ev.module] ?? 'neutral'} size="sm">

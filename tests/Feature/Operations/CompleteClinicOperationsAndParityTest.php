@@ -289,14 +289,41 @@ class CompleteClinicOperationsAndParityTest extends TestCase
 
     public function test_clinic_selectable_default_chart_preference_controls_encounter_workspace(): void
     {
+        // Even if a legacy chart value ('odontogram' or 'split') exists in the DB or request,
+        // the Digital Index Card is the only supported clinical workspace presentation.
+        $this->tenant->update(['default_clinical_chart' => 'odontogram']);
+
         $prefRes = $this->withClinicSession($this->admin)->postJson('/app/foundation/clinical-preferences', [
-            'default_clinical_chart' => 'digital_index_card',
+            'operations_mode' => 'team_based',
         ]);
 
         $prefRes->assertOk()
-            ->assertJsonPath('default_clinical_chart', 'digital_index_card');
+            ->assertJsonPath('operations_mode', 'team_based');
 
-        $this->assertSame('digital_index_card', $this->tenant->fresh()->default_clinical_chart);
+        $visit = PatientVisit::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenant->id,
+            'branch_id' => $this->branch->id,
+            'patient_id' => $this->patient->id,
+            'doctor_id' => $this->doctor->id,
+            'treating_doctor_id' => $this->doctor->id,
+            'visit_type' => 'consultation',
+            'status' => 'open',
+            'started_at' => now(),
+        ]);
+
+        \App\Context\TenantContext::set(new \App\Context\TenantContext(
+            tenantId: (int) $this->tenant->id,
+            tenantSlug: $this->tenant->slug,
+            tenantName: $this->tenant->name,
+            status: 'active',
+            userId: (int) $this->doctor->id,
+            role: 'doctor',
+            timezone: 'Asia/Manila',
+            currency: 'PHP',
+            tenant: $this->tenant,
+        ));
+        $payload = app(\App\Domains\Clinical\Actions\InitializeClinicalEncounterAction::class)->execute((int) $visit->id, $this->doctor);
+        $this->assertSame('digital_index_card', $payload['default_clinical_chart']);
     }
 
     public function test_billing_hub_pos_payment_syncs_index_card_and_enforces_admin_approval_for_invoice_void(): void

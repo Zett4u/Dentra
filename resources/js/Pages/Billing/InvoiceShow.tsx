@@ -7,6 +7,7 @@ import { BirOfficialReceiptDocument } from '@/Components/Billing/BirOfficialRece
 import type { SharedInertiaProps } from '@/types/inertia';
 import { extractAxiosError } from '@/lib/httpErrors';
 import { formatPeso } from '@/lib/formatPeso';
+import { formatClinicDateTime } from '@/lib/clinicTimezone';
 import axios from 'axios';
 
 export interface InvoiceItem {
@@ -74,6 +75,7 @@ interface InvoiceShowProps {
     navigation?: any;
     isReadOnly?: boolean;
     canRecordPayment?: boolean;
+    canVoidInvoice?: boolean;
 }
 
 export default function InvoiceShow({
@@ -84,6 +86,7 @@ export default function InvoiceShow({
     navigation,
     isReadOnly,
     canRecordPayment,
+    canVoidInvoice,
 }: InvoiceShowProps) {
     const { props: sharedProps } = usePage<SharedInertiaProps>();
     const effectiveAccess = sharedProps.effectiveAccess ?? navigation?.effective_access ?? null;
@@ -94,14 +97,7 @@ export default function InvoiceShow({
             false
     );
     const allowRecordPayment = !resolvedReadOnly && (canRecordPayment ?? effectiveAccess?.actions?.canRecordPayment ?? true);
-    const isAdmin = Boolean(
-        auth?.user?.role === 'admin' ||
-        auth?.user?.is_admin ||
-        effectiveAccess?.is_admin ||
-        effectiveAccess?.actions?.canVoid ||
-        sharedProps.auth?.user?.role === 'admin'
-    );
-    const allowVoidInvoice = !resolvedReadOnly && isAdmin;
+    const allowVoidInvoice = !resolvedReadOnly && (canVoidInvoice ?? effectiveAccess?.actions?.canVoid ?? true);
 
     const [invoice, setInvoice] = useState<InvoiceData>(initialInvoice);
     const [showBirPreview, setShowBirPreview] = useState(false);
@@ -291,7 +287,7 @@ export default function InvoiceShow({
                                     className="inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[44px] md:min-h-9 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold rounded-xl border border-rose-200 shadow-xs transition cursor-pointer"
                                 >
                                     <i className="bi bi-x-circle" aria-hidden="true" />
-                                    <span>Void Invoice</span>
+                                    <span>Void</span>
                                 </button>
                             )}
                         </div>
@@ -550,7 +546,7 @@ export default function InvoiceShow({
                                                 {pmt.reference_number || '—'}
                                             </td>
                                             <td className="py-3 px-4 text-slate-600">
-                                                {pmt.payment_date ? new Date(pmt.payment_date).toLocaleString() : '—'}
+                                                {pmt.payment_date ? formatClinicDateTime(pmt.payment_date) : '—'}
                                             </td>
                                             <td className="py-3 px-4 text-right font-mono font-black text-emerald-600">
                                                 {formatPeso(pmt.amount)}
@@ -588,7 +584,7 @@ export default function InvoiceShow({
                                         )}
                                     </div>
                                     <div className="text-[10px] text-slate-400 font-mono">
-                                        {pmt.payment_date ? new Date(pmt.payment_date).toLocaleString() : '—'}
+                                        {pmt.payment_date ? formatClinicDateTime(pmt.payment_date) : '—'}
                                     </div>
                                 </div>
                             ))
@@ -768,7 +764,7 @@ export default function InvoiceShow({
                                     data-testid="btn-confirm-void-invoice"
                                     className="px-5 py-2 min-h-[44px] md:min-h-9 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-xs disabled:opacity-50 flex items-center justify-center"
                                 >
-                                    {isVoiding ? 'Voiding...' : 'Confirm Void Invoice'}
+                                    {isVoiding ? 'Voiding...' : 'Void'}
                                 </button>
                             </div>
                         </form>

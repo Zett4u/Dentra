@@ -7,6 +7,7 @@ Thank you for visiting {{ $clinicName }}. Below is the official summary of your 
 
 RECEIPT REFERENCE: {{ $receiptNumber }}
 --------------------------------------
+- Clinic / Branch: {{ $clinicName }}@if(!empty($branchName)) ({{ $branchName }})@endif
 - Patient: {{ $patientName }}
 @if(!empty($doctorName))- Attending Dentist: {{ $doctorName }}
 @endif

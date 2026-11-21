@@ -71,6 +71,32 @@ class ClinicAdminController extends Controller
     }
 
     /**
+     * Render Unified Workforce Management Workspace (/app/admin/workforce).
+     * Consolidates Staff Directory, Doctor Credentials & Verification, and Workforce Schedules.
+     */
+    public function workforce(Request $request): Response
+    {
+        [$tenantId, , $ctx] = $this->resolveAdminContext($request);
+        $this->workspaceService->authorizeAdminModule($ctx);
+
+        $tab = (string) $request->query('tab', 'directory');
+        if (! in_array($tab, ['directory', 'doctors', 'schedules', 'invitations', 'matrix', 'roles'], true)) {
+            $tab = 'directory';
+        }
+
+        return Inertia::render('Admin/Workforce', [
+            'adminPermissions' => $ctx['permissions'],
+            'members' => $this->workspaceService->getMembersData($tenantId, $ctx),
+            'dentists' => $this->workspaceService->getDentistsData($tenantId, $ctx),
+            'invitations' => $this->workspaceService->getInvitationsData($tenantId, $ctx),
+            'branches' => $this->workspaceService->getBranchesData($tenantId, $ctx),
+            'scheduleSummary' => $this->workspaceService->getSchedulesSummary($tenantId, $ctx),
+            'seatGovernance' => $this->workspaceService->resolveTenantQuotas($tenantId),
+            'initialTab' => $tab,
+        ]);
+    }
+
+    /**
      * Render Unified Staff Management Workspace (/app/admin/staff).
      */
     public function staff(Request $request): Response
@@ -245,11 +271,19 @@ class ClinicAdminController extends Controller
 
         $prefs = $this->workspaceService->getPreferencesData($tenantId);
 
+        $branches = \App\Models\Branch::where('tenant_id', $tenantId)
+            ->where('status', 'active')
+            ->orderBy('id')
+            ->get(['id', 'name', 'slug', 'status']);
+        $exportsData = $this->workspaceService->getExportsData($tenantId);
+
         return Inertia::render('Admin/Preferences', [
             'adminPermissions' => $ctx['permissions'],
             'clinicSettings' => $prefs['clinicSettings'],
             'procedureTemplates' => $prefs['procedureTemplates'],
             'seatGovernance' => $this->workspaceService->resolveTenantQuotas($tenantId),
+            'branches' => $branches,
+            'exports' => $exportsData['exports'] ?? [],
         ]);
     }
 
@@ -268,6 +302,7 @@ class ClinicAdminController extends Controller
         return Inertia::render('Admin/Exports', [
             'adminPermissions' => $ctx['permissions'],
             'exports' => $this->workspaceService->getExportsData($tenantId),
+            'branches' => $this->workspaceService->getBranchesData($tenantId, $ctx),
             'seatGovernance' => $this->workspaceService->resolveTenantQuotas($tenantId),
         ]);
     }

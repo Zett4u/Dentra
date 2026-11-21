@@ -2454,9 +2454,9 @@ export default function RegistryShell({
                                                     <h5 className="font-bold text-[#122a50] uppercase tracking-wider text-[11px]">
                                                         Clinical Encounters & SOAP Workspace
                                                     </h5>
-                                                    {canAccessClinical && selectedLiveProfile?.latest_visit_id && (
+                                                    {canAccessClinical && selectedLiveProfile?.id && (
                                                         <a
-                                                            href={`/app/clinical/encounters/${selectedLiveProfile.latest_visit_id}`}
+                                                            href={`/app/clinical/patients/${selectedLiveProfile.id}/workspace`}
                                                             className="inline-flex items-center gap-1 rounded-full bg-cyan-700 px-3 py-1 text-[11px] font-bold text-white hover:bg-cyan-800 transition"
                                                         >
                                                             <i className="bi bi-journal-medical" />

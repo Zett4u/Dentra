@@ -925,19 +925,25 @@ class Slice5PackagesAndBillingParityTest extends TestCase
         $this->assertEquals(10000.00, (float) $patientPackage->amount_paid);
         $this->assertEquals(20000.00, (float) $patientPackage->remaining_balance);
 
-        // 1. Staff void attempt must fail with 403 ADMINISTRATIVE_APPROVAL_REQUIRED
-        $staffVoidRes = $this->actingAs($this->staffA)->postJson("/app/billing/invoices/{$invoiceId}/void", [
+        // 1. Unauthorized user without billing.void_invoice fails with 403
+        $unauthRes = $this->actingAs(User::create([
+            'first_name' => 'Guest',
+            'last_name' => 'Patient',
+            'email' => 'guest.' . uniqid() . '@smilecare.test',
+            'password' => bcrypt('Secret123!'),
+            'role' => 'patient',
+            'status' => 'active',
+        ]))->postJson("/app/billing/invoices/{$invoiceId}/void", [
             'reason' => 'Accidental double entry by front desk',
         ]);
-        $staffVoidRes->assertStatus(403);
-        $this->assertStringContainsString('ADMINISTRATIVE_APPROVAL_REQUIRED', $staffVoidRes->json('message'));
+        $unauthRes->assertStatus(403);
 
-        // 2. Admin voids invoice with explicit justification
-        $adminVoidRes = $this->actingAs($this->adminA)->postJson("/app/billing/invoices/{$invoiceId}/void", [
+        // 2. Authorized reception staff voids invoice with explicit justification
+        $staffVoidRes = $this->actingAs($this->staffA)->postJson("/app/billing/invoices/{$invoiceId}/void", [
             'reason' => 'Client payment reversed: Check deposit bounced',
             'action_type' => 'refund',
         ]);
-        $adminVoidRes->assertStatus(200);
+        $staffVoidRes->assertStatus(200);
 
         // Check Invoice status is void
         $this->assertDatabaseHas('invoices', [
@@ -953,7 +959,7 @@ class Slice5PackagesAndBillingParityTest extends TestCase
             'action' => 'refund',
             'amount' => 10000.00,
             'new_payment_status' => 'void',
-            'recorded_by_user_id' => $this->adminA->id,
+            'recorded_by_user_id' => $this->staffA->id,
             'reason' => 'Client payment reversed: Check deposit bounced',
         ]);
 
@@ -961,7 +967,7 @@ class Slice5PackagesAndBillingParityTest extends TestCase
         $this->assertDatabaseHas('package_payments', [
             'id' => $packagePaymentId,
             'status' => 'voided',
-            'voided_by_user_id' => $this->adminA->id,
+            'voided_by_user_id' => $this->staffA->id,
             'void_reason' => 'Client payment reversed: Check deposit bounced',
         ]);
 
@@ -974,14 +980,14 @@ class Slice5PackagesAndBillingParityTest extends TestCase
         // Check SecurityAuditEvent recorded
         $this->assertDatabaseHas('security_audit_events', [
             'tenant_id' => $this->tenantA->id,
-            'actor_id' => $this->adminA->id,
+            'actor_id' => $this->staffA->id,
             'action' => 'billing.invoice.refund',
             'resource_type' => 'invoice',
             'resource_id' => $invoiceId,
         ]);
 
         // 3. Attempting to void already voided invoice returns 422
-        $reVoidRes = $this->actingAs($this->adminA)->postJson("/app/billing/invoices/{$invoiceId}/void", [
+        $reVoidRes = $this->actingAs($this->staffA)->postJson("/app/billing/invoices/{$invoiceId}/void", [
             'reason' => 'Duplicate void attempt',
         ]);
         $reVoidRes->assertStatus(422);

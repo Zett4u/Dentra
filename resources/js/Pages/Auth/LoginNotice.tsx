@@ -210,11 +210,22 @@ export default function LoginNotice({
         if (invitationLastName) setLastName(invitationLastName);
     }, [invitationLastName]);
 
+    useEffect(() => {
+        if (typeof window !== 'undefined') {
+            const isMob = window.innerWidth < 1024;
+            document.cookie = `device_type=${isMob ? 'mobile' : 'desktop'}; path=/; max-age=31536000; SameSite=Lax`;
+        }
+    }, []);
+
     const handleSsoClick = () => {
         if (isRedirecting || isLoggingIn || isActivating) return;
         setIsRedirecting(true);
         let targetUrl = ssoUrl || '/auth/xoftware-redirect';
         const trimmedEmail = email.trim();
+        const isMob = typeof window !== 'undefined' && window.innerWidth < 1024;
+        if (typeof document !== 'undefined') {
+            document.cookie = `device_type=${isMob ? 'mobile' : 'desktop'}; path=/; max-age=31536000; SameSite=Lax`;
+        }
         if (trimmedEmail) {
             const sep = targetUrl.includes('?') ? '&' : '?';
             targetUrl = `${targetUrl}${sep}login_hint=${encodeURIComponent(trimmedEmail)}`;
@@ -225,6 +236,10 @@ export default function LoginNotice({
             if (redirectTo && !targetUrl.includes('redirect_to=')) {
                 const sep = targetUrl.includes('?') ? '&' : '?';
                 targetUrl = `${targetUrl}${sep}redirect_to=${encodeURIComponent(redirectTo)}`;
+            }
+            if (!targetUrl.includes('device=')) {
+                const sep = targetUrl.includes('?') ? '&' : '?';
+                targetUrl = `${targetUrl}${sep}device=${isMob ? 'mobile' : 'desktop'}`;
             }
         }
         window.location.href = targetUrl;
@@ -240,7 +255,15 @@ export default function LoginNotice({
         if (password) {
             if (!trimmedEmail) return;
             setIsLoggingIn(true);
-            const search = typeof window !== 'undefined' ? window.location.search : '';
+            const isMob = typeof window !== 'undefined' && window.innerWidth < 1024;
+            if (typeof document !== 'undefined') {
+                document.cookie = `device_type=${isMob ? 'mobile' : 'desktop'}; path=/; max-age=31536000; SameSite=Lax`;
+            }
+            const searchParams = new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '');
+            if (!searchParams.has('device')) {
+                searchParams.set('device', isMob ? 'mobile' : 'desktop');
+            }
+            const search = searchParams.toString() ? `?${searchParams.toString()}` : '';
             router.post(`/login${search}`, { email: trimmedEmail, password }, {
                 onFinish: () => setIsLoggingIn(false),
             });
@@ -250,6 +273,10 @@ export default function LoginNotice({
         // 2. No password -> instant top-level navigation to Central Single Sign-On (Xoftware X)
         setIsRedirecting(true);
         let targetUrl = ssoUrl || '/auth/xoftware-redirect';
+        const isMob = typeof window !== 'undefined' && window.innerWidth < 1024;
+        if (typeof document !== 'undefined') {
+            document.cookie = `device_type=${isMob ? 'mobile' : 'desktop'}; path=/; max-age=31536000; SameSite=Lax`;
+        }
         if (trimmedEmail) {
             const sep = targetUrl.includes('?') ? '&' : '?';
             targetUrl = `${targetUrl}${sep}login_hint=${encodeURIComponent(trimmedEmail)}`;
@@ -260,6 +287,10 @@ export default function LoginNotice({
             if (redirectTo && !targetUrl.includes('redirect_to=')) {
                 const sep = targetUrl.includes('?') ? '&' : '?';
                 targetUrl = `${targetUrl}${sep}redirect_to=${encodeURIComponent(redirectTo)}`;
+            }
+            if (!targetUrl.includes('device=')) {
+                const sep = targetUrl.includes('?') ? '&' : '?';
+                targetUrl = `${targetUrl}${sep}device=${isMob ? 'mobile' : 'desktop'}`;
             }
         }
         window.location.href = targetUrl;
@@ -1052,7 +1083,10 @@ export default function LoginNotice({
                                                 variant="outline"
                                                 size="sm"
                                                 className="text-xs justify-center text-[#122a50] border-slate-300 bg-white hover:bg-slate-50"
-                                                onClick={() => handleDevLogin('org_owner', '/app/foundation')}
+                                                onClick={() => {
+                                                    const isMob = typeof window !== 'undefined' && window.innerWidth < 1024;
+                                                    handleDevLogin('org_owner', isMob ? '/app/home' : '/app/foundation');
+                                                }}
                                                 disabled={isLoggingIn || isRedirecting}
                                             >
                                                 Sign In as Clinic Owner (PoC)
@@ -1062,7 +1096,10 @@ export default function LoginNotice({
                                                 variant="outline"
                                                 size="sm"
                                                 className="text-xs justify-center text-[#122a50] border-slate-300 bg-white hover:bg-slate-50"
-                                                onClick={() => handleDevLogin('staff', '/app/foundation')}
+                                                onClick={() => {
+                                                    const isMob = typeof window !== 'undefined' && window.innerWidth < 1024;
+                                                    handleDevLogin('staff', isMob ? '/app/home' : '/app/staff/dashboard');
+                                                }}
                                                 disabled={isLoggingIn || isRedirecting}
                                             >
                                                 Sign In as Receptionist (PoC)
@@ -1072,7 +1109,10 @@ export default function LoginNotice({
                                                 variant="outline"
                                                 size="sm"
                                                 className="text-xs justify-center text-[#122a50] border-slate-300 bg-white hover:bg-slate-50"
-                                                onClick={() => handleDevLogin('doctor', '/app/dcc')}
+                                                onClick={() => {
+                                                    const isMob = typeof window !== 'undefined' && window.innerWidth < 1024;
+                                                    handleDevLogin('doctor', isMob ? '/app/home' : '/app/dcc');
+                                                }}
                                                 disabled={isLoggingIn || isRedirecting}
                                             >
                                                 Sign In as Doctor (PoC)

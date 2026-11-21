@@ -154,6 +154,31 @@ class ClinicAdminWorkspaceService
     }
 
     /**
+     * Assert the actor holds tenant-wide Clinic Administrator standing (org_owner / admin) in the active clinic.
+     *
+     * Used by routes/APIs that must stay administrator-only even when the caller also holds operational billing
+     * capabilities (e.g. Reception with limited billing, Doctor with clinical access). Standing is resolved from
+     * the server-side tenant membership, never from client-supplied role labels.
+     */
+    public function assertTenantWideAdmin(?User $actor, int $tenantId): void
+    {
+        if (! $actor) {
+            abort(401, 'UNAUTHENTICATED');
+        }
+
+        $isPlatformOperator = (bool) ($actor->is_platform_operator ?? false)
+            || (string) ($actor->role ?? '') === 'system';
+        if ($isPlatformOperator) {
+            abort(403, 'PLATFORM_OPERATOR_CLINICAL_ISOLATION: Platform operators cannot access tenant clinic administration modules.');
+        }
+
+        $membership = $actor->getActiveTenantMembership($tenantId);
+        if (! $membership || ! in_array($membership->role, self::TENANT_WIDE_ROLES, true)) {
+            abort(403, 'UNAUTHORIZED_TENANT_ADMIN: Clinic Owner or Clinic Administrator standing is required for this module.');
+        }
+    }
+
+    /**
      * Assert the authenticated user holds administrative standing for a module.
      *
      * @param  array<string, mixed>  $ctx
@@ -244,20 +269,20 @@ class ClinicAdminWorkspaceService
                 ['key' => 'services.manage', 'label' => 'Manage Clinic Procedure Templates', 'group' => 'Administration'],
             ],
             'role_permission_matrix' => [
-                ['category' => 'Patient Registration & Demographics', 'org_owner' => 'Full', 'admin' => 'Full', 'branch_admin' => 'Branch', 'doctor_verified' => 'Branch', 'doctor_unverified' => 'View Only', 'receptionist' => 'Branch', 'dental_assistant' => 'View Only (Delegable)', 'administrative_staff' => 'Branch'],
-                ['category' => 'Appointment Scheduling & Reschedule', 'org_owner' => 'Full', 'admin' => 'Full', 'branch_admin' => 'Branch', 'doctor_verified' => 'Assigned', 'doctor_unverified' => 'View Only', 'receptionist' => 'Branch', 'dental_assistant' => 'View Only (Delegable)', 'administrative_staff' => 'Branch'],
-                ['category' => 'Follow-Up Center & Recall Emails', 'org_owner' => 'Full', 'admin' => 'Full', 'branch_admin' => 'Branch', 'doctor_verified' => 'Create & Send', 'doctor_unverified' => 'Denied', 'receptionist' => 'Branch Send', 'dental_assistant' => 'View Only', 'administrative_staff' => 'Branch Send'],
-                ['category' => 'Live Queue & Walk-In Intake', 'org_owner' => 'Full', 'admin' => 'Full', 'branch_admin' => 'Branch', 'doctor_verified' => 'Chair Call & Complete', 'doctor_unverified' => 'Denied', 'receptionist' => 'Branch Intake', 'dental_assistant' => 'Assist Queue', 'administrative_staff' => 'View Only'],
-                ['category' => 'Doctor Command Center (DCC)', 'org_owner' => 'Denied (Unless Verified Doctor)', 'admin' => 'Denied (Unless Verified Doctor)', 'branch_admin' => 'Denied', 'doctor_verified' => 'Full Clinical Access', 'doctor_unverified' => 'Restricted (Pending PRC)', 'receptionist' => 'Denied', 'dental_assistant' => 'Denied', 'administrative_staff' => 'Denied'],
-                ['category' => 'Odontogram & Dental Charting Writes', 'org_owner' => 'Denied (Unless Verified Doctor)', 'admin' => 'Denied (Unless Verified Doctor)', 'branch_admin' => 'Denied', 'doctor_verified' => 'Full Charting', 'doctor_unverified' => 'Denied', 'receptionist' => 'Denied', 'dental_assistant' => 'Read-Limited', 'administrative_staff' => 'Denied'],
-                ['category' => 'Digital Index Card & Treatment Notes', 'org_owner' => 'Read-Limited', 'admin' => 'Read-Limited', 'branch_admin' => 'Read-Limited', 'doctor_verified' => 'Full Author & Sign', 'doctor_unverified' => 'Denied', 'receptionist' => 'Read-Limited', 'dental_assistant' => 'Read-Limited', 'administrative_staff' => 'Denied'],
-                ['category' => 'Clinical Encounter Sign-Off & Prescribing', 'org_owner' => 'Never Auto-Granted', 'admin' => 'Never Auto-Granted', 'branch_admin' => 'Never', 'doctor_verified' => 'Verified PRC Required', 'doctor_unverified' => 'Blocked Until Verified', 'receptionist' => 'Never', 'dental_assistant' => 'Never', 'administrative_staff' => 'Never'],
-                ['category' => 'Billing, Payments, Packages & Receipts', 'org_owner' => 'Full + Void', 'admin' => 'Full + Void', 'branch_admin' => 'Branch Billing', 'doctor_verified' => 'If Payment Flag Enabled', 'doctor_unverified' => 'Denied', 'receptionist' => 'Create & Collect', 'dental_assistant' => 'Denied (Unless Delegated)', 'administrative_staff' => 'Create & Collect'],
-                ['category' => 'Service Catalog & Procedure Templates', 'org_owner' => 'Full', 'admin' => 'Full', 'branch_admin' => 'Branch', 'doctor_verified' => 'Manage Templates', 'doctor_unverified' => 'View Only', 'receptionist' => 'View Only', 'dental_assistant' => 'View Only', 'administrative_staff' => 'View Only'],
-                ['category' => 'Staff & Doctor Administration', 'org_owner' => 'Full + Verify PRC', 'admin' => 'Full + Verify PRC', 'branch_admin' => 'Branch Staff Only', 'doctor_verified' => 'Denied (No Self-Verify)', 'doctor_unverified' => 'Denied', 'receptionist' => 'Denied', 'dental_assistant' => 'Denied', 'administrative_staff' => 'Denied'],
-                ['category' => 'Branch Configuration & Switching', 'org_owner' => 'Create / Edit / All Branches', 'admin' => 'Create / Edit / All Branches', 'branch_admin' => 'Assigned Branch Edit', 'doctor_verified' => 'Switch Assigned Branches', 'doctor_unverified' => 'Assigned Branch', 'receptionist' => 'Switch Assigned Branches', 'dental_assistant' => 'Switch Assigned Branches', 'administrative_staff' => 'Switch Assigned Branches'],
-                ['category' => 'Audit Logs & Activity History', 'org_owner' => 'Full Tenant Audit', 'admin' => 'Full Tenant Audit', 'branch_admin' => 'Branch Audit', 'doctor_verified' => 'Patient Activity', 'doctor_unverified' => 'Denied', 'receptionist' => 'Patient Activity', 'dental_assistant' => 'Denied', 'administrative_staff' => 'Delegable'],
-                ['category' => 'Cryptographic Data Export', 'org_owner' => 'Request & Decrypt', 'admin' => 'Request & Download', 'branch_admin' => 'Denied', 'doctor_verified' => 'Denied', 'doctor_unverified' => 'Denied', 'receptionist' => 'Denied', 'dental_assistant' => 'Denied', 'administrative_staff' => 'Denied'],
+                ['category' => 'Patient Registration & Demographics', 'org_owner' => 'Full', 'admin' => 'Full', 'branch_admin' => 'Branch', 'doctor_verified' => 'Branch', 'doctor_unverified' => 'View Only', 'receptionist' => 'Branch'],
+                ['category' => 'Appointment Scheduling & Reschedule', 'org_owner' => 'Full', 'admin' => 'Full', 'branch_admin' => 'Branch', 'doctor_verified' => 'Assigned', 'doctor_unverified' => 'View Only', 'receptionist' => 'Branch'],
+                ['category' => 'Follow-Up Center & Recall Emails', 'org_owner' => 'Full', 'admin' => 'Full', 'branch_admin' => 'Branch', 'doctor_verified' => 'Create & Send', 'doctor_unverified' => 'Denied', 'receptionist' => 'Branch Send'],
+                ['category' => 'Live Queue & Walk-In Intake', 'org_owner' => 'Full', 'admin' => 'Full', 'branch_admin' => 'Branch', 'doctor_verified' => 'Chair Call & Complete', 'doctor_unverified' => 'Denied', 'receptionist' => 'Branch Intake'],
+                ['category' => 'Doctor Command Center (DCC)', 'org_owner' => 'Denied (Unless Verified Doctor)', 'admin' => 'Denied (Unless Verified Doctor)', 'branch_admin' => 'Denied', 'doctor_verified' => 'Full Clinical Access', 'doctor_unverified' => 'Restricted (Pending PRC)', 'receptionist' => 'Denied'],
+                ['category' => 'Odontogram & Dental Charting Writes', 'org_owner' => 'Denied (Unless Verified Doctor)', 'admin' => 'Denied (Unless Verified Doctor)', 'branch_admin' => 'Denied', 'doctor_verified' => 'Full Charting', 'doctor_unverified' => 'Denied', 'receptionist' => 'Denied'],
+                ['category' => 'Digital Index Card & Treatment Notes', 'org_owner' => 'Read-Limited', 'admin' => 'Read-Limited', 'branch_admin' => 'Read-Limited', 'doctor_verified' => 'Full Author & Sign', 'doctor_unverified' => 'Denied', 'receptionist' => 'Read-Limited'],
+                ['category' => 'Clinical Encounter Sign-Off & Prescribing', 'org_owner' => 'Never Auto-Granted', 'admin' => 'Never Auto-Granted', 'branch_admin' => 'Never', 'doctor_verified' => 'Verified PRC Required', 'doctor_unverified' => 'Blocked Until Verified', 'receptionist' => 'Never'],
+                ['category' => 'Billing, Payments, Packages & Receipts', 'org_owner' => 'Full + Void', 'admin' => 'Full + Void', 'branch_admin' => 'Branch Billing', 'doctor_verified' => 'If Payment Flag Enabled', 'doctor_unverified' => 'Denied', 'receptionist' => 'Create & Collect'],
+                ['category' => 'Service Catalog & Procedure Templates', 'org_owner' => 'Full', 'admin' => 'Full', 'branch_admin' => 'Branch', 'doctor_verified' => 'Manage Templates', 'doctor_unverified' => 'View Only', 'receptionist' => 'View Only'],
+                ['category' => 'Staff & Doctor Administration', 'org_owner' => 'Full + Verify PRC', 'admin' => 'Full + Verify PRC', 'branch_admin' => 'Branch Staff Only', 'doctor_verified' => 'Denied (No Self-Verify)', 'doctor_unverified' => 'Denied', 'receptionist' => 'Denied'],
+                ['category' => 'Branch Configuration & Switching', 'org_owner' => 'Create / Edit / All Branches', 'admin' => 'Create / Edit / All Branches', 'branch_admin' => 'Assigned Branch Edit', 'doctor_verified' => 'Switch Assigned Branches', 'doctor_unverified' => 'Assigned Branch', 'receptionist' => 'Switch Assigned Branches'],
+                ['category' => 'Audit Logs & Activity History', 'org_owner' => 'Full Tenant Audit', 'admin' => 'Full Tenant Audit', 'branch_admin' => 'Branch Audit', 'doctor_verified' => 'Patient Activity', 'doctor_unverified' => 'Denied', 'receptionist' => 'Patient Activity'],
+                ['category' => 'Cryptographic Data Export', 'org_owner' => 'Request & Decrypt', 'admin' => 'Request & Download', 'branch_admin' => 'Denied', 'doctor_verified' => 'Denied', 'doctor_unverified' => 'Denied', 'receptionist' => 'Denied'],
             ],
         ];
     }
@@ -592,7 +617,7 @@ class ClinicAdminWorkspaceService
         $recentActivity = $activityQuery
             ->limit(8)
             ->get()
-            ->map(function (SecurityAuditEvent $event): array {
+            ->map(function (SecurityAuditEvent $event) use ($timezone): array {
                 $action = (string) $event->action;
                 $actorName = $event->actor?->name ?: ($event->actor_type === 'system' ? 'System' : 'Authorized Staff');
 
@@ -602,7 +627,7 @@ class ClinicAdminWorkspaceService
                     'summary' => $this->formatAuditActionSummary($action, $event->resource_type),
                     'actor_name' => $actorName,
                     'resource_type' => $event->resource_type,
-                    'occurred_at' => ($event->occurred_at ?? $event->created_at)?->toIso8601String(),
+                    'occurred_at' => \App\Support\ClinicTimezone::toIso8601($event->occurred_at ?? $event->created_at, $timezone),
                 ];
             })
             ->values()
@@ -690,6 +715,7 @@ class ClinicAdminWorkspaceService
                 'address' => $b->address,
                 'phone' => $b->phone,
                 'reply_to_email' => $b->reply_to_email,
+                'timezone' => $b->getTimezone(),
                 'operating_hours' => $b->getOperatingHoursSummary(),
                 'structured_hours' => $b->getStructuredOperatingHours(),
                 'operations_mode' => $b->operations_mode ?? 'inherited',
@@ -733,6 +759,11 @@ class ClinicAdminWorkspaceService
             ->groupBy('actor_id');
 
         $userIds = $memberships->pluck('user_id')->unique()->filter()->all();
+        $schedulesByUser = DentistSchedule::where('tenant_id', $tenantId)
+            ->whereIn('dentist_user_id', $userIds ?: [0])
+            ->get()
+            ->groupBy('dentist_user_id');
+
         $externalUserIds = \Illuminate\Support\Facades\DB::table('external_identities')
             ->whereIn('user_id', $userIds)
             ->pluck('user_id')
@@ -780,7 +811,7 @@ class ClinicAdminWorkspaceService
                 ->map(fn (SecurityAuditEvent $e) => [
                     'id' => (int) $e->id,
                     'action' => $e->action,
-                    'created_at' => ($e->occurred_at ?? $e->created_at)?->toIso8601String(),
+                    'created_at' => \App\Support\ClinicTimezone::toIso8601($e->occurred_at ?? $e->created_at),
                 ])
                 ->values()
                 ->all();
@@ -835,6 +866,37 @@ class ClinicAdminWorkspaceService
                     'expires_at' => $profile->expires_at?->format('Y-m-d'),
                     'leave_dates' => is_array($profile->leave_dates) ? $profile->leave_dates : [],
                 ] : null,
+                'schedules' => ($schedulesByUser->get($u->id) ?? collect())
+                    ->map(fn (DentistSchedule $s) => [
+                        'branch_id' => (int) $s->branch_id,
+                        'mon_working' => (bool) $s->mon_working,
+                        'mon_start' => (string) $s->mon_start,
+                        'mon_end' => (string) $s->mon_end,
+                        'tue_working' => (bool) $s->tue_working,
+                        'tue_start' => (string) $s->tue_start,
+                        'tue_end' => (string) $s->tue_end,
+                        'wed_working' => (bool) $s->wed_working,
+                        'wed_start' => (string) $s->wed_start,
+                        'wed_end' => (string) $s->wed_end,
+                        'thu_working' => (bool) $s->thu_working,
+                        'thu_start' => (string) $s->thu_start,
+                        'thu_end' => (string) $s->thu_end,
+                        'fri_working' => (bool) $s->fri_working,
+                        'fri_start' => (string) $s->fri_start,
+                        'fri_end' => (string) $s->fri_end,
+                        'sat_working' => (bool) $s->sat_working,
+                        'sat_start' => (string) $s->sat_start,
+                        'sat_end' => (string) $s->sat_end,
+                        'sun_working' => (bool) $s->sun_working,
+                        'sun_start' => (string) $s->sun_start,
+                        'sun_end' => (string) $s->sun_end,
+                        'lunch_start' => (string) $s->lunch_start,
+                        'lunch_end' => (string) $s->lunch_end,
+                        'slot_duration_minutes' => (int) $s->slot_duration_minutes,
+                        'appointment_buffer_minutes' => (int) ($s->appointment_buffer_minutes ?? 0),
+                        'emergency_slots_enabled' => (bool) ($s->emergency_slots_enabled ?? false),
+                        'max_patients_per_day' => (int) ($s->max_patients_per_day ?? 16),
+                    ])->values()->all(),
                 'joined_at' => $m->joined_at?->toIso8601String(),
                 'revoked_at' => $m->revoked_at?->toIso8601String(),
                 'recent_activity' => $recentActivity,
@@ -899,7 +961,7 @@ class ClinicAdminWorkspaceService
 
         $upcomingCounts = Appointment::where('tenant_id', $tenantId)
             ->whereIn('dentist_user_id', $doctorIds ?: [0])
-            ->where('appointment_day', '>=', now()->toDateString())
+            ->where('appointment_day', '>=', \App\Support\ClinicTimezone::today(null))
             ->whereIn('status', ['pending_confirmation', 'confirmed', 'checked_in', 'seated', 'needs_reschedule'])
             ->selectRaw('dentist_user_id, COUNT(*) as total')
             ->groupBy('dentist_user_id')
@@ -1083,7 +1145,6 @@ class ClinicAdminWorkspaceService
             'name' => $tenant?->name ?? 'Clinic Practice',
             'timezone' => $tenant?->timezone ?? 'Asia/Manila',
             'currency' => $tenant?->currency ?? 'PHP',
-            'default_clinical_chart' => $tenant?->default_clinical_chart ?? 'split',
             'operations_mode' => $tenant?->operations_mode ?? 'team_based',
             'reply_to_email' => $tenant?->reply_to_email,
         ];
@@ -1263,12 +1324,16 @@ class ClinicAdminWorkspaceService
     public function getExportsData(int $tenantId): array
     {
         return DataExport::where('tenant_id', $tenantId)
+            ->with('branch')
             ->orderByDesc('id')
             ->limit(25)
             ->get()
             ->map(fn (DataExport $exp) => [
                 'id' => (int) $exp->id,
                 'status' => $exp->status,
+                'scope' => $exp->scope ?? 'business',
+                'branch_id' => $exp->branch_id ? (int) $exp->branch_id : null,
+                'branch_name' => $exp->branch?->name,
                 'checksum' => $exp->checksum,
                 'file_size_bytes' => $exp->file_size_bytes,
                 'created_at' => $exp->created_at?->toIso8601String(),

@@ -107,6 +107,7 @@ class CapabilityResolverService implements CapabilityResolver
         'billing.view',
         'billing.write',
         'billing.process_payment',
+        'billing.void_invoice',
         'reports.view',
         'reminders.manage',
         'reminders.email',
@@ -144,6 +145,7 @@ class CapabilityResolverService implements CapabilityResolver
         'billing.view',
         'billing.write',
         'billing.process_payment',
+        'billing.void_invoice',
         'reports.view',
         'services.manage',
     ];
@@ -193,7 +195,7 @@ class CapabilityResolverService implements CapabilityResolver
         'billing.view' => ['staff', 'doctor', 'admin', 'org_owner'],
         'billing.view_own' => ['patient'],
         'billing.process_payment' => ['staff', 'admin', 'org_owner'],
-        'billing.void_invoice' => ['admin', 'org_owner'],
+        'billing.void_invoice' => ['staff', 'doctor', 'admin', 'org_owner'],
         'services.manage' => ['admin', 'org_owner'],
         'settings.manage' => ['admin', 'org_owner'],
         'reports.view' => ['staff', 'doctor', 'admin', 'org_owner'],
@@ -331,8 +333,16 @@ class CapabilityResolverService implements CapabilityResolver
                 return false; // Cross-tenant branch mismatch
             }
 
-            // Organization admin branch bypass can never grant or bypass branch checks for clinical capabilities
-            if (in_array($capability, self::CLINICAL_CAPABILITIES, true) && $branchCtx->isOrgAdminBypass()) {
+            // Organization admin branch bypass can never grant or bypass branch checks for clinical capabilities,
+            // EXCEPT when the clinic is in Solo Practice mode where an authorized Clinic Administrator has an operational override.
+            $tenantOperationsMode = $snapshot['tenant_ops_mode'] ?: 'team_based';
+            $branchOperationsMode = $snapshot['branch_ops_mode'] ?: 'inherited';
+            $effectiveMode = ($branchOperationsMode !== 'inherited' && ! empty($branchOperationsMode))
+                ? $branchOperationsMode
+                : $tenantOperationsMode;
+            $isSoloAdminOverride = ($effectiveMode === 'solo_practice' && in_array($userRole, ['org_owner', 'admin', 'branch_admin'], true));
+
+            if (in_array($capability, self::CLINICAL_CAPABILITIES, true) && $branchCtx->isOrgAdminBypass() && ! $isSoloAdminOverride) {
                 return false;
             }
 
@@ -396,6 +406,47 @@ class CapabilityResolverService implements CapabilityResolver
             }
         }
 
+        // Apply Solo Practice Administrator Operational Override
+        $isSoloAdmin = ($effectiveMode === 'solo_practice' && in_array($userRole, ['org_owner', 'admin', 'branch_admin'], true));
+        if ($isSoloAdmin) {
+            $soloAdminCapabilities = array_merge(
+                self::ALL_IN_ONE_CAPABILITIES,
+                self::CLINICAL_CAPABILITIES,
+                [
+                    'queue.view',
+                    'queue.manage',
+                    'patients.view',
+                    'patients.list',
+                    'patients.create',
+                    'patients.edit',
+                    'appointments.view',
+                    'appointments.create',
+                    'appointments.reschedule',
+                    'appointments.cancel',
+                    'appointments.manage_status',
+                    'reminders.view',
+                    'reminders.manage',
+                    'reminders.email',
+                    'billing.view',
+                    'billing.write',
+                    'billing.process_payment',
+                    'visits.open',
+                    'visits.complete',
+                    'clinical_records.read',
+                    'clinical_records.write',
+                    'clinical_notes.read',
+                    'clinical_notes.write',
+                    'odontogram.read',
+                    'odontogram.write',
+                    'xrays.view',
+                    'xrays.upload',
+                ]
+            );
+            if (in_array($capability, $soloAdminCapabilities, true)) {
+                $hasRolePermission = true;
+            }
+        }
+
         // Doctor financial collection delegation from DentistProfile
         if ($userRole === 'doctor' && in_array($capability, ['billing.process_payment', 'billing.write'], true)) {
             $dentistProfile = $snapshot['dentist_profile'];
@@ -430,9 +481,11 @@ class CapabilityResolverService implements CapabilityResolver
             return false;
         }
 
-        // Clinical capabilities ALWAYS require a verified, active DentistProfile in this tenant and doctor role (DEC-09 preserved)
+        // Clinical capabilities ALWAYS require a verified, active DentistProfile in this tenant and doctor role (DEC-09 preserved),
+        // EXCEPT when the clinic is in Solo Practice mode where an authorized Clinic Administrator has an explicit operational override.
         if (in_array($capability, self::CLINICAL_CAPABILITIES, true)) {
-            if ($userRole !== 'doctor' || ! $snapshot['is_verified_dentist']) {
+            $isSoloAdminOverride = ($effectiveMode === 'solo_practice' && in_array($userRole, ['org_owner', 'admin', 'branch_admin'], true));
+            if (! $isSoloAdminOverride && ($userRole !== 'doctor' || ! $snapshot['is_verified_dentist'])) {
                 return false;
             }
         }
@@ -581,8 +634,14 @@ class CapabilityResolverService implements CapabilityResolver
 
             // Fail-closed defense-in-depth for high-risk clinical capabilities:
             // Uses live dentist standing captured in this exact resolution snapshot.
+            $tenantOpsMode = $snapshot['tenant_ops_mode'] ?: 'team_based';
+            $branchOpsMode = $snapshot['branch_ops_mode'] ?: 'inherited';
+            $effectiveMode = ($branchOpsMode !== 'inherited' && ! empty($branchOpsMode)) ? $branchOpsMode : $tenantOpsMode;
+            $userRole = $snapshot['active_membership']?->role ?? $tenantCtx->getRole();
+            $isSoloAdminOverride = ($effectiveMode === 'solo_practice' && in_array($userRole, ['org_owner', 'admin', 'branch_admin'], true));
+
             foreach (self::CLINICAL_CAPABILITIES as $clinicalCap) {
-                if (! empty($capabilities[$clinicalCap]) && ! $snapshot['is_verified_dentist']) {
+                if (! empty($capabilities[$clinicalCap]) && ! $snapshot['is_verified_dentist'] && ! $isSoloAdminOverride) {
                     $capabilities[$clinicalCap] = false;
                 }
             }

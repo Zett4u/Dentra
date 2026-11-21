@@ -177,7 +177,7 @@ export default function FollowUpCenterIndex({
   const [clinicalFilter, setClinicalFilter] = useState<string>(initialClinicalFilter || 'all');
   const [dentistFilter, setDentistFilter] = useState<number>(initialDentistFilter || 0);
   const [search, setSearch] = useState<string>(initialSearch || '');
-  const [emailStatusFilter, setEmailStatusFilter] = useState<string>(initialEmailStatus || 'all');
+  const [emailStatusFilter] = useState<string>(initialEmailStatus || 'all');
   const [dateFilter, setDateFilter] = useState<string>(initialDateFilter ?? filters?.date_filter ?? 'all');
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const isMobile = useIsMobile(768);

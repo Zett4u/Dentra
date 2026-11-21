@@ -10,6 +10,7 @@ import { DEFAULT_PAGE_SIZE_OPTIONS, TablePagination } from '@/Components/ui/Tabl
 import { TableToolbar, type TableToolbarFilterBadge } from '@/Components/ui/TableToolbar';
 import { ThermalTicketSlip } from '@/Components/Queue/ThermalTicketSlip';
 import { extractAxiosError } from '@/lib/httpErrors';
+import { formatClinicTime } from '@/lib/clinicTimezone';
 import type { SharedInertiaProps } from '@/types/inertia';
 import { useIsMobile } from '@/hooks/useIsMobile';
 
@@ -373,7 +374,7 @@ export default function StaffDashboard({
                 const doctorObj = dentists.find((d) => String(d.id) === selectedDoctorId);
                 const docName = assignToPrimary && doctorObj ? doctorObj.name : 'Next Available Doctor';
                 const patName = patientObj ? patientObj.name : 'Valued Patient';
-                const timeStr = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+                const timeStr = (typeof res.data.check_in_time_label === 'string' && res.data.check_in_time_label) ? res.data.check_in_time_label : formatClinicTime(new Date(), { branch: branch as { timezone?: string } | null });
 
                 setWalkInSuccess({
                     queue_code: res.data.queue_code,
@@ -839,7 +840,7 @@ export default function StaffDashboard({
                                 >
                                     View
                                 </Link>
-                            ) : !appt.has_active_ticket && isCheckInEligibleStatus(appt.status) ? (
+                            ) : !appt.has_active_ticket && !ticket && isCheckInEligibleStatus(appt.status) && appt.scheduling_type !== 'walk_in' ? (
                                 <>
                                     <button
                                         type="button"
@@ -857,7 +858,7 @@ export default function StaffDashboard({
                                         View
                                     </Link>
                                 </>
-                            ) : ticket ? (
+                            ) : ticket && ticket.status === 'waiting' ? (
                                 <>
                                     <button
                                         type="button"
@@ -866,8 +867,9 @@ export default function StaffDashboard({
                                             setNewDentistId(ticket.dentist_user_id ? String(ticket.dentist_user_id) : '');
                                         }}
                                         className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg text-[11px] transition-colors whitespace-nowrap cursor-pointer"
+                                        title="Reassign to another available dentist"
                                     >
-                                        Check In
+                                        Reassign
                                     </button>
                                     <button
                                         type="button"
@@ -876,6 +878,13 @@ export default function StaffDashboard({
                                     >
                                         Cancel
                                     </button>
+                                    <Link
+                                        href={`/app/patients?patient_id=${appt.patient_id}`}
+                                        data-testid={`staff-appt-view-${appt.id}`}
+                                        className="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg text-[11px] transition-colors inline-flex items-center whitespace-nowrap"
+                                    >
+                                        View
+                                    </Link>
                                 </>
                             ) : (
                                 <Link

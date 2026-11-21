@@ -3,7 +3,6 @@ import { Head, Link, router } from '@inertiajs/react';
 import axios from 'axios';
 import { AdminModuleNav } from '@/Components/Admin/AdminModuleNav';
 import { DentistCredentialsModal } from '@/Components/Admin/DentistCredentialsModal';
-import { DentistScheduleModal } from '@/Components/Admin/DentistScheduleModal';
 import { InviteTeamModal } from '@/Components/Admin/InviteTeamModal';
 import type { AdminBaseProps, FoundationDentist } from '@/Components/Admin/types';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
@@ -11,27 +10,13 @@ import { ConfirmDialog } from '@/Components/ui/ConfirmDialog';
 import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
 import { Modal } from '@/Components/ui/Modal';
 import { RowActionMenu, type RowAction } from '@/Components/ui/RowActionMenu';
-import { StatusBadge, type StatusTone } from '@/Components/ui/StatusBadge';
+import { StatusBadge } from '@/Components/ui/StatusBadge';
 import { TableToolbar } from '@/Components/ui/TableToolbar';
 import { extractAxiosError } from '@/lib/httpErrors';
-import { Calendar, Pencil, CheckCircle, XCircle, ShieldAlert, Mail, Trash2 } from 'lucide-react';
+import { Pencil, CheckCircle, XCircle, ShieldAlert, Mail, Trash2 } from 'lucide-react';
 
 interface AdminDoctorsProps extends AdminBaseProps {
     dentists?: FoundationDentist[];
-}
-
-function resolveDentistStandingTone(d: FoundationDentist): StatusTone {
-    if (d.is_verified) return 'success';
-    if (d.verification_status === 'invited') return 'info';
-    if (d.verification_status === 'rejected' || d.verification_status === 'revoked') return 'danger';
-    return 'warning';
-}
-
-function resolveDentistStandingLabel(d: FoundationDentist): string {
-    if (d.is_verified) return 'Verified (Admin Review)';
-    if (d.verification_status === 'invited') return 'Invited (Pending)';
-    if (d.verification_status === 'rejected') return 'Rejected';
-    return 'Pending Admin Review';
 }
 
 export default function AdminDoctors({
@@ -55,7 +40,6 @@ export default function AdminDoctors({
     const [searchQuery, setSearchQuery] = useState('');
     const [standingFilter, setStandingFilter] = useState('all');
     const [editingDentist, setEditingDentist] = useState<FoundationDentist | null>(null);
-    const [schedulingDentist, setSchedulingDentist] = useState<FoundationDentist | null>(null);
     const [rejectingDentist, setRejectingDentist] = useState<FoundationDentist | null>(null);
     const [confirmRevokeDentist, setConfirmRevokeDentist] = useState<FoundationDentist | null>(null);
     const [rejectReason, setRejectReason] = useState('');
@@ -64,11 +48,20 @@ export default function AdminDoctors({
     const [actionMessage, setActionMessage] = useState<string | null>(null);
     const [actionError, setActionError] = useState<string | null>(null);
 
+    const branchNameById = useMemo(() => {
+        const map = new Map<number, string>();
+        branches.forEach((b) => map.set(b.id, b.name));
+        return map;
+    }, [branches]);
+
     const filteredDentists = useMemo(() => {
         const needle = searchQuery.trim().toLowerCase();
         return dentists.filter((d) => {
             if (standingFilter === 'verified' && !d.is_verified) return false;
-            if (standingFilter === 'pending' && (d.is_verified || d.verification_status === 'invited' || d.verification_status === 'rejected')) {
+            if (
+                standingFilter === 'pending' &&
+                (d.is_verified || d.verification_status === 'invited' || d.verification_status === 'rejected')
+            ) {
                 return false;
             }
             if (standingFilter === 'invited' && d.verification_status !== 'invited') return false;
@@ -222,17 +215,23 @@ export default function AdminDoctors({
             },
             {
                 key: 'specialization',
-                header: 'Specialization & Chair',
+                header: 'Specialization & Branch',
                 kind: 'text',
                 sortValue: (d) => d.specialization,
-                render: (d) => (
-                    <div>
-                        <div className="font-medium text-slate-800">{d.specialization}</div>
-                        {d.chair_assignment && (
-                            <div className="text-[11px] text-slate-500">Chair: {d.chair_assignment}</div>
-                        )}
-                    </div>
-                ),
+                render: (d) => {
+                    const primaryBranchName = d.primary_branch_id
+                        ? branchNameById.get(d.primary_branch_id)
+                        : undefined;
+                    return (
+                        <div>
+                            <div className="font-medium text-slate-800">{d.specialization}</div>
+                            <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+                                {primaryBranchName && <span>{primaryBranchName}</span>}
+                                {d.chair_assignment && <span>Chair: {d.chair_assignment}</span>}
+                            </div>
+                        </div>
+                    );
+                },
             },
             {
                 key: 'privileges',
@@ -246,56 +245,6 @@ export default function AdminDoctors({
                         <StatusBadge tone={d.can_collect_payments ? 'info' : 'neutral'} size="sm">
                             Billing: {d.can_collect_payments ? 'Enabled' : 'Reception Only'}
                         </StatusBadge>
-                    </div>
-                ),
-            },
-            {
-                key: 'appointments',
-                header: 'Leave / Appts',
-                kind: 'number',
-                sortValue: (d) => d.upcoming_appointments_count ?? 0,
-                render: (d) => (
-                    <div className="text-right tabular-nums">
-                        <div className="text-xs font-semibold text-slate-800">
-                            {d.upcoming_appointments_count ?? 0} upcoming
-                        </div>
-                        {(d.leave_dates?.length ?? 0) > 0 && (
-                            <div className="mt-0.5 text-[11px] font-semibold text-amber-700">
-                                {d.leave_dates?.length} leave date(s)
-                            </div>
-                        )}
-                    </div>
-                ),
-            },
-            {
-                key: 'standing',
-                header: 'Verification Standing',
-                kind: 'status',
-                sortValue: (d) => resolveDentistStandingLabel(d),
-                render: (d) => (
-                    <div className="inline-flex flex-col items-center gap-1">
-                        <StatusBadge
-                            data-testid={`dentist-standing-${d.user_id}`}
-                            tone={resolveDentistStandingTone(d)}
-                            dot
-                            size="sm"
-                        >
-                            {resolveDentistStandingLabel(d)}
-                        </StatusBadge>
-                        {d.verified_by_name && (
-                            <div className="text-[11px] text-slate-400">
-                                Reviewed by {d.verified_by_name}
-                                {d.verified_at ? ` · ${new Date(d.verified_at).toLocaleDateString()}` : ''}
-                            </div>
-                        )}
-                        {d.verification_status === 'rejected' && d.rejection_reason && (
-                            <div
-                                data-testid={`dentist-rejection-reason-${d.user_id}`}
-                                className="max-w-[220px] whitespace-normal rounded border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] text-rose-700"
-                            >
-                                {d.rejection_reason}
-                            </div>
-                        )}
                     </div>
                 ),
             },
@@ -342,63 +291,52 @@ export default function AdminDoctors({
                         );
                     }
 
-                    if (isReadOnly || isPendingInvite) return null;
+                    if (isReadOnly || isPendingInvite || !canVerifyDoctors) return null;
 
                     const actions: RowAction[] = [
                         {
-                            key: 'schedule',
-                            label: 'Manage Schedule',
-                            icon: <Calendar className="h-3.5 w-3.5" />,
-                            testId: `btn-schedule-dentist-${d.user_id}`,
-                            onSelect: () => setSchedulingDentist(d),
+                            key: 'edit',
+                            label: 'Edit Credentials & Verification',
+                            icon: <Pencil className="h-3.5 w-3.5" />,
+                            testId: `btn-edit-dentist-${d.user_id}`,
+                            onSelect: () => setEditingDentist(d),
                         },
-                        ...(canVerifyDoctors
+                        ...(!d.is_verified
                             ? [
                                   {
-                                      key: 'edit',
-                                      label: 'Edit Credentials',
-                                      icon: <Pencil className="h-3.5 w-3.5" />,
-                                      testId: `btn-edit-dentist-${d.user_id}`,
-                                      onSelect: () => setEditingDentist(d),
+                                      key: 'verify',
+                                      label: 'Verify Credentials (Admin Review)',
+                                      icon: <CheckCircle className="h-3.5 w-3.5" />,
+                                      disabled: isSubmitting || !d.license_number,
+                                      testId: `btn-verify-dentist-${d.user_id}`,
+                                      onSelect: () => handleVerifyDentist(d),
                                   },
-                                  ...(!d.is_verified
-                                      ? [
-                                            {
-                                                key: 'verify',
-                                                label: 'Verify Credentials (Admin Review)',
-                                                icon: <CheckCircle className="h-3.5 w-3.5" />,
-                                                disabled: isSubmitting || !d.license_number,
-                                                testId: `btn-verify-dentist-${d.user_id}`,
-                                                onSelect: () => handleVerifyDentist(d),
-                                            },
-                                            {
-                                                key: 'reject',
-                                                label: 'Reject Credentials',
-                                                icon: <XCircle className="h-3.5 w-3.5" />,
-                                                destructive: true,
-                                                disabled: isSubmitting,
-                                                separatorBefore: true,
-                                                testId: `btn-reject-dentist-${d.user_id}`,
-                                                onSelect: () => {
-                                                    setRejectingDentist(d);
-                                                    setRejectReason('');
-                                                },
-                                            },
-                                        ]
-                                      : [
-                                            {
-                                                key: 'revoke',
-                                                label: 'Revoke Credentials',
-                                                icon: <ShieldAlert className="h-3.5 w-3.5" />,
-                                                destructive: true,
-                                                disabled: isSubmitting,
-                                                separatorBefore: true,
-                                                testId: `btn-revoke-dentist-${d.user_id}`,
-                                                onSelect: () => setConfirmRevokeDentist(d),
-                                            },
-                                        ]),
+                                  {
+                                      key: 'reject',
+                                      label: 'Reject Credentials',
+                                      icon: <XCircle className="h-3.5 w-3.5" />,
+                                      destructive: true,
+                                      disabled: isSubmitting,
+                                      separatorBefore: true,
+                                      testId: `btn-reject-dentist-${d.user_id}`,
+                                      onSelect: () => {
+                                          setRejectingDentist(d);
+                                          setRejectReason('');
+                                      },
+                                  },
                               ]
-                            : []),
+                            : [
+                                  {
+                                      key: 'revoke',
+                                      label: 'Revoke Credentials',
+                                      icon: <ShieldAlert className="h-3.5 w-3.5" />,
+                                      destructive: true,
+                                      disabled: isSubmitting,
+                                      separatorBefore: true,
+                                      testId: `btn-revoke-dentist-${d.user_id}`,
+                                      onSelect: () => setConfirmRevokeDentist(d),
+                                  },
+                              ]),
                     ];
 
                     return (
@@ -412,7 +350,7 @@ export default function AdminDoctors({
                 },
             },
         ],
-        [isReadOnly, canVerifyDoctors, isSubmitting]
+        [isReadOnly, canVerifyDoctors, isSubmitting, branchNameById]
     );
 
     return (
@@ -441,8 +379,8 @@ export default function AdminDoctors({
                                 data-testid="breadcrumb-admin-home"
                                 className="inline-flex shrink-0 items-center gap-1.5 font-semibold text-[#122a50] no-underline hover:underline"
                             >
-                                <i className="bi bi-speedometer2" aria-hidden="true" />
-                                <span>Admin Dashboard</span>
+                                <i className="bi bi-grid" aria-hidden="true" />
+                                <span>Admin Overview</span>
                             </Link>
                             <span className="text-slate-300" aria-hidden="true">/</span>
                             <span className="truncate font-bold text-slate-800">Doctors &amp; Verification</span>
@@ -529,7 +467,7 @@ export default function AdminDoctors({
                         <div>
                             <h3 className="text-sm font-bold text-slate-900">No Doctors Added Yet</h3>
                             <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-slate-500">
-                                No doctors have been added yet. Invite a doctor to configure schedules and begin clinical consultations.
+                                No doctors have been added yet. Invite a doctor to configure credentials and begin clinical consultations.
                             </p>
                         </div>
                         {canInviteStaff && (
@@ -568,9 +506,9 @@ export default function AdminDoctors({
                                 filters={[
                                     {
                                         key: 'standing',
-                                        label: 'Filter by verification standing',
+                                        label: 'Filter by verification status',
                                         value: standingFilter === 'all' ? '' : standingFilter,
-                                        allLabel: 'All Standings',
+                                        allLabel: 'All Doctors',
                                         options: [
                                             { value: 'verified', label: 'Verified' },
                                             { value: 'pending', label: 'Pending Review' },
@@ -586,6 +524,9 @@ export default function AdminDoctors({
                         }
                         mobileCard={(d) => {
                             const isPendingInvite = d.verification_status === 'invited';
+                            const primaryBranchName = d.primary_branch_id
+                                ? branchNameById.get(d.primary_branch_id)
+                                : undefined;
                             return (
                                 <div className="space-y-3" data-testid={`doctor-card-${d.user_id}`}>
                                     <div className="flex items-start justify-between gap-2">
@@ -593,27 +534,7 @@ export default function AdminDoctors({
                                             <div className="truncate text-sm font-bold text-slate-900">{d.name}</div>
                                             <div className="truncate font-mono text-xs text-slate-400">{d.email}</div>
                                         </div>
-                                        <StatusBadge
-                                            tone={resolveDentistStandingTone(d)}
-                                            dot
-                                            size="sm"
-                                            className="shrink-0"
-                                        >
-                                            {d.is_verified
-                                                ? 'Verified'
-                                                : isPendingInvite
-                                                  ? 'Invited'
-                                                  : d.verification_status === 'rejected'
-                                                    ? 'Rejected'
-                                                    : 'Pending Review'}
-                                        </StatusBadge>
                                     </div>
-
-                                    {d.verification_status === 'rejected' && d.rejection_reason && (
-                                        <div className="rounded-lg border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-700">
-                                            <span className="font-bold">Rejection reason:</span> {d.rejection_reason}
-                                        </div>
-                                    )}
 
                                     <div className="grid grid-cols-2 gap-2 text-xs">
                                         <div className="rounded-xl bg-slate-50 p-2.5">
@@ -630,6 +551,9 @@ export default function AdminDoctors({
                                         <div className="rounded-xl bg-slate-50 p-2.5">
                                             <div className="text-[10px] font-bold uppercase text-slate-400">Specialization</div>
                                             <div className="truncate font-medium text-slate-800">{d.specialization}</div>
+                                            {primaryBranchName && (
+                                                <div className="text-[10px] text-slate-500">{primaryBranchName}</div>
+                                            )}
                                             {d.chair_assignment && (
                                                 <div className="text-[10px] text-slate-500">Chair: {d.chair_assignment}</div>
                                             )}
@@ -643,9 +567,6 @@ export default function AdminDoctors({
                                         <StatusBadge tone={d.can_collect_payments ? 'info' : 'neutral'} size="sm">
                                             Billing: {d.can_collect_payments ? 'Enabled' : 'Reception Only'}
                                         </StatusBadge>
-                                        <span className="inline-flex items-center rounded-full border border-slate-200 bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600 tabular-nums">
-                                            {d.upcoming_appointments_count ?? 0} upcoming
-                                        </span>
                                     </div>
 
                                     {isPendingInvite && d.invitation_id && !isReadOnly && (
@@ -669,62 +590,50 @@ export default function AdminDoctors({
                                         </div>
                                     )}
 
-                                    {!isReadOnly && !isPendingInvite && (
+                                    {!isReadOnly && !isPendingInvite && canVerifyDoctors && (
                                         <div className="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-2">
                                             <button
                                                 type="button"
-                                                onClick={() => setSchedulingDentist(d)}
-                                                className="inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-xl bg-indigo-50 px-3 py-2 text-xs font-bold text-indigo-700 transition hover:bg-indigo-100"
+                                                onClick={() => setEditingDentist(d)}
+                                                className="inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-xl bg-slate-100 px-3 py-2 text-xs font-bold text-slate-700 transition hover:bg-slate-200"
                                             >
-                                                <i className="bi bi-calendar-event mr-1.5" aria-hidden="true" />
-                                                <span>Schedule</span>
+                                                <i className="bi bi-pencil-square mr-1.5" aria-hidden="true" />
+                                                <span>Edit Credentials</span>
                                             </button>
-                                            {canVerifyDoctors && (
+                                            {!d.is_verified ? (
                                                 <>
                                                     <button
                                                         type="button"
-                                                        onClick={() => setEditingDentist(d)}
-                                                        className="inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-xl bg-slate-100 px-3 py-2 text-xs font-bold text-slate-700 transition hover:bg-slate-200"
+                                                        disabled={isSubmitting || !d.license_number}
+                                                        onClick={() => handleVerifyDentist(d)}
+                                                        className="inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white transition hover:bg-emerald-700 disabled:opacity-50"
                                                     >
-                                                        <i className="bi bi-pencil-square mr-1.5" aria-hidden="true" />
-                                                        <span>Edit Credentials</span>
+                                                        <i className="bi bi-check-circle mr-1.5" aria-hidden="true" />
+                                                        <span>Verify Credentials</span>
                                                     </button>
-                                                    {!d.is_verified ? (
-                                                        <>
-                                                            <button
-                                                                type="button"
-                                                                disabled={isSubmitting || !d.license_number}
-                                                                onClick={() => handleVerifyDentist(d)}
-                                                                className="inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white transition hover:bg-emerald-700 disabled:opacity-50"
-                                                            >
-                                                                <i className="bi bi-check-circle mr-1.5" aria-hidden="true" />
-                                                                <span>Verify Credentials</span>
-                                                            </button>
-                                                            <button
-                                                                type="button"
-                                                                disabled={isSubmitting}
-                                                                onClick={() => {
-                                                                    setRejectingDentist(d);
-                                                                    setRejectReason('');
-                                                                }}
-                                                                className="inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50"
-                                                            >
-                                                                <i className="bi bi-x-circle mr-1.5" aria-hidden="true" />
-                                                                <span>Reject Credentials</span>
-                                                            </button>
-                                                        </>
-                                                    ) : (
-                                                        <button
-                                                            type="button"
-                                                            disabled={isSubmitting}
-                                                            onClick={() => setConfirmRevokeDentist(d)}
-                                                            className="col-span-full inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50"
-                                                        >
-                                                            <i className="bi bi-shield-x mr-1.5" aria-hidden="true" />
-                                                            <span>Revoke Credentials</span>
-                                                        </button>
-                                                    )}
+                                                    <button
+                                                        type="button"
+                                                        disabled={isSubmitting}
+                                                        onClick={() => {
+                                                            setRejectingDentist(d);
+                                                            setRejectReason('');
+                                                        }}
+                                                        className="inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50"
+                                                    >
+                                                        <i className="bi bi-x-circle mr-1.5" aria-hidden="true" />
+                                                        <span>Reject Credentials</span>
+                                                    </button>
                                                 </>
+                                            ) : (
+                                                <button
+                                                    type="button"
+                                                    disabled={isSubmitting}
+                                                    onClick={() => setConfirmRevokeDentist(d)}
+                                                    className="inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50"
+                                                >
+                                                    <i className="bi bi-shield-x mr-1.5" aria-hidden="true" />
+                                                    <span>Revoke Credentials</span>
+                                                </button>
                                             )}
                                         </div>
                                     )}
@@ -733,7 +642,7 @@ export default function AdminDoctors({
                         }}
                         emptyState={{
                             title: 'No matching doctors',
-                            description: 'No doctors match the current search or verification standing filter.',
+                            description: 'No doctors match the current search or verification status filter.',
                             icon: 'bi-person-badge',
                             secondaryActionLabel: hasActiveFilters ? 'Clear filters' : undefined,
                             onSecondaryAction: hasActiveFilters ? resetFilters : undefined,
@@ -744,22 +653,8 @@ export default function AdminDoctors({
 
             <DentistCredentialsModal
                 dentist={editingDentist}
-                onClose={() => setEditingDentist(null)}
-                onSuccess={(msg) => {
-                    setActionError(null);
-                    setActionMessage(msg);
-                    reloadDoctors();
-                }}
-                onError={(err) => {
-                    setActionMessage(null);
-                    setActionError(err);
-                }}
-            />
-
-            <DentistScheduleModal
-                dentist={schedulingDentist}
                 branches={branches}
-                onClose={() => setSchedulingDentist(null)}
+                onClose={() => setEditingDentist(null)}
                 onSuccess={(msg) => {
                     setActionError(null);
                     setActionMessage(msg);

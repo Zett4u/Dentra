@@ -56,7 +56,14 @@ Route::middleware(['auth:sanctum', 'tenant.context', 'branch.context'])->group(f
         $user = $request->user();
         $tenantCtx = TenantContext::require();
 
-        $export = $exportService->requestExport($user, $tenantCtx);
+        $validated = $request->validate([
+            'scope' => 'nullable|string|in:business,branch',
+            'branch_id' => 'nullable|integer',
+        ]);
+        $scope = $validated['scope'] ?? 'business';
+        $branchId = ! empty($validated['branch_id']) ? (int) $validated['branch_id'] : null;
+
+        $export = $exportService->requestExport($user, $tenantCtx, $scope, $branchId);
         $exportService->processExport($export);
 
         return response()->json([
@@ -85,8 +92,10 @@ Route::middleware(['auth:sanctum', 'tenant.context', 'branch.context'])->group(f
             abort(500, 'Export archive checksum mismatch. File integrity compromised.');
         }
 
+        $contentType = str_ends_with((string) $export->archive_path, '.zip') ? 'application/zip' : 'application/json';
+
         return response($rawArchive, 200, [
-            'Content-Type' => 'application/json',
+            'Content-Type' => $contentType,
             'Content-Disposition' => 'attachment; filename="'.basename((string) $export->archive_path).'"',
             'X-Checksum-SHA256' => $export->checksum,
             'Cache-Control' => 'no-store, private',
@@ -146,7 +155,7 @@ Route::middleware(['auth:sanctum', 'tenant.context', 'branch.context'])->group(f
 });
 
 // Cross-Cutting Runtime SSE Stream Endpoint (Octane / REST + SSE)
-Route::prefix('v1')->middleware(['web', 'throttle:30,1'])->group(function () {
+Route::prefix('v1')->middleware(['web', 'throttle:120,1'])->group(function () {
     Route::get('/sse', [SseStreamController::class, 'stream'])->name('api.v1.sse');
 });
 

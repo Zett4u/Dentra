@@ -208,7 +208,7 @@ class PublicQueueDisplayController extends Controller
             ->with(['dentist.dentistProfiles', 'patient'])
             ->orderBy('started_at', 'desc')
             ->get()
-            ->map(function (QueueTicket $t) use ($tenantId) {
+            ->map(function (QueueTicket $t) use ($tenantId, $timezone) {
                 $docName = User::formatDoctorName($t->dentist, 'Attending Dentist');
                 $patientPublicName = $t->patient
                     ? self::formatPublicName($t->patient->last_name, $t->patient->first_name)
@@ -227,7 +227,7 @@ class PublicQueueDisplayController extends Controller
                     'room_name' => 'Consultation Room',
                     'instruction' => 'PROCEED TO ROOM',
                     'is_walk_in' => (bool) $t->is_walk_in,
-                    'started_at' => $t->started_at ? $t->started_at->format('g:i A') : null,
+                    'started_at' => \App\Support\ClinicTimezone::formatInstant($t->started_at, 'g:i A', $timezone),
                 ];
             })
             ->values()
@@ -252,7 +252,7 @@ class PublicQueueDisplayController extends Controller
 
         // Format generic waiting tickets (backwards-compatible)
         $waitingTickets = $allWaiting
-            ->map(function (QueueTicket $t, int $index) {
+            ->map(function (QueueTicket $t, int $index) use ($timezone) {
                 $assignedDoc = $t->scheduledDentist ?: $t->dentist;
                 $docName = $assignedDoc ? User::formatDoctorName($assignedDoc) : 'Any Available Doctor';
                 $patientPublicName = $t->patient
@@ -270,7 +270,7 @@ class PublicQueueDisplayController extends Controller
                     'dentist_name' => $docName,
                     'is_walk_in' => (bool) $t->is_walk_in,
                     'appointment_time' => $t->appointment?->scheduled_start_at ? $t->appointment->scheduled_start_at->format('g:i A') : ($t->scheduled_start_at ? $t->scheduled_start_at->format('g:i A') : null),
-                    'check_in_time' => $t->check_in_time ? $t->check_in_time->format('g:i A') : null,
+                    'check_in_time' => \App\Support\ClinicTimezone::formatInstant($t->check_in_time, 'g:i A', $timezone),
                 ];
             })
             ->values()
@@ -280,7 +280,7 @@ class PublicQueueDisplayController extends Controller
         $appointedTickets = $allWaiting
             ->filter(fn (QueueTicket $t) => ! $t->is_walk_in)
             ->values()
-            ->map(function (QueueTicket $t, int $index) {
+            ->map(function (QueueTicket $t, int $index) use ($timezone) {
                 $assignedDoc = $t->scheduledDentist ?: $t->dentist;
                 $docName = $assignedDoc ? User::formatDoctorName($assignedDoc) : 'Any Available Doctor';
                 $patientPublicName = $t->patient
@@ -298,7 +298,7 @@ class PublicQueueDisplayController extends Controller
                     'dentist_name' => $docName,
                     'is_walk_in' => false,
                     'appointment_time' => $t->appointment?->scheduled_start_at ? $t->appointment->scheduled_start_at->format('g:i A') : ($t->scheduled_start_at ? $t->scheduled_start_at->format('g:i A') : null),
-                    'check_in_time' => $t->check_in_time ? $t->check_in_time->format('g:i A') : null,
+                    'check_in_time' => \App\Support\ClinicTimezone::formatInstant($t->check_in_time, 'g:i A', $timezone),
                 ];
             })
             ->toArray();
@@ -307,7 +307,7 @@ class PublicQueueDisplayController extends Controller
         $walkInTickets = $allWaiting
             ->filter(fn (QueueTicket $t) => (bool) $t->is_walk_in)
             ->values()
-            ->map(function (QueueTicket $t, int $index) {
+            ->map(function (QueueTicket $t, int $index) use ($timezone) {
                 $assignedDoc = $t->dentist ?: $t->scheduledDentist;
                 $docName = $assignedDoc ? User::formatDoctorName($assignedDoc) : 'First Available Doctor';
                 $patientPublicName = $t->patient
@@ -325,7 +325,7 @@ class PublicQueueDisplayController extends Controller
                     'dentist_name' => $docName,
                     'is_walk_in' => true,
                     'appointment_time' => null,
-                    'check_in_time' => $t->check_in_time ? $t->check_in_time->format('g:i A') : null,
+                    'check_in_time' => \App\Support\ClinicTimezone::formatInstant($t->check_in_time, 'g:i A', $timezone),
                 ];
             })
             ->toArray();

@@ -59,13 +59,17 @@ class CreateInvoiceFromVisitAction
                 $totalPaid += $p;
             }
 
-            $totalAmount = max(0.0, round($subtotal - $totalDiscount, 2));
-            $balanceDue = max(0.0, round($totalAmount - $totalPaid, 2));
+            $pkgPayment = $options['package_payment'] ?? null;
+            $pkgAmount = $pkgPayment ? (float) ($pkgPayment['amount'] ?? 0) : 0.0;
+
+            $totalAmount = max(0.0, round($subtotal - $totalDiscount + $pkgAmount, 2));
+            $combinedTotalPaid = round($totalPaid + $pkgAmount, 2);
+            $balanceDue = max(0.0, round($totalAmount - $combinedTotalPaid, 2));
 
             $paymentStatus = 'unpaid';
-            if ($totalPaid >= $totalAmount && $totalAmount > 0) {
+            if ($combinedTotalPaid >= $totalAmount && $totalAmount > 0) {
                 $paymentStatus = 'paid';
-            } elseif ($totalPaid > 0) {
+            } elseif ($combinedTotalPaid > 0) {
                 $paymentStatus = 'partial';
             } elseif ($totalAmount == 0) {
                 $paymentStatus = 'paid';
@@ -93,11 +97,11 @@ class CreateInvoiceFromVisitAction
                     'queue_ticket_id' => $visit->queue_ticket_id,
                     'invoice_status' => 'finalized',
                     'payment_status' => $paymentStatus,
-                    'subtotal' => $subtotal,
+                    'subtotal' => $subtotal + $pkgAmount,
                     'discount_amount' => $totalDiscount,
                     'tax_amount' => 0.00,
                     'total_amount' => $totalAmount,
-                    'amount_paid' => $totalPaid,
+                    'amount_paid' => $combinedTotalPaid,
                     'balance_due' => $balanceDue,
                     'notes' => $options['notes'] ?? $visit->clinical_summary,
                     'created_by_user_id' => $actor->id,
@@ -115,10 +119,10 @@ class CreateInvoiceFromVisitAction
                 }
 
                 $invoice->update([
-                    'subtotal' => $subtotal,
+                    'subtotal' => $subtotal + $pkgAmount,
                     'discount_amount' => $totalDiscount,
                     'total_amount' => $totalAmount,
-                    'amount_paid' => $totalPaid,
+                    'amount_paid' => $combinedTotalPaid,
                     'balance_due' => $balanceDue,
                     'payment_status' => $paymentStatus,
                     'invoice_status' => 'finalized',
@@ -149,8 +153,24 @@ class CreateInvoiceFromVisitAction
                 ]);
             }
 
+            // Create package installment item snapshot if included in checkout
+            if ($pkgPayment && $pkgAmount > 0) {
+                InvoiceItem::create([
+                    'tenant_id' => $tenantId,
+                    'invoice_id' => $invoice->id,
+                    'source_type' => 'package',
+                    'source_id' => $pkgPayment['id'],
+                    'service_name_snapshot' => ($pkgPayment['package_name'] ?? 'Treatment Package') . ' Installment',
+                    'tooth_number_snapshot' => null,
+                    'unit_price_snapshot' => $pkgAmount,
+                    'quantity' => 1,
+                    'discount_amount' => 0.00,
+                    'line_total' => $pkgAmount,
+                ]);
+            }
+
             // If an in-chair checkout payment was recorded, persist immutable payment transaction
-            if ($totalPaid > 0 && ! PaymentTransaction::where('invoice_id', $invoice->id)->exists()) {
+            if ($combinedTotalPaid > 0 && ! PaymentTransaction::where('invoice_id', $invoice->id)->exists()) {
                 $paymentNumber = $this->sequenceService->nextNumber($tenantId, 'payment');
                 $method = strtolower(trim((string) ($options['payment_method'] ?? 'cash')));
                 $normalizedMethod = match ($method) {
@@ -168,7 +188,7 @@ class CreateInvoiceFromVisitAction
                     'invoice_id' => $invoice->id,
                     'payment_number' => $paymentNumber,
                     'action' => 'payment',
-                    'amount' => $totalPaid,
+                    'amount' => $combinedTotalPaid,
                     'payment_method' => $normalizedMethod,
                     'reference_number' => $refNo,
                     'previous_payment_status' => 'unpaid',

@@ -53,7 +53,7 @@ class ClinicTransactionalMail extends Mailable
         $senderName = $identity->senderName;
         // Include branch name if available and not redundant
         $activeBranchName = $identity->branchName ?? $this->branchName;
-        if (! empty($activeBranchName) && strcasecmp($activeBranchName, 'Main Branch') !== 0 && ! str_contains(strtolower($identity->clinicName), strtolower($activeBranchName))) {
+        if (! empty($activeBranchName) && ! str_contains(strtolower($identity->clinicName), strtolower($activeBranchName))) {
             $senderName = "{$identity->clinicName} — {$activeBranchName}";
         }
 

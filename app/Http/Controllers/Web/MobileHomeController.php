@@ -407,7 +407,7 @@ class MobileHomeController extends Controller
                     ->get();
             }
 
-            $upcomingAppointments = $rawAppts->map(function (Appointment $appt) {
+            $upcomingAppointments = $rawAppts->map(function (Appointment $appt) use ($timezone) {
                 $timeLabel = $appt->scheduling_type === 'open_time'
                     ? 'Open Time'
                     : ($appt->scheduled_start_at ? $appt->scheduled_start_at->format('h:i A') : 'Flexible');
@@ -416,7 +416,7 @@ class MobileHomeController extends Controller
                     'id' => (int) $appt->id,
                     'patient_id' => (int) $appt->patient_id,
                     'patient_name' => $appt->patient ? $appt->patient->full_name : 'Patient',
-                    'scheduled_start_at' => $appt->scheduled_start_at?->toIso8601String(),
+                    'scheduled_start_at' => \App\Support\ClinicTimezone::wallClockToIso8601($appt->scheduled_start_at, $timezone),
                     'time_label' => $timeLabel,
                     'status' => (string) $appt->status,
                     'dentist_name' => $appt->dentist ? User::formatDoctorName($appt->dentist, 'Unassigned') : 'Unassigned',
@@ -505,7 +505,7 @@ class MobileHomeController extends Controller
             ->limit(5)
             ->get();
 
-        $recentActivity = $recentTickets->map(function (QueueTicket $ticket) {
+        $recentActivity = $recentTickets->map(function (QueueTicket $ticket) use ($timezone) {
             $label = match ($ticket->status) {
                 'current' => 'Called to Chair',
                 'done' => 'Visit Completed',
@@ -523,14 +523,14 @@ class MobileHomeController extends Controller
             };
 
             $timeObj = $ticket->completed_time ?? $ticket->started_at ?? $ticket->check_in_time ?? $ticket->updated_at;
-            $timeLabel = $timeObj ? $timeObj->format('h:i A') : 'Today';
+            $timeLabel = \App\Support\ClinicTimezone::formatInstant($timeObj, 'h:i A', $timezone) ?? 'Today';
 
             return [
                 'id' => 'qt-'.$ticket->id,
                 'label' => $label,
                 'detail' => 'Queue Ticket #'.($ticket->queue_code ?: $ticket->queue_number),
                 'time' => $timeLabel,
-                'timestamp' => $ticket->updated_at?->toIso8601String() ?? now()->toIso8601String(),
+                'timestamp' => \App\Support\ClinicTimezone::toIso8601($ticket->updated_at, $timezone) ?? \App\Support\ClinicTimezone::now($timezone)->toIso8601String(),
                 'statusBadge' => $badgeVariant,
             ];
         })->values()->all();
@@ -542,7 +542,7 @@ class MobileHomeController extends Controller
                 ->limit(5)
                 ->get();
 
-            $recentActivity = $recentHistories->map(function (AppointmentStatusHistory $ash) {
+            $recentActivity = $recentHistories->map(function (AppointmentStatusHistory $ash) use ($timezone) {
                 $label = match ($ash->to_status) {
                     'confirmed' => 'Appointment Confirmed',
                     'checked_in' => 'Patient Checked In',
@@ -564,8 +564,8 @@ class MobileHomeController extends Controller
                     'id' => 'ash-'.$ash->id,
                     'label' => $label,
                     'detail' => 'Appointment #'.$ash->appointment_id,
-                    'time' => $ash->created_at ? $ash->created_at->format('h:i A') : 'Recent',
-                    'timestamp' => $ash->created_at?->toIso8601String() ?? now()->toIso8601String(),
+                    'time' => \App\Support\ClinicTimezone::formatInstant($ash->created_at, 'h:i A', $timezone) ?? 'Recent',
+                    'timestamp' => \App\Support\ClinicTimezone::toIso8601($ash->created_at, $timezone) ?? \App\Support\ClinicTimezone::now($timezone)->toIso8601String(),
                     'statusBadge' => $badgeVariant,
                 ];
             })->values()->all();
@@ -672,13 +672,17 @@ class MobileHomeController extends Controller
                 'description' => 'Invoices, POS payments, and collections',
             ];
 
+        }
+
+        // Package + service fee catalog MANAGEMENT is Clinic Administrator-only (org_owner / admin).
+        if ($canBilling && in_array($role, ['org_owner', 'admin'], true)) {
             $practiceItems[] = [
                 'id' => 'packages',
-                'label' => 'Clinic Packages',
-                'href' => route('app.billing.packages.index'),
+                'label' => 'Clinic Packages & Services',
+                'href' => route('app.admin.packages-services'),
                 'icon' => 'bi-box-seam',
                 'badge' => null,
-                'description' => 'Installments and multi-visit packages',
+                'description' => 'Packages, installment plans and service fee catalog',
             ];
         }
 
@@ -735,14 +739,6 @@ class MobileHomeController extends Controller
                     'icon' => 'bi-buildings',
                     'badge' => null,
                     'description' => 'Location settings and chair capacity',
-                ],
-                [
-                    'id' => 'admin-roles',
-                    'label' => 'Roles & Permissions',
-                    'href' => route('app.admin.roles'),
-                    'icon' => 'bi-key',
-                    'badge' => null,
-                    'description' => 'Capability matrix and role governance',
                 ],
                 [
                     'id' => 'admin-reports',

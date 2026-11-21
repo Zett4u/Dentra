@@ -274,8 +274,8 @@ describe('TreatmentLedger Shared Refactoring & Parity Tests', () => {
             const flatBtn = screen.getByTestId('btn-grouping-flat');
             fireEvent.click(flatBtn);
 
-            // Encounter column header is now visible in flat table
-            expect(screen.getByText('Encounter')).toBeDefined();
+            // Verify there is NO Encounter column in flat chronological table (Section 5 & 15 contract)
+            expect(screen.queryByRole('columnheader', { name: /encounter/i })).toBeNull();
 
             // Switch back to Group by Visit
             const visitBtn = screen.getByTestId('btn-grouping-visit');

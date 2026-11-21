@@ -230,8 +230,8 @@ export default function AdminTeam({
                                 data-testid="breadcrumb-admin-home"
                                 className="inline-flex shrink-0 items-center gap-1.5 font-semibold text-[#122a50] no-underline hover:underline"
                             >
-                                <i className="bi bi-speedometer2" aria-hidden="true" />
-                                <span>Admin Dashboard</span>
+                                <i className="bi bi-grid" aria-hidden="true" />
+                                <span>Admin Overview</span>
                             </Link>
                             <span className="text-slate-300" aria-hidden="true">/</span>
                             <span className="truncate font-bold text-slate-800">Staff Directory</span>
@@ -331,7 +331,7 @@ export default function AdminTeam({
                                         { value: 'admin', label: 'Clinic Administrator' },
                                         { value: 'branch_admin', label: 'Branch Manager' },
                                         { value: 'doctor', label: 'Doctor / Dentist' },
-                                        { value: 'staff', label: 'Support Staff' },
+                                        { value: 'staff', label: 'Receptionist' },
                                     ],
                                     onChange: (val) => setTeamRoleFilter(val || 'all'),
                                     testId: 'team-filter-role',

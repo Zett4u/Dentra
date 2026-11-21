@@ -56,9 +56,7 @@ export default function AdminRoles({
                 row.branch_admin.toLowerCase().includes(needle) ||
                 row.doctor_verified.toLowerCase().includes(needle) ||
                 row.doctor_unverified.toLowerCase().includes(needle) ||
-                row.receptionist.toLowerCase().includes(needle) ||
-                row.dental_assistant.toLowerCase().includes(needle) ||
-                row.administrative_staff.toLowerCase().includes(needle)
+                row.receptionist.toLowerCase().includes(needle)
         );
     }, [matrixRows, searchQuery]);
 
@@ -109,18 +107,6 @@ export default function AdminRoles({
                 kind: 'status',
                 render: (row) => renderPermissionBadge(row.receptionist),
             },
-            {
-                key: 'dental_assistant',
-                header: 'Dental Assistant',
-                kind: 'status',
-                render: (row) => renderPermissionBadge(row.dental_assistant),
-            },
-            {
-                key: 'administrative_staff',
-                header: 'Admin Staff',
-                kind: 'status',
-                render: (row) => renderPermissionBadge(row.administrative_staff),
-            },
         ],
         []
     );
@@ -133,17 +119,17 @@ export default function AdminRoles({
             capabilities={capabilities}
             navigation={navigation}
             effectiveAccess={effectiveAccess}
-            activeSection="admin-roles"
+            activeSection="admin-workforce"
             title="Roles & Permissions"
         >
             <Head title="Roles & Permissions · Clinic Admin · DENTRA" />
 
             <div className="min-w-0 max-w-full space-y-5">
-                <header className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-2xs">
+                <header className="rounded-2xl border border-slate-200 bg-white px-4 py-3 sm:px-5 shadow-2xs">
                     <nav
                         aria-label="Clinic Administration Breadcrumb"
                         data-testid="admin-breadcrumb"
-                        className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3 text-xs"
+                        className="flex flex-wrap items-center justify-between gap-2 text-xs"
                     >
                         <div className="flex min-w-0 items-center gap-1.5 text-slate-500">
                             <Link
@@ -151,8 +137,15 @@ export default function AdminRoles({
                                 data-testid="breadcrumb-admin-home"
                                 className="inline-flex shrink-0 items-center gap-1.5 font-semibold text-[#122a50] no-underline hover:underline"
                             >
-                                <i className="bi bi-speedometer2" aria-hidden="true" />
-                                <span>Admin Dashboard</span>
+                                <i className="bi bi-grid" aria-hidden="true" />
+                                <span>Admin Overview</span>
+                            </Link>
+                            <span className="text-slate-300" aria-hidden="true">/</span>
+                            <Link
+                                href="/app/admin/workforce"
+                                className="font-semibold text-slate-600 no-underline hover:underline"
+                            >
+                                Workforce
                             </Link>
                             <span className="text-slate-300" aria-hidden="true">/</span>
                             <span className="truncate font-bold text-slate-800">Roles &amp; Permissions</span>
@@ -175,35 +168,14 @@ export default function AdminRoles({
                                 </span>
                             )}
                             <Link
-                                href="/app/admin"
+                                href="/app/admin/workforce"
                                 className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 no-underline transition hover:bg-slate-50"
                             >
                                 <i className="bi bi-arrow-left" aria-hidden="true" />
-                                <span>Back to Overview</span>
+                                <span>Back to Workforce</span>
                             </Link>
                         </div>
                     </nav>
-
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                        <div className="min-w-0 flex-1">
-                            <h1 className="text-lg font-bold tracking-tight text-[#122a50] sm:text-xl">
-                                Roles, Clinical Standing &amp; Permission Governance
-                            </h1>
-                            <p className="mt-0.5 max-w-2xl text-xs text-slate-500">
-                                Review role capabilities and server-enforced boundaries between administration and clinical authority.
-                            </p>
-                        </div>
-                        <div className="flex w-full shrink-0 items-center sm:w-auto">
-                            <Link
-                                href="/app/admin/staff"
-                                data-testid="btn-configure-member-roles"
-                                className="inline-flex min-h-[44px] md:min-h-9 w-full sm:w-auto items-center justify-center gap-1.5 rounded-xl bg-[#122a50] px-4 py-2 text-xs font-bold text-white no-underline shadow-xs transition hover:bg-[#1a3a6c]"
-                            >
-                                <i className="bi bi-people-fill" aria-hidden="true" />
-                                <span>Assign Roles &amp; Capabilities</span>
-                            </Link>
-                        </div>
-                    </div>
                 </header>
 
                 {isReadOnly && (
@@ -215,29 +187,7 @@ export default function AdminRoles({
                     />
                 )}
 
-                <div
-                    data-testid="rbac-guardrails-banner"
-                    className="grid grid-cols-1 gap-3 text-xs md:grid-cols-3"
-                >
-                    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
-                        <div className="font-bold text-slate-900">Clinical Chart Isolation</div>
-                        <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
-                            Clinic Owners, Admins, Branch Managers, Receptionists, and Billing personnel cannot edit SOAP notes, prescribe, or write clinical odontogram findings without verified PRC Dentist standing.
-                        </p>
-                    </div>
-                    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
-                        <div className="font-bold text-slate-900">Non-Delegable Governance Boundaries</div>
-                        <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
-                            Server policy blocks self-escalation, receptionists voiding finalized invoices without authorization, branch managers modifying other branches, or granting Central Platform Super Admin access.
-                        </p>
-                    </div>
-                    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
-                        <div className="font-bold text-slate-900">Platform Operator Clinical Separation</div>
-                        <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
-                            Central Platform Operators remain strictly isolated from clinic patient records, billing ledgers, audit logs, and clinic admin pages.
-                        </p>
-                    </div>
-                </div>
+
 
                 {seatGovernance && (
                     <DataTable

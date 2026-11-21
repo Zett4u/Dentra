@@ -123,6 +123,7 @@ class HandleInertiaRequests extends Middleware
                     'staff_category' => $currentMembership?->staff_category ?: null,
                     'timezone' => $tenantContext->getTimezone(),
                     'currency' => $tenantContext->getCurrency(),
+                    'operations_mode' => $tenantModel?->operations_mode ?? 'team_based',
                     'logo_url' => $tenantModel?->logo_url,
                     'available_tenants' => $availableTenants,
                 ];
@@ -173,7 +174,7 @@ class HandleInertiaRequests extends Middleware
                         'name' => $branchContext->getBranchName(),
                         'status' => $branchContext->getStatus(),
                         'role' => $branchContext->getRole(),
-                        'timezone' => $tenantContext->getTimezone(),
+                        'timezone' => $branchContext->getBranch()?->getTimezone() ?? $tenantContext->getTimezone(),
                         'is_org_admin_bypass' => $branchContext->isOrgAdminBypass(),
                         'available_branches' => $availableBranches,
                     ];

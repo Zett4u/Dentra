@@ -283,7 +283,7 @@ describe('Clinic Admin Dashboard & Modular Pages', () => {
             />
         );
 
-        expect(screen.getAllByRole('heading', { name: 'Clinic Admin Dashboard' }).length).toBeGreaterThanOrEqual(1);
+        expect(screen.getAllByRole('heading', { name: /(Admin Overview|Clinic Admin Dashboard)/i }).length).toBeGreaterThanOrEqual(1);
         expect(screen.queryByText(/Foundation POC/i)).toBeNull();
         expect(screen.queryByText(/UI System/i)).toBeNull();
 
@@ -299,14 +299,16 @@ describe('Clinic Admin Dashboard & Modular Pages', () => {
         expect(screen.queryByTestId('tab-team')).toBeNull();
         expect(screen.queryByTestId('tab-dashboard')).toBeNull();
 
-        // Sidebar links point to real independent Admin routes
+        // Sidebar links point to real independent Admin routes (with unified Workforce Management)
         expect(document.querySelector('a[data-sidebar-id="dashboard"]')?.getAttribute('href')).toBe('/app/admin');
-        expect(document.querySelector('a[data-sidebar-id="admin-team"]')?.getAttribute('href')).toBe('/app/admin/staff');
-        expect(document.querySelector('a[data-sidebar-id="admin-doctors"]')?.getAttribute('href')).toBe('/app/admin/doctors');
-        expect(document.querySelector('a[data-sidebar-id="admin-schedules"]')?.getAttribute('href')).toBe('/app/admin/schedules');
+        expect(document.querySelector('a[data-sidebar-id="admin-workforce"]')?.getAttribute('href')).toBe('/app/admin/workforce');
+        expect(document.querySelector('a[data-sidebar-id="admin-team"]')).toBeNull();
+        expect(document.querySelector('a[data-sidebar-id="admin-doctors"]')).toBeNull();
+        expect(document.querySelector('a[data-sidebar-id="admin-schedules"]')).toBeNull();
         expect(document.querySelector('a[data-sidebar-id="admin-branches"]')?.getAttribute('href')).toBe('/app/admin/branches');
-        expect(document.querySelector('a[data-sidebar-id="admin-roles"]')?.getAttribute('href')).toBe('/app/admin/roles');
+        expect(document.querySelector('a[data-sidebar-id="admin-roles"]')).toBeNull();
         expect(document.querySelector('a[data-sidebar-id="admin-reports"]')?.getAttribute('href')).toBe('/app/admin/reports');
+        expect(document.querySelector('a[data-sidebar-id="admin-exports"]')?.getAttribute('href')).toBe('/app/admin/exports');
         expect(document.querySelector('a[data-sidebar-id="admin-settings"]')?.getAttribute('href')).toBe('/app/admin/settings');
         expect(document.querySelector('a[data-sidebar-id="audit-logs"]')?.getAttribute('href')).toBe('/app/audit-logs');
 
@@ -489,7 +491,6 @@ describe('Clinic Admin Dashboard & Modular Pages', () => {
             <AdminRoles {...mockSharedPageProps} adminPermissions={perms} seatGovernance={sampleSeatGovernance} />
         );
         expect(screen.getByTestId('roles-permissions-matrix')).toHaveTextContent('Patient Registration');
-        expect(screen.getByTestId('rbac-guardrails-banner')).toHaveTextContent('Clinical Chart Isolation');
         unmountRoles();
 
         const { unmount: unmountBranches } = render(
@@ -540,16 +541,15 @@ describe('Clinic Admin Dashboard & Modular Pages', () => {
                     reply_to_email: 'hello@apexdental.ph',
                     timezone: 'Asia/Manila',
                     currency: 'PHP',
-                    default_clinical_chart: 'digital_index_card' as const,
                     operations_mode: 'team_based' as const,
                 }}
-                procedureTemplates={[]}
             />
         );
         expect(screen.getByTestId('input-clinic-name')).toHaveValue('Apex Dental Group');
-        expect(screen.getByTestId('select-clinic-timezone')).toBeInTheDocument();
+        expect(screen.queryByTestId('select-clinic-timezone')).toBeNull();
         expect(screen.getByTestId('select-clinic-currency')).toBeInTheDocument();
         expect(screen.getByTestId('btn-remove-logo')).toBeInTheDocument();
+        expect(screen.queryByText('Default Clinical Chart View')).not.toBeInTheDocument();
         unmountPrefs();
 
         const onboarding: OnboardingProgressData = {
@@ -640,22 +640,24 @@ describe('Clinic Admin Dashboard & Modular Pages', () => {
                 dentists={[dentistSample]}
             />
         );
-        expect(screen.getByText('Verified (Admin Review)')).toBeInTheDocument();
+        expect(screen.getByTestId('doctor-row-99')).toHaveTextContent('Dr. Elena Santos');
+        expect(screen.queryByText('Verification Standing')).not.toBeInTheDocument();
+        expect(screen.queryByText('Leave / Appts')).not.toBeInTheDocument();
         unmountDoctors();
 
         render(
             <DentistScheduleModal
                 dentist={dentistSample}
                 branches={[{ id: 20, name: 'Makati Flagship', slug: 'makati', status: 'active', address: 'Makati', phone: '123', operating_hours: '9-6', memberships_count: 4 }]}
-                onClose={() => {}}
-                onSuccess={() => {}}
-                onError={() => {}}
+                onClose={() => { }}
+                onSuccess={() => { }}
+                onError={() => { }}
             />
         );
         expect(screen.getByTestId('schedule-lunch-start')).toBeInTheDocument();
         expect(screen.getByTestId('schedule-lunch-end')).toBeInTheDocument();
         expect(screen.getByTestId('schedule-buffer-minutes')).toBeInTheDocument();
         expect(screen.getByTestId('schedule-max-patients')).toBeInTheDocument();
-        expect(screen.getByTestId('schedule-leave-dates')).toBeInTheDocument();
+        expect(screen.queryByTestId('schedule-leave-dates')).not.toBeInTheDocument();
     });
 });

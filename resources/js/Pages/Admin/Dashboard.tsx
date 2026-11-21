@@ -72,158 +72,103 @@ export default function AdminDashboard({
             navigation={navigation}
             effectiveAccess={effectiveAccess}
             activeSection="admin-dashboard"
-            title="Clinic Admin Dashboard"
+            title="Admin Overview"
         >
-            <Head title="Clinic Admin Dashboard · DENTRA" />
+            <Head title="Admin Overview · Clinic Admin · DENTRA" />
 
             <div data-testid="permitted-capabilities-list" className="sr-only">
                 {permittedCapabilityList.join(', ')}
             </div>
 
             <div className="space-y-5" data-testid="admin-dashboard-overview">
-                <header className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-2xs">
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                        <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                                <h1 className="text-lg font-bold tracking-tight text-[#122a50] sm:text-xl">
-                                    Clinic Admin Dashboard
-                                </h1>
+                <header className="rounded-2xl border border-slate-200 bg-white px-4 py-3 sm:px-5 shadow-2xs">
+                    <h1 className="sr-only">Admin Overview</h1>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <span data-testid="dashboard-scope-tenant-pill" className="px-2.5 py-1 rounded-full bg-slate-50 border border-slate-200 font-semibold text-slate-700">
+                                Tenant: {tenant?.name ?? 'Practice'}
+                            </span>
+                            <span data-testid="dashboard-scope-branch-pill" className="px-2.5 py-1 rounded-full bg-slate-50 border border-slate-200 font-semibold text-slate-700">
+                                Scope: {scope?.branch_name ?? branch?.name ?? 'Main Branch'}
+                            </span>
+                            <span data-testid="dashboard-scope-role-pill" className="px-2.5 py-1 rounded-full bg-slate-50 border border-slate-200 font-semibold text-slate-700">
+                                Role: {formatRoleLabel(resolvedRole)}
+                            </span>
+                            {seatGovernance && (
                                 <span
-                                    data-testid="foundation-badge"
-                                    className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-emerald-100 text-emerald-800 border border-emerald-300"
+                                    data-testid="dashboard-subscription-meta"
+                                    className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-50 text-slate-700 border border-slate-200 tabular-nums"
                                 >
-                                    {seatGovernance?.plan_code
-                                        ? seatGovernance.plan_code.replace('dentra_', 'DENTRA ').toUpperCase()
-                                        : 'Active Clinic'}
+                                    <span>Plan: {seatGovernance.plan_code.replace('dentra_', '').replace('clinic-', '').toUpperCase()}</span>
+                                    <span>•</span>
+                                    <span>Seats {seatGovernance.reserved_seats}/{seatGovernance.max_users}</span>
+                                    {seatGovernance.subscription_version ? (
+                                        <span>• v{seatGovernance.subscription_version}</span>
+                                    ) : null}
                                 </span>
-                                {seatGovernance && (
-                                    <span
-                                        data-testid="dashboard-subscription-meta"
-                                        className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200 tabular-nums"
+                            )}
+                            <span data-testid="foundation-badge" className="sr-only">
+                                {seatGovernance?.plan_code ?? 'Active'}
+                            </span>
+                        </div>
+
+                        {scope && (
+                            <div className="flex flex-wrap items-center gap-2" data-testid="dashboard-scope-switcher">
+                                {scope.can_toggle_tenant_scope && (
+                                    <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-xs">
+                                        <button
+                                            type="button"
+                                            data-testid="scope-btn-branch"
+                                            onClick={() => handleScopeChange('branch', scope.branch_id ?? branch?.id ?? branches[0]?.id)}
+                                            className={`px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${
+                                                scope.mode === 'branch'
+                                                    ? 'bg-[#122a50] text-white shadow-xs'
+                                                    : 'text-slate-600 hover:bg-slate-100'
+                                            }`}
+                                        >
+                                            Active Branch
+                                        </button>
+                                        <button
+                                            type="button"
+                                            data-testid="scope-btn-tenant"
+                                            onClick={() => handleScopeChange('tenant')}
+                                            className={`px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${
+                                                scope.mode === 'tenant'
+                                                    ? 'bg-[#122a50] text-white shadow-xs'
+                                                    : 'text-slate-600 hover:bg-slate-100'
+                                            }`}
+                                        >
+                                            All Clinic Branches
+                                        </button>
+                                    </div>
+                                )}
+                                {branches.length > 0 && (
+                                    <select
+                                        aria-label="Filter dashboard by branch"
+                                        data-testid="dashboard-branch-filter"
+                                        value={scope.mode === 'tenant' ? 'all' : String(scope.branch_id ?? branch?.id ?? branches[0]?.id ?? '')}
+                                        onChange={(e) => {
+                                            const val = e.target.value;
+                                            if (val === 'all') {
+                                                handleScopeChange('tenant');
+                                            } else {
+                                                handleScopeChange('branch', Number(val));
+                                            }
+                                        }}
+                                        className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700"
                                     >
-                                        <span>
-                                            Seats {seatGovernance.reserved_seats}/{seatGovernance.max_users}
-                                        </span>
-                                        {seatGovernance.subscription_version ? (
-                                            <span>· v{seatGovernance.subscription_version}</span>
-                                        ) : null}
-                                        {seatGovernance.expires_at ? (
-                                            <span>
-                                                · Exp{' '}
-                                                {new Date(seatGovernance.expires_at).toLocaleDateString('en-US', {
-                                                    month: 'short',
-                                                    day: 'numeric',
-                                                    year: 'numeric',
-                                                })}
-                                            </span>
-                                        ) : null}
-                                    </span>
+                                        {scope.can_toggle_tenant_scope && <option value="all">All Clinic Branches</option>}
+                                        {branches.map((b) => (
+                                            <option key={b.id} value={String(b.id)}>
+                                                {b.name}
+                                            </option>
+                                        ))}
+                                    </select>
                                 )}
                             </div>
-                            <p className="mt-0.5 text-xs text-slate-500 max-w-2xl">
-                                Live operational overview of appointments, queue, collections, recalls, and workforce readiness.
-                            </p>
-                        </div>
-                        <div className="flex shrink-0 flex-wrap items-center gap-2 w-full sm:w-auto">
-                            <Link
-                                href="/app/admin/staff"
-                                data-testid="btn-open-staff-module"
-                                className="inline-flex flex-1 sm:flex-initial items-center justify-center gap-1.5 px-3.5 py-2 min-h-[44px] md:min-h-9 bg-[#122a50] hover:bg-[#1a3a6c] text-white font-bold text-xs rounded-xl shadow-xs transition no-underline"
-                            >
-                                <i className="bi bi-people-fill" aria-hidden="true" />
-                                <span>Staff Management</span>
-                            </Link>
-                            <Link
-                                href="/app/admin/doctors"
-                                data-testid="btn-open-doctors-module"
-                                className="inline-flex flex-1 sm:flex-initial items-center justify-center gap-1.5 px-3.5 py-2 min-h-[44px] md:min-h-9 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-bold text-xs rounded-xl shadow-2xs transition no-underline"
-                            >
-                                <i className="bi bi-person-badge-fill text-[#122a50]" aria-hidden="true" />
-                                <span>Doctors</span>
-                            </Link>
-                            {(adminPermissions?.can_view_reports ?? true) && (
-                                <Link
-                                    href="/app/admin/reports"
-                                    data-testid="btn-open-reports-module"
-                                    className="inline-flex flex-1 sm:flex-initial items-center justify-center gap-1.5 px-3.5 py-2 min-h-[44px] md:min-h-9 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-bold text-xs rounded-xl shadow-2xs transition no-underline"
-                                >
-                                    <i className="bi bi-graph-up-arrow text-[#0d9488]" aria-hidden="true" />
-                                    <span>Reports</span>
-                                </Link>
-                            )}
-                        </div>
+                        )}
                     </div>
                 </header>
-
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex flex-wrap items-center gap-2 text-xs">
-                        <span data-testid="dashboard-scope-tenant-pill" className="px-2.5 py-1 rounded-full bg-white border border-slate-200 font-semibold text-slate-700">
-                            Tenant: {tenant?.name ?? 'Practice'}
-                        </span>
-                        <span data-testid="dashboard-scope-branch-pill" className="px-2.5 py-1 rounded-full bg-white border border-slate-200 font-semibold text-slate-700">
-                            Scope: {scope?.branch_name ?? branch?.name ?? 'Main Branch'}
-                        </span>
-                        <span data-testid="dashboard-scope-role-pill" className="px-2.5 py-1 rounded-full bg-white border border-slate-200 font-semibold text-slate-700">
-                            Role: {formatRoleLabel(resolvedRole)}
-                        </span>
-                    </div>
-
-                    {scope && (
-                        <div className="flex flex-wrap items-center gap-2" data-testid="dashboard-scope-switcher">
-                            {scope.can_toggle_tenant_scope && (
-                                <div className="inline-flex rounded-xl border border-slate-200 bg-white p-0.5 text-xs">
-                                    <button
-                                        type="button"
-                                        data-testid="scope-btn-branch"
-                                        onClick={() => handleScopeChange('branch', scope.branch_id ?? branch?.id ?? branches[0]?.id)}
-                                        className={`px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${
-                                            scope.mode === 'branch'
-                                                ? 'bg-[#122a50] text-white'
-                                                : 'text-slate-600 hover:bg-slate-50'
-                                        }`}
-                                    >
-                                        Active Branch
-                                    </button>
-                                    <button
-                                        type="button"
-                                        data-testid="scope-btn-tenant"
-                                        onClick={() => handleScopeChange('tenant')}
-                                        className={`px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${
-                                            scope.mode === 'tenant'
-                                                ? 'bg-[#122a50] text-white'
-                                                : 'text-slate-600 hover:bg-slate-50'
-                                        }`}
-                                    >
-                                        All Clinic Branches
-                                    </button>
-                                </div>
-                            )}
-                            {branches.length > 0 && (
-                                <select
-                                    aria-label="Filter dashboard by branch"
-                                    data-testid="dashboard-branch-filter"
-                                    value={scope.mode === 'tenant' ? 'all' : String(scope.branch_id ?? branch?.id ?? branches[0]?.id ?? '')}
-                                    onChange={(e) => {
-                                        const val = e.target.value;
-                                        if (val === 'all') {
-                                            handleScopeChange('tenant');
-                                        } else {
-                                            handleScopeChange('branch', Number(val));
-                                        }
-                                    }}
-                                    className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700"
-                                >
-                                    {scope.can_toggle_tenant_scope && <option value="all">All Clinic Branches</option>}
-                                    {branches.map((b) => (
-                                        <option key={b.id} value={String(b.id)}>
-                                            {b.name}
-                                        </option>
-                                    ))}
-                                </select>
-                            )}
-                        </div>
-                    )}
-                </div>
 
                 {isReadOnly && (
                     <AdminModuleNav
@@ -245,57 +190,72 @@ export default function AdminDashboard({
                 {/* Enterprise Quick Actions Bar */}
                 <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs">
                     <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-3 flex items-center gap-2">
-                        <i className="bi bi-lightning-charge-fill text-amber-500" />
-                        <span>Clinic Administration &amp; Operational Controls</span>
+                        <i className="bi bi-grid-fill text-[#122a50]" />
+                        <span>Clinic Administration Modules</span>
                     </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
                         <Link
-                            href="/app/admin/staff"
-                            data-testid="quick-action-invite-team"
-                            className="p-3 rounded-xl border border-slate-200 hover:border-slate-300 hover:bg-slate-50 transition text-center no-underline flex flex-col items-center gap-1.5"
+                            href="/app/admin/workforce"
+                            data-testid="quick-action-workforce"
+                            className="p-3 rounded-xl border border-slate-200 hover:border-slate-300 hover:bg-slate-50 transition text-center no-underline flex flex-col items-center gap-1.5 group"
                         >
-                            <i className="bi bi-person-plus text-indigo-600 text-lg" />
-                            <span className="text-xs font-bold text-slate-800">Invite Member</span>
-                        </Link>
-                        <Link
-                            href="/app/admin/doctors"
-                            data-testid="quick-action-verify-doctors"
-                            className="p-3 rounded-xl border border-slate-200 hover:border-slate-300 hover:bg-slate-50 transition text-center no-underline flex flex-col items-center gap-1.5"
-                        >
-                            <i className="bi bi-patch-check text-emerald-600 text-lg" />
-                            <span className="text-xs font-bold text-slate-800">Verify Doctors</span>
+                            <i className="bi bi-people-fill text-indigo-600 text-lg group-hover:scale-110 transition-transform" />
+                            <span className="text-xs font-bold text-slate-800">Workforce</span>
+                            <span className="text-[10px] text-slate-400">Staff, Doctors &amp; Roles</span>
                         </Link>
                         <Link
                             href="/app/admin/branches"
-                            data-testid="quick-action-manage-branches"
-                            className="p-3 rounded-xl border border-slate-200 hover:border-slate-300 hover:bg-slate-50 transition text-center no-underline flex flex-col items-center gap-1.5"
+                            data-testid="quick-action-branches"
+                            className="p-3 rounded-xl border border-slate-200 hover:border-slate-300 hover:bg-slate-50 transition text-center no-underline flex flex-col items-center gap-1.5 group"
                         >
-                            <i className="bi bi-building text-slate-700 text-lg" />
-                            <span className="text-xs font-bold text-slate-800">Manage Branches</span>
+                            <i className="bi bi-building text-slate-700 text-lg group-hover:scale-110 transition-transform" />
+                            <span className="text-xs font-bold text-slate-800">Branches</span>
+                            <span className="text-[10px] text-slate-400">Locations &amp; Hours</span>
                         </Link>
                         <Link
-                            href="/app/admin/schedules"
-                            data-testid="quick-action-configure-schedules"
-                            className="p-3 rounded-xl border border-slate-200 hover:border-slate-300 hover:bg-slate-50 transition text-center no-underline flex flex-col items-center gap-1.5"
+                            href="/app/admin/packages-services"
+                            data-testid="quick-action-packages-services"
+                            className="p-3 rounded-xl border border-slate-200 hover:border-slate-300 hover:bg-slate-50 transition text-center no-underline flex flex-col items-center gap-1.5 group"
                         >
-                            <i className="bi bi-calendar-week text-blue-600 text-lg" />
-                            <span className="text-xs font-bold text-slate-800">Schedules</span>
+                            <i className="bi bi-box-seam text-teal-600 text-lg group-hover:scale-110 transition-transform" />
+                            <span className="text-xs font-bold text-slate-800">Packages &amp; Services</span>
+                            <span className="text-[10px] text-slate-400">Catalog &amp; Pricing</span>
                         </Link>
                         <Link
-                            href="/app/reception"
-                            data-testid="quick-action-open-reception"
-                            className="p-3 rounded-xl border border-slate-200 hover:border-slate-300 hover:bg-slate-50 transition text-center no-underline flex flex-col items-center gap-1.5"
+                            href="/app/admin/reports"
+                            data-testid="quick-action-reports"
+                            className="p-3 rounded-xl border border-slate-200 hover:border-slate-300 hover:bg-slate-50 transition text-center no-underline flex flex-col items-center gap-1.5 group"
                         >
-                            <i className="bi bi-people text-purple-600 text-lg" />
-                            <span className="text-xs font-bold text-slate-800">Live Reception</span>
+                            <i className="bi bi-graph-up-arrow text-emerald-600 text-lg group-hover:scale-110 transition-transform" />
+                            <span className="text-xs font-bold text-slate-800">Reports</span>
+                            <span className="text-[10px] text-slate-400">Metrics &amp; Analytics</span>
                         </Link>
                         <Link
-                            href="/app/billing"
-                            data-testid="quick-action-open-billing"
-                            className="p-3 rounded-xl border border-slate-200 hover:border-slate-300 hover:bg-slate-50 transition text-center no-underline flex flex-col items-center gap-1.5"
+                            href="/app/admin/exports"
+                            data-testid="quick-action-exports"
+                            className="p-3 rounded-xl border border-slate-200 hover:border-slate-300 hover:bg-slate-50 transition text-center no-underline flex flex-col items-center gap-1.5 group"
                         >
-                            <i className="bi bi-cash-stack text-teal-600 text-lg" />
-                            <span className="text-xs font-bold text-slate-800">Billing &amp; POS</span>
+                            <i className="bi bi-download text-blue-600 text-lg group-hover:scale-110 transition-transform" />
+                            <span className="text-xs font-bold text-slate-800">Data Exports</span>
+                            <span className="text-[10px] text-slate-400">Cryptographic ZIP</span>
+                        </Link>
+                        <Link
+                            href="/app/admin/preferences"
+                            data-testid="quick-action-settings"
+                            className="p-3 rounded-xl border border-slate-200 hover:border-slate-300 hover:bg-slate-50 transition text-center no-underline flex flex-col items-center gap-1.5 group"
+                        >
+                            <i className="bi bi-gear-fill text-slate-600 text-lg group-hover:scale-110 transition-transform" />
+                            <span className="text-xs font-bold text-slate-800">Clinic Settings</span>
+                            <span className="text-[10px] text-slate-400">Profile &amp; Ops Mode</span>
+                        </Link>
+                        <Link
+                            href="/app/audit-logs"
+                            data-testid="quick-action-audit-logs"
+                            className="p-3 rounded-xl border border-slate-200 hover:border-slate-300 hover:bg-slate-50 transition text-center no-underline flex flex-col items-center gap-1.5 group"
+                        >
+                            <i className="bi bi-shield-check text-amber-600 text-lg group-hover:scale-110 transition-transform" />
+                            <span className="text-xs font-bold text-slate-800">Audit Logs</span>
+                            <span className="text-[10px] text-slate-400">Activity Trail</span>
                         </Link>
                     </div>
                 </div>
@@ -543,16 +503,16 @@ export default function AdminDashboard({
                                         </div>
                                         <div className="flex items-center gap-3 shrink-0">
                                             <Link
-                                                href="/app/admin/schedules"
+                                                href="/app/admin/workforce?tab=schedules"
                                                 className="text-xs font-bold text-indigo-700 hover:underline no-underline"
                                             >
                                                 Schedules →
                                             </Link>
                                             <Link
-                                                href="/app/admin/doctors"
+                                                href="/app/admin/workforce?tab=doctors"
                                                 className="text-xs font-bold text-[#122a50] hover:underline no-underline"
                                             >
-                                                Doctors →
+                                                Verification →
                                             </Link>
                                         </div>
                                     </div>
@@ -624,10 +584,10 @@ export default function AdminDashboard({
                                             : ''}
                                     </span>
                                     <Link
-                                        href="/app/admin/staff"
+                                        href="/app/admin/workforce"
                                         className="font-bold text-[#122a50] hover:underline no-underline"
                                     >
-                                        Manage Staff &amp; Branches →
+                                        Manage Workforce →
                                     </Link>
                                 </div>
                             </section>

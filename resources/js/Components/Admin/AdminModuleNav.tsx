@@ -4,6 +4,7 @@ import type { AdminPermissions, SeatGovernanceProps } from './types';
 
 export type AdminModuleKey =
     | 'dashboard'
+    | 'workforce'
     | 'staff'
     | 'team'
     | 'invitations'
@@ -14,7 +15,8 @@ export type AdminModuleKey =
     | 'reports'
     | 'settings'
     | 'preferences'
-    | 'exports';
+    | 'exports'
+    | 'packages-services';
 
 interface AdminModuleNavProps {
     activeModule: AdminModuleKey;
@@ -27,7 +29,8 @@ interface AdminModuleNavProps {
 }
 
 const MODULE_LABELS: Record<AdminModuleKey, string> = {
-    dashboard: 'Admin Dashboard',
+    dashboard: 'Admin Overview',
+    workforce: 'Workforce Management',
     staff: 'Staff Management',
     team: 'Staff Directory',
     invitations: 'Workforce Invitations',
@@ -39,6 +42,7 @@ const MODULE_LABELS: Record<AdminModuleKey, string> = {
     settings: 'Clinic Settings',
     preferences: 'Clinic Settings',
     exports: 'Cryptographic Data Exports',
+    'packages-services': 'Clinic Packages & Services',
 };
 
 export const AdminModuleNav: React.FC<AdminModuleNavProps> = ({
@@ -66,8 +70,8 @@ export const AdminModuleNav: React.FC<AdminModuleNavProps> = ({
                             data-testid="breadcrumb-admin-home"
                             className="inline-flex items-center gap-1.5 font-semibold text-[#122a50] hover:underline no-underline"
                         >
-                            <i className="bi bi-speedometer2" aria-hidden="true" />
-                            <span>Admin Dashboard</span>
+                            <i className="bi bi-grid" aria-hidden="true" />
+                            <span>Admin Overview</span>
                         </Link>
                         <i className="bi bi-chevron-right text-[10px] text-slate-400" aria-hidden="true" />
                         <span className="font-bold text-slate-900">{currentLabel}</span>

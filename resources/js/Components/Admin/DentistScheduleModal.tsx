@@ -2,10 +2,12 @@ import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import { Modal } from '@/Components/ui/Modal';
 import { extractAxiosError } from '@/lib/httpErrors';
-import { DEFAULT_SCHEDULE, type DentistBranchSchedule, type FoundationBranch, type FoundationDentist } from './types';
+import { DEFAULT_SCHEDULE, type DentistBranchSchedule, type FoundationBranch, type FoundationDentist, type FoundationMember } from './types';
+
+export type SchedulableSubject = FoundationDentist | FoundationMember;
 
 interface DentistScheduleModalProps {
-    dentist: FoundationDentist | null;
+    dentist: SchedulableSubject | null;
     branches: FoundationBranch[];
     onClose: () => void;
     onSuccess: (message: string) => void;
@@ -19,9 +21,9 @@ export const DentistScheduleModal: React.FC<DentistScheduleModalProps> = ({
     onSuccess,
     onError,
 }) => {
+    const isDoctor = dentist ? ('tenant_role' in dentist ? dentist.tenant_role === 'doctor' : true) : false;
     const [scheduleBranchId, setScheduleBranchId] = useState<number>(branches[0]?.id ?? 1);
     const [scheduleForm, setScheduleForm] = useState<DentistBranchSchedule>(DEFAULT_SCHEDULE(branches[0]?.id ?? 1));
-    const [leaveDatesInput, setLeaveDatesInput] = useState('');
     const [localError, setLocalError] = useState<string | null>(null);
     const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -31,7 +33,6 @@ export const DentistScheduleModal: React.FC<DentistScheduleModalProps> = ({
         setScheduleBranchId(targetBranch);
         const existing = dentist.schedules?.find((s) => s.branch_id === targetBranch);
         setScheduleForm(existing ? { ...existing } : DEFAULT_SCHEDULE(targetBranch));
-        setLeaveDatesInput((dentist.leave_dates ?? []).join(', '));
         setLocalError(null);
     }, [dentist, branches]);
 
@@ -70,17 +71,11 @@ export const DentistScheduleModal: React.FC<DentistScheduleModalProps> = ({
             return;
         }
 
-        const parsedLeaveDates = leaveDatesInput
-            .split(',')
-            .map((d) => d.trim())
-            .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d));
-
         setIsSubmitting(true);
         try {
             const res = await axios.post(`/app/foundation/dentists/${dentist.user_id}/schedule`, {
                 ...scheduleForm,
                 branch_id: scheduleBranchId,
-                leave_dates: parsedLeaveDates,
             });
             if (res.data?.success) {
                 onSuccess(res.data.message || 'Doctor weekly schedule saved.');
@@ -99,8 +94,18 @@ export const DentistScheduleModal: React.FC<DentistScheduleModalProps> = ({
         <Modal
             isOpen={Boolean(dentist)}
             onClose={onClose}
-            title={dentist ? `Branch Weekly Working Hours · ${dentist.name}` : 'Branch Weekly Working Hours'}
-            subtitle="Configure working days, shift hours, lunch break, and appointment slot duration per branch."
+            title={
+                dentist
+                    ? isDoctor
+                        ? `Doctor Weekly Working Hours · ${dentist.name}`
+                        : `Workforce Shift Hours · ${dentist.name}`
+                    : 'Branch Weekly Working Hours'
+            }
+            subtitle={
+                isDoctor
+                    ? 'Configure working days, shift hours, lunch break, and appointment slot duration per branch.'
+                    : 'Configure working days, shift hours, and lunch break per branch.'
+            }
             size="xl"
             testId="dentist-schedule-modal"
             closeOnBackdropClick={!isSubmitting}
@@ -132,28 +137,30 @@ export const DentistScheduleModal: React.FC<DentistScheduleModalProps> = ({
                                 ))}
                             </select>
                         </div>
-                        <div>
-                            <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
-                                Slot Duration (Minutes)
-                            </label>
-                            <input
-                                type="number"
-                                min={10}
-                                max={180}
-                                value={scheduleForm.slot_duration_minutes}
-                                onChange={(e) =>
-                                    setScheduleForm({
-                                        ...scheduleForm,
-                                        slot_duration_minutes: Number(e.target.value),
-                                    })
-                                }
-                                data-testid="schedule-slot-duration"
-                                className="w-full px-3 py-1.5 border border-slate-200 rounded-lg text-xs font-mono"
-                            />
-                        </div>
+                        {isDoctor && (
+                            <div>
+                                <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                                    Slot Duration (Minutes)
+                                </label>
+                                <input
+                                    type="number"
+                                    min={10}
+                                    max={180}
+                                    value={scheduleForm.slot_duration_minutes}
+                                    onChange={(e) =>
+                                        setScheduleForm({
+                                            ...scheduleForm,
+                                            slot_duration_minutes: Number(e.target.value),
+                                        })
+                                    }
+                                    data-testid="schedule-slot-duration"
+                                    className="w-full px-3 py-1.5 border border-slate-200 rounded-lg text-xs font-mono"
+                                />
+                            </div>
+                        )}
                     </div>
 
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div className={`grid grid-cols-2 ${isDoctor ? 'sm:grid-cols-4' : 'sm:grid-cols-2'} gap-3`}>
                         <div>
                             <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
                                 Break / Lunch Start
@@ -188,58 +195,48 @@ export const DentistScheduleModal: React.FC<DentistScheduleModalProps> = ({
                                 className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs font-mono"
                             />
                         </div>
-                        <div>
-                            <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
-                                Buffer (Min)
-                            </label>
-                            <input
-                                type="number"
-                                min={0}
-                                max={60}
-                                data-testid="schedule-buffer-minutes"
-                                value={scheduleForm.appointment_buffer_minutes ?? 0}
-                                onChange={(e) =>
-                                    setScheduleForm({
-                                        ...scheduleForm,
-                                        appointment_buffer_minutes: Number(e.target.value),
-                                    })
-                                }
-                                className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs font-mono"
-                            />
-                        </div>
-                        <div>
-                            <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
-                                Max Patients/Day
-                            </label>
-                            <input
-                                type="number"
-                                min={1}
-                                max={100}
-                                data-testid="schedule-max-patients"
-                                value={scheduleForm.max_patients_per_day ?? 16}
-                                onChange={(e) =>
-                                    setScheduleForm({
-                                        ...scheduleForm,
-                                        max_patients_per_day: Number(e.target.value),
-                                    })
-                                }
-                                className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs font-mono"
-                            />
-                        </div>
-                    </div>
-
-                    <div>
-                        <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
-                            Planned Leave / Unavailable Dates (YYYY-MM-DD, comma-separated)
-                        </label>
-                        <input
-                            type="text"
-                            data-testid="schedule-leave-dates"
-                            value={leaveDatesInput}
-                            onChange={(e) => setLeaveDatesInput(e.target.value)}
-                            placeholder="e.g. 2026-12-24, 2026-12-25"
-                            className="w-full px-3 py-1.5 border border-slate-200 rounded-lg text-xs font-mono"
-                        />
+                        {isDoctor && (
+                            <>
+                                <div>
+                                    <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                                        Buffer (Min)
+                                    </label>
+                                    <input
+                                        type="number"
+                                        min={0}
+                                        max={60}
+                                        data-testid="schedule-buffer-minutes"
+                                        value={scheduleForm.appointment_buffer_minutes ?? 0}
+                                        onChange={(e) =>
+                                            setScheduleForm({
+                                                ...scheduleForm,
+                                                appointment_buffer_minutes: Number(e.target.value),
+                                            })
+                                        }
+                                        className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs font-mono"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                                        Max Patients / Day
+                                    </label>
+                                    <input
+                                        type="number"
+                                        min={1}
+                                        max={100}
+                                        data-testid="schedule-max-patients"
+                                        value={scheduleForm.max_patients_per_day ?? 16}
+                                        onChange={(e) =>
+                                            setScheduleForm({
+                                                ...scheduleForm,
+                                                max_patients_per_day: Number(e.target.value),
+                                            })
+                                        }
+                                        className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs font-mono"
+                                    />
+                                </div>
+                            </>
+                        )}
                     </div>
 
                     <div className="space-y-2 border border-slate-100 rounded-xl p-3 bg-slate-50/50">

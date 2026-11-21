@@ -115,6 +115,7 @@ class ClinicWorkforceManagementTest extends TestCase
             'slug' => 'bgc-high-street',
             'address' => 'Bonifacio High Street, Taguig',
             'phone' => '+63 2 8888 9999',
+            'reply_to_email' => 'bgc.desk@metrodental.ph',
             'operating_hours' => 'Mon–Sun • 10:00 AM – 7:00 PM',
         ]);
         $branchRes->assertOk()->assertJsonPath('success', true);

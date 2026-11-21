@@ -113,4 +113,9 @@ final class BranchContext
     {
         return $this->branch;
     }
+
+    public function getOperationsMode(): ?string
+    {
+        return $this->branch?->operations_mode;
+    }
 }

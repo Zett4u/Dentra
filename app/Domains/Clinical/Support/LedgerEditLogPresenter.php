@@ -80,7 +80,7 @@ final class LedgerEditLogPresenter
             'id' => (int) $log->id,
             'visit_id' => $log->visit_id ? (int) $log->visit_id : null,
             'ledger_id' => $log->ledger_id ? (int) $log->ledger_id : null,
-            'occurred_at' => $log->created_at?->format('Y-m-d H:i') ?? '',
+            'occurred_at' => \App\Support\ClinicTimezone::formatInstant($log->created_at, 'Y-m-d H:i') ?? '',
             'action' => $action,
             'field_changed' => $fieldChanged,
             'change_summary' => $summary,

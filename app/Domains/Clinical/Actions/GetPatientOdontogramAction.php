@@ -116,7 +116,7 @@ class GetPatientOdontogramAction
                     $teeth[$toothKey]['last_date'] = $formattedDate;
                 }
 
-                // Map ledger status to treatment_status
+                // Treatment status mapping from explicit ledger entries
                 $rowStatus = strtolower((string) ($row->status ?? 'in_progress'));
                 $teeth[$toothKey]['treatment_status'] = match ($rowStatus) {
                     'planned', 'proposed' => 'proposed',
@@ -124,7 +124,7 @@ class GetPatientOdontogramAction
                     default => 'in_progress',
                 };
 
-                // Keyword inference
+                // Legacy V1 keyword inference (fallback when no explicit PatientToothRecord exists)
                 $findingLower = strtolower($row->finding ?? '');
                 foreach ($this->legacyKeywordRules as $status => $keywords) {
                     foreach ($keywords as $kw) {

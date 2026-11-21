@@ -63,8 +63,8 @@ class ClinicEmailIdentityResolver
             ? trim((string) $branch->name)
             : null;
 
-        // 6. Resolve Sender Display Name (Always clinic-branded, never an individual person)
-        if ($branchName && strcasecmp($branchName, 'Main Branch') !== 0 && ! str_contains(strtolower($clinicName), strtolower($branchName))) {
+        // 6. Resolve Sender Display Name (Always clinic-branded with dynamic branch identity, never an individual person)
+        if ($branchName && ! str_contains(strtolower($clinicName), strtolower($branchName))) {
             $senderName = "{$clinicName} — {$branchName}";
         } else {
             $senderName = $clinicName;

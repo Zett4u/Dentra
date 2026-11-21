@@ -92,14 +92,9 @@ export default function AdminBranches({
                 cellClassName: 'align-top',
                 render: (b) => (
                     <div data-testid={`branch-row-${b.id}`}>
-                        <div className="flex items-center gap-2 font-semibold text-slate-900">
+                        <div className="flex items-center gap-2 font-bold text-slate-900">
                             <i className="bi bi-building text-slate-400" aria-hidden="true" />
                             <span>{b.name}</span>
-                        </div>
-                        <div className="mt-1">
-                            <span className="inline-flex items-center rounded-md border border-slate-200/80 bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-medium text-slate-600">
-                                {b.slug}
-                            </span>
                         </div>
                     </div>
                 ),
@@ -125,7 +120,7 @@ export default function AdminBranches({
                 kind: 'text',
                 cellClassName: 'align-top',
                 render: (b) => (
-                    <span className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-800">
+                    <span className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-800 whitespace-nowrap">
                         <i className="bi bi-clock text-[11px] text-slate-500" aria-hidden="true" />
                         <span>{b.operating_hours || 'Mon–Sat • 9:00 AM – 6:00 PM'}</span>
                     </span>
@@ -143,19 +138,6 @@ export default function AdminBranches({
                         <div className="text-[11px] text-slate-500">
                             {b.doctors_count ?? 0} docs • {b.staff_count ?? 0} staff
                         </div>
-                    </div>
-                ),
-            },
-            {
-                key: 'activity',
-                header: "Today's Activity",
-                kind: 'number',
-                sortValue: (b) => b.today_appointments_count ?? 0,
-                cellClassName: 'align-top',
-                render: (b) => (
-                    <div className="text-right text-xs tabular-nums">
-                        <div className="font-semibold text-slate-900">{b.today_appointments_count ?? 0} appts</div>
-                        <div className="text-[11px] text-slate-500">{b.queue_count ?? 0} in queue</div>
                     </div>
                 ),
             },
@@ -239,11 +221,11 @@ export default function AdminBranches({
             <Head title="Operational Branches · Clinic Administration" />
 
             <div className="min-w-0 max-w-full space-y-5">
-                <header className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-2xs">
+                <header className="rounded-2xl border border-slate-200 bg-white px-4 py-3 sm:px-5 shadow-2xs">
                     <nav
                         aria-label="Clinic Administration Breadcrumb"
                         data-testid="admin-breadcrumb"
-                        className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3 text-xs"
+                        className="flex flex-wrap items-center justify-between gap-2 text-xs"
                     >
                         <div className="flex min-w-0 items-center gap-1.5 text-slate-500">
                             <Link
@@ -251,8 +233,8 @@ export default function AdminBranches({
                                 data-testid="breadcrumb-admin-home"
                                 className="inline-flex shrink-0 items-center gap-1.5 font-semibold text-[#122a50] no-underline hover:underline"
                             >
-                                <i className="bi bi-speedometer2" aria-hidden="true" />
-                                <span>Admin Dashboard</span>
+                                <i className="bi bi-grid" aria-hidden="true" />
+                                <span>Admin Overview</span>
                             </Link>
                             <span className="text-slate-300" aria-hidden="true">/</span>
                             <span className="truncate font-bold text-slate-800">Branch Management</span>
@@ -283,33 +265,6 @@ export default function AdminBranches({
                             </Link>
                         </div>
                     </nav>
-
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                        <div className="min-w-0 flex-1">
-                            <h1 className="text-lg font-bold tracking-tight text-[#122a50] sm:text-xl">
-                                Operational Branch Locations
-                            </h1>
-                            <p className="mt-0.5 max-w-2xl text-xs text-slate-500">
-                                Manage clinic locations, operating hours, and branch-isolated queues and schedules.
-                            </p>
-                        </div>
-                        {canCreateBranches && (
-                            <div className="flex w-full shrink-0 items-center sm:w-auto">
-                                <button
-                                    type="button"
-                                    data-testid="btn-add-branch"
-                                    onClick={() => {
-                                        setEditingBranch(null);
-                                        setShowAddModal(true);
-                                    }}
-                                    className="inline-flex min-h-[44px] md:min-h-9 w-full sm:w-auto cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#122a50] px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-[#1a3a6c]"
-                                >
-                                    <i className="bi bi-building-add" aria-hidden="true" />
-                                    <span>Add Operational Branch</span>
-                                </button>
-                            </div>
-                        )}
-                    </div>
                 </header>
 
                 {(isReadOnly || actionMessage || actionError) && (
@@ -359,6 +314,22 @@ export default function AdminBranches({
                                 ]}
                                 hasActiveFilters={hasActiveFilters}
                                 onResetFilters={resetFilters}
+                                actions={
+                                    canCreateBranches ? (
+                                        <button
+                                            type="button"
+                                            data-testid="btn-add-branch"
+                                            onClick={() => {
+                                                setEditingBranch(null);
+                                                setShowAddModal(true);
+                                            }}
+                                            className="inline-flex min-h-[44px] md:min-h-9 w-full sm:w-auto cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#122a50] px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-[#1a3a6c]"
+                                        >
+                                            <i className="bi bi-building-add" aria-hidden="true" />
+                                            <span>Add Branch</span>
+                                        </button>
+                                    ) : undefined
+                                }
                             />
                         ) : undefined
                     }
@@ -369,11 +340,6 @@ export default function AdminBranches({
                                     <div className="flex items-center gap-1.5 text-sm font-bold text-slate-900">
                                         <i className="bi bi-building text-xs text-slate-400" aria-hidden="true" />
                                         <span>{b.name}</span>
-                                    </div>
-                                    <div className="mt-1">
-                                        <span className="inline-flex items-center rounded-md border border-slate-200/80 bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-medium text-slate-600">
-                                            {b.slug}
-                                        </span>
                                     </div>
                                 </div>
                                 <StatusBadge
@@ -392,28 +358,19 @@ export default function AdminBranches({
                                         Email: {b.reply_to_email}
                                     </div>
                                 )}
-                                <div className="flex items-center gap-1.5 pt-1 font-medium text-slate-800">
+                                <div className="flex items-center gap-1.5 pt-1 font-medium text-slate-800 whitespace-nowrap">
                                     <i className="bi bi-clock text-[11px] text-slate-500" aria-hidden="true" />
                                     <span>{b.operating_hours || 'Mon–Sat • 9:00 AM – 6:00 PM'}</span>
                                 </div>
                             </div>
 
-                            <div className="grid grid-cols-2 gap-2 py-1 text-center text-xs tabular-nums">
-                                <div className="rounded-xl border border-slate-100 bg-slate-50 p-2">
+                            <div className="py-1 text-xs tabular-nums">
+                                <div className="rounded-xl border border-slate-100 bg-slate-50 p-2 text-center">
                                     <div className="text-[10px] font-bold uppercase text-slate-500">Workforce</div>
                                     <div className="mt-0.5 font-bold text-slate-900">{b.memberships_count} total</div>
                                     <div className="text-[10px] text-slate-500">
                                         {b.doctors_count ?? 0} docs • {b.staff_count ?? 0} staff
                                     </div>
-                                </div>
-                                <div className="rounded-xl border border-slate-100 bg-slate-50 p-2">
-                                    <div className="text-[10px] font-bold uppercase text-slate-500">
-                                        Today&apos;s Activity
-                                    </div>
-                                    <div className="mt-0.5 font-bold text-slate-900">
-                                        {b.today_appointments_count ?? 0} appts
-                                    </div>
-                                    <div className="text-[10px] text-slate-500">{b.queue_count ?? 0} in queue</div>
                                 </div>
                             </div>
 

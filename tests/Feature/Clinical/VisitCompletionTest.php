@@ -477,4 +477,141 @@ class VisitCompletionTest extends TestCase
 
         $this->assertEquals(409, $response->status()); // Throws ConflictHttpException
     }
+
+    /**
+     * Test 7: Universal Checkout — Complete visit with package payment only.
+     */
+    public function test_complete_visit_with_package_payment_only(): void
+    {
+        $this->setTenantContext($this->tenantA, $this->branchA, $this->dentistA);
+
+        $clinicPackage = \App\Models\ClinicPackage::create([
+            'tenant_id' => $this->tenantA->id,
+            'package_name' => 'Orthodontic Braces Package',
+            'contract_amount' => 5000.00,
+            'status' => 'ACTIVE',
+        ]);
+
+        $patientPackage = \App\Models\PatientPackage::create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA->id,
+            'patient_id' => $this->patientA->id,
+            'package_id' => $clinicPackage->id,
+            'contract_amount' => 5000.00,
+            'total_payable' => 5000.00,
+            'remaining_balance' => 5000.00,
+            'status' => 'ACTIVE',
+            'enrolled_by_user_id' => $this->dentistA->id,
+            'enrolled_at' => now(),
+        ]);
+
+        $response = $this->actingAs($this->dentistA)
+            ->postJson("/app/clinical/encounters/{$this->visitA->id}/complete", [
+                'follow_up_decision' => 'none',
+                'package_payment_amount' => 1500.00,
+                'patient_package_id' => $patientPackage->id,
+                'payment_method' => 'cash',
+            ]);
+
+        $response->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('show_receipt', true)
+            ->assertJsonPath('payment_status', 'PAID IN FULL')
+            ->assertJsonPath('receipt.total_billed', 1500)
+            ->assertJsonPath('receipt.total_paid', 1500);
+
+        $patientPackage->refresh();
+        $this->assertEquals(3500.00, (float) $patientPackage->remaining_balance);
+
+        $this->assertDatabaseHas('package_payments', [
+            'tenant_id' => $this->tenantA->id,
+            'patient_package_id' => $patientPackage->id,
+            'amount_paid' => 1500.00,
+            'visit_id' => $this->visitA->id,
+            'status' => 'completed',
+        ]);
+    }
+
+    /**
+     * Test 8: Universal Checkout — Combined treatment fee + package installment payment.
+     */
+    public function test_complete_visit_with_combined_treatment_and_package_payment(): void
+    {
+        $this->setTenantContext($this->tenantA, $this->branchA, $this->dentistA);
+
+        VisitTreatmentLedger::create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA->id,
+            'visit_id' => $this->visitA->id,
+            'patient_id' => $this->patientA->id,
+            'doctor_id' => $this->dentistA->id,
+            'ledger_date' => now()->toDateString(),
+            'finding' => 'Dental Cleaning',
+            'fee' => 800.00,
+            'discount_amount' => 0.00,
+            'paid_amount' => 0.00,
+            'status' => 'in_progress',
+        ]);
+
+        $clinicPackage = \App\Models\ClinicPackage::create([
+            'tenant_id' => $this->tenantA->id,
+            'package_name' => 'Dental Care Subscription',
+            'contract_amount' => 6000.00,
+            'status' => 'ACTIVE',
+        ]);
+
+        $patientPackage = \App\Models\PatientPackage::create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA->id,
+            'patient_id' => $this->patientA->id,
+            'package_id' => $clinicPackage->id,
+            'contract_amount' => 6000.00,
+            'total_payable' => 6000.00,
+            'remaining_balance' => 6000.00,
+            'status' => 'ACTIVE',
+            'enrolled_by_user_id' => $this->dentistA->id,
+            'enrolled_at' => now(),
+        ]);
+
+        $response = $this->actingAs($this->dentistA)
+            ->postJson("/app/clinical/encounters/{$this->visitA->id}/complete", [
+                'follow_up_decision' => 'none',
+                'payment_amount' => 800.00,
+                'package_payment_amount' => 1200.00,
+                'patient_package_id' => $patientPackage->id,
+                'payment_method' => 'gcash',
+                'reference_number' => 'GCASH-998822',
+            ]);
+
+        $response->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('show_receipt', true)
+            ->assertJsonPath('payment_status', 'PAID IN FULL')
+            ->assertJsonPath('receipt.total_billed', 2000)
+            ->assertJsonPath('receipt.total_paid', 2000)
+            ->assertJsonPath('receipt.balance_due', 0);
+
+        $patientPackage->refresh();
+        $this->assertEquals(4800.00, (float) $patientPackage->remaining_balance);
+
+        $this->assertDatabaseHas('invoices', [
+            'tenant_id' => $this->tenantA->id,
+            'visit_id' => $this->visitA->id,
+            'total_amount' => 2000.00,
+            'amount_paid' => 2000.00,
+            'payment_status' => 'paid',
+        ]);
+
+        $this->assertDatabaseHas('invoice_items', [
+            'tenant_id' => $this->tenantA->id,
+            'source_type' => 'package',
+            'line_total' => 1200.00,
+        ]);
+
+        $this->assertDatabaseHas('invoice_items', [
+            'tenant_id' => $this->tenantA->id,
+            'source_type' => 'service',
+            'line_total' => 800.00,
+        ]);
+    }
 }

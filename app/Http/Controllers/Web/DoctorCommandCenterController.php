@@ -280,14 +280,14 @@ class DoctorCommandCenterController extends Controller
             ->with('patient')
             ->orderBy('queue_number', 'asc')
             ->get()
-            ->map(function (QueueTicket $ticket) {
+            ->map(function (QueueTicket $ticket) use ($timezone) {
                 return [
                     'id' => (int) $ticket->id,
                     'queue_code' => $ticket->queue_code,
                     'patient_id' => (int) $ticket->patient_id,
                     'patient_name' => $ticket->patient ? trim("{$ticket->patient->first_name} {$ticket->patient->last_name}") : 'Walk-in Patient',
                     'patient_phone' => $ticket->patient?->phone,
-                    'check_in_time' => $ticket->check_in_time ? $ticket->check_in_time->format('h:i A') : null,
+                    'check_in_time' => \App\Support\ClinicTimezone::formatInstant($ticket->check_in_time, 'h:i A', $timezone),
                     'notes' => $ticket->notes,
                 ];
             });
@@ -325,7 +325,7 @@ class DoctorCommandCenterController extends Controller
                 ];
             });
 
-        $formatTicket = function (?QueueTicket $ticket) {
+        $formatTicket = function (?QueueTicket $ticket) use ($timezone) {
             if (! $ticket) {
                 return null;
             }
@@ -340,9 +340,9 @@ class DoctorCommandCenterController extends Controller
                 'patient_name' => $ticket->patient ? trim("{$ticket->patient->first_name} {$ticket->patient->last_name}") : 'Patient',
                 'patient_phone' => $ticket->patient?->phone,
                 'chart_number' => $ticket->patient?->chart_number,
-                'check_in_time' => $ticket->check_in_time ? $ticket->check_in_time->format('h:i A') : null,
-                'started_at' => $ticket->started_at ? $ticket->started_at->format('h:i A') : null,
-                'completed_time' => $ticket->completed_time ? $ticket->completed_time->format('h:i A') : null,
+                'check_in_time' => \App\Support\ClinicTimezone::formatInstant($ticket->check_in_time, 'h:i A', $timezone),
+                'started_at' => \App\Support\ClinicTimezone::formatInstant($ticket->started_at, 'h:i A', $timezone),
+                'completed_time' => \App\Support\ClinicTimezone::formatInstant($ticket->completed_time, 'h:i A', $timezone),
                 'appointment_id' => $ticket->appointment_id ? (int) $ticket->appointment_id : null,
                 'visit_id' => $ticket->visit_id ? (int) $ticket->visit_id : null,
                 'is_walk_in' => (bool) $ticket->is_walk_in,

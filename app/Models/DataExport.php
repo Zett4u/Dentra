@@ -15,9 +15,12 @@ class DataExport extends Model
         'tenant_id',
         'requested_by_user_id',
         'status',
+        'scope',
+        'branch_id',
         'archive_path',
         'checksum',
         'file_size_bytes',
+        'manifest',
         'expires_at',
         'completed_at',
         'error_message',
@@ -25,6 +28,7 @@ class DataExport extends Model
 
     protected $casts = [
         'file_size_bytes' => 'integer',
+        'manifest' => 'array',
         'expires_at' => 'datetime',
         'completed_at' => 'datetime',
         'created_at' => 'datetime',
@@ -34,6 +38,11 @@ class DataExport extends Model
     public function requestedBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'requested_by_user_id');
+    }
+
+    public function branch(): BelongsTo
+    {
+        return $this->belongsTo(Branch::class, 'branch_id');
     }
 
     public function isCompleted(): bool

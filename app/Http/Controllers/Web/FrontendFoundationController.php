@@ -92,7 +92,26 @@ class FrontendFoundationController extends Controller
     ];
 
     /**
+     * Determine if the incoming request originates from a mobile client.
+     */
+    public static function isMobileDevice(Request $request): bool
+    {
+        if ($request->query('device') === 'mobile' || $request->cookie('device_type') === 'mobile') {
+            return true;
+        }
+
+        if ($request->query('device') === 'desktop' || $request->cookie('device_type') === 'desktop') {
+            return false;
+        }
+
+        $userAgent = $request->userAgent() ?? '';
+        return (bool) preg_match('/(android|avantgo|blackberry|bolt|boost|cricket|docomo|fone|hiptop|mini|mobi|palm|phone|pie|tablet|up\.browser|up\.link|webos|wos)/i', $userAgent);
+    }
+
+    /**
      * Redirect root traffic to the appropriate clinic dashboard or authentication gateway.
+     * On desktop: doctor -> DCC, staff -> Reception, admin -> Foundation.
+     * On mobile: all clinical and administrative roles redirect to the mobile home page (/app/home).
      */
     public function root(Request $request): RedirectResponse
     {
@@ -120,6 +139,10 @@ class FrontendFoundationController extends Controller
             }
         } elseif ($firstMembership = $user->tenantMemberships()->where('status', 'active')->first()) {
             $role = $firstMembership->role;
+        }
+
+        if (self::isMobileDevice($request)) {
+            return redirect()->route('app.home');
         }
 
         return match ($role) {
@@ -514,7 +537,6 @@ class FrontendFoundationController extends Controller
             'name' => $tenantModel?->name ?? 'DENTRA Clinic',
             'timezone' => $tenantModel?->timezone ?? 'Asia/Manila',
             'currency' => $tenantModel?->currency ?? 'PHP',
-            'default_clinical_chart' => $tenantModel?->default_clinical_chart ?? 'split',
             'operations_mode' => $tenantModel?->operations_mode ?? 'team_based',
             'reply_to_email' => $tenantModel?->reply_to_email,
         ];
@@ -735,7 +757,8 @@ class FrontendFoundationController extends Controller
         }
 
         $validated = $request->validate([
-            'default_clinical_chart' => 'required|string|in:digital_index_card,odontogram,split',
+            // Legacy field: accepted for backward compatibility with older clients but intentionally ignored.
+            'default_clinical_chart' => 'sometimes|nullable|string|in:digital_index_card,odontogram,split',
             'operations_mode' => 'nullable|string|in:solo_practice,team_based,custom',
             'reply_to_email' => 'nullable|email|max:150',
             'name' => 'nullable|string|min:2|max:255',
@@ -747,8 +770,9 @@ class FrontendFoundationController extends Controller
         $prefs = is_array($tenant->clinical_preferences) ? $tenant->clinical_preferences : [];
         $prefs['profile_completed_at'] = now()->toIso8601String();
 
+        // The Digital Index Card is the only clinical workspace presentation; `default_clinical_chart` is no longer
+        // configurable and any stored legacy value is left untouched (never read, never overwritten).
         $updates = [
-            'default_clinical_chart' => $validated['default_clinical_chart'],
             'clinical_preferences' => $prefs,
         ];
         if (array_key_exists('reply_to_email', $validated)) {
@@ -780,7 +804,6 @@ class FrontendFoundationController extends Controller
             resourceType: 'tenant',
             resourceId: (int) $tenant->id,
             context: [
-                'default_clinical_chart' => $validated['default_clinical_chart'],
                 'operations_mode' => $tenant->operations_mode,
                 'timezone' => $tenant->timezone,
                 'currency' => $tenant->currency,
@@ -794,7 +817,6 @@ class FrontendFoundationController extends Controller
                 'timezone' => $tenant->timezone,
                 'currency' => $tenant->currency,
                 'reply_to_email' => $tenant->reply_to_email,
-                'default_clinical_chart' => $tenant->default_clinical_chart,
                 'operations_mode' => $tenant->operations_mode,
                 'message' => 'Clinical preferences and operations mode updated.',
             ]);
@@ -951,8 +973,9 @@ class FrontendFoundationController extends Controller
         $actor = $request->user();
 
         $membership = $actor?->getActiveTenantMembership($tenantId);
-        if (! $membership || ! in_array($membership->role, ['org_owner', 'admin', 'branch_admin', 'doctor'], true)) {
-            abort(403, 'UNAUTHORIZED: Only Clinic Administrators or Doctors can manage procedure templates.');
+        // Service & procedure fee catalog management is Clinic Administrator-only (org_owner / admin).
+        if (! $membership || ! in_array($membership->role, ['org_owner', 'admin'], true)) {
+            abort(403, 'UNAUTHORIZED: Only Clinic Owners or Clinic Administrators can manage the service & procedure fee catalog.');
         }
 
         $validated = $request->validate([
@@ -1027,12 +1050,20 @@ class FrontendFoundationController extends Controller
         $validated = $request->validate([
             'name' => 'required|string|max:255',
             'slug' => 'nullable|string|max:100',
-            'address' => 'nullable|string|max:500',
-            'phone' => 'nullable|string|max:50',
-            'reply_to_email' => 'nullable|email|max:150',
+            'address' => 'required|string|max:500',
+            'phone' => 'required|string|max:50',
+            'reply_to_email' => 'required|email|max:150',
+            'timezone' => 'nullable|string|max:64',
             'operating_hours' => 'nullable',
             'operations_mode' => 'nullable|string|in:inherited,solo_practice,team_based,custom',
         ]);
+
+        $tz = ! empty($validated['timezone']) ? trim($validated['timezone']) : null;
+        if ($tz !== null && ! \App\Support\ClinicTimezone::isValid($tz)) {
+            throw ValidationException::withMessages([
+                'timezone' => 'The provided timezone is not a valid IANA timezone identifier.',
+            ]);
+        }
 
         $slug = ! empty($validated['slug']) ? Str::slug($validated['slug']) : Str::slug($validated['name']);
         if (Branch::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('slug', $slug)->exists()) {
@@ -1047,6 +1078,7 @@ class FrontendFoundationController extends Controller
             'address' => $validated['address'] ?? null,
             'phone' => $validated['phone'] ?? null,
             'reply_to_email' => ! empty($validated['reply_to_email']) ? trim($validated['reply_to_email']) : null,
+            'timezone' => $tz,
             'operating_hours' => $validated['operating_hours'] ?? Branch::getDefaultOperatingHours(),
             'operations_mode' => $validated['operations_mode'] ?? 'inherited',
         ]);
@@ -1106,14 +1138,25 @@ class FrontendFoundationController extends Controller
 
         $validated = $request->validate([
             'name' => 'sometimes|required|string|max:255',
-            'address' => 'nullable|string|max:500',
-            'phone' => 'nullable|string|max:50',
-            'reply_to_email' => 'nullable|email|max:150',
+            'address' => 'sometimes|required|string|max:500',
+            'phone' => 'sometimes|required|string|max:50',
+            'reply_to_email' => 'sometimes|required|email|max:150',
+            'timezone' => 'nullable|string|max:64',
             'operating_hours' => 'nullable',
             'operations_mode' => 'nullable|string|in:inherited,solo_practice,team_based,custom',
             'status' => 'nullable|string|in:active,inactive',
             'is_active' => 'nullable|boolean',
         ]);
+
+        if (array_key_exists('timezone', $validated)) {
+            $tz = ! empty($validated['timezone']) ? trim($validated['timezone']) : null;
+            if ($tz !== null && ! \App\Support\ClinicTimezone::isValid($tz)) {
+                throw ValidationException::withMessages([
+                    'timezone' => 'The provided timezone is not a valid IANA timezone identifier.',
+                ]);
+            }
+            $validated['timezone'] = $tz;
+        }
 
         if (array_key_exists('is_active', $validated) && ! isset($validated['status'])) {
             $validated['status'] = $validated['is_active'] ? 'active' : 'inactive';
@@ -1177,6 +1220,7 @@ class FrontendFoundationController extends Controller
             'address' => array_key_exists('address', $validated) ? $validated['address'] : $branch->address,
             'phone' => array_key_exists('phone', $validated) ? $validated['phone'] : $branch->phone,
             'reply_to_email' => array_key_exists('reply_to_email', $validated) ? (! empty($validated['reply_to_email']) ? trim($validated['reply_to_email']) : null) : $branch->reply_to_email,
+            'timezone' => array_key_exists('timezone', $validated) ? $validated['timezone'] : $branch->timezone,
             'operating_hours' => array_key_exists('operating_hours', $validated) ? $validated['operating_hours'] : $branch->operating_hours,
             'operations_mode' => array_key_exists('operations_mode', $validated) ? $validated['operations_mode'] : $branch->operations_mode,
             'status' => $validated['status'] ?? $branch->status,
@@ -2607,8 +2651,8 @@ class FrontendFoundationController extends Controller
             ->where('status', 'active')
             ->first();
 
-        if (! $targetMembership || $targetMembership->role !== 'doctor') {
-            abort(403, 'CROSS_TENANT_OR_NON_DOCTOR_DENIED: Target user must hold an active doctor membership in this clinic.');
+        if (! $targetMembership) {
+            abort(403, 'CROSS_TENANT_OR_INACTIVE_DENIED: Target user must hold an active workforce membership in this clinic.');
         }
 
         $validated = $request->validate([
@@ -2711,7 +2755,7 @@ class FrontendFoundationController extends Controller
             ]
         );
 
-        if (array_key_exists('leave_dates', $validated)) {
+        if (array_key_exists('leave_dates', $validated) && $targetMembership->role === 'doctor') {
             $profile = DentistProfile::firstOrCreate(
                 ['tenant_id' => $tenantId, 'user_id' => $targetUser->id],
                 ['specialization' => 'General Dentistry', 'can_prescribe' => false, 'can_supervise' => false]
@@ -2988,25 +3032,39 @@ class FrontendFoundationController extends Controller
     }
 
     /**
-     * Trigger a cryptographic tenant data export.
+     * Trigger a cryptographic tenant or branch data export.
      */
     public function requestExport(Request $request, TenantDataExport $exportService): JsonResponse|RedirectResponse
     {
         $user = $request->user();
         $tenantCtx = TenantContext::current();
 
-        $export = $exportService->requestExport($user, $tenantCtx);
-        $exportService->processExport($export);
+        $validated = $request->validate([
+            'scope' => 'nullable|string|in:business,branch',
+            'branch_id' => 'nullable|integer',
+        ]);
+
+        $scope = $validated['scope'] ?? 'business';
+        $branchId = ! empty($validated['branch_id']) ? (int) $validated['branch_id'] : null;
+
+        try {
+            $export = $exportService->requestExport($user, $tenantCtx, $scope, $branchId);
+            $exportService->processExport($export);
+        } catch (\RuntimeException $e) {
+            abort(403, $e->getMessage());
+        }
+
+        $scopeLabel = $scope === 'branch' ? 'Branch' : 'Complete Business';
 
         if ($request->wantsJson()) {
             return response()->json([
                 'success' => true,
-                'message' => 'Cryptographic clinic data export generated successfully.',
+                'message' => "{$scopeLabel} data export generated successfully.",
                 'export' => $export->fresh(),
             ]);
         }
 
-        return redirect()->back()->with('success', 'Cryptographic clinic data export generated successfully.');
+        return redirect()->back()->with('success', "{$scopeLabel} data export generated successfully.");
     }
 
     /**
@@ -3035,6 +3093,35 @@ class FrontendFoundationController extends Controller
         $calculatedChecksum = hash('sha256', $rawArchive);
         if (! hash_equals((string) $exportModel->checksum, $calculatedChecksum)) {
             abort(500, 'Export archive checksum mismatch. File integrity compromised.');
+        }
+
+        SecurityAuditEvent::create([
+            'tenant_id' => $exportModel->tenant_id,
+            'branch_id' => $exportModel->branch_id,
+            'actor_type' => 'user',
+            'actor_id' => $user->id,
+            'action' => 'data_export.downloaded',
+            'resource_type' => 'data_export',
+            'resource_id' => (string) $exportModel->id,
+            'patient_id' => null,
+            'ip_address' => $request->ip() ?? '127.0.0.1',
+            'context' => [
+                'export_id' => $exportModel->id,
+                'scope' => $exportModel->scope,
+                'checksum' => $exportModel->checksum,
+            ],
+            'occurred_at' => now(),
+        ]);
+
+        // Structured ZIP archive package
+        if (str_ends_with((string) $exportModel->archive_path, '.zip')) {
+            return response($rawArchive, 200, [
+                'Content-Type' => 'application/zip',
+                'Content-Disposition' => 'attachment; filename="'.basename((string) $exportModel->archive_path).'"',
+                'X-Checksum-SHA256' => $exportModel->checksum,
+                'Cache-Control' => 'no-store, private',
+                'Pragma' => 'no-cache',
+            ]);
         }
 
         // Support authorized on-the-fly decryption if explicitly requested by authorized admin
@@ -3427,10 +3514,24 @@ class FrontendFoundationController extends Controller
             $request->session()->put('active_branch_id', (int) $branch->id);
         }
 
-        $defaultRedirect = $role === 'platform_operator' ? '/app/platform' : '/app/foundation';
-        $redirectTo = (string) $request->input('redirect_to', $defaultRedirect);
+        $isMobile = self::isMobileDevice($request);
+        $roleDefaultRedirect = $isMobile
+            ? '/app/home'
+            : match ($role) {
+                'doctor' => '/app/dcc',
+                'staff' => '/app/staff/dashboard',
+                'org_owner', 'admin', 'branch_admin' => '/app/foundation',
+                'platform_operator' => '/app/platform',
+                default => '/app/home',
+            };
+
+        $redirectTo = (string) $request->input('redirect_to', $roleDefaultRedirect);
         if (! str_starts_with($redirectTo, '/app/')) {
-            $redirectTo = $defaultRedirect;
+            $redirectTo = $roleDefaultRedirect;
+        }
+
+        if (in_array($role, ['staff', 'doctor'], true) && (str_starts_with($redirectTo, '/app/foundation') || str_starts_with($redirectTo, '/app/admin'))) {
+            $redirectTo = $roleDefaultRedirect;
         }
 
         return redirect($redirectTo);

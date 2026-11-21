@@ -9,9 +9,9 @@ use App\Models\User;
 interface TenantDataExport
 {
     /**
-     * Request an asynchronous tenant-scoped data export.
+     * Request an asynchronous tenant-scoped data export (business-wide or branch-scoped).
      */
-    public function requestExport(User $user, TenantContext $tenantContext): DataExport;
+    public function requestExport(User $user, TenantContext $tenantContext, string $scope = 'business', ?int $branchId = null): DataExport;
 
     /**
      * Execute data gathering and generate archive for a pending export.

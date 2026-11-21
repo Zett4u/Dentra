@@ -13,8 +13,8 @@ import { type ClinicalNoteData, type SoapNotesEditorHandle } from '@/Components/
 import { type EncounterAttachment } from '@/Components/Clinical/VisitAttachments';
 import { NotesAndDocsPanel, type NotesAndDocsHandle } from '@/Components/Clinical/NotesAndDocsPanel';
 import { ClinicalNotesAndDocsHistory } from '@/Components/Clinical/ClinicalNotesAndDocsHistory';
-import { TreatmentLedger, TreatmentLedgerRow, LedgerTotals, PatientBalanceSummary, TreatmentLedgerHandle, LedgerEditLogItem } from '@/Components/Clinical/TreatmentLedger';
-import { OdontogramChart, OdontogramPayload } from '@/Components/Clinical/Odontogram/OdontogramChart';
+import { TreatmentLedger, TreatmentLedgerRow, LedgerTotals, PatientBalanceSummary, TreatmentLedgerHandle, LedgerEditLogItem, ProcedureTemplateItem } from '@/Components/Clinical/TreatmentLedger';
+import type { OdontogramPayload } from '@/Components/Clinical/Odontogram/OdontogramChart';
 import { CompleteVisitModal } from '@/Components/Clinical/CompleteVisitModal';
 import { VisitReceiptModal } from '@/Components/Clinical/VisitReceiptModal';
 import PatientPackageTab from '@/Components/Clinical/PatientPackageTab';
@@ -129,6 +129,7 @@ interface EncounterPayload {
         patient_history: TreatmentLedgerRow[];
         patient_balance_summary: PatientBalanceSummary;
         edit_logs?: LedgerEditLogItem[];
+        procedure_templates?: ProcedureTemplateItem[];
     };
     odontogram?: OdontogramPayload;
     patient_history?: PatientHistoryPayload;
@@ -145,12 +146,10 @@ export default function Workspace({ encounter }: WorkspaceProps) {
         ? (initialUrlTab as 'clinical' | 'overview' | 'timeline' | 'billing' | 'packages')
         : 'clinical';
     const [activeTab, setActiveTab] = useState<'clinical' | 'overview' | 'timeline' | 'billing' | 'packages'>(resolvedInitialTab);
-    const initialChartMode = encounter.default_clinical_chart === 'digital_index_card'
-        ? 'index_card'
-        : encounter.default_clinical_chart === 'odontogram'
-            ? 'odontogram'
-            : 'both';
-    const [workspaceViewMode, setWorkspaceViewMode] = useState<'both' | 'odontogram' | 'index_card'>(initialChartMode);
+    // The Digital Index Card is the ONLY supported clinical workspace presentation. Legacy clinic chart-view
+    // preferences (digital_index_card | odontogram | split) are ignored so an old value can never open an
+    // unsupported view. Historical odontogram-originated entries remain visible inside the ledger history.
+    const workspaceViewMode = 'index_card' as const;
     const [currentBalance, setCurrentBalance] = useState<PatientBalanceSummary | undefined>(ledger?.patient_balance_summary);
 
     // Patient Treatment Package state & external trigger action (Milestone F: part 2.docx)
@@ -274,24 +273,21 @@ export default function Workspace({ encounter }: WorkspaceProps) {
     const requestAddLedgerRow = useCallback((toothStr = '') => {
         if (isReadOnly || isEncounterLocked) return;
         setIsLedgerDirty(true);
-        if (activeTab === 'clinical' && workspaceViewMode !== 'odontogram' && ledgerRef.current) {
+        if (activeTab === 'clinical' && ledgerRef.current) {
             ledgerRef.current.addRowWithTooth(toothStr);
             return;
         }
         setActiveTab('clinical');
-        if (workspaceViewMode === 'odontogram') {
-            setWorkspaceViewMode('both');
-        }
         setPendingAddRowTooth(toothStr);
-    }, [activeTab, workspaceViewMode, isReadOnly, isEncounterLocked]);
+    }, [activeTab, isReadOnly, isEncounterLocked]);
 
     useEffect(() => {
         if (pendingAddRowTooth === null) return;
-        if (activeTab === 'clinical' && workspaceViewMode !== 'odontogram' && ledgerRef.current) {
+        if (activeTab === 'clinical' && ledgerRef.current) {
             ledgerRef.current.addRowWithTooth(pendingAddRowTooth);
             setPendingAddRowTooth(null);
         }
-    }, [pendingAddRowTooth, activeTab, workspaceViewMode]);
+    }, [pendingAddRowTooth, activeTab]);
 
     const splitAlertTokens = (raw: string) =>
         raw
@@ -754,97 +750,30 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                     </div>
                                 </div>
 
-                                {/* Clinical Chart Mode Toggle: Odontogram vs Digital Index Card vs Split */}
-                                <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-3.5 rounded-2xl border border-slate-200 shadow-2xs">
-                                    <div className="flex items-center gap-2">
-                                        <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                                            Clinical Chart View:
-                                        </span>
-                                        <div className="inline-flex flex-wrap rounded-xl bg-slate-100 p-1 border border-slate-200" role="group" aria-label="Clinical view mode">
-                                            <button
-                                                type="button"
-                                                data-testid="view-mode-split"
-                                                onClick={() => setWorkspaceViewMode('both')}
-                                                className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${workspaceViewMode === 'both'
-                                                    ? 'bg-white text-[#122a50] shadow-xs'
-                                                    : 'text-slate-600 hover:text-slate-900'
-                                                    }`}
-                                            >
-                                                <i className="bi bi-columns-gap" />
-                                                <span>Split View</span>
-                                            </button>
-                                            <button
-                                                type="button"
-                                                data-testid="view-mode-odontogram"
-                                                onClick={() => setWorkspaceViewMode('odontogram')}
-                                                className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${workspaceViewMode === 'odontogram'
-                                                    ? 'bg-white text-[#122a50] shadow-xs'
-                                                    : 'text-slate-600 hover:text-slate-900'
-                                                    }`}
-                                            >
-                                                <i className="bi bi-grid-3x3" />
-                                                <span>Odontogram</span>
-                                            </button>
-                                            <button
-                                                type="button"
-                                                data-testid="view-mode-index-card"
-                                                onClick={() => setWorkspaceViewMode('index_card')}
-                                                className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${workspaceViewMode === 'index_card'
-                                                    ? 'bg-white text-[#122a50] shadow-xs'
-                                                    : 'text-slate-600 hover:text-slate-900'
-                                                    }`}
-                                            >
-                                                <i className="bi bi-card-checklist" />
-                                                <span>Digital Index Card</span>
-                                            </button>
-                                        </div>
-                                    </div>
-
-                                    <div className="text-xs text-slate-500 flex items-center gap-2">
-                                        <span className="inline-flex items-center gap-1">
-                                            <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                                            <span className="font-semibold text-slate-700">FDI &amp; Universal Dental Notation</span>
-                                        </span>
-                                    </div>
-                                </div>
-
-                                {/* 32-Tooth Interactive Odontogram Chart (S1-10.1, Manual pp. 68–79) */}
-                                {workspaceViewMode !== 'index_card' && (
-                                    <OdontogramChart
-                                        visitId={currentVisit.id}
-                                        initialOdontogram={encounter.odontogram}
-                                        isLocked={isReadOnly || isEncounterLocked}
-                                        onAddRowForSelected={(teethStr) => {
-                                            requestAddLedgerRow(teethStr);
-                                        }}
-                                    />
-                                )}
-
                                 {/* Treatment Ledger & Digital Index Card (S1-09.3, Manual pp. 70–77) */}
-                                {workspaceViewMode !== 'odontogram' && (
-                                    <TreatmentLedger
-                                        context="dcc"
-                                        ref={ledgerRef}
-                                        patientId={patient.id}
-                                        visitId={currentVisit.id}
-                                        patientName={patient.name}
-                                        patientReference={patient.chart_number || undefined}
-                                        isLocked={isEncounterLocked}
-                                        isReadOnly={isReadOnly}
-                                        initialRows={latestLedgerRows}
-                                        initialVisitTotals={latestVisitTotals}
-                                        initialPatientHistory={ledger?.patient_history || []}
-                                        initialBalanceSummary={currentBalance}
-                                        initialEditLogs={latestEditLogs}
-                                        currentDoctor={{ id: treating_doctor.id, name: treating_doctor.name }}
-                                        onBalanceUpdated={(summary) => setCurrentBalance(summary)}
-                                        onLedgerUpdated={handleLedgerUpdated}
-                                        onEditLogsUpdated={setLatestEditLogs}
-                                        onDirtyChange={setIsLedgerDirty}
-                                        viewMode={workspaceViewMode === 'index_card' ? 'index_card' : 'split'}
-                                        activePackage={patientPackage}
-                                    />
-                                )}
+                                <TreatmentLedger
+                                    context="dcc"
+                                    ref={ledgerRef}
+                                    patientId={patient.id}
+                                    visitId={currentVisit.id}
+                                    patientName={patient.name}
+                                    patientReference={patient.chart_number || undefined}
+                                    isLocked={isEncounterLocked}
+                                    isReadOnly={isReadOnly}
+                                    initialRows={latestLedgerRows}
+                                    initialVisitTotals={latestVisitTotals}
+                                    initialPatientHistory={ledger?.patient_history || []}
+                                    initialBalanceSummary={currentBalance}
+                                    initialEditLogs={latestEditLogs}
+                                    currentDoctor={{ id: treating_doctor.id, name: treating_doctor.name }}
+                                    onBalanceUpdated={(summary) => setCurrentBalance(summary)}
+                                    onLedgerUpdated={handleLedgerUpdated}
+                                    onEditLogsUpdated={setLatestEditLogs}
+                                    onDirtyChange={setIsLedgerDirty}
+                                    viewMode={workspaceViewMode}
+                                    activePackage={patientPackage}
+                                    initialProcedureTemplates={ledger?.procedure_templates}
+                                />
                             </section>
 
                             {/* SECTION 2 & 3: CLINICAL DOCS & SOAP NOTES (Side-by-Side: Attachments Left, Notes Right) */}
@@ -1264,6 +1193,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                 onEditLogsUpdated={setLatestEditLogs}
                                 onDirtyChange={setIsLedgerDirty}
                                 activePackage={patientPackage}
+                                initialProcedureTemplates={ledger?.procedure_templates}
                             />
                         </div>
                     )}
@@ -1322,6 +1252,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                     hasQueueTicket={Boolean(queue_ticket)}
                     isCompleted={currentVisit.status === 'completed'}
                     context="dcc"
+                    workspaceViewMode={workspaceViewMode}
                     onAddRow={() => requestAddLedgerRow('')}
                     onSave={() => { void handleSaveWorkspace(); }}
                     onScrollToDocs={handleScrollToDocs}
@@ -1363,6 +1294,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                     currentDoctor={{ id: treating_doctor.id, name: treating_doctor.name }}
                     ledgerRows={latestLedgerRows}
                     visitTotals={latestVisitTotals}
+                    activePackage={patientPackage}
                     onCompleteSuccess={handleCompleteSuccess}
                 />
 

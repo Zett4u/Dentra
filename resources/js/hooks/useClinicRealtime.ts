@@ -61,6 +61,7 @@ export function useClinicRealtime({
 
         let isMounted = true;
         let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+        let retryAttempt = 0;
 
         const clearReconnectTimer = () => {
             if (reconnectTimer) {
@@ -95,6 +96,7 @@ export function useClinicRealtime({
 
             const handleOpen = () => {
                 clearReconnectTimer();
+                retryAttempt = 0;
                 if (isMounted) {
                     setIsConnected(true);
                 }
@@ -104,14 +106,18 @@ export function useClinicRealtime({
                 if (isMounted) {
                     setIsConnected(false);
                 }
-                // Native EventSource auto-reconnects according to server retry header,
-                // but if closed, attempt reconnect after 3s
-                if (es.readyState === EventSource.CLOSED && isMounted) {
+                cleanupSource();
+                if (isMounted) {
                     clearReconnectTimer();
+                    // Exponential backoff with jitter: 3s, 4.5s, 6.7s, up to 30s max
+                    const baseDelay = Math.min(30000, 3000 * Math.pow(1.5, Math.min(retryAttempt, 6)));
+                    const jitter = Math.random() * 1000;
+                    const delay = Math.round(baseDelay + jitter);
+                    retryAttempt++;
                     reconnectTimer = setTimeout(() => {
                         reconnectTimer = null;
                         if (isMounted) connect();
-                    }, 3000);
+                    }, delay);
                 }
             };
 

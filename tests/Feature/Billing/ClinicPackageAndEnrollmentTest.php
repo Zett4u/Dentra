@@ -31,7 +31,9 @@ class ClinicPackageAndEnrollmentTest extends TestCase
     private Branch $branchA;
     private Branch $branchB;
     private User $dentistA;
+    private User $adminA;
     private User $staffA;
+    private User $adminB;
     private User $dentistB;
     private User $staffB;
     private Patient $patientA;
@@ -172,6 +174,54 @@ class ClinicPackageAndEnrollmentTest extends TestCase
             'status' => 'active',
         ]);
 
+        $this->adminA = User::create([
+            'first_name' => 'Victoria',
+            'last_name' => 'Dominguez',
+            'email' => 'victoria.admin.' . uniqid() . '@example.com',
+            'password' => bcrypt('password'),
+            'role' => 'admin',
+            'status' => 'active',
+        ]);
+
+        TenantMembership::create([
+            'tenant_id' => $this->tenantA->id,
+            'user_id' => $this->adminA->id,
+            'role' => 'org_owner',
+            'status' => 'active',
+        ]);
+
+        BranchMembership::create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA->id,
+            'user_id' => $this->adminA->id,
+            'role' => 'branch_admin',
+            'status' => 'active',
+        ]);
+
+        $this->adminB = User::create([
+            'first_name' => 'Marcus',
+            'last_name' => 'Owner',
+            'email' => 'marcus.admin.' . uniqid() . '@example.com',
+            'password' => bcrypt('password'),
+            'role' => 'admin',
+            'status' => 'active',
+        ]);
+
+        TenantMembership::create([
+            'tenant_id' => $this->tenantB->id,
+            'user_id' => $this->adminB->id,
+            'role' => 'org_owner',
+            'status' => 'active',
+        ]);
+
+        BranchMembership::create([
+            'tenant_id' => $this->tenantB->id,
+            'branch_id' => $this->branchB->id,
+            'user_id' => $this->adminB->id,
+            'role' => 'branch_admin',
+            'status' => 'active',
+        ]);
+
         // 3. Create Patient in Tenant A
         $this->setTenantContext($this->tenantA, $this->branchA, $this->staffA);
 
@@ -234,9 +284,21 @@ class ClinicPackageAndEnrollmentTest extends TestCase
 
     public function test_can_create_clinic_package_with_unique_name(): void
     {
+        // Reception (staff) is blocked from administrative package creation (403)
         $this->setTenantContext($this->tenantA, $this->branchA, $this->staffA);
+        $this->actingAs($this->staffA)
+            ->postJson('/app/billing/packages', [
+                'package_name' => 'Unauthorized Staff Package',
+                'payment_type' => 'Installment',
+                'discount_percent' => 10.00,
+                'contract_amount' => 60000.00,
+            ])
+            ->assertStatus(403);
 
-        $response = $this->actingAs($this->staffA)
+        // Authorized Clinic Administrator succeeds (201)
+        $this->setTenantContext($this->tenantA, $this->branchA, $this->adminA);
+
+        $response = $this->actingAs($this->adminA)
             ->postJson('/app/billing/packages', [
                 'package_name' => 'Orthodontic Braces Comprehensive',
                 'payment_type' => 'Installment',
@@ -259,7 +321,7 @@ class ClinicPackageAndEnrollmentTest extends TestCase
 
     public function test_duplicate_package_name_in_same_tenant_is_rejected_case_insensitively(): void
     {
-        $this->setTenantContext($this->tenantA, $this->branchA, $this->staffA);
+        $this->setTenantContext($this->tenantA, $this->branchA, $this->adminA);
 
         ClinicPackage::create([
             'tenant_id' => $this->tenantA->id,
@@ -268,10 +330,10 @@ class ClinicPackageAndEnrollmentTest extends TestCase
             'discount_percent' => 5.00,
             'contract_amount' => 75000.00,
             'status' => 'ACTIVE',
-            'created_by' => $this->staffA->id,
+            'created_by' => $this->adminA->id,
         ]);
 
-        $response = $this->actingAs($this->staffA)
+        $response = $this->actingAs($this->adminA)
             ->postJson('/app/billing/packages', [
                 'package_name' => 'ceramic veneers 6-unit',
                 'payment_type' => 'Full Payment',
@@ -284,8 +346,8 @@ class ClinicPackageAndEnrollmentTest extends TestCase
 
     public function test_different_tenants_can_use_same_package_name(): void
     {
-        $this->setTenantContext($this->tenantA, $this->branchA, $this->staffA);
-        $this->actingAs($this->staffA)
+        $this->setTenantContext($this->tenantA, $this->branchA, $this->adminA);
+        $this->actingAs($this->adminA)
             ->postJson('/app/billing/packages', [
                 'package_name' => 'Standard Cleaning Package',
                 'payment_type' => 'Full Payment',
@@ -303,9 +365,9 @@ class ClinicPackageAndEnrollmentTest extends TestCase
             ])
             ->assertStatus(403);
 
-        // Tenant B billing-authorized staff can create same package name in Tenant B
-        $this->setTenantContext($this->tenantB, $this->branchB, $this->staffB);
-        $this->actingAs($this->staffB)
+        // Tenant B Clinic Administrator can create same package name in Tenant B
+        $this->setTenantContext($this->tenantB, $this->branchB, $this->adminB);
+        $this->actingAs($this->adminB)
             ->postJson('/app/billing/packages', [
                 'package_name' => 'Standard Cleaning Package',
                 'payment_type' => 'Full Payment',
@@ -450,8 +512,9 @@ class ClinicPackageAndEnrollmentTest extends TestCase
             'created_by' => $this->staffA->id,
         ]);
 
-        // 1. Before enrollment: modifying contract amount succeeds
-        $this->actingAs($this->staffA)
+        // 1. Before enrollment: modifying contract amount succeeds for Clinic Admin
+        $this->setTenantContext($this->tenantA, $this->branchA, $this->adminA);
+        $this->actingAs($this->adminA)
             ->putJson("/app/billing/packages/{$package->id}", [
                 'package_name' => 'Invisalign Gold Elite',
                 'payment_type' => 'Installment',
@@ -469,7 +532,8 @@ class ClinicPackageAndEnrollmentTest extends TestCase
 
         // 3. After enrollment: Page 119 Edit-Lock Rule triggers!
         // Modifying contract_amount must fail with 422
-        $response = $this->actingAs($this->staffA)
+        $this->setTenantContext($this->tenantA, $this->branchA, $this->adminA);
+        $response = $this->actingAs($this->adminA)
             ->putJson("/app/billing/packages/{$package->id}", [
                 'package_name' => 'Invisalign Gold Elite',
                 'payment_type' => 'Installment',
@@ -635,16 +699,26 @@ class ClinicPackageAndEnrollmentTest extends TestCase
             ])
             ->assertStatus(403);
 
-        // Tenant B billing-authorized staff still fails closed with 404 across tenant boundaries
+        // Tenant B receptionist is blocked from package management with 403, and Tenant B admin fails closed with 404 across tenant boundaries
         $this->setTenantContext($this->tenantB, $this->branchB, $this->staffB);
-
         $this->actingAs($this->staffB)
             ->putJson("/app/billing/packages/{$packageA->id}", [
                 'package_name' => 'Hacked Package Name',
                 'payment_type' => 'Installment',
                 'contract_amount' => 1000.00,
             ])
+            ->assertStatus(403);
+
+        $this->setTenantContext($this->tenantB, $this->branchB, $this->adminB);
+        $this->actingAs($this->adminB)
+            ->putJson("/app/billing/packages/{$packageA->id}", [
+                'package_name' => 'Hacked Package Name',
+                'payment_type' => 'Installment',
+                'contract_amount' => 1000.00,
+            ])
             ->assertStatus(404);
+
+        $this->setTenantContext($this->tenantB, $this->branchB, $this->staffB);
 
         $this->actingAs($this->staffB)
             ->postJson("/app/patients/{$this->patientA->id}/packages/enroll", [

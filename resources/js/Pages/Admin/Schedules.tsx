@@ -241,8 +241,8 @@ export default function AdminSchedules({
                                 data-testid="breadcrumb-admin-home"
                                 className="inline-flex shrink-0 items-center gap-1.5 font-semibold text-[#122a50] no-underline hover:underline"
                             >
-                                <i className="bi bi-speedometer2" aria-hidden="true" />
-                                <span>Admin Dashboard</span>
+                                <i className="bi bi-grid" aria-hidden="true" />
+                                <span>Admin Overview</span>
                             </Link>
                             <span className="text-slate-300" aria-hidden="true">/</span>
                             <span className="truncate font-bold text-slate-800">Workforce Schedules</span>
@@ -280,7 +280,7 @@ export default function AdminSchedules({
                                 Workforce &amp; Doctor Schedules
                             </h1>
                             <p className="mt-0.5 max-w-2xl text-xs text-slate-500">
-                                Configure branch shift hours, lunch breaks, slot capacity, and planned leave dates.
+                                Configure branch shift hours, lunch breaks, and slot capacity.
                             </p>
                         </div>
                         <div className="flex w-full shrink-0 items-center sm:w-auto">

@@ -146,7 +146,7 @@ class AuditTrailController extends Controller
                 'patient_id' => $ev->patient_id,
                 'summary' => $this->formatAuditSummary($ev->action, $ev->resource_type, $ev->resource_id, $ev->context ?? []),
                 'context' => $this->auditService->scrubPhi(is_array($ev->context) ? $ev->context : []),
-                'occurred_at' => $ev->occurred_at?->toIso8601String() ?? $ev->created_at?->toIso8601String(),
+                'occurred_at' => \App\Support\ClinicTimezone::toIso8601($ev->occurred_at ?? $ev->created_at),
             ]);
         }
 
@@ -178,7 +178,7 @@ class AuditTrailController extends Controller
                     'to_status' => $ah->to_status,
                     'reason' => $reasonText,
                 ],
-                'occurred_at' => $ah->created_at?->toIso8601String(),
+                'occurred_at' => \App\Support\ClinicTimezone::toIso8601($ah->created_at),
             ]);
         }
 
@@ -211,7 +211,7 @@ class AuditTrailController extends Controller
                     'to_doctor' => $toDoctorName,
                     'reason' => $ql->reason,
                 ],
-                'occurred_at' => $ql->created_at?->toIso8601String(),
+                'occurred_at' => \App\Support\ClinicTimezone::toIso8601($ql->created_at),
             ]);
         }
 
@@ -256,7 +256,7 @@ class AuditTrailController extends Controller
                         : (is_array($decodedNew) ? $this->auditService->scrubPhi($decodedNew) : $ll->new_value),
                     'reason' => $redactClinicalDiff ? '[REDACTED_CLINICAL_PHI]' : $ll->edit_reason,
                 ]),
-                'occurred_at' => $ll->created_at?->toIso8601String(),
+                'occurred_at' => \App\Support\ClinicTimezone::toIso8601($ll->created_at),
             ]);
         }
 
@@ -287,7 +287,7 @@ class AuditTrailController extends Controller
                     'to_status' => $fl->to_status,
                     'notes' => $canReadClinical ? $fl->notes : '[REDACTED_CLINICAL_PHI]',
                 ]),
-                'occurred_at' => $fl->created_at?->toIso8601String(),
+                'occurred_at' => \App\Support\ClinicTimezone::toIso8601($fl->created_at),
             ]);
         }
 
@@ -395,7 +395,7 @@ class AuditTrailController extends Controller
                 'title' => "Patient Registered ({$patient->chart_number})",
                 'description' => "Clinic chart {$patient->chart_number} created.",
                 'actor_name' => 'Clinic Registration',
-                'occurred_at' => $patient->created_at?->toIso8601String(),
+                'occurred_at' => \App\Support\ClinicTimezone::toIso8601($patient->created_at),
             ]);
         }
 
@@ -419,7 +419,7 @@ class AuditTrailController extends Controller
                     'title' => $isTransfer ? "Transferred to {$docName}" : "Assigned to {$docName}",
                     'description' => ($asg->transfer_reason ?: 'Direct patient doctor assignment').($asg->is_active ? ' • Currently Active' : ' • Closed'),
                     'actor_name' => $asg->assignedBy?->name ?? 'Clinic Staff',
-                    'occurred_at' => $asg->assigned_at?->toIso8601String() ?? $asg->created_at?->toIso8601String(),
+                    'occurred_at' => \App\Support\ClinicTimezone::toIso8601($asg->assigned_at ?? $asg->created_at),
                 ]);
             }
 
@@ -440,7 +440,7 @@ class AuditTrailController extends Controller
                     'title' => "Released from {$fromDocName} to Unassigned",
                     'description' => $rel->reason,
                     'actor_name' => $rel->releasedBy?->name ?? 'Clinic Staff',
-                    'occurred_at' => $rel->released_at?->toIso8601String() ?? $rel->created_at?->toIso8601String(),
+                    'occurred_at' => \App\Support\ClinicTimezone::toIso8601($rel->released_at ?? $rel->created_at),
                 ]);
             }
         }
@@ -464,7 +464,7 @@ class AuditTrailController extends Controller
                         'title' => 'Appointment Scheduled ('.strtoupper($appt->status).')',
                         'description' => ($appt->notes ?: 'Dental Appointment').' with '.User::formatDoctorName($appt->dentist, 'Any Dentist')." on {$appt->appointment_day?->format('Y-m-d')} at ".($appt->scheduled_start_at?->format('H:i') ?? 'Open Time'),
                         'actor_name' => $appt->dentist?->name ?? 'Scheduling',
-                        'occurred_at' => $appt->created_at?->toIso8601String(),
+                        'occurred_at' => \App\Support\ClinicTimezone::toIso8601($appt->created_at),
                     ]);
                 }
 
@@ -481,7 +481,7 @@ class AuditTrailController extends Controller
                         'title' => 'Appointment Status: '.strtoupper((string) $hist->to_status),
                         'description' => "Status {$hist->from_status} → {$hist->to_status}".($reasonPart ? " — {$reasonPart}" : ''),
                         'actor_name' => $hist->actor?->name ?? 'Clinic Staff',
-                        'occurred_at' => $hist->created_at?->toIso8601String(),
+                        'occurred_at' => \App\Support\ClinicTimezone::toIso8601($hist->created_at),
                     ]);
                 }
             }
@@ -506,7 +506,7 @@ class AuditTrailController extends Controller
                     'title' => "Queue Ticket {$ticket->queue_code} (".strtoupper($ticket->status).')',
                     'description' => "Type: {$ticket->queue_type} • Assigned: {$docLabel}",
                     'actor_name' => $docLabel !== 'Unassigned' ? $docLabel : 'Reception Queue',
-                    'occurred_at' => $ticket->check_in_time?->toIso8601String() ?? $ticket->created_at?->toIso8601String(),
+                    'occurred_at' => \App\Support\ClinicTimezone::toIso8601($ticket->check_in_time ?? $ticket->created_at),
                 ]);
             }
         }
@@ -538,7 +538,7 @@ class AuditTrailController extends Controller
                         'title' => "Clinical Encounter #{$visit->id} (".strtoupper($visit->status).')',
                         'description' => $visitDescription,
                         'actor_name' => $visit->treatingDoctor?->name ?? 'Attending Dentist',
-                        'occurred_at' => $visit->started_at?->toIso8601String() ?? $visit->created_at?->toIso8601String(),
+                        'occurred_at' => \App\Support\ClinicTimezone::toIso8601($visit->started_at ?? $visit->created_at),
                     ]);
                 }
             }
@@ -570,7 +570,7 @@ class AuditTrailController extends Controller
                         ? 'Tooth: '.($row->tooth_number ?: 'General').' • Fee: ₱'.number_format((float) $row->fee, 2).' • Status: '.($row->status ?? 'COMPLETED')
                         : 'Fee: ₱'.number_format((float) $row->fee, 2).' • Status: '.($row->status ?? 'COMPLETED'),
                     'actor_name' => $row->doctor?->name ?? ($parentVisit?->treatingDoctor?->name ?? 'Dentist'),
-                    'occurred_at' => $row->created_at?->toIso8601String(),
+                    'occurred_at' => \App\Support\ClinicTimezone::toIso8601($row->created_at),
                 ]);
             }
 
@@ -596,7 +596,7 @@ class AuditTrailController extends Controller
                     'title' => 'Treatment Ledger Audit: '.$formatted['action'],
                     'description' => $description,
                     'actor_name' => $formatted['recorded_by'],
-                    'occurred_at' => $editLog->created_at?->toIso8601String(),
+                    'occurred_at' => \App\Support\ClinicTimezone::toIso8601($editLog->created_at),
                 ]);
             }
 
@@ -620,7 +620,7 @@ class AuditTrailController extends Controller
                         ? 'Dentition: '.($tr->dentition_type ?? 'permanent').' • Status: '.($tr->treatment_status ?? 'existing').($tr->notes ? " • {$tr->notes}" : '')
                         : 'Status: '.($tr->treatment_status ?? 'recorded').' • Restricted to attending clinicians',
                     'actor_name' => $tr->recordedBy?->name ?? 'Dentist',
-                    'occurred_at' => $tr->updated_at?->toIso8601String() ?? $tr->created_at?->toIso8601String(),
+                    'occurred_at' => \App\Support\ClinicTimezone::toIso8601($tr->updated_at ?? $tr->created_at),
                 ]);
             }
         }
@@ -646,7 +646,7 @@ class AuditTrailController extends Controller
                     'title' => 'Clinical Follow-Up ('.strtoupper($fu->status).')',
                     'description' => $fuDesc." • Due: {$fu->recommended_due_date?->format('Y-m-d')}",
                     'actor_name' => $fu->responsibleUser?->name ?? 'Follow-Up Center',
-                    'occurred_at' => $fu->updated_at?->toIso8601String() ?? $fu->created_at?->toIso8601String(),
+                    'occurred_at' => \App\Support\ClinicTimezone::toIso8601($fu->updated_at ?? $fu->created_at),
                 ]);
             }
         }
@@ -669,7 +669,7 @@ class AuditTrailController extends Controller
                     'title' => "Official Invoice {$inv->invoice_number} (".strtoupper($inv->payment_status).')',
                     'description' => 'Total: ₱'.number_format((float) $inv->total_amount, 2).' • Balance: ₱'.number_format((float) $inv->balance_due, 2),
                     'actor_name' => $inv->doctor?->name ?? 'Billing',
-                    'occurred_at' => $inv->created_at?->toIso8601String(),
+                    'occurred_at' => \App\Support\ClinicTimezone::toIso8601($inv->created_at),
                 ]);
 
                 foreach ($inv->payments as $pay) {
@@ -681,7 +681,7 @@ class AuditTrailController extends Controller
                         'title' => strtoupper($pay->action ?? 'PAYMENT')." Receipt {$pay->payment_number}",
                         'description' => 'Amount: ₱'.number_format((float) $pay->amount, 2).' via '.strtoupper($pay->payment_method).($pay->reason ? " — {$pay->reason}" : ''),
                         'actor_name' => $pay->recordedBy?->name ?? 'Cashier',
-                        'occurred_at' => $pay->recorded_at?->toIso8601String() ?? $pay->created_at?->toIso8601String(),
+                        'occurred_at' => \App\Support\ClinicTimezone::toIso8601($pay->recorded_at ?? $pay->created_at),
                     ]);
                 }
             }
@@ -701,7 +701,7 @@ class AuditTrailController extends Controller
                     'title' => 'Enrolled in Package: '.($pkg->package?->package_name ?? 'Treatment Package'),
                     'description' => 'Contract Total: ₱'.number_format((float) $pkg->total_payable, 2).' • Paid: ₱'.number_format((float) $pkg->amount_paid, 2),
                     'actor_name' => 'Clinic Packages',
-                    'occurred_at' => $pkg->created_at?->toIso8601String(),
+                    'occurred_at' => \App\Support\ClinicTimezone::toIso8601($pkg->created_at),
                 ]);
             }
         }
@@ -722,7 +722,7 @@ class AuditTrailController extends Controller
                     'title' => 'Email Notification: '.($del->subject_summary ?: $del->event_type),
                     'description' => 'Status: '.strtoupper((string) $del->status).' • Recipient: '.($del->recipient_reference ?: 'Masked'),
                     'actor_name' => 'Transactional Mailer',
-                    'occurred_at' => $del->created_at?->toIso8601String(),
+                    'occurred_at' => \App\Support\ClinicTimezone::toIso8601($del->created_at),
                 ]);
             }
         }

@@ -29,6 +29,7 @@ export interface BranchSharedContext {
     name: string;
     status: string;
     role: string;
+    timezone?: string | null;
     is_org_admin_bypass: boolean;
     available_branches?: Array<{ id: number; name: string; slug: string }>;
 }
@@ -147,6 +148,7 @@ export interface EffectiveAccessProjection {
         followup_send: boolean;
         packages_view: boolean;
         packages_manage: boolean;
+        package_catalog_manage?: boolean;
         billing_view: boolean;
         billing_create: boolean;
         billing_payment: boolean;
@@ -163,6 +165,7 @@ export interface EffectiveAccessProjection {
         follow_up: boolean;
         patients: boolean;
         packages: boolean;
+        package_management?: boolean;
         billing: boolean;
         admin: boolean;
         audit: boolean;

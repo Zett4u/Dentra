@@ -1,3 +1,4 @@
+import { DEFAULT_CLINIC_TIMEZONE } from '@/lib/clinicTimezone';
 import React from 'react';
 import { formatPeso } from '@/lib/formatPeso';
 
@@ -63,6 +64,7 @@ function formatDatePH(raw?: string | null): string {
             year: 'numeric',
             month: 'short',
             day: '2-digit',
+            timeZone: DEFAULT_CLINIC_TIMEZONE,
         });
     }
     const parsed = new Date(raw);
@@ -73,6 +75,7 @@ function formatDatePH(raw?: string | null): string {
         year: 'numeric',
         month: 'short',
         day: '2-digit',
+        timeZone: DEFAULT_CLINIC_TIMEZONE,
     });
 }
 
@@ -86,6 +89,7 @@ function formatDateTimePH(raw?: string | null): string {
         day: '2-digit',
         hour: '2-digit',
         minute: '2-digit',
+        timeZone: DEFAULT_CLINIC_TIMEZONE,
     });
 }
 

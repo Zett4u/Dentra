@@ -172,6 +172,7 @@ class ClinicOnboardingAndBrandingTest extends TestCase
                 'name' => 'BGC Premier Branch',
                 'address' => 'High Street BGC',
                 'phone' => '+639171112222',
+                'reply_to_email' => 'bgc.premier@dentra.ph',
                 'operating_hours' => $structuredHours,
             ]);
 

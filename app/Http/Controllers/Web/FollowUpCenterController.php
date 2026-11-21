@@ -283,9 +283,9 @@ class FollowUpCenterController extends Controller
                 'today_afternoon' => (bool) ($invite?->today_afternoon ?? false),
                 'today_evening' => (bool) ($invite?->today_evening ?? false),
                 'preferred_dates' => $invite?->preferred_dates,
-                'availability_submitted_at' => $invite?->submitted_at?->format('M j, Y g:i A'),
+                'availability_submitted_at' => \App\Support\ClinicTimezone::formatInstant($invite?->submitted_at, 'M j, Y g:i A'),
                 'email_status' => $emailDeliveryState,
-                'last_email_at' => $delivery?->updated_at?->format('M j, Y g:i A'),
+                'last_email_at' => \App\Support\ClinicTimezone::formatInstant($delivery?->updated_at, 'M j, Y g:i A'),
                 'last_email_error' => $delivery?->last_error,
             ];
         });
@@ -379,7 +379,7 @@ class FollowUpCenterController extends Controller
                     'today_afternoon' => (bool) ($invite?->today_afternoon ?? false),
                     'today_evening' => (bool) ($invite?->today_evening ?? false),
                     'preferred_dates' => $invite?->preferred_dates,
-                    'availability_submitted_at' => $invite?->submitted_at?->format('M j, Y g:i A'),
+                    'availability_submitted_at' => \App\Support\ClinicTimezone::formatInstant($invite?->submitted_at, 'M j, Y g:i A'),
                     'email_status' => 'not_sent',
                     'last_email_at' => null,
                     'last_email_error' => null,
@@ -447,7 +447,7 @@ class FollowUpCenterController extends Controller
                 'today_afternoon' => (bool) $readyInv->today_afternoon,
                 'today_evening' => (bool) $readyInv->today_evening,
                 'preferred_dates' => $readyInv->preferred_dates,
-                'availability_submitted_at' => $readyInv->submitted_at?->format('M j, Y g:i A'),
+                'availability_submitted_at' => \App\Support\ClinicTimezone::formatInstant($readyInv->submitted_at, 'M j, Y g:i A'),
                 'email_status' => 'not_sent',
                 'last_email_at' => null,
                 'last_email_error' => null,
@@ -591,8 +591,8 @@ class FollowUpCenterController extends Controller
                     'outcome_notes' => $cf->outcome_notes,
                     'cancellation_reason' => $cf->cancellation_reason,
                     'reminder_count' => (int) $cf->reminder_count,
-                    'last_reminded_at' => $cf->last_reminded_at?->format('M j, Y g:i A'),
-                    'last_contacted_at' => $cf->last_contacted_at?->format('M j, Y g:i A'),
+                    'last_reminded_at' => \App\Support\ClinicTimezone::formatInstant($cf->last_reminded_at, 'M j, Y g:i A'),
+                    'last_contacted_at' => \App\Support\ClinicTimezone::formatInstant($cf->last_contacted_at, 'M j, Y g:i A'),
                     'logs' => $cf->logs->take(10)->map(fn ($l) => [
                         'id' => (int) $l->id,
                         'action' => $l->action,
@@ -600,7 +600,7 @@ class FollowUpCenterController extends Controller
                         'to_status' => $l->to_status,
                         'notes' => $l->notes,
                         'actor_name' => $l->actor ? trim("{$l->actor->first_name} {$l->actor->last_name}") : 'System',
-                        'created_at' => $l->created_at?->format('M j, Y g:i A'),
+                        'created_at' => \App\Support\ClinicTimezone::formatInstant($l->created_at, 'M j, Y g:i A'),
                     ])->values()->all(),
                 ];
             });
@@ -779,7 +779,7 @@ class FollowUpCenterController extends Controller
                 'provider_message_id' => $nd->provider_message_id,
                 'attempt_count' => (int) $nd->attempt_count,
                 'last_error' => $nd->last_error,
-                'updated_at' => $nd->updated_at?->format('M j, Y g:i A'),
+                'updated_at' => \App\Support\ClinicTimezone::formatInstant($nd->updated_at, 'M j, Y g:i A'),
             ])
             ->values()
             ->all();
@@ -1640,9 +1640,9 @@ class FollowUpCenterController extends Controller
                 'today_evening' => (bool) $invitation->today_evening,
                 'preferred_dates' => $invitation->preferred_dates ?? [],
                 'patient_notes' => $invitation->patient_notes,
-                'submitted_at' => $invitation->submitted_at?->format('M j, Y g:i A'),
-                'expires_at' => $invitation->expires_at?->format('M j, Y g:i A'),
-                'reviewed_at' => $invitation->reviewed_at?->format('M j, Y g:i A'),
+                'submitted_at' => \App\Support\ClinicTimezone::formatInstant($invitation->submitted_at, 'M j, Y g:i A'),
+                'expires_at' => \App\Support\ClinicTimezone::formatInstant($invitation->expires_at, 'M j, Y g:i A'),
+                'reviewed_at' => \App\Support\ClinicTimezone::formatInstant($invitation->reviewed_at, 'M j, Y g:i A'),
                 'is_expired' => $invitation->isExpired(),
             ],
         ]);

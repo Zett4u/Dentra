@@ -200,8 +200,8 @@ export default function AdminStaffMatrix({
                                 data-testid="breadcrumb-admin-home"
                                 className="inline-flex items-center gap-1.5 font-semibold text-[#122a50] hover:underline no-underline shrink-0"
                             >
-                                <i className="bi bi-speedometer2" aria-hidden="true" />
-                                <span>Admin Dashboard</span>
+                                <i className="bi bi-grid" aria-hidden="true" />
+                                <span>Admin Overview</span>
                             </Link>
                             <span className="text-slate-300" aria-hidden="true">/</span>
                             <span className="font-bold text-slate-800 truncate">Staff Branch Matrix</span>

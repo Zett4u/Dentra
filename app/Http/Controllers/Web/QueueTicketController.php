@@ -174,6 +174,7 @@ class QueueTicketController extends Controller
                 'ticket_id' => $result['ticket']->id,
                 'queue_code' => $result['ticket']->queue_code,
                 'queue_number' => $result['ticket']->queue_number,
+                'check_in_time_label' => \App\Support\ClinicTimezone::formatInstant($result['ticket']->check_in_time, 'h:i A'),
                 'already_queued' => $result['already_queued'],
                 'message' => $result['message'],
                 'ticket' => $result['ticket']->load(['patient', 'dentist', 'scheduledDentist']),

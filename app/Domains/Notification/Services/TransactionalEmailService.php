@@ -95,10 +95,11 @@ class TransactionalEmailService
         $dentist = $appointment->dentist;
         $doctorName = User::formatDoctorName($dentist, 'Assigned Dentist');
 
+        $branchTimezone = $appointment->branch?->getTimezone() ?? $appointment->tenant?->timezone ?? 'Asia/Manila';
         $dateLabel = $appointment->scheduling_type === 'open_time'
             ? ($appointment->appointment_day?->format('l, M j, Y').' (Open-Time Arrival)')
             : ($appointment->scheduled_start_at
-                ? Carbon::parse($appointment->scheduled_start_at)->format('l, M j, Y • g:i A')
+                ? Carbon::parse($appointment->scheduled_start_at)->setTimezone($branchTimezone)->format('l, M j, Y • g:i A')
                 : ($appointment->appointment_day?->format('l, M j, Y') ?? 'Scheduled Date'));
 
         [$subject, $heading, $intro] = match ($eventType) {

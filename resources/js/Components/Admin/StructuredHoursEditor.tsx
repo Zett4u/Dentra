@@ -18,12 +18,12 @@ const DAYS: Array<{ key: keyof StructuredOperatingHours; label: string }> = [
 ];
 
 export const DEFAULT_OPERATING_HOURS: StructuredOperatingHours = {
-    mon: { open: true, start: '09:00', end: '18:00', break_start: '12:00', break_end: '13:00' },
-    tue: { open: true, start: '09:00', end: '18:00', break_start: '12:00', break_end: '13:00' },
-    wed: { open: true, start: '09:00', end: '18:00', break_start: '12:00', break_end: '13:00' },
-    thu: { open: true, start: '09:00', end: '18:00', break_start: '12:00', break_end: '13:00' },
-    fri: { open: true, start: '09:00', end: '18:00', break_start: '12:00', break_end: '13:00' },
-    sat: { open: true, start: '09:00', end: '18:00', break_start: '12:00', break_end: '13:00' },
+    mon: { open: true, start: '09:00', end: '18:00', break_start: null, break_end: null },
+    tue: { open: true, start: '09:00', end: '18:00', break_start: null, break_end: null },
+    wed: { open: true, start: '09:00', end: '18:00', break_start: null, break_end: null },
+    thu: { open: true, start: '09:00', end: '18:00', break_start: null, break_end: null },
+    fri: { open: true, start: '09:00', end: '18:00', break_start: null, break_end: null },
+    sat: { open: true, start: '09:00', end: '18:00', break_start: null, break_end: null },
     sun: { open: false, start: '09:00', end: '18:00', break_start: null, break_end: null },
 };
 
@@ -42,13 +42,15 @@ export const StructuredHoursEditor: React.FC<StructuredHoursEditorProps> = ({
             open: !current.open,
             start: current.start || '09:00',
             end: current.end || '18:00',
+            break_start: null,
+            break_end: null,
         };
         onChange({ ...hours, [dayKey]: next });
     };
 
     const handleTimeChange = (
         dayKey: keyof StructuredOperatingHours,
-        field: 'start' | 'end' | 'break_start' | 'break_end',
+        field: 'start' | 'end',
         timeVal: string
     ) => {
         if (disabled) return;
@@ -66,23 +68,23 @@ export const StructuredHoursEditor: React.FC<StructuredHoursEditorProps> = ({
             onChange({ ...DEFAULT_OPERATING_HOURS });
         } else if (preset === 'weekday') {
             onChange({
-                mon: { open: true, start: '09:00', end: '17:00', break_start: '12:00', break_end: '13:00' },
-                tue: { open: true, start: '09:00', end: '17:00', break_start: '12:00', break_end: '13:00' },
-                wed: { open: true, start: '09:00', end: '17:00', break_start: '12:00', break_end: '13:00' },
-                thu: { open: true, start: '09:00', end: '17:00', break_start: '12:00', break_end: '13:00' },
-                fri: { open: true, start: '09:00', end: '17:00', break_start: '12:00', break_end: '13:00' },
+                mon: { open: true, start: '09:00', end: '17:00', break_start: null, break_end: null },
+                tue: { open: true, start: '09:00', end: '17:00', break_start: null, break_end: null },
+                wed: { open: true, start: '09:00', end: '17:00', break_start: null, break_end: null },
+                thu: { open: true, start: '09:00', end: '17:00', break_start: null, break_end: null },
+                fri: { open: true, start: '09:00', end: '17:00', break_start: null, break_end: null },
                 sat: { open: false, start: '09:00', end: '17:00', break_start: null, break_end: null },
                 sun: { open: false, start: '09:00', end: '17:00', break_start: null, break_end: null },
             });
         } else if (preset === 'everyday') {
             onChange({
-                mon: { open: true, start: '08:00', end: '20:00', break_start: '12:00', break_end: '13:00' },
-                tue: { open: true, start: '08:00', end: '20:00', break_start: '12:00', break_end: '13:00' },
-                wed: { open: true, start: '08:00', end: '20:00', break_start: '12:00', break_end: '13:00' },
-                thu: { open: true, start: '08:00', end: '20:00', break_start: '12:00', break_end: '13:00' },
-                fri: { open: true, start: '08:00', end: '20:00', break_start: '12:00', break_end: '13:00' },
-                sat: { open: true, start: '08:00', end: '20:00', break_start: '12:00', break_end: '13:00' },
-                sun: { open: true, start: '09:00', end: '17:00', break_start: '12:00', break_end: '13:00' },
+                mon: { open: true, start: '08:00', end: '20:00', break_start: null, break_end: null },
+                tue: { open: true, start: '08:00', end: '20:00', break_start: null, break_end: null },
+                wed: { open: true, start: '08:00', end: '20:00', break_start: null, break_end: null },
+                thu: { open: true, start: '08:00', end: '20:00', break_start: null, break_end: null },
+                fri: { open: true, start: '08:00', end: '20:00', break_start: null, break_end: null },
+                sat: { open: true, start: '08:00', end: '20:00', break_start: null, break_end: null },
+                sun: { open: true, start: '09:00', end: '17:00', break_start: null, break_end: null },
             });
         }
     };
@@ -156,48 +158,25 @@ export const StructuredHoursEditor: React.FC<StructuredHoursEditorProps> = ({
                             </div>
 
                             {day.open ? (
-                                <div className="flex flex-wrap items-center gap-2">
-                                    <div className="flex items-center gap-1.5">
-                                        <label className="text-[10px] text-slate-400 uppercase">Hours:</label>
-                                        <input
-                                            type="time"
-                                            value={day.start || '09:00'}
-                                            onChange={(e) => handleTimeChange(key, 'start', e.target.value)}
-                                            disabled={disabled}
-                                            data-testid={`input-${key}-start`}
-                                            className="px-2 py-1 rounded-lg border border-slate-200 font-mono text-xs text-slate-800 bg-white"
-                                        />
-                                        <span className="text-slate-400 text-xs">–</span>
-                                        <input
-                                            type="time"
-                                            value={day.end || '18:00'}
-                                            onChange={(e) => handleTimeChange(key, 'end', e.target.value)}
-                                            disabled={disabled}
-                                            data-testid={`input-${key}-end`}
-                                            className="px-2 py-1 rounded-lg border border-slate-200 font-mono text-xs text-slate-800 bg-white"
-                                        />
-                                    </div>
-
-                                    <div className="flex items-center gap-1.5 pl-2 border-l border-slate-200">
-                                        <label className="text-[10px] text-slate-400 uppercase">Break:</label>
-                                        <input
-                                            type="time"
-                                            value={day.break_start || '12:00'}
-                                            onChange={(e) => handleTimeChange(key, 'break_start', e.target.value)}
-                                            disabled={disabled}
-                                            data-testid={`input-${key}-break-start`}
-                                            className="px-1.5 py-1 rounded-lg border border-slate-200 font-mono text-[11px] text-slate-700 bg-white"
-                                        />
-                                        <span className="text-slate-400 text-xs">–</span>
-                                        <input
-                                            type="time"
-                                            value={day.break_end || '13:00'}
-                                            onChange={(e) => handleTimeChange(key, 'break_end', e.target.value)}
-                                            disabled={disabled}
-                                            data-testid={`input-${key}-break-end`}
-                                            className="px-1.5 py-1 rounded-lg border border-slate-200 font-mono text-[11px] text-slate-700 bg-white"
-                                        />
-                                    </div>
+                                <div className="flex items-center gap-1.5">
+                                    <label className="text-[10px] text-slate-400 uppercase">Hours:</label>
+                                    <input
+                                        type="time"
+                                        value={day.start || '09:00'}
+                                        onChange={(e) => handleTimeChange(key, 'start', e.target.value)}
+                                        disabled={disabled}
+                                        data-testid={`input-${key}-start`}
+                                        className="px-2 py-1 rounded-lg border border-slate-200 font-mono text-xs text-slate-800 bg-white"
+                                    />
+                                    <span className="text-slate-400 text-xs">–</span>
+                                    <input
+                                        type="time"
+                                        value={day.end || '18:00'}
+                                        onChange={(e) => handleTimeChange(key, 'end', e.target.value)}
+                                        disabled={disabled}
+                                        data-testid={`input-${key}-end`}
+                                        className="px-2 py-1 rounded-lg border border-slate-200 font-mono text-xs text-slate-800 bg-white"
+                                    />
                                 </div>
                             ) : (
                                 <span className="text-xs text-slate-400 italic">Closed all day</span>

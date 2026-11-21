@@ -24,6 +24,12 @@
             <td style="padding: 18px 20px;">
                 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size: 14px; line-height: 1.6;">
                     <tr>
+                        <td style="padding-bottom: 8px; color: #64748b; width: 38%; vertical-align: top;">Clinic / Branch:</td>
+                        <td style="padding-bottom: 8px; font-weight: 600; color: #0f172a; vertical-align: top;">
+                            {{ $clinicName }}@if(!empty($branchName)) ({{ $branchName }})@endif
+                        </td>
+                    </tr>
+                    <tr>
                         <td style="padding-bottom: 8px; color: #64748b; width: 38%; vertical-align: top;">Patient Name:</td>
                         <td style="padding-bottom: 8px; font-weight: 600; color: #0f172a; vertical-align: top;">{{ $patientName }}</td>
                     </tr>

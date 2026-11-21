@@ -277,8 +277,8 @@ export default function AdminReports({
                                 data-testid="breadcrumb-admin-home"
                                 className="inline-flex items-center gap-1.5 font-semibold text-[#122a50] hover:underline no-underline shrink-0"
                             >
-                                <i className="bi bi-speedometer2" aria-hidden="true" />
-                                <span>Admin Dashboard</span>
+                                <i className="bi bi-grid" aria-hidden="true" />
+                                <span>Admin Overview</span>
                             </Link>
                             <span className="text-slate-300" aria-hidden="true">/</span>
                             <span className="font-bold text-slate-800 truncate">Management Reports</span>
@@ -310,15 +310,42 @@ export default function AdminReports({
                         </div>
                     </nav>
 
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                        <div className="min-w-0 flex-1">
-                            <h1 className="text-lg font-bold tracking-tight text-[#122a50] sm:text-xl">
-                                Authorized Management Reports
-                            </h1>
-                            <p className="mt-0.5 text-xs text-slate-500 max-w-2xl">
-                                Review operational metrics, net collections, follow-up compliance, and encrypted archives.
-                            </p>
+                    <div className="no-print print:hidden flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between pt-2">
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                            {scope?.can_toggle_tenant_scope && (
+                                <div className="inline-flex w-full sm:w-auto rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-xs">
+                                    <button
+                                        type="button"
+                                        data-testid="reports-scope-branch"
+                                        onClick={() => handleScopeChange('branch', scope.branch_id ?? branch?.id ?? branches[0]?.id)}
+                                        className={`flex-1 sm:flex-initial px-3 py-1.5 min-h-[44px] md:min-h-8 rounded-lg font-bold transition text-center cursor-pointer ${scope.mode === 'branch' ? 'bg-[#122a50] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
+                                            }`}
+                                    >
+                                        Active Branch
+                                    </button>
+                                    <button
+                                        type="button"
+                                        data-testid="reports-scope-tenant"
+                                        onClick={() => handleScopeChange('tenant')}
+                                        className={`flex-1 sm:flex-initial px-3 py-1.5 min-h-[44px] md:min-h-8 rounded-lg font-bold transition text-center cursor-pointer ${scope.mode === 'tenant' ? 'bg-[#122a50] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
+                                            }`}
+                                    >
+                                        All Clinic Branches
+                                    </button>
+                                </div>
+                            )}
+                            {scope && (
+                                <span className="hidden md:inline-flex px-2.5 py-1 rounded-full bg-slate-50 border border-slate-200 font-semibold text-slate-700">
+                                    Scope: {scope.branch_name}
+                                </span>
+                            )}
+                            {reports?.generated_at && (
+                                <span className="hidden lg:inline-flex px-2.5 py-1 rounded-full bg-slate-50 border border-slate-200 text-slate-500 tabular-nums">
+                                    Snapshot: {new Date(reports.generated_at).toLocaleString()}
+                                </span>
+                            )}
                         </div>
+
                         <div className="flex shrink-0 flex-wrap items-center gap-2 w-full sm:w-auto">
                             <button
                                 type="button"
@@ -337,55 +364,13 @@ export default function AdminReports({
                                     onClick={handleRequestExport}
                                     className="inline-flex items-center justify-center gap-1.5 px-4 py-2 min-h-[44px] md:min-h-9 bg-[#122a50] hover:bg-[#1a3a6c] text-white font-bold text-xs rounded-xl shadow-xs transition disabled:opacity-50 w-full sm:w-auto cursor-pointer"
                                 >
-                                    <i className="bi bi-cloud-arrow-down-fill" aria-hidden="true" />
-                                    <span>{requestingExport ? 'Encrypting Archive...' : 'Generate Encrypted Export'}</span>
+                                    <i className={`bi ${requestingExport ? 'bi-arrow-repeat animate-spin' : 'bi-cloud-arrow-down-fill'}`} aria-hidden="true" />
+                                    <span>{requestingExport ? 'Exporting...' : 'Export'}</span>
                                 </button>
                             )}
                         </div>
                     </div>
                 </header>
-
-                {scope && (
-                    <div className="no-print print:hidden flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex flex-wrap items-center gap-2 text-xs">
-                            <span className="px-2.5 py-1 rounded-full bg-white border border-slate-200 font-semibold text-slate-700">
-                                Scope: {scope.branch_name}
-                            </span>
-                            {reports?.generated_at && (
-                                <span className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-500 tabular-nums">
-                                    Snapshot: {new Date(reports.generated_at).toLocaleString()}
-                                </span>
-                            )}
-                        </div>
-
-                        {scope.can_toggle_tenant_scope && (
-                            <div className="flex items-center gap-2 w-full sm:w-auto">
-                                <div className="inline-flex w-full sm:w-auto rounded-xl border border-slate-200 bg-white p-0.5 text-xs">
-                                    <button
-                                        type="button"
-                                        data-testid="reports-scope-branch"
-                                        onClick={() => handleScopeChange('branch', scope.branch_id ?? branch?.id ?? branches[0]?.id)}
-                                        className={`flex-1 sm:flex-initial px-3 py-2 md:py-1.5 min-h-[44px] md:min-h-8 rounded-lg font-bold transition text-center cursor-pointer ${
-                                            scope.mode === 'branch' ? 'bg-[#122a50] text-white' : 'text-slate-600 hover:bg-slate-50'
-                                        }`}
-                                    >
-                                        Active Branch
-                                    </button>
-                                    <button
-                                        type="button"
-                                        data-testid="reports-scope-tenant"
-                                        onClick={() => handleScopeChange('tenant')}
-                                        className={`flex-1 sm:flex-initial px-3 py-2 md:py-1.5 min-h-[44px] md:min-h-8 rounded-lg font-bold transition text-center cursor-pointer ${
-                                            scope.mode === 'tenant' ? 'bg-[#122a50] text-white' : 'text-slate-600 hover:bg-slate-50'
-                                        }`}
-                                    >
-                                        All Clinic Branches
-                                    </button>
-                                </div>
-                            </div>
-                        )}
-                    </div>
-                )}
 
                 {(isReadOnly || actionMessage || actionError) && (
                     <AdminModuleNav

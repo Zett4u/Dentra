@@ -50,15 +50,6 @@ export const ClinicOnboardingWizard: React.FC<ClinicOnboardingWizardProps> = ({
             {/* Header Bar */}
             <div className="p-5 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-4">
                 <div className="flex items-center gap-3">
-                    <div
-                        className={`h-11 w-11 rounded-xl flex items-center justify-center shrink-0 ${
-                            is_complete
-                                ? 'bg-emerald-600 text-white'
-                                : 'bg-[#122a50] text-[#c5a059]'
-                        }`}
-                    >
-                        <i className={`bi ${is_complete ? 'bi-check2-circle' : 'bi-stars'} text-xl`} />
-                    </div>
                     <div>
                         <div className="flex flex-wrap items-center gap-2">
                             <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-white border border-slate-200 text-slate-700">

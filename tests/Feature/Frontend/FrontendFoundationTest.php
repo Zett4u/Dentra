@@ -98,6 +98,49 @@ class FrontendFoundationTest extends TestCase
             ->assertRedirect('/app/foundation');
     }
 
+    public function test_root_route_redirects_mobile_staff_to_mobile_home(): void
+    {
+        [$user, $tenant] = $this->createClinicMember('staff');
+
+        $this->actingAs($user)
+            ->withSession(['active_tenant_id' => $tenant->id])
+            ->withHeaders(['User-Agent' => 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148'])
+            ->get('/')
+            ->assertRedirect('/app/home');
+    }
+
+    public function test_root_route_redirects_mobile_doctor_to_mobile_home(): void
+    {
+        [$user, $tenant] = $this->createClinicMember('doctor');
+
+        $this->actingAs($user)
+            ->withSession(['active_tenant_id' => $tenant->id])
+            ->withHeaders(['User-Agent' => 'Mozilla/5.0 (Linux; Android 13; SM-S901B) AppleWebKit/537.36 Chrome/112.0.0.0 Mobile Safari/537.36'])
+            ->get('/')
+            ->assertRedirect('/app/home');
+    }
+
+    public function test_root_route_redirects_mobile_admin_to_mobile_home(): void
+    {
+        [$user, $tenant] = $this->createClinicMember('org_owner');
+
+        $this->actingAs($user)
+            ->withSession(['active_tenant_id' => $tenant->id])
+            ->withHeaders(['User-Agent' => 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148'])
+            ->get('/')
+            ->assertRedirect('/app/home');
+    }
+
+    public function test_app_index_route_redirects_authenticated_users(): void
+    {
+        [$user, $tenant] = $this->createClinicMember('doctor');
+
+        $this->actingAs($user)
+            ->withSession(['active_tenant_id' => $tenant->id])
+            ->get('/app')
+            ->assertRedirect('/app/dcc');
+    }
+
     public function test_public_login_inertia_page_never_exposes_authenticated_or_tenant_props(): void
     {
         $response = $this->get('/login');
@@ -190,5 +233,30 @@ class FrontendFoundationTest extends TestCase
 
         $this->post('/dev/session-login', ['role' => 'receptionist'])
             ->assertStatus(404);
+    }
+
+    public function test_dev_session_login_redirects_staff_to_staff_dashboard_on_desktop(): void
+    {
+        config(['app.debug' => true]);
+
+        $response = $this->post('/dev/session-login', ['role' => 'staff']);
+        $response->assertRedirect('/app/staff/dashboard');
+    }
+
+    public function test_dev_session_login_redirects_staff_to_mobile_home_on_mobile(): void
+    {
+        config(['app.debug' => true]);
+
+        $response = $this->withHeaders(['User-Agent' => 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) Mobile/15E148'])
+            ->post('/dev/session-login', ['role' => 'staff']);
+        $response->assertRedirect('/app/home');
+    }
+
+    public function test_dev_session_login_redirects_doctor_to_dcc_on_desktop(): void
+    {
+        config(['app.debug' => true]);
+
+        $response = $this->post('/dev/session-login', ['role' => 'doctor']);
+        $response->assertRedirect('/app/dcc');
     }
 }

@@ -116,4 +116,9 @@ final class TenantContext
     {
         return in_array($this->role, ['org_owner', 'admin'], true);
     }
+
+    public function getOperationsMode(): string
+    {
+        return $this->tenant?->operations_mode ?? 'team_based';
+    }
 }

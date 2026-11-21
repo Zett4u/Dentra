@@ -245,9 +245,15 @@ export default function HomeIndex({ homeData }: HomePageProps) {
     const canBilling =
         (serverModules ? serverModules.billing : true) &&
         Boolean(capabilities['billing.view'] || capabilities['billing.process_payment'] || effectiveAccess?.actions?.billing_view);
+    const isTenantWideAdmin = ['org_owner', 'admin'].includes(role);
     const canPackages =
-        (serverModules ? serverModules.packages : true) &&
-        Boolean(capabilities['billing.view'] || effectiveAccess?.actions?.packages_view);
+        serverModules?.package_management !== undefined
+            ? Boolean(serverModules.package_management)
+            : Boolean(
+                  isTenantWideAdmin &&
+                      (serverModules ? serverModules.packages : true) &&
+                      Boolean(capabilities['billing.view'] || effectiveAccess?.actions?.packages_view)
+              );
     const canReports = Boolean(isAdmin || capabilities['reports.view']);
 
     const workspaceHref = isSafeClinicRoute(greetingContext?.workspaceRoute)
@@ -302,8 +308,8 @@ export default function HomeIndex({ homeData }: HomePageProps) {
         },
         {
             id: 'packages',
-            label: 'Clinic Packages',
-            href: '/app/billing/packages',
+            label: 'Clinic Packages & Services',
+            href: '/app/admin/packages-services',
             icon: 'bi-box-seam',
             color: 'teal',
             enabled: canPackages,

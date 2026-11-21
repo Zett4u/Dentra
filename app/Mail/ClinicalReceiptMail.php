@@ -65,7 +65,7 @@ class ClinicalReceiptMail extends Mailable
         $patientName = $patient ? ($patient->first_name . ' ' . $patient->last_name) : 'Valued Patient';
         $doctorName = User::formatDoctorName($doctor, 'Attending Dentist');
         $receiptNumber = $this->visit->receipt_number ?: ($this->invoice?->invoice_number ?: "REC-{$this->visit->id}");
-        $completedAt = ($this->visit->completed_at ?? $this->visit->started_at ?? now())->format('F j, Y, g:i A');
+        $completedAt = \App\Support\ClinicTimezone::formatInstant($this->visit->completed_at ?? $this->visit->started_at ?? now(), 'F j, Y, g:i A', $this->branch?->getTimezone() ?? $this->tenant?->timezone);
 
         $totalBilled = number_format((float) ($this->invoice ? $this->invoice->total_amount : ($this->visit->total_billed ?? 0)), 2);
         $totalPaid = number_format((float) ($this->invoice ? $this->invoice->amount_paid : ($this->visit->total_paid ?? 0)), 2);

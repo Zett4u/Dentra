@@ -348,9 +348,12 @@ export function resolveMoreMenuSections(params: NavigationResolverParams): MoreM
         ? serverModules.follow_up
         : Boolean(userCaps['appointments.view'] || userCaps['reminders.manage'] || userCaps['patients.view']);
 
-    const canSeePackages = serverModules
-        ? serverModules.packages
-        : Boolean(userCaps['billing.view'] || userCaps['billing.write']);
+    // Package + service catalog management is Clinic Administrator-only.
+    const isTenantWideAdminRole = ['org_owner', 'admin'].includes(role);
+    const canSeePackages =
+        serverModules?.package_management !== undefined
+            ? Boolean(serverModules.package_management)
+            : Boolean(isTenantWideAdminRole && (serverModules?.packages ?? Boolean(userCaps['billing.view'] || userCaps['billing.write'])));
 
     const canSeeBilling = serverModules
         ? serverModules.billing
@@ -383,8 +386,8 @@ export function resolveMoreMenuSections(params: NavigationResolverParams): MoreM
             ? [
                   {
                       id: 'clinic-packages',
-                      label: 'Clinic Packages & Plans',
-                      href: '/app/billing/packages',
+                      label: 'Clinic Packages & Services',
+                      href: '/app/admin/packages-services',
                       icon: 'bi-box-seam',
                   },
               ]
@@ -403,7 +406,7 @@ export function resolveMoreMenuSections(params: NavigationResolverParams): MoreM
             ? [
                   {
                       id: 'audit-logs',
-                      label: 'Security Audit & Activity Logs',
+                      label: 'Audit Logs',
                       href: '/app/audit-logs',
                       icon: 'bi-shield-check',
                   },
@@ -436,12 +439,6 @@ export function resolveMoreMenuSections(params: NavigationResolverParams): MoreM
                   label: 'Branch Management',
                   href: '/app/admin/branches',
                   icon: 'bi-building-fill',
-              },
-              {
-                  id: 'admin-roles',
-                  label: 'Roles & Permissions',
-                  href: '/app/admin/roles',
-                  icon: 'bi-shield-lock-fill',
               },
               ...(canSeeReports
                   ? [

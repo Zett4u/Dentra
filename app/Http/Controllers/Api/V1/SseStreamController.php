@@ -14,7 +14,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class SseStreamController extends Controller
 {
-    private const MAX_STREAMS_PER_USER = 4;
+    private const MAX_STREAMS_PER_USER = 12;
 
     private const REAUTH_INTERVAL_SECONDS = 5;
 
@@ -96,7 +96,7 @@ class SseStreamController extends Controller
                     'message' => 'Concurrent live stream limit reached for this user.',
                 ], 503)->header('Retry-After', '5')->header('Cache-Control', 'no-store, private');
             }
-            Cache::put($slotKey, $currentSlots + 1, now()->addSeconds($maxLifetime + 10));
+            Cache::put($slotKey, $currentSlots + 1, now()->addSeconds(15));
             $slotAcquired = true;
         }
 
@@ -129,7 +129,7 @@ class SseStreamController extends Controller
                 }
 
                 // 1. Initial Connection Heartbeat & Event ID acknowledgment
-                echo "retry: 1500\n";
+                echo "retry: 3000\n";
                 echo ": connected\n\n";
                 flush();
 

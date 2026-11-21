@@ -105,7 +105,7 @@ describe('Clinical Workspace S1-09.2 & S1-09.3 Parity Tests', () => {
             />
         );
 
-        expect(screen.getByText('Treatment Ledger & Digital Index Card')).toBeDefined();
+        expect(screen.getByRole('heading', { level: 2, name: 'Treatment Ledger' })).toBeDefined();
 
         // Quick add buttons
         const cleanBtn = screen.getByRole('button', { name: /\+ Oral Prophylaxis/i });

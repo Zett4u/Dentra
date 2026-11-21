@@ -177,7 +177,6 @@ class FlexibleOperationsModeAndAllInOneDoctorTest extends TestCase
         $this->assertDatabaseHas('tenants', [
             'id' => $tenant->id,
             'operations_mode' => 'solo_practice',
-            'default_clinical_chart' => 'odontogram',
         ]);
 
         $this->assertTrue(
