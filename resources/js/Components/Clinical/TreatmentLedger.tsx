@@ -1357,30 +1357,30 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                         <h2 className="text-base font-bold text-slate-900" data-testid="heading-digital-index-card">
                             Treatment Ledger
                         </h2>
-                            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-200 text-slate-700">
-                                {allPatientRecordRows.length} {allPatientRecordRows.length === 1 ? 'procedure' : 'procedures'}
+                        <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-200 text-slate-700">
+                            {allPatientRecordRows.length} {allPatientRecordRows.length === 1 ? 'procedure' : 'procedures'}
+                        </span>
+                        {distinctVisits.length > 0 && (
+                            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+                                {distinctVisits.length} {distinctVisits.length === 1 ? 'visit' : 'visits'}
                             </span>
-                            {distinctVisits.length > 0 && (
-                                <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
-                                    {distinctVisits.length} {distinctVisits.length === 1 ? 'visit' : 'visits'}
-                                </span>
-                            )}
-                            {activePackage && (
-                                <span
-                                    data-testid="badge-digital-index-package"
-                                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200"
-                                >
-                                    <span>Pkg: {activePackage.package_name || activePackage.name}</span>
-                                    {Boolean(activePackage.discount_percentage || activePackage.discount) && (
-                                        <span>({activePackage.discount_percentage || activePackage.discount}% Discount)</span>
-                                    )}
-                                </span>
-                            )}
-                        </div>
-                        <p className="text-xs text-slate-500 mt-0.5">
-                            Canonical longitudinal clinical procedures, tooth entries, and payment allocations
-                        </p>
+                        )}
+                        {activePackage && (
+                            <span
+                                data-testid="badge-digital-index-package"
+                                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200"
+                            >
+                                <span>Pkg: {activePackage.package_name || activePackage.name}</span>
+                                {Boolean(activePackage.discount_percentage || activePackage.discount) && (
+                                    <span>({activePackage.discount_percentage || activePackage.discount}% Discount)</span>
+                                )}
+                            </span>
+                        )}
                     </div>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                        Canonical longitudinal clinical procedures, tooth entries, and payment allocations
+                    </p>
+                </div>
 
                 <div className="flex items-center gap-2.5 flex-wrap">
                     {/* View Grouping Toggle */}

@@ -346,11 +346,10 @@ export default function AdminPreferences({
                                         <label
                                             key={mode.id}
                                             data-testid={`operations-mode-${mode.id}`}
-                                            className={`cursor-pointer rounded-xl border-2 p-4 transition flex flex-col justify-between ${
-                                                operationsMode === mode.id
-                                                    ? 'border-teal-600 bg-teal-50/40 ring-2 ring-teal-500/20'
-                                                    : 'border-slate-200 hover:border-slate-300'
-                                            }`}
+                                            className={`cursor-pointer rounded-xl border-2 p-4 transition flex flex-col justify-between ${operationsMode === mode.id
+                                                ? 'border-teal-600 bg-teal-50/40 ring-2 ring-teal-500/20'
+                                                : 'border-slate-200 hover:border-slate-300'
+                                                }`}
                                         >
                                             <div>
                                                 <div className="flex items-center justify-between">

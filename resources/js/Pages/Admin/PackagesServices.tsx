@@ -143,18 +143,16 @@ export default function PackagesServices({
                                     aria-controls={`panel-${t.key}`}
                                     data-testid={`tab-${t.key}`}
                                     onClick={() => selectTab(t.key)}
-                                    className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl transition cursor-pointer whitespace-nowrap ${
-                                        isCurrent
-                                            ? 'bg-[#122a50] text-white shadow-xs'
-                                            : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
-                                    }`}
+                                    className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl transition cursor-pointer whitespace-nowrap ${isCurrent
+                                        ? 'bg-[#122a50] text-white shadow-xs'
+                                        : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                                        }`}
                                 >
                                     <i className={`bi ${t.icon}`} aria-hidden="true" />
                                     <span>{t.label}</span>
                                     <span
-                                        className={`ml-1 text-[11px] px-1.5 py-0.5 rounded-full ${
-                                            isCurrent ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-700'
-                                        }`}
+                                        className={`ml-1 text-[11px] px-1.5 py-0.5 rounded-full ${isCurrent ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-700'
+                                            }`}
                                     >
                                         {t.count}
                                     </span>

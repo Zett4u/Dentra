@@ -357,31 +357,31 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                                                 activeSection === 'admin-schedules' ||
                                                 activeSection === 'admin-roles'
                                                 ? 'Workforce Management'
-                                                        : activeSection === 'admin-branches'
-                                                            ? 'Branch Management'
-                                                            : activeSection === 'admin-reports'
-                                                                    ? 'Management Reports'
-                                                                    : activeSection === 'admin-exports'
-                                                                        ? 'Data Portability & Exports'
-                                                                        : activeSection === 'admin-settings' || activeSection === 'admin-preferences'
-                                                                            ? 'Clinic Settings'
-                                                                        : activeSection === 'platform-overview'
-                                                                            ? 'Platform Overview'
-                                                                            : activeSection === 'platform-connection' || activeSection === 'platform-integrations'
-                                                                                ? 'Xoftware X Connection'
-                                                                                : activeSection === 'platform-monitoring'
-                                                                                    ? 'DENTRA Monitoring'
-                                                                                    : activeSection === 'platform-accounts'
-                                                                                        ? 'Account Management'
-                                                                                        : activeSection === 'platform-clinics'
-                                                                                            ? 'Clinics & Branches'
-                                                                                            : activeSection === 'platform-support'
-                                                                                                ? 'Support & Messages'
-                                                                                                : activeSection === 'platform-audit'
-                                                                                                    ? 'Audit & Security'
-                                                                                                    : activeSection === 'platform-settings'
-                                                                                                        ? 'Platform Settings'
-                                                                                                        : 'Dashboard');
+                                                : activeSection === 'admin-branches'
+                                                    ? 'Branch Management'
+                                                    : activeSection === 'admin-reports'
+                                                        ? 'Management Reports'
+                                                        : activeSection === 'admin-exports'
+                                                            ? 'Data Portability & Exports'
+                                                            : activeSection === 'admin-settings' || activeSection === 'admin-preferences'
+                                                                ? 'Clinic Settings'
+                                                                : activeSection === 'platform-overview'
+                                                                    ? 'Platform Overview'
+                                                                    : activeSection === 'platform-connection' || activeSection === 'platform-integrations'
+                                                                        ? 'Xoftware X Connection'
+                                                                        : activeSection === 'platform-monitoring'
+                                                                            ? 'DENTRA Monitoring'
+                                                                            : activeSection === 'platform-accounts'
+                                                                                ? 'Account Management'
+                                                                                : activeSection === 'platform-clinics'
+                                                                                    ? 'Clinics & Branches'
+                                                                                    : activeSection === 'platform-support'
+                                                                                        ? 'Support & Messages'
+                                                                                        : activeSection === 'platform-audit'
+                                                                                            ? 'Audit & Security'
+                                                                                            : activeSection === 'platform-settings'
+                                                                                                ? 'Platform Settings'
+                                                                                                : 'Dashboard');
 
     const userCaps = resolvedCapabilities || {};
     const isAdmin = resolvedEffectiveAccess
@@ -793,9 +793,8 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                         {/* Frosted-Glass Application Header (<= 64px) */}
                         <header
                             style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
-                            className={`dentra-glass-header sticky top-0 z-[1020] ${
-                                activeSection === 'calendar' ? 'hidden lg:flex' : 'flex'
-                            } h-16 shrink-0 items-center justify-between gap-2 sm:gap-3 border-b border-slate-200/80 bg-white/85 backdrop-blur-md px-2.5 sm:px-5 lg:px-6`}
+                            className={`dentra-glass-header sticky top-0 z-[1020] ${activeSection === 'calendar' ? 'hidden lg:flex' : 'flex'
+                                } h-16 shrink-0 items-center justify-between gap-2 sm:gap-3 border-b border-slate-200/80 bg-white/85 backdrop-blur-md px-2.5 sm:px-5 lg:px-6`}
                         >
                             {/* LEFT: Mobile Drawer Trigger (< lg) + Compact Brand Mark (< lg) + Current Page Title */}
                             <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2.5 overflow-hidden">
@@ -847,26 +846,24 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                                         href={resolvedSubscriptionSummary.upgrade_route || '/app/admin/preferences'}
                                         data-testid="mobile-subscription-days"
                                         className="inline-flex lg:hidden items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white/90 px-2.5 py-1 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 transition-colors no-underline"
-                                        aria-label={`Subscription: ${
-                                            resolvedSubscriptionSummary.days_remaining !== null &&
+                                        aria-label={`Subscription: ${resolvedSubscriptionSummary.days_remaining !== null &&
                                             Number.isFinite(resolvedSubscriptionSummary.days_remaining)
-                                                ? `${resolvedSubscriptionSummary.days_remaining} days left`
-                                                : resolvedSubscriptionSummary.status
-                                        }`}
+                                            ? `${resolvedSubscriptionSummary.days_remaining} days left`
+                                            : resolvedSubscriptionSummary.status
+                                            }`}
                                     >
                                         <span
-                                            className={`h-2 w-2 shrink-0 rounded-full ${
-                                                resolvedSubscriptionSummary.status === 'active'
-                                                    ? 'bg-emerald-500'
-                                                    : resolvedSubscriptionSummary.status === 'trial'
+                                            className={`h-2 w-2 shrink-0 rounded-full ${resolvedSubscriptionSummary.status === 'active'
+                                                ? 'bg-emerald-500'
+                                                : resolvedSubscriptionSummary.status === 'trial'
                                                     ? 'bg-teal-500'
                                                     : 'bg-amber-500'
-                                            }`}
+                                                }`}
                                             aria-hidden="true"
                                         />
                                         <span className="text-[#122a50] font-bold">
                                             {resolvedSubscriptionSummary.days_remaining !== null &&
-                                            Number.isFinite(resolvedSubscriptionSummary.days_remaining)
+                                                Number.isFinite(resolvedSubscriptionSummary.days_remaining)
                                                 ? resolvedSubscriptionSummary.days_remaining === 1
                                                     ? '1 day left'
                                                     : `${resolvedSubscriptionSummary.days_remaining} days left`
@@ -890,9 +887,8 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
 
                             {/* RIGHT: Subscription Indicator (Authorized Owners/Admins) + NotificationBell + Account Menu */}
                             <div
-                                className={`${
-                                    activeSection === 'calendar' ? 'hidden lg:flex' : 'flex'
-                                } items-center gap-1.5 sm:gap-2.5 shrink-0`}
+                                className={`${activeSection === 'calendar' ? 'hidden lg:flex' : 'flex'
+                                    } items-center gap-1.5 sm:gap-2.5 shrink-0`}
                             >
                                 {resolvedSubscriptionSummary && (
                                     <div className="hidden md:inline-flex shrink-0">
@@ -1251,44 +1247,44 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                             resolvedEffectiveAccess?.subscription_state === 'suspended' ||
                             resolvedNavigation?.subscription_state === 'expired' ||
                             resolvedNavigation?.subscription_state === 'suspended') && (
-                            <div className="px-4 pt-4 sm:px-6" data-testid="subscription-expired-banner">
-                                <div className="rounded-2xl border-2 border-amber-300 bg-amber-50 p-4 sm:p-5 shadow-xs">
-                                    <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                                        <div className="flex items-start gap-3">
-                                            <div className="rounded-xl bg-amber-100 p-2.5 text-amber-700 shrink-0">
-                                                <i className="bi bi-exclamation-triangle-fill text-xl" />
+                                <div className="px-4 pt-4 sm:px-6" data-testid="subscription-expired-banner">
+                                    <div className="rounded-2xl border-2 border-amber-300 bg-amber-50 p-4 sm:p-5 shadow-xs">
+                                        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                                            <div className="flex items-start gap-3">
+                                                <div className="rounded-xl bg-amber-100 p-2.5 text-amber-700 shrink-0">
+                                                    <i className="bi bi-exclamation-triangle-fill text-xl" />
+                                                </div>
+                                                <div>
+                                                    <h3 className="text-sm font-bold text-amber-900">
+                                                        Your DENTRA subscription has expired.
+                                                    </h3>
+                                                    <p className="text-xs text-amber-800 mt-0.5 leading-relaxed">
+                                                        Your clinic data is preserved and available in <strong>read-only mode</strong>. You can review your records and securely download your business data. Contact your subscription administrator or renew your plan to restore normal operations.
+                                                    </p>
+                                                </div>
                                             </div>
-                                            <div>
-                                                <h3 className="text-sm font-bold text-amber-900">
-                                                    Your DENTRA subscription has expired.
-                                                </h3>
-                                                <p className="text-xs text-amber-800 mt-0.5 leading-relaxed">
-                                                    Your clinic data is preserved and available in <strong>read-only mode</strong>. You can review your records and securely download your business data. Contact your subscription administrator or renew your plan to restore normal operations.
-                                                </p>
+                                            <div className="flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
+                                                <Link
+                                                    href="/app/admin/exports?scope=business"
+                                                    data-testid="btn-banner-download-business-data"
+                                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-900 hover:bg-amber-800 text-white text-xs font-bold shadow-2xs transition-colors no-underline cursor-pointer"
+                                                >
+                                                    <i className="bi bi-download" />
+                                                    <span>Download Business Data</span>
+                                                </Link>
+                                                <Link
+                                                    href="/app/admin/exports?scope=branch"
+                                                    data-testid="btn-banner-download-branch-data"
+                                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-amber-400 bg-white hover:bg-amber-50 text-amber-900 text-xs font-bold shadow-2xs transition-colors no-underline cursor-pointer"
+                                                >
+                                                    <i className="bi bi-building-down" />
+                                                    <span>Download Branch Data</span>
+                                                </Link>
                                             </div>
-                                        </div>
-                                        <div className="flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
-                                            <Link
-                                                href="/app/admin/exports?scope=business"
-                                                data-testid="btn-banner-download-business-data"
-                                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-900 hover:bg-amber-800 text-white text-xs font-bold shadow-2xs transition-colors no-underline cursor-pointer"
-                                            >
-                                                <i className="bi bi-download" />
-                                                <span>Download Business Data</span>
-                                            </Link>
-                                            <Link
-                                                href="/app/admin/exports?scope=branch"
-                                                data-testid="btn-banner-download-branch-data"
-                                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-amber-400 bg-white hover:bg-amber-50 text-amber-900 text-xs font-bold shadow-2xs transition-colors no-underline cursor-pointer"
-                                            >
-                                                <i className="bi bi-building-down" />
-                                                <span>Download Branch Data</span>
-                                            </Link>
                                         </div>
                                     </div>
                                 </div>
-                            </div>
-                        )}
+                            )}
 
                         <main
                             id="main-clinical-workspace"
