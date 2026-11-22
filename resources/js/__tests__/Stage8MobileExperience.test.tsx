@@ -562,9 +562,9 @@ describe('Stage 8 Mobile Navigation & Command Center Unit & Component Suite', ()
                 />
             );
 
-            // Date strip exists
-            const strip = screen.getByTestId('mobile-agenda-day-strip');
-            expect(strip).toBeInTheDocument();
+            // Day subheader exists
+            const subheader = screen.getByTestId('mobileDaySubheader');
+            expect(subheader).toBeInTheDocument();
 
             // Patient Card
             expect(screen.getAllByText('Santos, Maria').length).toBeGreaterThan(0);

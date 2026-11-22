@@ -276,6 +276,20 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
                     )}
                     <button
                         type="button"
+                        onClick={() => onViewChange(currentView === 'dayGridMonth' ? 'timeGridDay' : 'dayGridMonth')}
+                        data-testid="calendar-view-toggle-mobile"
+                        aria-label={currentView === 'dayGridMonth' ? 'Switch to Day Card View' : 'Switch to Month Grid View'}
+                        title={currentView === 'dayGridMonth' ? 'Day Card View' : 'Month Grid View'}
+                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-xs font-bold text-[#122a50] shadow-2xs hover:bg-slate-50 active:scale-95 transition-all"
+                    >
+                        <i
+                            className={`bi ${currentView === 'dayGridMonth' ? 'bi-view-list' : 'bi-calendar3'} text-xs text-[#0d9488]`}
+                            aria-hidden="true"
+                        />
+                        <span>{currentView === 'dayGridMonth' ? 'Day' : 'Month'}</span>
+                    </button>
+                    <button
+                        type="button"
                         onClick={() => setMobileSearchOpen(true)}
                         className="inline-flex h-8 w-8 items-center justify-center rounded-lg border-[1.5px] border-slate-200 bg-white text-slate-600"
                         aria-label="Search appointments"
@@ -322,84 +336,11 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
                     </div>
                 )}
 
-                {/* Google Calendar Mobile Month Dropdown Toggle (Screenshot 4: [ Mar 2027 ▲ ]) */}
-                <button
-                    type="button"
-                    data-testid="mobileMonthDropdownToggle"
-                    onClick={() => setMobilePickerOpen((prev) => !prev)}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200/80 bg-slate-100/90 px-2.5 py-1 text-sm font-bold text-[#122a50] transition hover:bg-slate-200/80 active:scale-95 md:hidden"
-                    aria-label="Toggle Month Picker"
-                >
-                    <span data-testid="calendar-header-title-mobile" className="truncate">{mobileDisplayTitle}</span>
-                    <i
-                        className={`bi ${mobilePickerOpen ? 'bi-caret-up-fill text-[#122a50]' : 'bi-caret-down-fill text-slate-500'
-                            } text-[0.65rem] transition-colors`}
-                        aria-hidden="true"
-                    />
-                </button>
-            </div>
-
-            {/* Mobile top-right action icons: Search & Google Calendar Today [30] badge (Legacy V1 single-row mobile toolbar) */}
-            <div className="ml-auto flex shrink-0 items-center gap-1.5 md:hidden">
-                {connectionStatus && (
-                    <span
-                        data-testid="calendar-connection-indicator-mobile"
-                        data-status={connectionStatus}
-                        className="inline-flex items-center px-1"
-                        title={`Connection: ${connectionStatus}`}
-                    >
-                        <span
-                            className={[
-                                'h-2 w-2 rounded-full',
-                                connectionStatus === 'live'
-                                    ? 'bg-emerald-500'
-                                    : connectionStatus === 'synchronizing'
-                                        ? 'bg-sky-500'
-                                        : connectionStatus === 'reconnecting'
-                                            ? 'bg-amber-500 animate-pulse'
-                                            : 'bg-slate-400',
-                            ].join(' ')}
-                        />
-                    </span>
-                )}
-                <button
-                    type="button"
-                    onClick={() => onViewChange(currentView === 'dayGridMonth' ? 'timeGridDay' : 'dayGridMonth')}
-                    data-testid="calendar-view-toggle-mobile"
-                    aria-label={currentView === 'dayGridMonth' ? 'Switch to Day Card View' : 'Switch to Month Grid View'}
-                    title={currentView === 'dayGridMonth' ? 'Day Card View' : 'Month Grid View'}
-                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-xs font-bold text-[#122a50] shadow-2xs hover:bg-slate-50 active:scale-95 transition-all"
-                >
-                    <i
-                        className={`bi ${currentView === 'dayGridMonth' ? 'bi-view-list' : 'bi-calendar3'} text-xs text-[#0d9488]`}
-                        aria-hidden="true"
-                    />
-                    <span>{currentView === 'dayGridMonth' ? 'Day' : 'Month'}</span>
-                </button>
-                <button
-                    type="button"
-                    onClick={() => setMobileSearchOpen(true)}
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border-[1.5px] border-slate-200 bg-white text-slate-600"
-                    aria-label="Search appointments"
-                >
-                    <i className="bi bi-search" aria-hidden="true" />
-                </button>
-                <button
-                    type="button"
-                    onClick={onToday}
-                    aria-label="Jump to today"
-                    title="Jump to Today"
-                    className="relative inline-flex h-8 w-8 items-center justify-center rounded-lg border-2 border-slate-800 bg-white shadow-2xs before:absolute before:-top-0.5 before:left-1.5 before:right-1.5 before:h-[3px] before:rounded-xs before:bg-[#c5a059]"
-                >
-                    <span className="text-[0.82rem] font-extrabold leading-none text-[#122a50]">{todayNum}</span>
-                </button>
-            </div>
-
-            {/* Mobile Search Overlay (only visible when mobileSearchOpen is true on mobile) */}
-            {mobileSearchOpen && (
-                <div className="absolute inset-0 z-30 flex items-center bg-white px-2.5 md:hidden">
-                    <div className="relative flex w-full items-center">
-                        <i className="bi bi-search pointer-events-none absolute left-3 text-sm text-slate-400" aria-hidden="true" />
+                {/* Right: Stable Desktop Search Bar + View Selector (Desktop & Tablet >= 768px inline) */}
+                <div className="relative z-10 ml-auto hidden shrink-0 items-center justify-end gap-2.5 md:flex">
+                    {/* Desktop Search Bar: fixed width, positioned stably on the right side next to Month view switcher */}
+                    <div className="relative hidden lg:flex items-center lg:w-[220px]">
+                        <i className="bi bi-search pointer-events-none absolute left-2.5 text-xs text-slate-400" aria-hidden="true" />
                         <input
                             ref={searchRef}
                             type="text"
