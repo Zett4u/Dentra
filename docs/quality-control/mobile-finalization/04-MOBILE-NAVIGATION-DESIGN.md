@@ -38,21 +38,29 @@ The mobile bottom navigation bar (`MobileBottomNav.tsx`) has been redesigned to 
 
 1. **Trigger:** Activated via the `More` tab (`id: 'more'`) through a sheet trigger.
 2. **Context Switchers:** Integrated clinic organization and branch switchers allowing fast branch hopping on mobile.
-3. **Practice Operations Section:**
-   - Follow-Up Center (`/app/follow-ups`)
-   - Clinic Packages & Services (`/app/admin/packages-services`)
-   - Billing (`/app/billing`)
-   - Audit Logs (`/app/audit-logs`)
-   - Reception (`/app/staff/dashboard`) for authorized Solo Practice administrators
-4. **Administration Section:**
-   - Workforce Management (`/app/admin/workforce`) - dynamically omitted in Team-Based mode as it lives directly on bottom dock
-   - Doctors & Verification (`/app/admin/workforce?tab=doctors`)
-   - Workforce Schedules (`/app/admin/workforce?tab=schedules`)
-   - Branch Management (`/app/admin/branches`) - dynamically omitted in Team-Based mode
-   - Management Reports (`/app/admin/reports`) - dynamically omitted in Team-Based mode
-   - Clinic Settings (`/app/admin/settings`)
-   - Data Portability & Exports (`/app/admin/exports`)
-5. **Deduplication:** Bottom navigation destinations (`Home`, `Workforce`, `Reports`, `Branch`) are automatically omitted from the More sheet in Team-Based mode, eliminating redundancy while keeping all modules accessible in Solo Practice mode.
+3. **Team-Based Mode (Administrator):**
+   - **Administration Section:**
+     - Clinic Packages & Services (`/app/admin/packages-services`)
+     - Audit Logs (`/app/audit-logs`)
+     - Clinic Settings (`/app/admin/settings`)
+     - Data Portability & Exports (`/app/admin/exports`)
+   - Workforce Management, Branch Management, and Reports are hosted directly on the persistent bottom dock.
+   - Doctors and Schedules are consolidated inside the Workforce Management console (`/app/admin/workforce`) rather than cluttering the More sheet.
+   - Operations section is omitted for administrators in Team-Based mode.
+4. **Solo Practice / All-in-One Mode (Administrator):**
+   - **Operation Section:**
+     - Reception (`/app/staff/dashboard`)
+     - Follow-Up Center (`/app/follow-ups`)
+     - Billing (`/app/billing`)
+   - **Administration Section:**
+     - Workforce Management (`/app/admin/workforce`)
+     - Branch Management (`/app/admin/branches`)
+     - Management Reports (`/app/admin/reports`)
+     - Clinic Packages & Services (`/app/admin/packages-services`)
+     - Audit Logs (`/app/audit-logs`)
+     - Clinic Settings (`/app/admin/settings`)
+     - Data Portability & Exports (`/app/admin/exports`)
+5. **Deduplication:** Bottom navigation destinations and consolidated sub-tabs are strictly deduplicated, eliminating redundancy and matching desktop navigation semantics.
 
 ---
 

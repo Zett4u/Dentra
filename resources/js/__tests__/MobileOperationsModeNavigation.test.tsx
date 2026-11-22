@@ -309,46 +309,75 @@ describe('Mobile Operations Mode & Admin Overview Navigation Suite', () => {
             expect(gridContainer).toHaveStyle({ gridTemplateColumns: 'repeat(5, minmax(0, 1fr))' });
         });
 
-        it('More menu in Team-Based mode does not duplicate Workforce, Branch, or Reports already on bottom dock', () => {
+        it('More menu in Team-Based mode shows only clinic pkg, audit, settings, and data/export', () => {
             const sections = resolveMoreMenuSections({
                 user: adminUser,
                 tenant: { ...tenantBase, operations_mode: 'team_based' },
                 branch: { ...branchBase, operations_mode: 'inherited' },
                 role: 'admin',
-                effectiveAccess: { is_admin: true, operations_mode: 'team_based', modules: { admin: true } } as any,
-                capabilities: { 'users.manage': true, 'branches.manage': true, 'reports.view': true, 'settings.manage': true },
+                effectiveAccess: { is_admin: true, operations_mode: 'team_based', modules: { admin: true, package_management: true, audit: true }, can_export: true } as any,
+                capabilities: { 'users.manage': true, 'branches.manage': true, 'reports.view': true, 'settings.manage': true, 'data.export': true },
             });
 
+            // In Team-Based mode for administrator, Operation section is omitted
+            expect(sections).toHaveLength(1);
+            expect(sections[0]!.title).toBe('Administration');
+
             const allItems = sections.flatMap((s) => s.items);
-            // Items on bottom dock are excluded from More
+            // Items on bottom dock or operational workforce are excluded
             expect(allItems.find((i) => i.id === 'admin-workforce')).toBeUndefined();
             expect(allItems.find((i) => i.id === 'admin-branches')).toBeUndefined();
             expect(allItems.find((i) => i.id === 'admin-reports')).toBeUndefined();
             expect(allItems.find((i) => i.id === 'live-queue')).toBeUndefined();
+            expect(allItems.find((i) => i.id === 'follow-ups')).toBeUndefined();
+            expect(allItems.find((i) => i.id === 'billing')).toBeUndefined();
 
-            // Other administrative destinations remain available
-            expect(allItems.some((i) => i.id === 'admin-doctors')).toBe(true);
-            expect(allItems.some((i) => i.id === 'admin-schedules')).toBe(true);
-            expect(allItems.some((i) => i.id === 'admin-settings')).toBe(true);
+            // Doctors and Schedules are inside Workforce console, not duplicated in More
+            expect(allItems.find((i) => i.id === 'admin-doctors')).toBeUndefined();
+            expect(allItems.find((i) => i.id === 'admin-schedules')).toBeUndefined();
+
+            // What the admin sees in Team Mode: clinic pkg, audit, settings, and data/export
+            expect(allItems.map((i) => i.id)).toEqual([
+                'clinic-packages',
+                'audit-logs',
+                'admin-settings',
+                'admin-exports',
+            ]);
         });
 
-        it('More menu in Solo Practice / All-in-One mode provides full administrative and operational override items', () => {
+        it('More menu in Solo Practice / All-in-One mode has Operation (reception, follow up, billing) and Administration (workforce, branch, reports, clinic pkg, audit, settings, export)', () => {
             const sections = resolveMoreMenuSections({
                 user: adminUser,
                 tenant: { ...tenantBase, operations_mode: 'solo_practice' },
                 branch: { ...branchBase, operations_mode: 'inherited' },
                 role: 'admin',
-                effectiveAccess: { is_admin: true, operations_mode: 'solo_practice', modules: { admin: true } } as any,
-                capabilities: { 'users.manage': true, 'branches.manage': true, 'reports.view': true, 'settings.manage': true },
+                effectiveAccess: { is_admin: true, operations_mode: 'solo_practice', modules: { admin: true, follow_up: true, billing: true, package_management: true, audit: true }, can_export: true } as any,
+                capabilities: { 'users.manage': true, 'branches.manage': true, 'reports.view': true, 'settings.manage': true, 'data.export': true },
             });
 
+            expect(sections).toHaveLength(2);
+            expect(sections[0]!.title).toBe('Operation');
+            expect(sections[0]!.items.map((i) => i.id)).toEqual([
+                'live-queue',
+                'follow-ups',
+                'billing',
+            ]);
+
+            expect(sections[1]!.title).toBe('Administration');
+            expect(sections[1]!.items.map((i) => i.id)).toEqual([
+                'admin-workforce',
+                'admin-branches',
+                'admin-reports',
+                'clinic-packages',
+                'audit-logs',
+                'admin-settings',
+                'admin-exports',
+            ]);
+
+            // Doctors and schedules are inside Workforce console
             const allItems = sections.flatMap((s) => s.items);
-            // In Solo Practice, workforce/branches/reports are accessible through More
-            expect(allItems.some((i) => i.id === 'admin-workforce')).toBe(true);
-            expect(allItems.some((i) => i.id === 'admin-branches')).toBe(true);
-            expect(allItems.some((i) => i.id === 'admin-reports')).toBe(true);
-            expect(allItems.some((i) => i.id === 'live-queue')).toBe(true);
-            expect(allItems.some((i) => i.id === 'admin-settings')).toBe(true);
+            expect(allItems.find((i) => i.id === 'admin-doctors')).toBeUndefined();
+            expect(allItems.find((i) => i.id === 'admin-schedules')).toBeUndefined();
         });
     });
 });

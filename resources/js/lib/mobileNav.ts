@@ -567,134 +567,152 @@ export function resolveMoreMenuSections(params: NavigationResolverParams): MoreM
     const canSeeReports = Boolean(canSeeAdmin && (userCaps['reports.view'] ?? true));
     const isTenantWideAdmin = ['org_owner', 'admin'].includes(role);
     const canSeeSettings = Boolean(canSeeAdmin && isTenantWideAdmin);
+    const canExport = Boolean(params.effectiveAccess?.can_export ?? userCaps['data.export']);
 
-    const clinicalItems: MoreMenuItem[] = [
-        ...(isAdmin && !isTeamBased
-            ? [
-                  {
-                      id: 'live-queue',
-                      label: 'Reception',
-                      href: '/app/staff/dashboard',
-                      icon: 'bi-people',
-                  },
-              ]
-            : []),
-        ...(canSeeFollowUp
-            ? [
-                  {
-                      id: 'follow-ups',
-                      label: 'Follow-Up Center',
-                      href: '/app/follow-ups',
-                      icon: 'bi-clock-history',
-                  },
-              ]
-            : []),
-        ...(canSeePackages
-            ? [
-                  {
-                      id: 'clinic-packages',
-                      label: 'Clinic Packages & Services',
-                      href: '/app/admin/packages-services',
-                      icon: 'bi-box-seam',
-                  },
-              ]
-            : []),
-        ...(canSeeBilling
-            ? [
-                  {
-                      id: 'billing',
-                      label: 'Billing',
-                      href: '/app/billing',
-                      icon: 'bi-cash-coin',
-                  },
-              ]
-            : []),
-        ...(canSeeAudit
-            ? [
-                  {
-                      id: 'audit-logs',
-                      label: 'Audit Logs',
-                      href: '/app/audit-logs',
-                      icon: 'bi-shield-check',
-                  },
-              ]
-            : []),
-    ];
+    const canSeeReception = Boolean(
+        serverModules
+            ? serverModules.reception
+            : (userCaps['queue.view'] || userCaps['queue.manage'] || ['org_owner', 'admin', 'branch_admin', 'staff', 'receptionist'].includes(role))
+    );
 
-    const adminItems: MoreMenuItem[] = canSeeAdmin
-        ? [
-              ...(!isTeamBased
-                  ? [
-                        {
-                            id: 'admin-workforce',
-                            label: 'Workforce Management',
-                            href: '/app/admin/workforce',
-                            icon: 'bi-people',
-                        },
-                    ]
-                  : []),
-              {
-                  id: 'admin-doctors',
-                  label: 'Doctors & Verification',
-                  href: '/app/admin/workforce?tab=doctors',
-                  icon: 'bi-person-badge',
-              },
-              {
-                  id: 'admin-schedules',
-                  label: 'Workforce Schedules',
-                  href: '/app/admin/workforce?tab=schedules',
-                  icon: 'bi-calendar-week',
-              },
-              ...(!isTeamBased
-                  ? [
-                        {
-                            id: 'admin-branches',
-                            label: 'Branch Management',
-                            href: '/app/admin/branches',
-                            icon: 'bi-building',
-                        },
-                    ]
-                  : []),
-              ...(canSeeReports && !isTeamBased
-                  ? [
-                        {
-                            id: 'admin-reports',
-                            label: 'Management Reports',
-                            href: '/app/admin/reports',
-                            icon: 'bi-bar-chart-line',
-                        },
-                    ]
-                  : []),
-              ...(canSeeSettings
-                  ? [
-                        {
-                            id: 'admin-settings',
-                            label: 'Clinic Settings',
-                            href: '/app/admin/settings',
-                            icon: 'bi-sliders2',
-                        },
-                    ]
-                  : []),
-              ...(Boolean(params.effectiveAccess?.can_export ?? userCaps['data.export'])
-                  ? [
-                        {
-                            id: 'admin-exports',
-                            label: 'Data Portability & Exports',
-                            href: '/app/admin/exports',
-                            icon: 'bi-cloud-arrow-down',
-                        },
-                    ]
-                  : []),
-          ]
-        : [];
+    // In All-in-One mode (or for operational staff roles), show Operation section:
+    // Reception, Follow-Up Center, Billing.
+    // In Team Mode for an administrator, operational tasks are omitted from More.
+    const operationItems: MoreMenuItem[] = [];
+
+    if (!isTeamBased || !isAdmin) {
+        if (isAdmin || canSeeReception) {
+            operationItems.push({
+                id: 'live-queue',
+                label: 'Reception',
+                href: '/app/staff/dashboard',
+                icon: 'bi-people',
+            });
+        }
+        if (canSeeFollowUp) {
+            operationItems.push({
+                id: 'follow-ups',
+                label: 'Follow-Up Center',
+                href: '/app/follow-ups',
+                icon: 'bi-clock-history',
+            });
+        }
+        if (canSeeBilling) {
+            operationItems.push({
+                id: 'billing',
+                label: 'Billing',
+                href: '/app/billing',
+                icon: 'bi-cash-coin',
+            });
+        }
+    }
+
+    // Administration section items:
+    // In Team Mode for administrator:
+    // "clinic pkg, audit, settings and data since sched and dr are in the workforce already"
+    // (Workforce, Branch, and Reports are on the bottom dock).
+    // In All-in-One mode for administrator:
+    // "workforce, branch, reports, clinic pkg, audit, settings and export"
+    const adminItems: MoreMenuItem[] = [];
+
+    if (canSeeAdmin) {
+        if (isTeamBased) {
+            if (canSeePackages) {
+                adminItems.push({
+                    id: 'clinic-packages',
+                    label: 'Clinic Packages & Services',
+                    href: '/app/admin/packages-services',
+                    icon: 'bi-box-seam',
+                });
+            }
+            if (canSeeAudit) {
+                adminItems.push({
+                    id: 'audit-logs',
+                    label: 'Audit Logs',
+                    href: '/app/audit-logs',
+                    icon: 'bi-shield-check',
+                });
+            }
+            if (canSeeSettings) {
+                adminItems.push({
+                    id: 'admin-settings',
+                    label: 'Clinic Settings',
+                    href: '/app/admin/settings',
+                    icon: 'bi-sliders2',
+                });
+            }
+            if (canExport) {
+                adminItems.push({
+                    id: 'admin-exports',
+                    label: 'Data Portability & Exports',
+                    href: '/app/admin/exports',
+                    icon: 'bi-cloud-arrow-down',
+                });
+            }
+        } else {
+            // Solo Practice / All-in-One administrator
+            adminItems.push({
+                id: 'admin-workforce',
+                label: 'Workforce Management',
+                href: '/app/admin/workforce',
+                icon: 'bi-people',
+            });
+            adminItems.push({
+                id: 'admin-branches',
+                label: 'Branch Management',
+                href: '/app/admin/branches',
+                icon: 'bi-building',
+            });
+            if (canSeeReports) {
+                adminItems.push({
+                    id: 'admin-reports',
+                    label: 'Management Reports',
+                    href: '/app/admin/reports',
+                    icon: 'bi-bar-chart-line',
+                });
+            }
+            if (canSeePackages) {
+                adminItems.push({
+                    id: 'clinic-packages',
+                    label: 'Clinic Packages & Services',
+                    href: '/app/admin/packages-services',
+                    icon: 'bi-box-seam',
+                });
+            }
+            if (canSeeAudit) {
+                adminItems.push({
+                    id: 'audit-logs',
+                    label: 'Audit Logs',
+                    href: '/app/audit-logs',
+                    icon: 'bi-shield-check',
+                });
+            }
+            if (canSeeSettings) {
+                adminItems.push({
+                    id: 'admin-settings',
+                    label: 'Clinic Settings',
+                    href: '/app/admin/settings',
+                    icon: 'bi-sliders2',
+                });
+            }
+            if (canExport) {
+                adminItems.push({
+                    id: 'admin-exports',
+                    label: 'Data Portability & Exports',
+                    href: '/app/admin/exports',
+                    icon: 'bi-cloud-arrow-down',
+                });
+            }
+        }
+    }
 
     const sections: MoreMenuSection[] = [];
 
-    if (clinicalItems.length > 0) {
+    if (operationItems.length > 0) {
         sections.push({
             id: 'clinical-operations',
-            title: 'Practice Operations',
-            items: clinicalItems,
+            title: 'Operation',
+            items: operationItems,
         });
     }
 
