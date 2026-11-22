@@ -1312,8 +1312,8 @@ export default function RegistryShell({
                     </div>
                 )}
 
-                {/* Legacy V1 White Surface Card */}
-                <div className="rounded-2xl border border-[#dfe6e8] bg-white p-4 sm:p-6 shadow-sm">
+                {/* Patient Directory Master Table and Mobile Cards */}
+                <div className="space-y-4">
                     {/* Synthetic Testing UI State Controls (Rendered when isSyntheticShell is active) */}
                     {shellMetadata.isSyntheticShell && (
                         <div
