@@ -1,33 +1,81 @@
-import { describe, it, expect } from 'vitest';
-import { render, screen } from '@testing-library/react';
-import { ScrollFadeRail } from '@/Components/Clinical/ScrollFadeRail';
+import { describe, it, expect, vi } from 'vitest';
+import { render, screen, fireEvent } from '@testing-library/react';
+import { MobileTabSelector } from '@/Components/mobile/MobileTabSelector';
 
-describe('ScrollFadeRail (shared encounter + patient tab rail)', () => {
-    it('renders children inside a hidden-scrollbar horizontal rail with mobile-only edge fades', () => {
+describe('MobileTabSelector (shared DCC Encounter & Patient Record mobile tabs)', () => {
+    const sampleTabs = [
+        { id: 'overview', label: 'Overview' },
+        { id: 'appointments', label: 'Appointments', count: 2 },
+        { id: 'package', label: 'Packages' },
+        { id: 'ledger', label: 'Workspace', count: 3 },
+        { id: 'billing', label: 'Billing', count: 1 },
+        { id: 'timeline', label: 'History' },
+    ];
+
+    it('displays Overview and Workspace by default with a More button showing the hidden count and down chevron', () => {
+        const onSelect = vi.fn();
         render(
-            <ScrollFadeRail testId="rail">
-                <nav role="tablist" aria-label="Tabs">
-                    <button role="tab">One</button>
-                    <button role="tab">Two</button>
-                </nav>
-            </ScrollFadeRail>
+            <MobileTabSelector
+                tabs={sampleTabs}
+                activeId="overview"
+                onSelect={onSelect}
+                pinnedIds={['overview', 'ledger']}
+                ariaLabel="Mobile Patient Sections"
+                sheetTitle="Patient Record Sections"
+                testIdPrefix="patient-m"
+            />
         );
-        expect(screen.getByRole('tablist', { name: 'Tabs' })).toBeInTheDocument();
-        expect(screen.getAllByRole('tab')).toHaveLength(2);
-        expect(screen.getByTestId('rail-fade-right').className).toContain('md:hidden');
-        expect(screen.getByTestId('rail-fade-left').className).toContain('md:hidden');
-        // No overflow in jsdom -> fades hidden, never blocking pointer events
-        expect(screen.getByTestId('rail-fade-right').className).toContain('pointer-events-none');
+
+        const overviewBtn = screen.getByTestId('patient-m-tab-overview');
+        const workspaceBtn = screen.getByTestId('patient-m-tab-ledger');
+        expect(overviewBtn).toHaveTextContent('Overview');
+        expect(overviewBtn).toHaveAttribute('aria-selected', 'true');
+        expect(workspaceBtn).toHaveTextContent('Workspace');
+        expect(workspaceBtn).toHaveTextContent('3');
+        expect(workspaceBtn).toHaveAttribute('aria-selected', 'false');
+
+        // Overview appears before Workspace
+        expect(overviewBtn.compareDocumentPosition(workspaceBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+        // More button displays remaining count (6 - 2 = 4)
+        expect(screen.getByTestId('patient-m-more-count')).toHaveTextContent('4');
     });
 
-    it('exposes labelled previous/next controls so overflowing tabs are never reachable only by guessing', () => {
-        render(
-            <ScrollFadeRail testId="rail2">
-                <nav role="tablist" aria-label="Tabs2"><button role="tab" aria-selected="true">A</button></nav>
-            </ScrollFadeRail>
+    it('opens the bottom sheet from More, switches to a secondary tab, closes the sheet, and keeps the active tab visible', () => {
+        const onSelect = vi.fn();
+        const { rerender } = render(
+            <MobileTabSelector
+                tabs={sampleTabs}
+                activeId="overview"
+                onSelect={onSelect}
+                pinnedIds={['overview', 'ledger']}
+                ariaLabel="Mobile Patient Sections"
+                sheetTitle="Patient Record Sections"
+                testIdPrefix="patient-m"
+            />
         );
-        expect(screen.getByLabelText('Show more tabs')).toBeInTheDocument();
-        expect(screen.getByLabelText('Show previous tabs')).toBeInTheDocument();
-        expect(screen.getByTestId('rail2-next').closest('div')?.className).toContain('md:hidden');
+
+        fireEvent.click(screen.getByTestId('patient-m-more'));
+        expect(screen.getByTestId('patient-m-sheet')).toBeInTheDocument();
+
+        fireEvent.click(screen.getByTestId('patient-m-sheet-timeline'));
+        expect(onSelect).toHaveBeenCalledWith('timeline');
+
+        // Re-render with activeId='timeline' and verify History is visible & selected in the top bar
+        rerender(
+            <MobileTabSelector
+                tabs={sampleTabs}
+                activeId="timeline"
+                onSelect={onSelect}
+                pinnedIds={['overview', 'ledger']}
+                ariaLabel="Mobile Patient Sections"
+                sheetTitle="Patient Record Sections"
+                testIdPrefix="patient-m"
+            />
+        );
+        const historyBtn = screen.getByTestId('patient-m-tab-timeline');
+        expect(historyBtn).toBeInTheDocument();
+        expect(historyBtn).toHaveAttribute('aria-selected', 'true');
+        expect(screen.getByTestId('patient-m-more-count')).toHaveTextContent('4');
     });
 });

@@ -9,7 +9,7 @@ import type { SharedInertiaProps, PatientProfileRecord, PatientProfileBillingRow
 import { extractAxiosError } from '@/lib/httpErrors';
 import { formatPeso } from '@/lib/formatPeso';
 import { PatientEncounterHeader, EncounterPatient, EncounterVisit } from '@/Components/Clinical/PatientEncounterHeader';
-import { ScrollFadeRail } from '@/Components/Clinical/ScrollFadeRail';
+import { MobileTabSelector } from '@/Components/mobile/MobileTabSelector';
 import { ClinicalActionToolbar } from '@/Components/Clinical/ClinicalActionToolbar';
 import { type ClinicalNoteData, type SoapNotesEditorHandle } from '@/Components/Clinical/SoapNotesEditor';
 import { type EncounterAttachment } from '@/Components/Clinical/VisitAttachments';
@@ -649,7 +649,24 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                 {/* 2. Workspace Navigation Tabs (Mobile Segmented Rail & Desktop Underline) */}
                 <div className="bg-white border-b border-slate-200">
                     <div className="w-full max-w-full px-3 sm:px-6 lg:px-8">
-                        <ScrollFadeRail testId="cw-tabs-rail" className="my-1.5 md:my-0">
+                        <div className="md:hidden my-1.5">
+                            <MobileTabSelector
+                                tabs={[
+                                    { id: 'overview', label: 'Overview', icon: <User className="w-4 h-4 shrink-0" aria-hidden="true" /> },
+                                    { id: 'clinical', label: 'Workspace', icon: <Activity className="w-4 h-4 shrink-0" aria-hidden="true" /> },
+                                    { id: 'timeline', label: 'History', icon: <History className="w-4 h-4 shrink-0" aria-hidden="true" /> },
+                                    { id: 'billing', label: 'Billing', icon: <Receipt className="w-4 h-4 shrink-0" aria-hidden="true" /> },
+                                    ...(canUsePackagesModule ? [{ id: 'packages', label: 'Packages', icon: <Package className="w-4 h-4 shrink-0" aria-hidden="true" /> }] : []),
+                                ]}
+                                activeId={activeTab}
+                                onSelect={(id) => setActiveTab(id as typeof activeTab)}
+                                pinnedIds={['overview', 'clinical']}
+                                ariaLabel="Mobile Encounter Sections"
+                                sheetTitle="Encounter Sections"
+                                testIdPrefix="cw-m"
+                            />
+                        </div>
+                        <div className="hidden md:block" data-testid="cw-tabs-desktop">
                         <nav
                             role="tablist"
                             aria-label="Encounter Navigation Tabs"
@@ -747,7 +764,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                 </button>
                             )}
                         </nav>
-                        </ScrollFadeRail>
+                        </div>
                     </div>
                 </div>
 

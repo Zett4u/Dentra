@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { BottomSheet } from '@/Components/mobile/BottomSheet';
+import { MobileTabSelector } from '@/Components/mobile/MobileTabSelector';
 import { Head, router, usePage } from '@inertiajs/react';
 import type {
     EligibleDoctorOption,
@@ -116,7 +116,6 @@ export default function Workspace({
 
     // Notes & Docs Modal State
     const [isNotesDocsModalOpen, setIsNotesDocsModalOpen] = useState(false);
-    const [isTabSheetOpen, setIsTabSheetOpen] = useState(false);
 
     // Compute permissions if not passed explicitly
     const permissions: PatientRegistryPermissions = useMemo(() => {
@@ -296,13 +295,6 @@ export default function Workspace({
         { id: 'timeline', label: 'History', icon: 'bi-clock-history' },
     ];
 
-    // Mobile selector: first tab + active tab always visible; the rest live in the More sheet.
-    const mobileVisibleTabs = (() => {
-        const ids = new Set<WorkspaceTabId>([tabs[0]!.id, activeTab]);
-        if (ids.size < 2 && tabs[1]) ids.add(tabs[1].id);
-        return tabs.filter((t) => ids.has(t.id));
-    })();
-
     return (
         <AppShellLayout>
             <Head title={`${patient.full_name_formatted} (${patient.chart_number}) · Patient Workspace`} />
@@ -372,85 +364,18 @@ export default function Workspace({
                         </nav>
                     </div>
 
-                    {/* Navigation Bar — Mobile: active tab always visible + More bottom sheet */}
-                    <div className="md:hidden bg-slate-100/80 rounded-xl p-1 mb-4" data-testid="patient-tabs-mobile">
-                        <div className="flex items-center gap-1" role="tablist" aria-label="Patient Workspace Sections (mobile)">
-                            {mobileVisibleTabs.map((tab) => {
-                                const isActive = activeTab === tab.id;
-                                return (
-                                    <button
-                                        key={tab.id}
-                                        role="tab"
-                                        aria-selected={isActive}
-                                        data-testid={`workspace-tab-m-${tab.id}`}
-                                        onClick={() => handleSwitchTab(tab.id)}
-                                        className={`grow shrink-0 inline-flex items-center justify-center gap-1.5 px-3 min-h-[40px] rounded-lg font-bold text-xs whitespace-nowrap transition cursor-pointer ${isActive
-                                            ? 'bg-[#122a50] text-white shadow-xs'
-                                            : 'text-slate-600 hover:bg-white/70'
-                                            }`}
-                                    >
-                                        <span>{tab.label}</span>
-                                        {tab.count !== undefined && tab.count > 0 && (
-                                            <span className={`px-1.5 rounded-full text-[10px] font-mono ${isActive ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'}`}>
-                                                {tab.count}
-                                            </span>
-                                        )}
-                                    </button>
-                                );
-                            })}
-                            <button
-                                type="button"
-                                data-testid="patient-tabs-more"
-                                aria-haspopup="dialog"
-                                aria-expanded={isTabSheetOpen}
-                                aria-label={`More sections (${tabs.length - mobileVisibleTabs.length} more)`}
-                                onClick={() => setIsTabSheetOpen(true)}
-                                className="shrink-0 inline-flex items-center justify-center gap-1 px-2.5 min-h-[40px] rounded-lg border border-slate-300 bg-white text-slate-700 font-bold text-xs cursor-pointer"
-                            >
-                                <span>More</span>
-                                <span className="px-1.5 rounded-full bg-slate-200 text-[10px] font-mono">{tabs.length - mobileVisibleTabs.length}</span>
-                                <i className="bi bi-chevron-up text-[10px]" aria-hidden="true" />
-                            </button>
-                        </div>
+                    {/* Navigation Bar — Mobile: Overview + Workspace pinned, active tab always visible, rest in More sheet */}
+                    <div className="md:hidden mb-4">
+                        <MobileTabSelector
+                            tabs={tabs.map((t) => ({ id: t.id, label: t.label, count: t.count, icon: <i className={`bi ${t.icon} text-base`} aria-hidden="true" /> }))}
+                            activeId={activeTab}
+                            onSelect={handleSwitchTab}
+                            pinnedIds={['overview', 'ledger']}
+                            ariaLabel="Mobile Patient Sections"
+                            sheetTitle="Patient Record Sections"
+                            testIdPrefix="patient-m"
+                        />
                     </div>
-
-                    <BottomSheet
-                        isOpen={isTabSheetOpen}
-                        onClose={() => setIsTabSheetOpen(false)}
-                        title="Patient Record Sections"
-                        subtitle="Choose a section"
-                        testId="patient-tabs-sheet"
-                    >
-                        <div className="space-y-1.5 py-1" role="menu" aria-label="Patient record sections">
-                            {tabs.map((tab) => {
-                                const isActive = activeTab === tab.id;
-                                return (
-                                    <button
-                                        key={tab.id}
-                                        type="button"
-                                        role="menuitemradio"
-                                        aria-checked={isActive}
-                                        aria-current={isActive ? 'page' : undefined}
-                                        data-testid={`patient-sheet-tab-${tab.id}`}
-                                        onClick={() => { handleSwitchTab(tab.id); setIsTabSheetOpen(false); }}
-                                        className={`w-full flex items-center justify-between gap-3 px-3.5 min-h-[48px] rounded-xl border text-sm font-semibold text-left cursor-pointer transition-colors ${isActive
-                                            ? 'border-[#122a50] bg-[#122a50] text-white'
-                                            : 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50'
-                                            }`}
-                                    >
-                                        <span className="inline-flex items-center gap-2.5 min-w-0">
-                                            <i className={`bi ${tab.icon} text-base`} aria-hidden="true" />
-                                            <span className="truncate">{tab.label}</span>
-                                            {tab.count !== undefined && tab.count > 0 && (
-                                                <span className={`px-1.5 rounded-full text-[10px] font-mono ${isActive ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'}`}>{tab.count}</span>
-                                            )}
-                                        </span>
-                                        {isActive && <i className="bi bi-check2 text-base" aria-hidden="true" />}
-                                    </button>
-                                );
-                            })}
-                        </div>
-                    </BottomSheet>
 
                     {/* Tab Panels */}
                     <main role="tabpanel" id={`panel-${activeTab}`} aria-labelledby={`workspace-tab-${activeTab}`}>
