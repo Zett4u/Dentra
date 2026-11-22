@@ -55,9 +55,8 @@ export function MobileTabSelector<T extends string>({
     const renderCountBadge = (count: number | undefined, active: boolean) =>
         count !== undefined && count > 0 ? (
             <span
-                className={`inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full text-[10px] font-sans font-bold leading-none tabular-nums ${
-                    active ? 'bg-white/25 text-white' : 'bg-slate-200/90 text-slate-700'
-                }`}
+                className={`inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full text-[10px] font-sans font-bold leading-none tabular-nums ${active ? 'bg-white/25 text-white' : 'bg-slate-200/90 text-slate-700'
+                    }`}
             >
                 {count}
             </span>
@@ -77,11 +76,10 @@ export function MobileTabSelector<T extends string>({
                                 aria-selected={active}
                                 data-testid={`${testIdPrefix}-tab-${tab.id}`}
                                 onClick={() => onSelect(tab.id)}
-                                className={`grow shrink-0 inline-flex items-center justify-center gap-1 px-2.5 min-h-[40px] rounded-lg font-bold text-xs whitespace-nowrap transition cursor-pointer ${
-                                    active
-                                        ? 'bg-[#122a50] text-white shadow-xs'
-                                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
-                                }`}
+                                className={`grow shrink-0 inline-flex items-center justify-center gap-1 px-2.5 min-h-[40px] rounded-lg font-bold text-xs whitespace-nowrap transition cursor-pointer ${active
+                                    ? 'bg-[#122a50] text-white shadow-xs'
+                                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
+                                    }`}
                             >
                                 <span>{tab.label}</span>
                                 {renderCountBadge(tab.count, active)}
@@ -106,9 +104,8 @@ export function MobileTabSelector<T extends string>({
                                 {hiddenCount}
                             </span>
                             <ChevronDown
-                                className={`w-3.5 h-3.5 text-slate-500 shrink-0 transition-transform duration-200 ${
-                                    open ? 'rotate-180' : ''
-                                }`}
+                                className={`w-3.5 h-3.5 text-slate-500 shrink-0 transition-transform duration-200 ${open ? 'rotate-180' : ''
+                                    }`}
                                 aria-hidden="true"
                             />
                         </button>
@@ -138,11 +135,10 @@ export function MobileTabSelector<T extends string>({
                                     onSelect(tab.id);
                                     setOpen(false);
                                 }}
-                                className={`w-full flex items-center justify-between gap-3 px-3.5 min-h-[48px] rounded-xl border text-sm font-semibold text-left cursor-pointer transition-colors ${
-                                    active
-                                        ? 'border-[#122a50] bg-[#122a50] text-white'
-                                        : 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50'
-                                }`}
+                                className={`w-full flex items-center justify-between gap-3 px-3.5 min-h-[48px] rounded-xl border text-sm font-semibold text-left cursor-pointer transition-colors ${active
+                                    ? 'border-[#122a50] bg-[#122a50] text-white'
+                                    : 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50'
+                                    }`}
                             >
                                 <span className="inline-flex items-center gap-2.5 min-w-0">
                                     {tab.icon}
