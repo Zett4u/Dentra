@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 
-let mockPageProps: Record<string, unknown> = {};
+let mockPageProps: Record<string, any> = {};
 
 vi.mock('@inertiajs/react', () => ({
     Head: ({ title }: { title: string }) => <title>{title}</title>,
@@ -62,6 +62,7 @@ describe('Phase 2: DENTRA V2 Sidebar Complete Visual & Interaction Redesign', ()
                 staff_category: null,
                 timezone: 'Asia/Manila',
                 currency: 'PHP',
+                operations_mode: 'solo_practice',
             },
             branch: {
                 id: 101,
@@ -69,6 +70,7 @@ describe('Phase 2: DENTRA V2 Sidebar Complete Visual & Interaction Redesign', ()
                 status: 'active',
                 role: 'branch_admin',
                 is_org_admin_bypass: true,
+                operations_mode: 'inherited',
                 available_branches: [
                     { id: 101, name: 'Makati Flagship', slug: 'makati-flagship' },
                     { id: 102, name: 'BGC Satellite', slug: 'bgc-satellite' },
@@ -79,6 +81,7 @@ describe('Phase 2: DENTRA V2 Sidebar Complete Visual & Interaction Redesign', ()
                 branch_role: 'branch_admin',
                 is_admin: true,
                 is_verified_dentist: false,
+                operations_mode: 'solo_practice',
                 modules: {
                     dashboard: true,
                     reception: true,
@@ -251,5 +254,38 @@ describe('Phase 2: DENTRA V2 Sidebar Complete Visual & Interaction Redesign', ()
         expect(screen.getByTestId('user-menu-panel')).not.toHaveAttribute('hidden');
         expect(screen.getByTestId('menu-my-profile-link')).toHaveAttribute('href', '/app/profile');
         expect(screen.getByTestId('menu-logout-button')).toBeInTheDocument();
+    });
+
+    it('strictly separates administrative navigation in Team-Based mode by omitting Clinical Operations and Records for admins', () => {
+        mockPageProps = {
+            ...mockPageProps,
+            tenant: {
+                ...mockPageProps.tenant,
+                operations_mode: 'team_based',
+            },
+            effectiveAccess: {
+                ...mockPageProps.effectiveAccess,
+                operations_mode: 'team_based',
+            },
+        };
+
+        const { container } = render(
+            <AppShellLayout activeSection="admin-settings" title="Clinic Settings">
+                <div>Settings Content</div>
+            </AppShellLayout>
+        );
+
+        const sidebar = container.querySelector('#clinic-sidebar-nav') as HTMLElement;
+        expect(sidebar).not.toBeNull();
+
+        const groupLabels = Array.from(sidebar.querySelectorAll('[data-sidebar-group-label]')).map(
+            (el) => el.textContent?.trim()
+        );
+        expect(groupLabels).toEqual(['Administration']);
+        expect(sidebar.querySelector('a[data-sidebar-id="calendar"]')).toBeNull();
+        expect(sidebar.querySelector('a[data-sidebar-id="follow-up"]')).toBeNull();
+        expect(sidebar.querySelector('a[data-sidebar-id="patient-records"]')).toBeNull();
+        expect(sidebar.querySelector('a[data-sidebar-id="billing"]')).toBeNull();
+        expect(sidebar.querySelector('a[data-sidebar-id="admin-settings"]')).not.toBeNull();
     });
 });

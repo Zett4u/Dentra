@@ -649,10 +649,19 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
 
     const patientSectionLabel = 'Records';
 
+    // In Team-Based mode, administrators focus strictly on administration;
+    // Clinical Operations and Records are omitted for administrators (role-based separation).
+    // In Solo Practice / All-in-One mode, administrators handle clinical operations and administration.
+    const isTeamBasedAdmin = Boolean(isAdmin && !isSoloMode);
+
     const sections: SidebarNavSection[] = isPlatformOperator
         ? [
             { label: 'Platform Operations', items: platformItems },
             { label: 'System & Settings', items: platformSystemItems },
+        ]
+        : isTeamBasedAdmin
+        ? [
+            ...(adminItems.length > 0 ? [{ label: 'Administration', items: adminItems }] : []),
         ]
         : [
             ...(clinicalItems.length > 0 ? [{ label: 'Clinical Operations', items: clinicalItems }] : []),
