@@ -10,6 +10,7 @@ import {
     LayoutDashboard as LucideLayoutDashboard,
     Building2 as LucideBuilding2,
     Activity as LucideActivity,
+    BarChart3 as LucideBarChart3,
 } from 'lucide-react';
 import type {
     AuthenticatedUser,
@@ -75,6 +76,11 @@ function renderTabIcon(iconName: string, isActive: boolean) {
         case 'bi-building':
         case 'bi-building-fill':
             return <LucideBuilding2 className={iconClass} strokeWidth={strokeWidth} aria-hidden="true" />;
+        case 'BarChart3':
+        case 'FileBarChart':
+        case 'bi-bar-chart-line':
+        case 'bi-bar-chart':
+            return <LucideBarChart3 className={iconClass} strokeWidth={strokeWidth} aria-hidden="true" />;
         case 'Activity':
         case 'bi-activity':
             return <LucideActivity className={iconClass} strokeWidth={strokeWidth} aria-hidden="true" />;
@@ -192,7 +198,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                     style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}
                 >
                     {tabs.map((tab) => {
-                        const isActive = isMobileTabActive(tab, currentUrl, activeSection);
+                        const isActive = isMobileTabActive(tab, currentUrl, activeSection, tabs);
 
                         const content = (
                             <div className="relative flex flex-col items-center justify-center w-full h-full min-h-[44px] min-w-0 px-0.5 sm:px-1 py-1 cursor-pointer overflow-hidden">

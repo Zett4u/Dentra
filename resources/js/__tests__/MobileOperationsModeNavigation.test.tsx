@@ -1,16 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import {
     resolveMobileTabs,
     isMobileTabActive,
     resolveMoreMenuSections,
-    resolveWorkspaceRoute,
 } from '@/lib/mobileNav';
 import { MobileBottomNav } from '@/Components/mobile/MobileBottomNav';
 import type {
     AuthenticatedUser,
     BranchSharedContext,
-    EffectiveAccessProjection,
     TenantSharedContext,
 } from '@/types/inertia';
 
@@ -43,6 +41,8 @@ describe('Mobile Operations Mode & Admin Overview Navigation Suite', () => {
 
     const adminUser: AuthenticatedUser = {
         id: 10,
+        name: 'Victoria Cruz',
+        email: 'victoria@clinic.test',
         first_name: 'Victoria',
         last_name: 'Cruz',
         role: 'org_owner',
@@ -51,6 +51,8 @@ describe('Mobile Operations Mode & Admin Overview Navigation Suite', () => {
 
     const doctorUser: AuthenticatedUser = {
         id: 20,
+        name: 'Danilo Cruz',
+        email: 'danilo@clinic.test',
         first_name: 'Danilo',
         last_name: 'Cruz',
         role: 'doctor',
@@ -79,7 +81,7 @@ describe('Mobile Operations Mode & Admin Overview Navigation Suite', () => {
     };
 
     describe('Phase 2 & 3: Operations Mode tab resolution', () => {
-        it('Team-Based Practice: Administrator receives exactly 2 tabs (Home -> /app/admin, More) and hides operational tabs', () => {
+        it('Team-Based Practice: Administrator receives exactly 5 tabs (Home, Workforce, Reports, Branch, More) and hides clinical tabs', () => {
             const tabs = resolveMobileTabs({
                 user: adminUser,
                 tenant: { ...tenantBase, operations_mode: 'team_based' },
@@ -92,14 +94,21 @@ describe('Mobile Operations Mode & Admin Overview Navigation Suite', () => {
                 } as any,
             });
 
-            expect(tabs).toHaveLength(2);
-            expect(tabs.map((t) => t.id)).toEqual(['home', 'more']);
+            expect(tabs).toHaveLength(5);
+            expect(tabs.map((t) => t.id)).toEqual(['home', 'workforce', 'reports', 'branch', 'more']);
             expect(tabs[0]?.href).toBe('/app/admin');
             expect(tabs[0]?.label).toBe('Home');
-            expect(tabs[1]?.href).toBe('/app/more');
-            expect(tabs[1]?.isSheetTrigger).toBe(true);
+            expect(tabs[1]?.href).toBe('/app/admin/workforce');
+            expect(tabs[1]?.label).toBe('Workforce');
+            expect(tabs[2]?.href).toBe('/app/admin/reports');
+            expect(tabs[2]?.label).toBe('Reports');
+            expect(tabs[3]?.href).toBe('/app/admin/branches');
+            expect(tabs[3]?.label).toBe('Branch');
+            expect(tabs[4]?.href).toBe('/app/more');
+            expect(tabs[4]?.label).toBe('More');
+            expect(tabs[4]?.isSheetTrigger).toBe(true);
 
-            // Operational tabs must not exist for administrator in Team-Based mode
+            // Operational clinical tabs must not exist for administrator in Team-Based mode
             expect(tabs.some((t) => t.id === 'calendar')).toBe(false);
             expect(tabs.some((t) => t.id === 'workspace')).toBe(false);
             expect(tabs.some((t) => t.id === 'patients')).toBe(false);
@@ -155,7 +164,7 @@ describe('Mobile Operations Mode & Admin Overview Navigation Suite', () => {
         });
 
         it('Custom / Hybrid Mode: Recomputes tabs based on active branch clinical capabilities', () => {
-            // Branch A: Admin has clinical access -> 5 tabs
+            // Branch A: Admin has clinical access -> 5 tabs (All-in-One style)
             const tabsWithClinical = resolveMobileTabs({
                 user: adminUser,
                 tenant: { ...tenantBase, operations_mode: 'custom' },
@@ -173,7 +182,7 @@ describe('Mobile Operations Mode & Admin Overview Navigation Suite', () => {
             expect(tabsWithClinical).toHaveLength(5);
             expect(tabsWithClinical.map((t) => t.id)).toEqual(['home', 'calendar', 'workspace', 'patients', 'more']);
 
-            // Branch B: Admin has pure administrative assignment -> 2 tabs
+            // Branch B: Admin has pure administrative assignment -> 5 tabs (Team-Based style: Home, Workforce, Reports, Branch, More)
             const tabsAdminOnly = resolveMobileTabs({
                 user: adminUser,
                 tenant: { ...tenantBase, operations_mode: 'custom' },
@@ -188,8 +197,8 @@ describe('Mobile Operations Mode & Admin Overview Navigation Suite', () => {
                 } as any,
                 capabilities: { 'users.manage': true, 'branches.manage': true },
             });
-            expect(tabsAdminOnly).toHaveLength(2);
-            expect(tabsAdminOnly.map((t) => t.id)).toEqual(['home', 'more']);
+            expect(tabsAdminOnly).toHaveLength(5);
+            expect(tabsAdminOnly.map((t) => t.id)).toEqual(['home', 'workforce', 'reports', 'branch', 'more']);
         });
 
         it('Branch operations_mode overrides tenant mode when not inherited', () => {
@@ -221,6 +230,9 @@ describe('Mobile Operations Mode & Admin Overview Navigation Suite', () => {
                 effectiveAccess: { is_admin: true, operations_mode: 'team_based' } as any,
             });
             const homeTab = tabs.find((t) => t.id === 'home')!;
+            const workforceTab = tabs.find((t) => t.id === 'workforce')!;
+            const reportsTab = tabs.find((t) => t.id === 'reports')!;
+            const branchTab = tabs.find((t) => t.id === 'branch')!;
             const moreTab = tabs.find((t) => t.id === 'more')!;
 
             expect(isMobileTabActive(homeTab, '/app/admin')).toBe(true);
@@ -228,16 +240,16 @@ describe('Mobile Operations Mode & Admin Overview Navigation Suite', () => {
             expect(isMobileTabActive(homeTab, '/app/foundation')).toBe(true);
             expect(isMobileTabActive(homeTab, '/app/home')).toBe(true);
 
-            // Sub-modules of admin activate More, not Home
-            expect(isMobileTabActive(homeTab, '/app/admin/workforce')).toBe(false);
-            expect(isMobileTabActive(moreTab, '/app/admin/workforce')).toBe(true);
-            expect(isMobileTabActive(moreTab, '/app/admin/branches')).toBe(true);
+            // Sub-modules activate their dedicated tabs
+            expect(isMobileTabActive(workforceTab, '/app/admin/workforce')).toBe(true);
+            expect(isMobileTabActive(reportsTab, '/app/admin/reports')).toBe(true);
+            expect(isMobileTabActive(branchTab, '/app/admin/branches')).toBe(true);
             expect(isMobileTabActive(moreTab, '/app/admin/settings')).toBe(true);
         });
     });
 
     describe('Phase 4: MobileBottomNav Component Rendering', () => {
-        it('renders 2-column dynamic grid for Team-Based Administrator', () => {
+        it('renders 5-column dynamic grid for Team-Based Administrator (Home, Workforce, Reports, Branch, More)', () => {
             mockPageProps = {
                 __url: '/app/admin',
                 auth: { user: adminUser },
@@ -256,13 +268,17 @@ describe('Mobile Operations Mode & Admin Overview Navigation Suite', () => {
             );
 
             expect(screen.getByTestId('mobile-tab-home')).toBeInTheDocument();
+            expect(screen.getByTestId('mobile-tab-workforce')).toBeInTheDocument();
+            expect(screen.getByTestId('mobile-tab-reports')).toBeInTheDocument();
+            expect(screen.getByTestId('mobile-tab-branch')).toBeInTheDocument();
             expect(screen.getByTestId('mobile-tab-more')).toBeInTheDocument();
+
             expect(screen.queryByTestId('mobile-tab-calendar')).not.toBeInTheDocument();
             expect(screen.queryByTestId('mobile-tab-workspace')).not.toBeInTheDocument();
             expect(screen.queryByTestId('mobile-tab-patients')).not.toBeInTheDocument();
 
             const gridContainer = container.querySelector('.grid');
-            expect(gridContainer).toHaveStyle({ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' });
+            expect(gridContainer).toHaveStyle({ gridTemplateColumns: 'repeat(5, minmax(0, 1fr))' });
         });
 
         it('renders 5-column dynamic grid for Solo Practice Administrator', () => {
@@ -293,23 +309,46 @@ describe('Mobile Operations Mode & Admin Overview Navigation Suite', () => {
             expect(gridContainer).toHaveStyle({ gridTemplateColumns: 'repeat(5, minmax(0, 1fr))' });
         });
 
-        it('More menu does not duplicate Admin Overview when Home already opens Admin Overview', () => {
+        it('More menu in Team-Based mode does not duplicate Workforce, Branch, or Reports already on bottom dock', () => {
             const sections = resolveMoreMenuSections({
                 user: adminUser,
-                tenant: tenantBase,
-                branch: branchBase,
+                tenant: { ...tenantBase, operations_mode: 'team_based' },
+                branch: { ...branchBase, operations_mode: 'inherited' },
                 role: 'admin',
-                effectiveAccess: { is_admin: true, modules: { admin: true } } as any,
-                capabilities: { 'users.manage': true, 'branches.manage': true },
+                effectiveAccess: { is_admin: true, operations_mode: 'team_based', modules: { admin: true } } as any,
+                capabilities: { 'users.manage': true, 'branches.manage': true, 'reports.view': true, 'settings.manage': true },
             });
 
             const allItems = sections.flatMap((s) => s.items);
-            const adminDashboardItem = allItems.find((i) => i.id === 'admin-dashboard');
-            expect(adminDashboardItem).toBeUndefined();
+            // Items on bottom dock are excluded from More
+            expect(allItems.find((i) => i.id === 'admin-workforce')).toBeUndefined();
+            expect(allItems.find((i) => i.id === 'admin-branches')).toBeUndefined();
+            expect(allItems.find((i) => i.id === 'admin-reports')).toBeUndefined();
+            expect(allItems.find((i) => i.id === 'live-queue')).toBeUndefined();
 
-            // Expected admin items are present
+            // Other administrative destinations remain available
+            expect(allItems.some((i) => i.id === 'admin-doctors')).toBe(true);
+            expect(allItems.some((i) => i.id === 'admin-schedules')).toBe(true);
+            expect(allItems.some((i) => i.id === 'admin-settings')).toBe(true);
+        });
+
+        it('More menu in Solo Practice / All-in-One mode provides full administrative and operational override items', () => {
+            const sections = resolveMoreMenuSections({
+                user: adminUser,
+                tenant: { ...tenantBase, operations_mode: 'solo_practice' },
+                branch: { ...branchBase, operations_mode: 'inherited' },
+                role: 'admin',
+                effectiveAccess: { is_admin: true, operations_mode: 'solo_practice', modules: { admin: true } } as any,
+                capabilities: { 'users.manage': true, 'branches.manage': true, 'reports.view': true, 'settings.manage': true },
+            });
+
+            const allItems = sections.flatMap((s) => s.items);
+            // In Solo Practice, workforce/branches/reports are accessible through More
             expect(allItems.some((i) => i.id === 'admin-workforce')).toBe(true);
             expect(allItems.some((i) => i.id === 'admin-branches')).toBe(true);
+            expect(allItems.some((i) => i.id === 'admin-reports')).toBe(true);
+            expect(allItems.some((i) => i.id === 'live-queue')).toBe(true);
+            expect(allItems.some((i) => i.id === 'admin-settings')).toBe(true);
         });
     });
 });

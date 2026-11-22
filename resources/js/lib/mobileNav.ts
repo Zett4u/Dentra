@@ -14,6 +14,9 @@ import type {
 
 export type MobileTabId =
     | 'home'
+    | 'workforce'
+    | 'reports'
+    | 'branch'
     | 'calendar'
     | 'workspace'
     | 'patients'
@@ -206,9 +209,33 @@ export function resolveMobileTabs(params: NavigationResolverParams): MobileTabIt
             isSheetTrigger: true,
         };
 
-        // Team-Based Practice: Admin-focused experience (Home + More, hiding operational tabs)
+        // Team-Based Practice: Admin-focused experience (Home, Workforce, Reports, Branch, More)
         if (effectiveMode === 'team_based') {
-            return [adminHomeTab, adminMoreTab];
+            return [
+                adminHomeTab,
+                {
+                    id: 'workforce',
+                    label: 'Workforce',
+                    href: '/app/admin/workforce',
+                    icon: 'Users',
+                    activeIcon: 'Users',
+                },
+                {
+                    id: 'reports',
+                    label: 'Reports',
+                    href: '/app/admin/reports',
+                    icon: 'BarChart3',
+                    activeIcon: 'BarChart3',
+                },
+                {
+                    id: 'branch',
+                    label: 'Branch',
+                    href: '/app/admin/branches',
+                    icon: 'Building2',
+                    activeIcon: 'Building2',
+                },
+                adminMoreTab,
+            ];
         }
 
         // Solo Practice / All-in-One: Administrator receives override access to operational and clinical tabs
@@ -277,7 +304,31 @@ export function resolveMobileTabs(params: NavigationResolverParams): MobileTabIt
         }
 
         // Custom mode with pure administrative branch assignment
-        return [adminHomeTab, adminMoreTab];
+        return [
+            adminHomeTab,
+            {
+                id: 'workforce',
+                label: 'Workforce',
+                href: '/app/admin/workforce',
+                icon: 'Users',
+                activeIcon: 'Users',
+            },
+            {
+                id: 'reports',
+                label: 'Reports',
+                href: '/app/admin/reports',
+                icon: 'BarChart3',
+                activeIcon: 'BarChart3',
+            },
+            {
+                id: 'branch',
+                label: 'Branch',
+                href: '/app/admin/branches',
+                icon: 'Building2',
+                activeIcon: 'Building2',
+            },
+            adminMoreTab,
+        ];
     }
 
     // Case 2: Operational Workforce (Doctors, Receptionists, Dental Assistants)
@@ -334,7 +385,8 @@ export function resolveMobileTabs(params: NavigationResolverParams): MobileTabIt
 export function isMobileTabActive(
     tab: MobileTabItem,
     currentPath: string,
-    activeSection?: string
+    activeSection?: string,
+    allTabs?: MobileTabItem[]
 ): boolean {
     const path = currentPath.toLowerCase();
 
@@ -353,6 +405,21 @@ export function isMobileTabActive(
                 activeSection === 'dashboard' ||
                 activeSection === 'overview'
             );
+        case 'workforce':
+            return (
+                path.startsWith('/app/admin/workforce') ||
+                path.startsWith('/app/admin/staff') ||
+                path.startsWith('/app/admin/team') ||
+                path.startsWith('/app/admin/invitations') ||
+                activeSection === 'admin-workforce' ||
+                activeSection === 'admin-staff' ||
+                activeSection === 'admin-team' ||
+                activeSection === 'admin-invitations'
+            );
+        case 'reports':
+            return path.startsWith('/app/admin/reports') || activeSection === 'admin-reports';
+        case 'branch':
+            return path.startsWith('/app/admin/branches') || activeSection === 'admin-branches';
         case 'calendar':
             return path.startsWith('/app/calendar') || activeSection === 'calendar';
         case 'workspace':
@@ -370,12 +437,25 @@ export function isMobileTabActive(
                 path.startsWith('/app/follow-ups') ||
                 path.startsWith('/app/billing') ||
                 path.startsWith('/app/audit-logs') ||
-                (path.startsWith('/app/admin') && path !== '/app/admin' && path !== '/app/admin/') ||
+                (path.startsWith('/app/admin') &&
+                    path !== '/app/admin' &&
+                    path !== '/app/admin/' &&
+                    (!allTabs ||
+                        ((!allTabs.some((t) => t.id === 'workforce') || !path.startsWith('/app/admin/workforce')) &&
+                         (!allTabs.some((t) => t.id === 'reports') || !path.startsWith('/app/admin/reports')) &&
+                         (!allTabs.some((t) => t.id === 'branch') || !path.startsWith('/app/admin/branches'))
+                        )
+                    )
+                ) ||
                 activeSection === 'follow-up' ||
                 activeSection === 'packages' ||
                 activeSection === 'billing' ||
                 activeSection === 'audit' ||
-                (typeof activeSection === 'string' && activeSection.startsWith('admin-') && activeSection !== 'admin-dashboard')
+                activeSection === 'admin-settings' ||
+                activeSection === 'admin-exports' ||
+                activeSection === 'admin-roles' ||
+                activeSection === 'admin-schedules' ||
+                activeSection === 'admin-doctors'
             );
         case 'platform-overview':
             return (
@@ -455,6 +535,12 @@ export function resolveMoreMenuSections(params: NavigationResolverParams): MoreM
         Boolean(params.effectiveAccess?.is_admin) ||
         ['org_owner', 'admin', 'branch_admin'].includes(role);
 
+    const branchMode = params.branch?.operations_mode;
+    const effectiveMode = (branchMode && branchMode !== 'inherited')
+        ? branchMode
+        : (params.effectiveAccess?.operations_mode ?? params.tenant?.operations_mode ?? 'team_based');
+    const isTeamBased = effectiveMode === 'team_based';
+
     const canSeeFollowUp = serverModules
         ? serverModules.follow_up
         : Boolean(userCaps['appointments.view'] || userCaps['reminders.manage'] || userCaps['patients.view']);
@@ -483,11 +569,11 @@ export function resolveMoreMenuSections(params: NavigationResolverParams): MoreM
     const canSeeSettings = Boolean(canSeeAdmin && isTenantWideAdmin);
 
     const clinicalItems: MoreMenuItem[] = [
-        ...(isAdmin
+        ...(isAdmin && !isTeamBased
             ? [
                   {
                       id: 'live-queue',
-                      label: 'Live Queue & Reception',
+                      label: 'Reception',
                       href: '/app/staff/dashboard',
                       icon: 'bi-people',
                   },
@@ -517,7 +603,7 @@ export function resolveMoreMenuSections(params: NavigationResolverParams): MoreM
             ? [
                   {
                       id: 'billing',
-                      label: 'Billing & POS Invoices',
+                      label: 'Billing',
                       href: '/app/billing',
                       icon: 'bi-cash-coin',
                   },
@@ -537,12 +623,16 @@ export function resolveMoreMenuSections(params: NavigationResolverParams): MoreM
 
     const adminItems: MoreMenuItem[] = canSeeAdmin
         ? [
-              {
-                  id: 'admin-workforce',
-                  label: 'Staff & Team Management',
-                  href: '/app/admin/workforce',
-                  icon: 'bi-people',
-              },
+              ...(!isTeamBased
+                  ? [
+                        {
+                            id: 'admin-workforce',
+                            label: 'Workforce Management',
+                            href: '/app/admin/workforce',
+                            icon: 'bi-people',
+                        },
+                    ]
+                  : []),
               {
                   id: 'admin-doctors',
                   label: 'Doctors & Verification',
@@ -555,13 +645,17 @@ export function resolveMoreMenuSections(params: NavigationResolverParams): MoreM
                   href: '/app/admin/workforce?tab=schedules',
                   icon: 'bi-calendar-week',
               },
-              {
-                  id: 'admin-branches',
-                  label: 'Branch Management',
-                  href: '/app/admin/branches',
-                  icon: 'bi-building',
-              },
-              ...(canSeeReports
+              ...(!isTeamBased
+                  ? [
+                        {
+                            id: 'admin-branches',
+                            label: 'Branch Management',
+                            href: '/app/admin/branches',
+                            icon: 'bi-building',
+                        },
+                    ]
+                  : []),
+              ...(canSeeReports && !isTeamBased
                   ? [
                         {
                             id: 'admin-reports',
@@ -575,7 +669,7 @@ export function resolveMoreMenuSections(params: NavigationResolverParams): MoreM
                   ? [
                         {
                             id: 'admin-settings',
-                            label: 'Clinic Settings & Preferences',
+                            label: 'Clinic Settings',
                             href: '/app/admin/settings',
                             icon: 'bi-sliders2',
                         },

@@ -236,37 +236,10 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
                         <span
                             data-testid="calendar-connection-indicator-mobile"
                             data-status={connectionStatus}
-                            className="inline-flex items-center px-1"
+                            className="hidden"
                             title={`Connection: ${connectionStatus}`}
-                        >
-                            <span
-                                className={[
-                                    'h-2 w-2 rounded-full',
-                                    connectionStatus === 'live'
-                                        ? 'bg-emerald-500'
-                                        : connectionStatus === 'synchronizing'
-                                            ? 'bg-sky-500'
-                                            : connectionStatus === 'reconnecting'
-                                                ? 'bg-amber-500 animate-pulse'
-                                                : 'bg-slate-400',
-                                ].join(' ')}
-                            />
-                        </span>
-                    )}
-                    <button
-                        type="button"
-                        onClick={() => onViewChange(currentView === 'dayGridMonth' ? 'timeGridDay' : 'dayGridMonth')}
-                        data-testid="calendar-view-toggle-mobile"
-                        aria-label={currentView === 'dayGridMonth' ? 'Switch to Day Card View' : 'Switch to Month Grid View'}
-                        title={currentView === 'dayGridMonth' ? 'Day Card View' : 'Month Grid View'}
-                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-xs font-bold text-[#122a50] shadow-2xs hover:bg-slate-50 active:scale-95 transition-all"
-                    >
-                        <i
-                            className={`bi ${currentView === 'dayGridMonth' ? 'bi-view-list' : 'bi-calendar3'} text-xs text-[#0d9488]`}
-                            aria-hidden="true"
                         />
-                        <span>{currentView === 'dayGridMonth' ? 'Day' : 'Month'}</span>
-                    </button>
+                    )}
                     {/* Mobile Lightswind Expandable Search Bar */}
                     <ExpandableSearchBar
                         testId="calendarSearchMobile"
