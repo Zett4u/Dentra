@@ -666,7 +666,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                 {/* Drawer Header (Legacy V1 ~52px compact clinical header) */}
                 <div className="flex shrink-0 items-center justify-between border-b border-[#e5e5ea] bg-white px-4 py-3 sm:px-6">
                     <div className="flex min-w-0 items-center gap-2.5">
-                        <span className="flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-lg bg-[#f2f2f7] text-[#122a50]">
+                        <span className="hidden sm:flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-lg bg-[#f2f2f7] text-[#122a50]">
                             <i
                                 className={`bi ${isReschedule ? 'bi-calendar-range' : 'bi-calendar-event'} text-base`}
                                 aria-hidden="true"

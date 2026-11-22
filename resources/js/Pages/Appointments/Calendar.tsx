@@ -1302,7 +1302,7 @@ export default function CalendarPage({
                     />
                 )}
 
-                {/* Floating Add Appointment Action Button (Legacy FAB Parity) */}
+                {/* Floating Add Appointment Action Button (Desktop Only, matches mobile brand navy color) */}
                 {effectiveCanCreate && !effectiveReadOnly && !isPrintMode && (
                     <button
                         type="button"
@@ -1317,7 +1317,7 @@ export default function CalendarPage({
                             setModalDefaultSlot('');
                             setIsCreateModalOpen(true);
                         }}
-                        className="fixed bottom-6 right-6 z-40 flex items-center gap-2 rounded-full bg-blue-600 px-4 py-3 text-sm font-semibold text-white shadow-lg transition-all duration-200 hover:bg-blue-700 hover:shadow-xl hover:scale-105 active:scale-95 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
+                        className="fixed bottom-6 right-6 z-40 hidden md:flex items-center gap-2 rounded-full bg-[#122a50] px-4 py-3 text-sm font-bold text-white shadow-xl shadow-[#122a50]/25 transition-all duration-200 hover:bg-[#0e2238] hover:shadow-2xl hover:scale-105 active:scale-95 focus:outline-hidden focus:ring-2 focus:ring-[#122a50] focus:ring-offset-2"
                     >
                         <i className="bi bi-plus-lg text-base" aria-hidden="true" />
                         <span className="hidden sm:inline">New Appointment</span>
