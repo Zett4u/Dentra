@@ -19,4 +19,15 @@ describe('ScrollFadeRail (shared encounter + patient tab rail)', () => {
         // No overflow in jsdom -> fades hidden, never blocking pointer events
         expect(screen.getByTestId('rail-fade-right').className).toContain('pointer-events-none');
     });
+
+    it('exposes labelled previous/next controls so overflowing tabs are never reachable only by guessing', () => {
+        render(
+            <ScrollFadeRail testId="rail2">
+                <nav role="tablist" aria-label="Tabs2"><button role="tab" aria-selected="true">A</button></nav>
+            </ScrollFadeRail>
+        );
+        expect(screen.getByLabelText('Show more tabs')).toBeInTheDocument();
+        expect(screen.getByLabelText('Show previous tabs')).toBeInTheDocument();
+        expect(screen.getByTestId('rail2-next').closest('div')?.className).toContain('md:hidden');
+    });
 });

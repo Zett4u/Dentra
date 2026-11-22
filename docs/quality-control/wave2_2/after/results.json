@@ -1,0 +1,312 @@
+{
+  "checks": [
+    {
+      "name": "360x800 encounter clinical: selected + panel + label unclipped",
+      "pass": true,
+      "detail": "sel=true panel=1 visible=true"
+    },
+    {
+      "name": "360x800 encounter overview: selected + panel + label unclipped",
+      "pass": true,
+      "detail": "sel=true panel=1 visible=true"
+    },
+    {
+      "name": "360x800 encounter timeline: selected + panel + label unclipped",
+      "pass": true,
+      "detail": "sel=true panel=1 visible=true"
+    },
+    {
+      "name": "360x800 encounter billing: selected + panel + label unclipped",
+      "pass": true,
+      "detail": "sel=true panel=1 visible=true"
+    },
+    {
+      "name": "360x800 encounter packages: selected + panel + label unclipped",
+      "pass": true,
+      "detail": "sel=true panel=1 visible=true"
+    },
+    {
+      "name": "360x800 encounter no page overflow",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "360x800 patient overview: sheet closed + panel + active visible + unclipped",
+      "pass": true,
+      "detail": "sheetGone=true panel=1 active=true clipped=false"
+    },
+    {
+      "name": "360x800 patient appointments: sheet closed + panel + active visible + unclipped",
+      "pass": true,
+      "detail": "sheetGone=true panel=1 active=true clipped=false"
+    },
+    {
+      "name": "360x800 patient package: sheet closed + panel + active visible + unclipped",
+      "pass": true,
+      "detail": "sheetGone=true panel=1 active=true clipped=false"
+    },
+    {
+      "name": "360x800 patient ledger: sheet closed + panel + active visible + unclipped",
+      "pass": true,
+      "detail": "sheetGone=true panel=1 active=true clipped=false"
+    },
+    {
+      "name": "360x800 patient billing: sheet closed + panel + active visible + unclipped",
+      "pass": true,
+      "detail": "sheetGone=true panel=1 active=true clipped=false"
+    },
+    {
+      "name": "360x800 patient timeline: sheet closed + panel + active visible + unclipped",
+      "pass": true,
+      "detail": "sheetGone=true panel=1 active=true clipped=false"
+    },
+    {
+      "name": "360x800 patient no page overflow",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "360x800 patient sheet closes on Escape",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "360x800 bottom nav present",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "390x844 encounter clinical: selected + panel + label unclipped",
+      "pass": true,
+      "detail": "sel=true panel=1 visible=true"
+    },
+    {
+      "name": "390x844 encounter overview: selected + panel + label unclipped",
+      "pass": true,
+      "detail": "sel=true panel=1 visible=true"
+    },
+    {
+      "name": "390x844 encounter timeline: selected + panel + label unclipped",
+      "pass": true,
+      "detail": "sel=true panel=1 visible=true"
+    },
+    {
+      "name": "390x844 encounter billing: selected + panel + label unclipped",
+      "pass": true,
+      "detail": "sel=true panel=1 visible=true"
+    },
+    {
+      "name": "390x844 encounter packages: selected + panel + label unclipped",
+      "pass": true,
+      "detail": "sel=true panel=1 visible=true"
+    },
+    {
+      "name": "390x844 encounter no page overflow",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "390x844 patient overview: sheet closed + panel + active visible + unclipped",
+      "pass": true,
+      "detail": "sheetGone=true panel=1 active=true clipped=false"
+    },
+    {
+      "name": "390x844 patient appointments: sheet closed + panel + active visible + unclipped",
+      "pass": true,
+      "detail": "sheetGone=true panel=1 active=true clipped=false"
+    },
+    {
+      "name": "390x844 patient package: sheet closed + panel + active visible + unclipped",
+      "pass": true,
+      "detail": "sheetGone=true panel=1 active=true clipped=false"
+    },
+    {
+      "name": "390x844 patient ledger: sheet closed + panel + active visible + unclipped",
+      "pass": true,
+      "detail": "sheetGone=true panel=1 active=true clipped=false"
+    },
+    {
+      "name": "390x844 patient billing: sheet closed + panel + active visible + unclipped",
+      "pass": true,
+      "detail": "sheetGone=true panel=1 active=true clipped=false"
+    },
+    {
+      "name": "390x844 patient timeline: sheet closed + panel + active visible + unclipped",
+      "pass": true,
+      "detail": "sheetGone=true panel=1 active=true clipped=false"
+    },
+    {
+      "name": "390x844 patient no page overflow",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "390x844 patient sheet closes on Escape",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "390x844 bottom nav present",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "430x932 encounter clinical: selected + panel + label unclipped",
+      "pass": true,
+      "detail": "sel=true panel=1 visible=true"
+    },
+    {
+      "name": "430x932 encounter overview: selected + panel + label unclipped",
+      "pass": true,
+      "detail": "sel=true panel=1 visible=true"
+    },
+    {
+      "name": "430x932 encounter timeline: selected + panel + label unclipped",
+      "pass": true,
+      "detail": "sel=true panel=1 visible=true"
+    },
+    {
+      "name": "430x932 encounter billing: selected + panel + label unclipped",
+      "pass": true,
+      "detail": "sel=true panel=1 visible=true"
+    },
+    {
+      "name": "430x932 encounter packages: selected + panel + label unclipped",
+      "pass": true,
+      "detail": "sel=true panel=1 visible=true"
+    },
+    {
+      "name": "430x932 encounter no page overflow",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "430x932 patient overview: sheet closed + panel + active visible + unclipped",
+      "pass": true,
+      "detail": "sheetGone=true panel=1 active=true clipped=false"
+    },
+    {
+      "name": "430x932 patient appointments: sheet closed + panel + active visible + unclipped",
+      "pass": true,
+      "detail": "sheetGone=true panel=1 active=true clipped=false"
+    },
+    {
+      "name": "430x932 patient package: sheet closed + panel + active visible + unclipped",
+      "pass": true,
+      "detail": "sheetGone=true panel=1 active=true clipped=false"
+    },
+    {
+      "name": "430x932 patient ledger: sheet closed + panel + active visible + unclipped",
+      "pass": true,
+      "detail": "sheetGone=true panel=1 active=true clipped=false"
+    },
+    {
+      "name": "430x932 patient billing: sheet closed + panel + active visible + unclipped",
+      "pass": true,
+      "detail": "sheetGone=true panel=1 active=true clipped=false"
+    },
+    {
+      "name": "430x932 patient timeline: sheet closed + panel + active visible + unclipped",
+      "pass": true,
+      "detail": "sheetGone=true panel=1 active=true clipped=false"
+    },
+    {
+      "name": "430x932 patient no page overflow",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "430x932 patient sheet closes on Escape",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "430x932 bottom nav present",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "1280x800 encounter clinical: selected + panel + label unclipped",
+      "pass": true,
+      "detail": "sel=true panel=1 visible=true"
+    },
+    {
+      "name": "1280x800 encounter overview: selected + panel + label unclipped",
+      "pass": true,
+      "detail": "sel=true panel=1 visible=true"
+    },
+    {
+      "name": "1280x800 encounter timeline: selected + panel + label unclipped",
+      "pass": true,
+      "detail": "sel=true panel=1 visible=true"
+    },
+    {
+      "name": "1280x800 encounter billing: selected + panel + label unclipped",
+      "pass": true,
+      "detail": "sel=true panel=1 visible=true"
+    },
+    {
+      "name": "1280x800 encounter packages: selected + panel + label unclipped",
+      "pass": true,
+      "detail": "sel=true panel=1 visible=true"
+    },
+    {
+      "name": "1280x800 encounter no page overflow",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "1280x800 desktop patient tabs unchanged & all selectable",
+      "pass": true,
+      "detail": "container=true mobileHidden=true"
+    },
+    {
+      "name": "1280x800 desktop encounter arrows hidden",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "1440x900 encounter clinical: selected + panel + label unclipped",
+      "pass": true,
+      "detail": "sel=true panel=1 visible=true"
+    },
+    {
+      "name": "1440x900 encounter overview: selected + panel + label unclipped",
+      "pass": true,
+      "detail": "sel=true panel=1 visible=true"
+    },
+    {
+      "name": "1440x900 encounter timeline: selected + panel + label unclipped",
+      "pass": true,
+      "detail": "sel=true panel=1 visible=true"
+    },
+    {
+      "name": "1440x900 encounter billing: selected + panel + label unclipped",
+      "pass": true,
+      "detail": "sel=true panel=1 visible=true"
+    },
+    {
+      "name": "1440x900 encounter packages: selected + panel + label unclipped",
+      "pass": true,
+      "detail": "sel=true panel=1 visible=true"
+    },
+    {
+      "name": "1440x900 encounter no page overflow",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "1440x900 desktop patient tabs unchanged & all selectable",
+      "pass": true,
+      "detail": "container=true mobileHidden=true"
+    },
+    {
+      "name": "1440x900 desktop encounter arrows hidden",
+      "pass": true,
+      "detail": ""
+    }
+  ],
+  "360x800_encounterRailOverflows": true,
+  "390x844_encounterRailOverflows": false,
+  "430x932_encounterRailOverflows": false
+}
