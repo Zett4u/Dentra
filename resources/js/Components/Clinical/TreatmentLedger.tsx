@@ -1326,33 +1326,6 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                         ) : (
                             /* Read-only breakdown & action toolbar */
                             <div className="space-y-3">
-                                {/* Clinical Info Header */}
-                                <div className="p-2.5 rounded-xl bg-white border border-slate-200 space-y-1.5">
-                                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                                        <span className="text-xs font-bold text-slate-900">
-                                            {row.finding || 'Untitled Procedure'}
-                                        </span>
-                                        <div className="flex items-center gap-1.5">
-                                            {row.tooth_number && (
-                                                <span className="px-1.5 py-0.5 rounded bg-cyan-50 text-cyan-800 border border-cyan-200 font-mono font-bold text-[10px]">
-                                                    Tooth #{row.tooth_number}
-                                                </span>
-                                            )}
-                                            {renderLedgerStatusBadge(displayStatus)}
-                                        </div>
-                                    </div>
-                                    <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1 border-t border-slate-100">
-                                        <div className="flex items-center gap-1">
-                                            <span>Date: <strong className="text-slate-700 font-mono">{row.ledger_date || '—'}</strong></span>
-                                        </div>
-                                        {isHistorical && (
-                                            <span className="text-[10px] font-semibold text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">
-                                                Prior Visit
-                                            </span>
-                                        )}
-                                    </div>
-                                </div>
-
                                 <div className="space-y-1.5 p-2.5 rounded-xl bg-white border border-slate-200 font-mono">
                                     <div className="grid grid-cols-2 gap-2 text-center pb-1.5 border-b border-slate-100">
                                         <div>
