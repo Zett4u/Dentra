@@ -142,6 +142,10 @@ class FrontendFoundationController extends Controller
         }
 
         if (self::isMobileDevice($request)) {
+            if (in_array($role, ['admin', 'org_owner', 'branch_admin'], true)) {
+                return redirect()->route('app.admin.dashboard');
+            }
+
             return redirect()->route('app.home');
         }
 
@@ -3516,7 +3520,7 @@ class FrontendFoundationController extends Controller
 
         $isMobile = self::isMobileDevice($request);
         $roleDefaultRedirect = $isMobile
-            ? '/app/home'
+            ? (in_array($role, ['org_owner', 'admin', 'branch_admin'], true) ? '/app/admin' : '/app/home')
             : match ($role) {
                 'doctor' => '/app/dcc',
                 'staff' => '/app/staff/dashboard',

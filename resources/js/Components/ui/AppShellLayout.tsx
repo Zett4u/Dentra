@@ -441,7 +441,11 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
 
     const canSeeDashboard = Boolean(resolvedTenant);
 
-    const mobileHomeHref = isPlatformOperator ? '/app/platform' : '/app/home';
+    const mobileHomeHref = isPlatformOperator
+        ? '/app/platform'
+        : isAdmin
+            ? '/app/admin'
+            : '/app/home';
     const desktopHomeHref = isPlatformOperator
         ? '/app/platform'
         : isAdmin && canSeeAdmin && canSeeDashboard

@@ -129,7 +129,11 @@ export function resolveWorkspaceRoute(params: {
 }
 
 /**
- * Resolves the 5-Tab Mobile Navigation array for Clinic or Platform users.
+ * Resolves the Mobile Navigation array for Clinic or Platform users.
+ * Dynamically responds to Clinic Operations Mode (Solo Practice vs Team-Based vs Custom/Hybrid).
+ * Admin Home always opens Admin Overview (/app/admin).
+ * Team-Based Admin bottom nav has exactly 2 tabs (Home, More).
+ * Solo Practice Admin & Operational Workforce have 5 tabs.
  */
 export function resolveMobileTabs(params: NavigationResolverParams): MobileTabItem[] {
     const isPlatform = isPlatformOperatorUser(params.user);
@@ -140,44 +144,145 @@ export function resolveMobileTabs(params: NavigationResolverParams): MobileTabIt
                 id: 'platform-overview',
                 label: 'Overview',
                 href: '/app/platform',
-                icon: 'bi-grid-1x2',
-                activeIcon: 'bi-grid-1x2-fill',
+                icon: 'LayoutDashboard',
+                activeIcon: 'LayoutDashboard',
             },
             {
                 id: 'platform-clinics',
                 label: 'Clinics',
                 href: '/app/platform/clinics',
-                icon: 'bi-building',
-                activeIcon: 'bi-building-fill',
+                icon: 'Building2',
+                activeIcon: 'Building2',
             },
             {
                 id: 'platform-accounts',
                 label: 'Accounts',
                 href: '/app/platform/accounts',
-                icon: 'bi-people',
-                activeIcon: 'bi-people-fill',
+                icon: 'Users',
+                activeIcon: 'Users',
             },
             {
                 id: 'platform-monitoring',
                 label: 'Monitoring',
                 href: '/app/platform/monitoring',
-                icon: 'bi-activity',
-                activeIcon: 'bi-activity',
+                icon: 'Activity',
+                activeIcon: 'Activity',
             },
             {
                 id: 'platform-more',
                 label: 'More',
                 href: '/app/platform/settings',
-                icon: 'bi-grid-3x3-gap',
-                activeIcon: 'bi-grid-3x3-gap-fill',
+                icon: 'LayoutGrid',
+                activeIcon: 'LayoutGrid',
                 isSheetTrigger: true,
             },
         ];
     }
 
-    // Clinic 5 tabs
+    const branchMode = params.branch?.operations_mode;
+    const effectiveMode = (branchMode && branchMode !== 'inherited')
+        ? branchMode
+        : (params.effectiveAccess?.operations_mode ?? params.tenant?.operations_mode ?? 'team_based');
+
+    const role = (params.role ?? params.effectiveAccess?.role ?? params.tenant?.role ?? params.branch?.role ?? 'staff').toLowerCase();
+    const isAdmin = Boolean(params.effectiveAccess?.is_admin) || ['org_owner', 'admin', 'branch_admin'].includes(role);
+
+    // Case 1: Authenticated Clinic Administrator / Org Owner
+    if (isAdmin) {
+        const adminHomeTab: MobileTabItem = {
+            id: 'home',
+            label: 'Home',
+            href: '/app/admin',
+            icon: 'Home',
+            activeIcon: 'Home',
+        };
+
+        const adminMoreTab: MobileTabItem = {
+            id: 'more',
+            label: 'More',
+            href: '/app/more',
+            icon: 'LayoutGrid',
+            activeIcon: 'LayoutGrid',
+            isSheetTrigger: true,
+        };
+
+        // Team-Based Practice: Admin-focused experience (Home + More, hiding operational tabs)
+        if (effectiveMode === 'team_based') {
+            return [adminHomeTab, adminMoreTab];
+        }
+
+        // Solo Practice / All-in-One: Administrator receives override access to operational and clinical tabs
+        if (effectiveMode === 'solo_practice') {
+            return [
+                adminHomeTab,
+                {
+                    id: 'calendar',
+                    label: 'Calendar',
+                    href: '/app/calendar',
+                    icon: 'CalendarDays',
+                    activeIcon: 'CalendarDays',
+                },
+                {
+                    id: 'workspace',
+                    label: 'Workspace',
+                    href: '/app/dcc',
+                    icon: 'ClipboardList',
+                    activeIcon: 'ClipboardList',
+                },
+                {
+                    id: 'patients',
+                    label: 'Patients',
+                    href: '/app/patients',
+                    icon: 'Users',
+                    activeIcon: 'Users',
+                },
+                adminMoreTab,
+            ];
+        }
+
+        // Custom / Hybrid Mode: Respect active branch operational capabilities
+        const hasClinicalAccess = Boolean(
+            params.isVerifiedDentist ??
+            params.effectiveAccess?.is_verified_dentist ??
+            params.capabilities?.['clinical_records.read'] ??
+            params.capabilities?.['visits.open']
+        );
+
+        if (hasClinicalAccess) {
+            return [
+                adminHomeTab,
+                {
+                    id: 'calendar',
+                    label: 'Calendar',
+                    href: '/app/calendar',
+                    icon: 'CalendarDays',
+                    activeIcon: 'CalendarDays',
+                },
+                {
+                    id: 'workspace',
+                    label: 'Workspace',
+                    href: '/app/dcc',
+                    icon: 'ClipboardList',
+                    activeIcon: 'ClipboardList',
+                },
+                {
+                    id: 'patients',
+                    label: 'Patients',
+                    href: '/app/patients',
+                    icon: 'Users',
+                    activeIcon: 'Users',
+                },
+                adminMoreTab,
+            ];
+        }
+
+        // Custom mode with pure administrative branch assignment
+        return [adminHomeTab, adminMoreTab];
+    }
+
+    // Case 2: Operational Workforce (Doctors, Receptionists, Dental Assistants)
     const workspaceHref = resolveWorkspaceRoute({
-        role: params.role ?? params.tenant?.role ?? params.branch?.role,
+        role,
         effectiveAccess: params.effectiveAccess,
         isVerifiedDentist: params.isVerifiedDentist,
         capabilities: params.capabilities,
@@ -188,36 +293,36 @@ export function resolveMobileTabs(params: NavigationResolverParams): MobileTabIt
             id: 'home',
             label: 'Home',
             href: '/app/home',
-            icon: 'bi-house-door',
-            activeIcon: 'bi-house-door-fill',
+            icon: 'Home',
+            activeIcon: 'Home',
         },
         {
             id: 'calendar',
             label: 'Calendar',
             href: '/app/calendar',
-            icon: 'bi-calendar2-week',
-            activeIcon: 'bi-calendar2-week-fill',
+            icon: 'CalendarDays',
+            activeIcon: 'CalendarDays',
         },
         {
             id: 'workspace',
             label: 'Workspace',
             href: workspaceHref,
-            icon: 'bi-grid',
-            activeIcon: 'bi-grid-fill',
+            icon: 'ClipboardList',
+            activeIcon: 'ClipboardList',
         },
         {
             id: 'patients',
             label: 'Patients',
             href: '/app/patients',
-            icon: 'bi-person-vcard',
-            activeIcon: 'bi-person-vcard-fill',
+            icon: 'Users',
+            activeIcon: 'Users',
         },
         {
             id: 'more',
             label: 'More',
             href: '/app/more',
-            icon: 'bi-grid-3x3-gap',
-            activeIcon: 'bi-grid-3x3-gap-fill',
+            icon: 'LayoutGrid',
+            activeIcon: 'LayoutGrid',
             isSheetTrigger: true,
         },
     ];
@@ -238,7 +343,13 @@ export function isMobileTabActive(
             return (
                 path === '/app/home' ||
                 path === '/app/home/' ||
+                path === '/app/admin' ||
+                path === '/app/admin/' ||
+                path === '/app/foundation' ||
+                path === '/app/foundation/' ||
+                activeSection === 'home' ||
                 activeSection === 'foundation' ||
+                activeSection === 'admin-dashboard' ||
                 activeSection === 'dashboard' ||
                 activeSection === 'overview'
             );
@@ -258,13 +369,13 @@ export function isMobileTabActive(
                 path === '/app/more' ||
                 path.startsWith('/app/follow-ups') ||
                 path.startsWith('/app/billing') ||
-                path.startsWith('/app/admin') ||
                 path.startsWith('/app/audit-logs') ||
+                (path.startsWith('/app/admin') && path !== '/app/admin' && path !== '/app/admin/') ||
                 activeSection === 'follow-up' ||
                 activeSection === 'packages' ||
                 activeSection === 'billing' ||
                 activeSection === 'audit' ||
-                (typeof activeSection === 'string' && activeSection.startsWith('admin-'))
+                (typeof activeSection === 'string' && activeSection.startsWith('admin-') && activeSection !== 'admin-dashboard')
             );
         case 'platform-overview':
             return (
@@ -372,6 +483,16 @@ export function resolveMoreMenuSections(params: NavigationResolverParams): MoreM
     const canSeeSettings = Boolean(canSeeAdmin && isTenantWideAdmin);
 
     const clinicalItems: MoreMenuItem[] = [
+        ...(isAdmin
+            ? [
+                  {
+                      id: 'live-queue',
+                      label: 'Live Queue & Reception',
+                      href: '/app/staff/dashboard',
+                      icon: 'bi-people',
+                  },
+              ]
+            : []),
         ...(canSeeFollowUp
             ? [
                   {
@@ -396,7 +517,7 @@ export function resolveMoreMenuSections(params: NavigationResolverParams): MoreM
             ? [
                   {
                       id: 'billing',
-                      label: 'Billing',
+                      label: 'Billing & POS Invoices',
                       href: '/app/billing',
                       icon: 'bi-cash-coin',
                   },
@@ -416,21 +537,23 @@ export function resolveMoreMenuSections(params: NavigationResolverParams): MoreM
 
     const adminItems: MoreMenuItem[] = canSeeAdmin
         ? [
-              ...(isAdmin
-                  ? [
-                        {
-                            id: 'admin-dashboard',
-                            label: 'Admin Overview',
-                            href: '/app/admin',
-                            icon: 'bi-speedometer2',
-                        },
-                    ]
-                  : []),
               {
                   id: 'admin-workforce',
-                  label: 'Workforce Management',
+                  label: 'Staff & Team Management',
                   href: '/app/admin/workforce',
                   icon: 'bi-people',
+              },
+              {
+                  id: 'admin-doctors',
+                  label: 'Doctors & Verification',
+                  href: '/app/admin/workforce?tab=doctors',
+                  icon: 'bi-person-badge',
+              },
+              {
+                  id: 'admin-schedules',
+                  label: 'Workforce Schedules',
+                  href: '/app/admin/workforce?tab=schedules',
+                  icon: 'bi-calendar-week',
               },
               {
                   id: 'admin-branches',
@@ -452,7 +575,7 @@ export function resolveMoreMenuSections(params: NavigationResolverParams): MoreM
                   ? [
                         {
                             id: 'admin-settings',
-                            label: 'Clinic Settings',
+                            label: 'Clinic Settings & Preferences',
                             href: '/app/admin/settings',
                             icon: 'bi-sliders2',
                         },

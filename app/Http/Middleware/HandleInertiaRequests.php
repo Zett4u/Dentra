@@ -175,6 +175,7 @@ class HandleInertiaRequests extends Middleware
                         'status' => $branchContext->getStatus(),
                         'role' => $branchContext->getRole(),
                         'timezone' => $branchContext->getBranch()?->getTimezone() ?? $tenantContext->getTimezone(),
+                        'operations_mode' => $branchContext->getOperationsMode() ?? 'inherited',
                         'is_org_admin_bypass' => $branchContext->isOrgAdminBypass(),
                         'available_branches' => $availableBranches,
                     ];

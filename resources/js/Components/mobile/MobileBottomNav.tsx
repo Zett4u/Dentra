@@ -1,6 +1,16 @@
 import React, { useState } from 'react';
 import { Link, router, usePage } from '@inertiajs/react';
 import { m } from 'motion/react';
+import {
+    Home as LucideHome,
+    CalendarDays as LucideCalendarDays,
+    ClipboardList as LucideClipboardList,
+    Users as LucideUsers,
+    LayoutGrid as LucideLayoutGrid,
+    LayoutDashboard as LucideLayoutDashboard,
+    Building2 as LucideBuilding2,
+    Activity as LucideActivity,
+} from 'lucide-react';
 import type {
     AuthenticatedUser,
     BranchSharedContext,
@@ -28,14 +38,58 @@ export interface MobileBottomNavProps {
     onOpenMore?: () => void;
 }
 
+function renderTabIcon(iconName: string, isActive: boolean) {
+    const iconClass = `w-5 h-5 shrink-0 transition-transform duration-100 ease-out active:scale-90 ${
+        isActive ? 'text-[#0d9488]' : 'text-slate-600'
+    }`;
+    const strokeWidth = isActive ? 2.25 : 1.75;
+
+    switch (iconName) {
+        case 'Home':
+        case 'bi-house-door':
+        case 'bi-house-door-fill':
+            return <LucideHome className={iconClass} strokeWidth={strokeWidth} aria-hidden="true" />;
+        case 'CalendarDays':
+        case 'bi-calendar2-week':
+        case 'bi-calendar2-week-fill':
+            return <LucideCalendarDays className={iconClass} strokeWidth={strokeWidth} aria-hidden="true" />;
+        case 'ClipboardList':
+        case 'bi-grid':
+        case 'bi-grid-fill':
+            return <LucideClipboardList className={iconClass} strokeWidth={strokeWidth} aria-hidden="true" />;
+        case 'Users':
+        case 'bi-person-vcard':
+        case 'bi-person-vcard-fill':
+        case 'bi-people':
+        case 'bi-people-fill':
+            return <LucideUsers className={iconClass} strokeWidth={strokeWidth} aria-hidden="true" />;
+        case 'LayoutGrid':
+        case 'bi-grid-3x3-gap':
+        case 'bi-grid-3x3-gap-fill':
+            return <LucideLayoutGrid className={iconClass} strokeWidth={strokeWidth} aria-hidden="true" />;
+        case 'LayoutDashboard':
+        case 'bi-grid-1x2':
+        case 'bi-grid-1x2-fill':
+            return <LucideLayoutDashboard className={iconClass} strokeWidth={strokeWidth} aria-hidden="true" />;
+        case 'Building2':
+        case 'bi-building':
+        case 'bi-building-fill':
+            return <LucideBuilding2 className={iconClass} strokeWidth={strokeWidth} aria-hidden="true" />;
+        case 'Activity':
+        case 'bi-activity':
+            return <LucideActivity className={iconClass} strokeWidth={strokeWidth} aria-hidden="true" />;
+        default:
+            return <LucideLayoutGrid className={iconClass} strokeWidth={strokeWidth} aria-hidden="true" />;
+    }
+}
+
 /**
- * MobileBottomNav: Persistent native-style 5-tab bottom navigation.
+ * MobileBottomNav: Persistent native-style responsive bottom navigation.
  * - Visible on viewports < lg (< 1024px), resolving QC-RESP-05 768px tablet gap
  * - Fixed docking with z-[1030] and safe-area geometry (64px + env(safe-area-inset-bottom))
- * - motion/react layoutId="dentra-bottom-nav-indicator" spring pill
+ * - Lucide icons with spring pill indicator (motion/react layoutId)
+ * - Dynamic columns responding to Clinic Operations Mode (2 tabs for Team-Based Admin, 5 tabs for Solo Practice & Workforce)
  * - WCAG-compliant >= 44x44px touch targets
- * - Clinic 5 tabs: Home, Calendar, Workspace, Patients, More
- * - Platform Super Admin 5 tabs: Overview, Clinics, Accounts, Monitoring, More
  */
 export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
     user,
@@ -133,10 +187,12 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                 data-testid="mobile-bottom-nav"
                 className="fixed bottom-0 inset-x-0 z-[1030] lg:hidden border-t border-slate-200/80 bg-white/92 backdrop-blur-md shadow-[0_-4px_20px_rgba(15,23,42,0.06)] pb-safe select-none"
             >
-                <div className="grid grid-cols-5 h-16 w-full max-w-lg mx-auto sm:max-w-xl overflow-hidden">
+                <div
+                    className="grid h-16 w-full max-w-lg mx-auto sm:max-w-xl overflow-hidden"
+                    style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}
+                >
                     {tabs.map((tab) => {
                         const isActive = isMobileTabActive(tab, currentUrl, activeSection);
-                        const iconClass = isActive && tab.activeIcon ? tab.activeIcon : tab.icon;
 
                         const content = (
                             <div className="relative flex flex-col items-center justify-center w-full h-full min-h-[44px] min-w-0 px-0.5 sm:px-1 py-1 cursor-pointer overflow-hidden">
@@ -147,12 +203,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                                         transition={{ type: 'spring', stiffness: 450, damping: 35 }}
                                     />
                                 )}
-                                <i
-                                    className={`bi ${iconClass} flex h-5 w-5 items-center justify-center text-[1.0625rem] sm:text-lg leading-none transition-transform duration-100 ease-out active:scale-90 ${
-                                        isActive ? 'text-[#0d9488]' : 'text-slate-600'
-                                    }`}
-                                    aria-hidden="true"
-                                />
+                                {renderTabIcon(tab.icon, isActive)}
                                 <span
                                     className={`mt-1 text-[10.5px] sm:text-[11px] tracking-tight leading-tight truncate max-w-full px-0.5 ${
                                         isActive

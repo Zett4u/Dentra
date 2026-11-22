@@ -20,6 +20,7 @@ export interface TenantSharedContext {
     staff_category?: string | null;
     timezone: string;
     currency: string;
+    operations_mode?: 'solo_practice' | 'team_based' | 'custom' | string;
     logo_url?: string | null;
     available_tenants?: Array<{ id: number; name: string; slug: string; role: string }>;
 }
@@ -30,6 +31,7 @@ export interface BranchSharedContext {
     status: string;
     role: string;
     timezone?: string | null;
+    operations_mode?: 'inherited' | 'solo_practice' | 'team_based' | 'custom' | string;
     is_org_admin_bypass: boolean;
     available_branches?: Array<{ id: number; name: string; slug: string }>;
 }
@@ -91,6 +93,7 @@ export interface EffectiveAccessProjection {
     subscription_state: string;
     plan_code: string;
     version?: number;
+    operations_mode?: string;
     entitlements: string[];
     role: string;
     branch_role: string;
