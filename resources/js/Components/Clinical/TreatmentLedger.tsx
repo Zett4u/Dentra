@@ -1469,12 +1469,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
-                        <span
-                            className={`inline-flex items-center px-2 py-0.5 rounded-full font-mono text-[10px] font-bold ${recordLifetimeTotals.balance > 0.001
-                                ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                                : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                }`}
-                        >
+                        <span className="sr-only">
                             {recordLifetimeTotals.balance > 0.001
                                 ? `Bal: ${formatPeso(recordLifetimeTotals.balance)}`
                                 : 'Paid'}
