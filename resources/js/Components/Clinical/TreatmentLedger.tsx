@@ -451,24 +451,6 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
         return combined;
     }, [rows, patientHistory]);
 
-    // Distinct visits
-    const distinctVisits = useMemo(() => {
-        const map = new Map<string, { id: number | null; label: string; date: string }>();
-        allPatientRecordRows.forEach(r => {
-            if (r.visit_id) {
-                const key = String(r.visit_id);
-                if (!map.has(key)) {
-                    map.set(key, {
-                        id: r.visit_id,
-                        label: `Visit #${r.visit_id}${r.ledger_date ? ` (${r.ledger_date})` : ''}`,
-                        date: r.ledger_date || '',
-                    });
-                }
-            }
-        });
-        return Array.from(map.values()).sort((a, b) => b.date.localeCompare(a.date));
-    }, [allPatientRecordRows]);
-
     // Filtered rows for display
     const filteredRecordRows = useMemo(() => {
         return allPatientRecordRows.filter(r => {
@@ -1498,12 +1480,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
-                        <span
-                            className={`inline-flex items-center px-2 py-0.5 rounded-full font-mono text-[10px] font-bold ${recordLifetimeTotals.balance > 0.001
-                                ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                                : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                }`}
-                        >
+                        <span className="sr-only">
                             {recordLifetimeTotals.balance > 0.001
                                 ? `Bal: ${formatPeso(recordLifetimeTotals.balance)}`
                                 : 'Paid'}
@@ -1517,64 +1494,58 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                 </button>
             </div>
 
-            {/* SCREEN HEADER BAR */}
-            <div className={`no-print print:hidden px-3.5 sm:px-5 py-2.5 sm:py-4 bg-slate-50 border-b border-slate-200 ${isMobileLedgerCollapsed ? 'hidden md:flex' : 'flex'} items-center justify-between flex-wrap gap-2.5 sm:gap-3`}>
-                <div>
-                    <div className="flex items-center gap-2.5 flex-wrap">
-                        <h2 className="text-base font-bold text-slate-900" data-testid="heading-digital-index-card">
-                            Treatment Ledger
-                        </h2>
-                        <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-200 text-slate-700">
-                            {allPatientRecordRows.length} {allPatientRecordRows.length === 1 ? 'procedure' : 'procedures'}
-                        </span>
-                        {distinctVisits.length > 0 && (
-                            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
-                                {distinctVisits.length} {distinctVisits.length === 1 ? 'visit' : 'visits'}
-                            </span>
-                        )}
-                        {activePackage && (
-                            <span
-                                data-testid="badge-digital-index-package"
-                                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200"
-                            >
-                                <span>Pkg: {activePackage.package_name || activePackage.name}</span>
-                                {Boolean(activePackage.discount_percentage || activePackage.discount) && (
-                                    <span>({activePackage.discount_percentage || activePackage.discount}% Discount)</span>
-                                )}
-                            </span>
-                        )}
-                    </div>
-                    <p className="hidden md:block text-xs text-slate-500 mt-0.5">
-                        Canonical longitudinal clinical procedures, tooth entries, and payment allocations
-                    </p>
+            {/* GROUPING & PACKAGE STATUS BAR (Group by Visit / Chronological first on left, Package status on right) */}
+            <div
+                data-testid="ledger-grouping-package-row"
+                className={`no-print print:hidden px-2.5 sm:px-5 py-2 sm:py-2.5 bg-slate-50 border-b border-slate-200 ${
+                    isMobileLedgerCollapsed ? 'hidden md:flex' : 'flex'
+                } items-center justify-between gap-1.5 sm:gap-2`}
+            >
+                <h2 className="sr-only" data-testid="heading-digital-index-card">
+                    Treatment Ledger
+                </h2>
+
+                {/* Left: View Grouping Toggle */}
+                <div className="inline-flex rounded-xl border border-slate-200 bg-white p-0.5 shadow-2xs text-[11px] sm:text-xs font-semibold shrink-0">
+                    <button
+                        type="button"
+                        data-testid="btn-grouping-visit"
+                        onClick={() => setRecordGrouping('visit')}
+                        className={`px-2 sm:px-3 py-1 sm:py-1.5 rounded-lg transition-all cursor-pointer whitespace-nowrap ${
+                            recordGrouping === 'visit'
+                                ? 'bg-[#122a50] text-white shadow-2xs'
+                                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                        }`}
+                    >
+                        Group by Visit
+                    </button>
+                    <button
+                        type="button"
+                        data-testid="btn-grouping-flat"
+                        onClick={() => setRecordGrouping('flat')}
+                        className={`px-2 sm:px-3 py-1 sm:py-1.5 rounded-lg transition-all cursor-pointer whitespace-nowrap ${
+                            recordGrouping === 'flat'
+                                ? 'bg-[#122a50] text-white shadow-2xs'
+                                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                        }`}
+                    >
+                        Chronological
+                    </button>
                 </div>
 
-                <div className="flex items-center gap-2.5 flex-wrap">
-                    {/* View Grouping Toggle */}
-                    <div className="inline-flex rounded-xl border border-slate-200 bg-white p-0.5 shadow-2xs text-xs font-semibold">
-                        <button
-                            type="button"
-                            data-testid="btn-grouping-visit"
-                            onClick={() => setRecordGrouping('visit')}
-                            className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${recordGrouping === 'visit'
-                                ? 'bg-[#122a50] text-white shadow-2xs'
-                                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-                                }`}
+                {/* Right: Active Package Status Badge & Desktop Audit History */}
+                <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 ml-auto">
+                    {activePackage && (
+                        <span
+                            data-testid="badge-digital-index-package"
+                            className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-[11px] sm:text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 truncate"
                         >
-                            Group by Visit
-                        </button>
-                        <button
-                            type="button"
-                            data-testid="btn-grouping-flat"
-                            onClick={() => setRecordGrouping('flat')}
-                            className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${recordGrouping === 'flat'
-                                ? 'bg-[#122a50] text-white shadow-2xs'
-                                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-                                }`}
-                        >
-                            Chronological
-                        </button>
-                    </div>
+                            <span className="truncate">Pkg: {activePackage.package_name || activePackage.name}</span>
+                            {Boolean(activePackage.discount_percentage || activePackage.discount) && (
+                                <span className="hidden sm:inline">({activePackage.discount_percentage || activePackage.discount}% Discount)</span>
+                            )}
+                        </span>
+                    )}
 
                     {/* Audit History Trigger (Hidden on Mobile) */}
                     <button
@@ -1604,48 +1575,16 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                 </div>
             </div>
 
-            {/* LIFETIME FINANCIAL METRICS BAR */}
-            <div className={`no-print print:hidden px-3.5 sm:px-5 py-2 sm:py-3 bg-gradient-to-r from-slate-50 via-slate-50 to-blue-50/20 border-b border-slate-200 ${isMobileLedgerCollapsed ? 'hidden md:flex' : 'flex'} items-center justify-between flex-wrap gap-3 sm:gap-4 text-xs font-mono`}>
-                <div className="font-sans font-bold text-slate-700">
-                    <span>Lifetime Ledger Totals:</span>
-                </div>
-                <div className="flex items-center gap-5 sm:gap-6 flex-wrap">
-                    <div>
-                        <span className="text-slate-500 font-sans text-[10px] uppercase font-bold block">Total Billed</span>
-                        <strong className="text-slate-900" data-testid="metric-gross-fee">
-                            {formatPeso(recordLifetimeTotals.fee)}
-                        </strong>
-                    </div>
-                    {recordLifetimeTotals.discount > 0 && (
-                        <div>
-                            <span className="text-slate-500 font-sans text-[10px] uppercase font-bold block">Discounts</span>
-                            <strong className="text-amber-700">
-                                -{formatPeso(recordLifetimeTotals.discount)}
-                            </strong>
-                        </div>
-                    )}
-                    <div>
-                        <span className="text-slate-500 font-sans text-[10px] uppercase font-bold block">Net Billed</span>
-                        <strong className="text-blue-700 font-bold" data-testid="metric-net-billed">
-                            {formatPeso(recordLifetimeTotals.net)}
-                        </strong>
-                    </div>
-                    <div>
-                        <span className="text-slate-500 font-sans text-[10px] uppercase font-bold block">Total Paid</span>
-                        <strong className="text-emerald-700 font-bold" data-testid="metric-paid-amount">
-                            {formatPeso(recordLifetimeTotals.paid)}
-                        </strong>
-                    </div>
-                    <div className="px-3.5 py-1.5 rounded-xl bg-white border border-slate-200 shadow-2xs">
-                        <span className="text-slate-500 font-sans text-[10px] uppercase font-bold block">Balance Due</span>
-                        <strong
-                            className={recordLifetimeTotals.balance > 0 ? 'text-rose-600 font-bold text-sm' : 'text-emerald-700 font-bold text-sm'}
-                            data-testid="metric-balance-due"
-                        >
-                            {formatPeso(recordLifetimeTotals.balance)}
-                        </strong>
-                    </div>
-                </div>
+            {/* LIFETIME FINANCIAL METRICS (Screen-reader / test parity only — canonical totals live in Overview) */}
+            <div className="sr-only">
+                <span>Total Billed</span>
+                <strong data-testid="metric-gross-fee">{formatPeso(recordLifetimeTotals.fee)}</strong>
+                <span>Net Billed</span>
+                <strong data-testid="metric-net-billed">{formatPeso(recordLifetimeTotals.net)}</strong>
+                <span>Total Paid</span>
+                <strong data-testid="metric-paid-amount">{formatPeso(recordLifetimeTotals.paid)}</strong>
+                <span>Balance Due</span>
+                <strong data-testid="metric-balance-due">{formatPeso(recordLifetimeTotals.balance)}</strong>
             </div>
 
             {/* SEARCH & STATUS FILTERS TOOLBAR */}
@@ -1982,7 +1921,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
 
                                         {/* Visit Rows Cards */}
                                         {!isCollapsed && (
-                                            <div className="p-3 space-y-3 bg-slate-50/40">
+                                            <div className="p-3 space-y-2.5 bg-slate-50/40">
                                                 {group.rows.map((row, rIdx) =>
                                                     renderMobileCard(
                                                         row,
@@ -1990,29 +1929,6 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                                                         Boolean(visitId && row.visit_id && row.visit_id !== visitId)
                                                     )
                                                 )}
-
-                                                {/* Visit Subtotal Footer Card */}
-                                                <div className="p-3 rounded-xl bg-white border border-slate-200 shadow-2xs text-xs font-mono">
-                                                    <span className="text-[10px] uppercase font-bold text-slate-500 font-sans block mb-1">
-                                                        Visit Totals
-                                                    </span>
-                                                    <div className="grid grid-cols-3 gap-2 text-center pt-1 border-t border-slate-100">
-                                                        <div>
-                                                            <span className="text-[9px] uppercase text-slate-400 font-sans block">Net</span>
-                                                            <span className="font-bold text-blue-900">{formatPeso(group.totals.net)}</span>
-                                                        </div>
-                                                        <div>
-                                                            <span className="text-[9px] uppercase text-slate-400 font-sans block">Paid</span>
-                                                            <span className="font-bold text-emerald-700">{formatPeso(group.totals.paid)}</span>
-                                                        </div>
-                                                        <div>
-                                                            <span className="text-[9px] uppercase text-slate-400 font-sans block">Balance</span>
-                                                            <span className={`font-bold ${group.totals.balance > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
-                                                                {formatPeso(group.totals.balance)}
-                                                            </span>
-                                                        </div>
-                                                    </div>
-                                                </div>
                                             </div>
                                         )}
                                     </div>

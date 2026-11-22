@@ -795,8 +795,8 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                         <div className="space-y-8">
                             {/* SECTION 1: DIGITAL INDEX CARD & DENTAL CHART */}
                             <section id="cwDigitalIndexCardContainer" aria-label="Digital Index Card" className="space-y-4">
-                                {/* Four Financial Summaries Strip (Legacy V1 Parity: summary_strip.php) */}
-                                <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-3 sm:p-4" id="dccSummaryStrip" data-testid="dcc-summary-strip">
+                                {/* Four Financial Summaries Strip (Legacy V1 Parity: summary_strip.php — hidden on mobile since Overview has canonical totals) */}
+                                <div className="hidden md:block bg-white rounded-2xl border border-slate-200 shadow-xs p-3 sm:p-4" id="dccSummaryStrip" data-testid="dcc-summary-strip">
                                     <div className="grid grid-cols-2 md:grid-cols-4 gap-2 sm:gap-3 md:gap-0 md:divide-x divide-slate-100 text-center">
                                         <div className="p-2 sm:p-3 rounded-xl bg-slate-50/70 md:bg-transparent border border-slate-100 md:border-0" data-testid="cw-total-fees">
                                             <div className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-0.5 truncate">Total Billed</div>
