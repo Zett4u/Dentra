@@ -12,6 +12,7 @@ use App\Models\DentistProfile;
 use App\Models\Patient;
 use App\Models\PatientBranchAssignment;
 use App\Models\QueueTicket;
+use App\Models\Tenant;
 use App\Models\User;
 use App\Models\WalkInIntake;
 use Carbon\CarbonImmutable;
@@ -164,14 +165,38 @@ class CheckInQueueTicketAction
 
             // 4. Validate Dentist Availability (if dentist specified)
             if ($dentistUserId) {
-                $dentistProfile = DentistProfile::where('tenant_id', $tenantId)
+                $tenant = Tenant::withoutGlobalScopes()->find($tenantId);
+                $branch = Branch::withoutGlobalScopes()->find($branchId);
+                $effectiveMode = ($branch?->operations_mode && $branch->operations_mode !== 'inherited') ? $branch->operations_mode : ($tenant?->operations_mode ?? 'solo_practice');
+                $isSoloPractice = ($effectiveMode === 'solo_practice');
+
+                $dentistProfile = DentistProfile::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
                     ->where('user_id', $dentistUserId)
                     ->where('status', 'active')
-                    ->where('verification_status', 'verified')
+                    ->when(! $isSoloPractice, fn ($q) => $q->where('verification_status', 'verified'))
                     ->first();
 
                 if (! $dentistProfile) {
-                    throw new DomainException('Selected dentist is not verified or active.');
+                    if ($isSoloPractice) {
+                        $dentistProfile = DentistProfile::withoutGlobalScopes()->firstOrCreate(
+                            [
+                                'tenant_id' => $tenantId,
+                                'user_id' => $dentistUserId,
+                            ],
+                            [
+                                'license_number' => 'SOLO-PRACTICE',
+                                'status' => 'active',
+                                'specialization' => 'General Clinical Dentistry',
+                                'can_prescribe' => true,
+                                'can_supervise' => true,
+                                'can_collect_payments' => true,
+                                'queue_status' => 'available',
+                            ]
+                        );
+                    } else {
+                        throw new DomainException('Selected dentist is not verified or active.');
+                    }
                 }
 
                 $dentistQueueStatus = $dentistProfile->queue_status ?? 'available';
@@ -240,8 +265,10 @@ class CheckInQueueTicketAction
                 $today
             );
 
-            // 7. Determine initial ticket status (unassigned walk-in = pending, assigned = waiting)
-            $initialStatus = $dentistUserId ? 'waiting' : 'pending';
+            // 7. Determine initial ticket status (unassigned walk-in = pending, assigned = waiting, or explicit status)
+            $initialStatus = ! empty($data['status'])
+                ? (string) $data['status']
+                : ($dentistUserId ? 'waiting' : 'pending');
 
             // 8. Create QueueTicket Record
             $ticket = QueueTicket::create([

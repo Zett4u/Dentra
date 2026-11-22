@@ -3,6 +3,7 @@ import { Link } from '@inertiajs/react';
 import { formatPeso } from '@/lib/formatPeso';
 import { StatusBadge } from '@/Components/ui/StatusBadge';
 import { ArrowLeft, CreditCard, Package, CheckCircle2 } from 'lucide-react';
+import type { PatientProfileBillingRow } from '@/types/inertia';
 
 export interface EncounterPatient {
     id: number;
@@ -20,6 +21,14 @@ export interface EncounterPatient {
     allergies_text?: string | null;
     medical_alerts_text?: string | null;
     medical_alerts_updated_at?: string | null;
+    billing?: PatientProfileBillingRow[];
+    billing_totals?: {
+        subtotal: number;
+        discount: number;
+        total: number;
+        paid: number;
+        balance_due: number;
+    };
 }
 
 export interface EncounterVisit {
@@ -95,6 +104,9 @@ export const PatientEncounterHeader: React.FC<PatientEncounterHeaderProps> = ({
 
     const patientAge = calculateAge(patient.date_of_birth);
     const isCompleted = visit.status === 'completed';
+    const doctorDisplayName = treatingDoctor.name.startsWith('Dr.') || treatingDoctor.name.startsWith('Dr ')
+        ? treatingDoctor.name
+        : `Dr. ${treatingDoctor.name}`;
 
     const resolveVisitStatusBadge = () => {
         switch (visit.status) {
@@ -113,37 +125,37 @@ export const PatientEncounterHeader: React.FC<PatientEncounterHeaderProps> = ({
 
     return (
         <header className="bg-white border-b border-slate-200/90 shadow-2xs" data-testid="patient-encounter-header">
-            <div className="w-full max-w-full px-4 sm:px-6 lg:px-8 py-3.5">
-                <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-                    {/* Left: Identity Hierarchy */}
-                    <div className="flex items-start gap-3 min-w-0 flex-1">
+            <div className="w-full max-w-full px-3.5 sm:px-6 lg:px-8 py-2.5 sm:py-3.5">
+                <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5 sm:gap-4">
+                    {/* Left: Identity Hierarchy & Clinical Demographics */}
+                    <div className="flex items-start gap-2.5 sm:gap-3 min-w-0 flex-1">
                         <Link
                             href="/app/dcc"
                             data-testid="btn-back-to-dcc"
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-slate-50 hover:bg-slate-100 rounded-lg transition-colors border border-slate-200 shrink-0 mt-0.5"
+                            className="inline-flex items-center justify-center w-8 h-8 sm:w-auto sm:h-auto sm:px-2.5 sm:py-1.5 text-xs font-semibold text-slate-700 bg-slate-50 hover:bg-slate-100 rounded-lg transition-colors border border-slate-200 shrink-0 mt-0.5"
                             title="Return to Doctor Command Center"
                         >
                             <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>DCC</span>
+                            <span className="hidden sm:inline">DCC</span>
                         </Link>
 
-                        <div className="min-w-0 flex-1">
+                        <div className="min-w-0 flex-1 space-y-1">
                             {/* Primary Heading Line: Name + Status + Queue Reference */}
-                            <div className="flex flex-wrap items-center gap-2.5">
+                            <div className="flex items-center justify-between lg:justify-start gap-2 sm:gap-2.5">
                                 <h1
                                     data-testid="patient-encounter-name"
-                                    className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight leading-tight"
+                                    className="text-base sm:text-xl font-bold text-slate-900 tracking-tight leading-tight truncate"
                                 >
                                     {patient.name}
                                 </h1>
 
-                                <div className="inline-flex items-center gap-1.5">
+                                <div className="inline-flex items-center gap-1.5 shrink-0 ml-auto lg:ml-0">
                                     {resolveVisitStatusBadge()}
 
                                     {queueTicket && (
                                         <span
                                             data-testid="encounter-queue-badge"
-                                            className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-blue-50 text-blue-700 border border-blue-200"
+                                            className="inline-flex items-center px-1.5 sm:px-2 py-0.5 rounded text-[10px] sm:text-[11px] font-mono font-bold bg-blue-50 text-blue-700 border border-blue-200"
                                             title="Queue Ticket Code"
                                         >
                                             {queueTicket.queue_code}
@@ -162,64 +174,78 @@ export const PatientEncounterHeader: React.FC<PatientEncounterHeaderProps> = ({
                                 </div>
                             </div>
 
-                            {/* Secondary Line: Clinical Context and Demographics */}
-                            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-500 mt-1">
-                                {patientAge !== null && (
-                                    <span className="font-sans tabular-nums font-medium text-slate-700">
-                                        {patientAge} yrs old
-                                    </span>
-                                )}
-
-                                {patient.gender && (
-                                    <>
-                                        <span className="text-slate-300">•</span>
-                                        <span className="capitalize text-slate-700">
-                                            {patient.gender}
-                                        </span>
-                                    </>
-                                )}
-
-                                {patient.contact_number && (
-                                    <>
-                                        <span className="text-slate-300 hidden sm:inline">•</span>
-                                        <span className="font-mono text-slate-600 hidden sm:inline">
-                                            {patient.contact_number}
-                                        </span>
-                                    </>
-                                )}
-
-                                <span className="text-slate-300">•</span>
-                                <span className="inline-flex items-center gap-1 text-slate-700">
-                                    Treating:
-                                    <strong className="font-semibold text-slate-900">
-                                        {treatingDoctor.name}
-                                    </strong>
-                                    {treatingDoctor.license_number && (
-                                        <span className="text-[11px] font-mono text-slate-400">
-                                            (PRC #{treatingDoctor.license_number})
+                            {/* Secondary Line: Clinical Context, Demographics & Mobile Package Action */}
+                            <div className="flex flex-wrap items-center justify-between lg:justify-start gap-x-2.5 gap-y-1 text-xs text-slate-500">
+                                <div className="inline-flex items-center gap-1.5 flex-wrap">
+                                    {patientAge !== null && (
+                                        <span className="font-sans tabular-nums font-medium text-slate-700">
+                                            {patientAge} yrs old
                                         </span>
                                     )}
-                                    {treatingDoctor.is_verified && (
-                                        <CheckCircle2 className="w-3 h-3 text-emerald-600 inline" aria-label="Verified Practitioner" />
+
+                                    {patient.gender && (
+                                        <>
+                                            <span className="text-slate-300">•</span>
+                                            <span className="capitalize text-slate-700">
+                                                {patient.gender}
+                                            </span>
+                                        </>
                                     )}
-                                </span>
 
-                                {scheduledDoctor && scheduledDoctor.id !== treatingDoctor.id && (
-                                    <span className="text-amber-800 bg-amber-50 px-1.5 py-0.5 rounded text-[10px] font-semibold border border-amber-200">
-                                        Covering for {scheduledDoctor.name}
+                                    <span className="text-slate-300">•</span>
+                                    <span className="font-sans tabular-nums text-slate-600 font-medium">
+                                        Visit #{visit.id}
                                     </span>
-                                )}
 
-                                <span className="text-slate-300">•</span>
-                                <span className="font-sans tabular-nums text-slate-600">
-                                    Visit #{visit.id}
-                                </span>
+                                    {patient.contact_number && (
+                                        <>
+                                            <span className="text-slate-300 hidden sm:inline">•</span>
+                                            <span className="font-mono text-slate-600 hidden sm:inline">
+                                                {patient.contact_number}
+                                            </span>
+                                        </>
+                                    )}
+                                </div>
+
+                                <span className="text-slate-300 hidden lg:inline">•</span>
+
+                                <div className="inline-flex items-center gap-1.5 flex-wrap">
+                                    <span className="inline-flex items-center gap-1 text-slate-700">
+                                        <strong className="font-semibold text-slate-900">
+                                            {doctorDisplayName}
+                                        </strong>
+                                        {treatingDoctor.is_verified && (
+                                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 inline shrink-0" aria-label="Verified Practitioner" />
+                                        )}
+                                    </span>
+
+                                    {scheduledDoctor && scheduledDoctor.id !== treatingDoctor.id && (
+                                        <span className="text-amber-800 bg-amber-50 px-1.5 py-0.5 rounded text-[10px] font-semibold border border-amber-200">
+                                            Covering for {scheduledDoctor.name.startsWith('Dr.') ? scheduledDoctor.name : `Dr. ${scheduledDoctor.name}`}
+                                        </span>
+                                    )}
+                                </div>
                             </div>
+
+                            {/* On Mobile (< lg): Add Package rendered below demographics as a standard clickable button */}
+                            {canUsePackages && !activePackage && onPackageAction && (
+                                <div className="lg:hidden mt-2 pt-2 border-t border-slate-100/90 flex items-center">
+                                    <button
+                                        type="button"
+                                        data-testid="cw-header-btn-add-package-mobile"
+                                        onClick={() => onPackageAction('enroll')}
+                                        className="inline-flex items-center justify-center gap-2 px-4 py-2 min-h-[38px] rounded-xl bg-indigo-50 hover:bg-indigo-100 active:bg-indigo-200 text-indigo-700 border border-indigo-200 text-xs font-bold transition-colors cursor-pointer shadow-2xs w-full sm:w-auto"
+                                    >
+                                        <Package className="w-4 h-4 text-indigo-600" aria-hidden="true" />
+                                        <span>Add Package Now</span>
+                                    </button>
+                                </div>
+                            )}
                         </div>
                     </div>
 
                     {/* Right: Treatment Package Summary & Quick Actions */}
-                    <div className="w-full lg:w-auto flex flex-wrap items-center gap-3 shrink-0">
+                    <div className="flex flex-wrap items-center gap-2 sm:gap-3 shrink-0 lg:mt-0">
                         {/* Compact Package Summary Card (Section 3 Parity) */}
                         {canUsePackages && activePackage && (
                             <div
@@ -260,16 +286,16 @@ export const PatientEncounterHeader: React.FC<PatientEncounterHeaderProps> = ({
                             </div>
                         )}
 
-                        {/* If No Active Package */}
+                        {/* If No Active Package (Desktop version) */}
                         {canUsePackages && !activePackage && onPackageAction && (
                             <button
                                 type="button"
                                 data-testid="cw-header-btn-add-package"
                                 onClick={() => onPackageAction('enroll')}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold transition-colors cursor-pointer shadow-2xs"
+                                className="hidden lg:inline-flex items-center gap-2 px-3.5 py-2 min-h-[36px] rounded-xl bg-indigo-50 hover:bg-indigo-100 active:bg-indigo-200 text-indigo-700 border border-indigo-200 text-xs font-bold transition-colors cursor-pointer shadow-2xs"
                             >
-                                <Package className="w-3.5 h-3.5 text-indigo-600" aria-hidden="true" />
-                                <span>Add Package</span>
+                                <Package className="w-4 h-4 text-indigo-600" aria-hidden="true" />
+                                <span>Add Package Now</span>
                             </button>
                         )}
 

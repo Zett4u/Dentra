@@ -13,6 +13,7 @@ import type { SharedInertiaProps } from '@/types/inertia';
 import { extractAxiosError } from '@/lib/httpErrors';
 import { formatPeso } from '@/lib/formatPeso';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { getCsrfHeaders } from '@/lib/csrf';
 
 export interface ClinicPackageItem {
     id: number;
@@ -185,6 +186,11 @@ export function ClinicPackagesPanel({
                 payment_type: formPaymentType,
                 discount_percent: Number(formDiscount) || 0,
                 contract_amount: Number(formAmount) || 0,
+            }, {
+                headers: {
+                    ...getCsrfHeaders(),
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
             });
 
             if (res.status === 201 || res.data?.package) {
@@ -210,6 +216,11 @@ export function ClinicPackagesPanel({
                 payment_type: formPaymentType,
                 discount_percent: Number(formDiscount) || 0,
                 contract_amount: Number(formAmount) || 0,
+            }, {
+                headers: {
+                    ...getCsrfHeaders(),
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
             });
 
             if (res.data?.package) {
@@ -229,7 +240,12 @@ export function ClinicPackagesPanel({
         setIsSubmitting(true);
 
         try {
-            const res = await axios.post(`/app/billing/packages/${archivingPackage.id}/archive`);
+            const res = await axios.post(`/app/billing/packages/${archivingPackage.id}/archive`, {}, {
+                headers: {
+                    ...getCsrfHeaders(),
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
+            });
 
             if (res.data?.package) {
                 setArchivingPackage(null);
@@ -705,7 +721,7 @@ export function ClinicPackagesPanel({
                     <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-150 max-h-[90vh] overflow-y-auto">
                         <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-4">
                             <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                                <span className="text-amber-500">❖</span> Create New Clinic Package
+                                Create New Clinic Package
                             </h2>
                             <button
                                 type="button"

@@ -40,7 +40,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
                 <div className="p-3.5 rounded-2xl border border-slate-200 bg-white shadow-2xs">
                     <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">
-                        Net Procedures Billed
+                        Total Billed
                     </span>
                     <span className="font-bold text-base sm:text-lg text-[#122a50] font-mono block truncate">
                         {formatPeso(netBilled)}
@@ -52,7 +52,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
 
                 <div className="p-3.5 rounded-2xl border border-slate-200 bg-white shadow-2xs">
                     <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">
-                        Total Collected
+                        Total Paid
                     </span>
                     <span className="font-bold text-base sm:text-lg text-emerald-700 font-mono block truncate">
                         {formatPeso(totalCollected)}
@@ -64,7 +64,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
 
                 <div className="p-3.5 rounded-2xl border border-slate-200 bg-white shadow-2xs">
                     <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">
-                        Clinical Balance Due
+                        Balance Due
                     </span>
                     <span className="font-bold text-base sm:text-lg text-amber-700 font-mono block truncate">
                         {formatPeso(clinicalBalance)}

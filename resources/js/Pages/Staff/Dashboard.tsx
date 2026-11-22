@@ -969,21 +969,14 @@ export default function StaffDashboard({
                 )}
 
                 {/* Header Action Bar */}
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-                    <div>
-                        <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">Reception &amp; Queue</h1>
-                        <p className="text-xs text-slate-500 font-medium mt-0.5">Manage appointments, walk-ins, check-ins, and dentist availability.</p>
-                    </div>
-                    <div className="flex items-center gap-2.5 flex-wrap">
-                        <button
-                            type="button"
-                            onClick={() => window.open('/app/queue/public-display', '_blank')}
-                            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 rounded-xl text-xs font-bold shadow-2xs hover:shadow-xs transition-all cursor-pointer"
-                        >
-                            <i className="bi bi-tv text-teal-600 text-sm" aria-hidden="true" />
-                            <span>Open TV Display</span>
-                        </button>
-                    </div>
+                <div className="flex items-center justify-end">
+                    <button
+                        type="button"
+                        onClick={() => window.open('/app/queue/public-display', '_blank')}
+                        className="inline-flex items-center justify-center px-4 py-2 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 rounded-xl text-xs font-bold shadow-2xs hover:shadow-xs transition-all cursor-pointer"
+                    >
+                        <span>Open TV Display</span>
+                    </button>
                 </div>
 
                 {/* ═══════════════════════════════════════════════════════════
@@ -991,75 +984,55 @@ export default function StaffDashboard({
                     ═══════════════════════════════════════════════════════════ */}
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5 sm:gap-4">
                     {/* Waiting Patients */}
-                    <div className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-xs hover:shadow-sm transition-all flex items-center justify-between">
-                        <div>
-                            <div className="text-xs font-semibold text-slate-500 mb-0.5">
-                                Waiting Patients
-                            </div>
-                            <div className="text-2xl sm:text-3xl font-black text-slate-900 font-sans tracking-tight tabular-nums">
-                                {metrics.waiting_patients ?? metrics.waiting}
-                            </div>
-                            <span className="inline-flex items-center px-2 py-0.5 mt-1.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200/80 uppercase tracking-wide">
-                                In Waiting Line
-                            </span>
+                    <div className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-xs hover:shadow-sm transition-all">
+                        <div className="text-xs font-semibold text-slate-500 mb-0.5">
+                            Waiting Patients
                         </div>
-                        <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 border border-amber-100 flex items-center justify-center shrink-0">
-                            <i className="bi bi-hourglass-split text-base" aria-hidden="true" />
+                        <div className="text-2xl sm:text-3xl font-black text-slate-900 font-sans tracking-tight tabular-nums">
+                            {metrics.waiting_patients ?? metrics.waiting}
                         </div>
+                        <span className="inline-flex items-center px-2 py-0.5 mt-1.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200/80 uppercase tracking-wide">
+                            In Waiting Line
+                        </span>
                     </div>
 
                     {/* Appointments Today */}
-                    <div className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-xs hover:shadow-sm transition-all flex items-center justify-between">
-                        <div>
-                            <div className="text-xs font-semibold text-slate-500 mb-0.5">
-                                Appointments Today
-                            </div>
-                            <div className="text-2xl sm:text-3xl font-black text-slate-900 font-sans tracking-tight tabular-nums">
-                                {metrics.appointments_today ?? appointments.length}
-                            </div>
-                            <span className="inline-flex items-center px-2 py-0.5 mt-1.5 rounded-md text-[10px] font-bold bg-purple-50 text-purple-800 border border-purple-200/80 uppercase tracking-wide">
-                                Scheduled Today
-                            </span>
+                    <div className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-xs hover:shadow-sm transition-all">
+                        <div className="text-xs font-semibold text-slate-500 mb-0.5">
+                            Appointments Today
                         </div>
-                        <div className="w-10 h-10 rounded-xl bg-purple-50 text-purple-600 border border-purple-100 flex items-center justify-center shrink-0">
-                            <i className="bi bi-calendar2-check text-base" aria-hidden="true" />
+                        <div className="text-2xl sm:text-3xl font-black text-slate-900 font-sans tracking-tight tabular-nums">
+                            {metrics.appointments_today ?? appointments.length}
                         </div>
+                        <span className="inline-flex items-center px-2 py-0.5 mt-1.5 rounded-md text-[10px] font-bold bg-purple-50 text-purple-800 border border-purple-200/80 uppercase tracking-wide">
+                            Scheduled Today
+                        </span>
                     </div>
 
                     {/* Walk-ins Today */}
-                    <div className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-xs hover:shadow-sm transition-all flex items-center justify-between">
-                        <div>
-                            <div className="text-xs font-semibold text-slate-500 mb-0.5">
-                                Walk-ins Today
-                            </div>
-                            <div className="text-2xl sm:text-3xl font-black text-slate-900 font-sans tracking-tight tabular-nums">
-                                {metrics.walkins_today ?? walkinApptsCount}
-                            </div>
-                            <span className="inline-flex items-center px-2 py-0.5 mt-1.5 rounded-md text-[10px] font-bold bg-teal-50 text-teal-800 border border-teal-200/80 uppercase tracking-wide">
-                                Front Desk Admitted
-                            </span>
+                    <div className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-xs hover:shadow-sm transition-all">
+                        <div className="text-xs font-semibold text-slate-500 mb-0.5">
+                            Walk-ins Today
                         </div>
-                        <div className="w-10 h-10 rounded-xl bg-teal-50 text-teal-600 border border-teal-100 flex items-center justify-center shrink-0">
-                            <i className="bi bi-person-walking text-base" aria-hidden="true" />
+                        <div className="text-2xl sm:text-3xl font-black text-slate-900 font-sans tracking-tight tabular-nums">
+                            {metrics.walkins_today ?? walkinApptsCount}
                         </div>
+                        <span className="inline-flex items-center px-2 py-0.5 mt-1.5 rounded-md text-[10px] font-bold bg-teal-50 text-teal-800 border border-teal-200/80 uppercase tracking-wide">
+                            Front Desk Admitted
+                        </span>
                     </div>
 
                     {/* Available Dentists */}
-                    <div className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-xs hover:shadow-sm transition-all flex items-center justify-between">
-                        <div>
-                            <div className="text-xs font-semibold text-slate-500 mb-0.5">
-                                Available Dentists
-                            </div>
-                            <div className="text-2xl sm:text-3xl font-black text-slate-900 font-sans tracking-tight tabular-nums">
-                                {metrics.available_dentists ?? dentists.filter((d) => d.queue_status === 'available').length}
-                            </div>
-                            <span className="inline-flex items-center px-2 py-0.5 mt-1.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200/80 uppercase tracking-wide">
-                                On Duty Now
-                            </span>
+                    <div className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-xs hover:shadow-sm transition-all">
+                        <div className="text-xs font-semibold text-slate-500 mb-0.5">
+                            Available Dentists
                         </div>
-                        <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-100 flex items-center justify-center shrink-0">
-                            <i className="bi bi-hospital text-base" aria-hidden="true" />
+                        <div className="text-2xl sm:text-3xl font-black text-slate-900 font-sans tracking-tight tabular-nums">
+                            {metrics.available_dentists ?? dentists.filter((d) => d.queue_status === 'available').length}
                         </div>
+                        <span className="inline-flex items-center px-2 py-0.5 mt-1.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200/80 uppercase tracking-wide">
+                            On Duty Now
+                        </span>
                     </div>
                 </div>
 
@@ -1212,9 +1185,8 @@ export default function StaffDashboard({
                                 type="button"
                                 data-testid="btn-add-walkin-header"
                                 onClick={() => setIsWalkInModalOpen(true)}
-                                className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 min-h-[46px] bg-[#122a50] hover:bg-[#0c1f38] text-white rounded-2xl text-xs font-bold shadow-xs hover:shadow-md transition-all cursor-pointer"
+                                className="w-full inline-flex items-center justify-center px-4 py-3 min-h-[46px] bg-[#122a50] hover:bg-[#0c1f38] text-white rounded-2xl text-xs font-bold shadow-xs hover:shadow-md transition-all cursor-pointer"
                             >
-                                <i className="bi bi-person-plus-fill text-[#c5a059] text-sm" aria-hidden="true" />
                                 <span>Add Walk-in</span>
                             </button>
                         )}

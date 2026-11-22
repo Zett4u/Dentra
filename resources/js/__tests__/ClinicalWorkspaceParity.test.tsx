@@ -115,8 +115,8 @@ describe('Clinical Workspace S1-09.2 & S1-09.3 Parity Tests', () => {
         fireEvent.click(cleanBtn);
 
         // Verify row added with fee 1000
-        expect(screen.getByDisplayValue('Oral Prophylaxis')).toBeDefined();
-        expect(screen.getByDisplayValue('1000')).toBeDefined();
+        expect(screen.getAllByDisplayValue('Oral Prophylaxis').length).toBeGreaterThan(0);
+        expect(screen.getAllByDisplayValue('1000').length).toBeGreaterThan(0);
 
         // Check footer totals
         expect(screen.getByText('Current Visit Totals')).toBeDefined();

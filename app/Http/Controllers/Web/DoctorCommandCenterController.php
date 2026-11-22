@@ -162,6 +162,34 @@ class DoctorCommandCenterController extends Controller
             return [$requestedDentistId, $supervisedProfile];
         }
 
+        $tenantOperationsMode = TenantContext::current()?->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'solo_practice';
+        $branchOperationsMode = BranchContext::current()?->getOperationsMode() ?? Branch::withoutGlobalScopes()->find($branchId)?->operations_mode ?? 'inherited';
+        $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
+        $isSoloPractice = ($effectiveMode === 'solo_practice');
+
+        // In All-in-One (Solo Practice) mode, administrators operate DCC directly as the attending practitioner
+        if ($isSoloPractice && in_array($actorRole, ['org_owner', 'admin', 'branch_admin'], true)) {
+            $profile = DentistProfile::withoutGlobalScopes()->firstOrCreate(
+                ['tenant_id' => $tenantId, 'user_id' => (int) $user->id],
+                [
+                    'license_number' => 'SOLO-ADMIN',
+                    'verification_status' => 'verified',
+                    'status' => 'active',
+                    'specialization' => 'General Clinical Dentistry',
+                    'can_prescribe' => true,
+                    'can_supervise' => true,
+                    'can_collect_payments' => true,
+                    'queue_status' => 'available',
+                ]
+            );
+            if ($profile->verification_status !== 'verified') {
+                $profile->verification_status = 'verified';
+                $profile->save();
+            }
+
+            return [(int) $user->id, $profile];
+        }
+
         if ($ownProfile) {
             return [(int) $user->id, $ownProfile];
         }
@@ -209,6 +237,14 @@ class DoctorCommandCenterController extends Controller
             })
             ->where('queue_date', $today)
             ->with(['patient', 'appointment'])
+            ->orderByRaw("CASE WHEN is_walk_in = false THEN 0 ELSE 1 END ASC")
+            ->orderByRaw("
+                CASE 
+                    WHEN scheduled_start_at IS NOT NULL AND queue_type != 'open_time' THEN scheduled_start_at 
+                    ELSE check_in_time 
+                END ASC
+            ")
+            ->orderBy('check_in_time', 'asc')
             ->orderBy('queue_number', 'asc')
             ->get();
 
@@ -276,19 +312,34 @@ class DoctorCommandCenterController extends Controller
                 return $currentTicket;
             });
         }
-        $waitingTickets = $doctorTickets->whereIn('status', ['waiting', 'pending'])->values();
+        $waitingTickets = $doctorTickets->where('status', 'waiting')->values();
         $completedTickets = $doctorTickets->where('status', 'done')->values();
 
-        // 2. Unassigned walk-ins available for claim
+        // 2. Available walk-ins for claim or doctor acceptance:
+        // - Unassigned walk-ins (dentist_user_id is null) with status 'pending' or 'waiting'
+        // - OR walk-ins assigned to this doctor that are still 'pending' acceptance (e.g. assigned by reception)
         $availableWalkIns = QueueTicket::where('tenant_id', $tenantId)
             ->where('branch_id', $branchId)
-            ->whereNull('dentist_user_id')
+            ->where('is_walk_in', true)
             ->where('queue_date', $today)
-            ->whereIn('status', ['pending', 'waiting'])
+            ->where(function ($q) use ($dentistUserId) {
+                $q->where(function ($sub) {
+                    $sub->whereNull('dentist_user_id')
+                        ->whereIn('status', ['pending', 'waiting']);
+                })->orWhere(function ($sub) use ($dentistUserId) {
+                    $sub->where(function ($d) use ($dentistUserId) {
+                        $d->where('dentist_user_id', $dentistUserId)
+                            ->orWhere('scheduled_dentist_user_id', $dentistUserId);
+                    })->where('status', 'pending');
+                });
+            })
             ->with('patient')
+            ->orderBy('check_in_time', 'asc')
             ->orderBy('queue_number', 'asc')
             ->get()
-            ->map(function (QueueTicket $ticket) use ($timezone) {
+            ->map(function (QueueTicket $ticket) use ($timezone, $dentistUserId) {
+                $isAssignedToMe = (int) $ticket->dentist_user_id === (int) $dentistUserId || (int) $ticket->scheduled_dentist_user_id === (int) $dentistUserId;
+
                 return [
                     'id' => (int) $ticket->id,
                     'queue_code' => $ticket->queue_code,
@@ -297,11 +348,13 @@ class DoctorCommandCenterController extends Controller
                     'patient_phone' => $ticket->patient?->phone,
                     'check_in_time' => \App\Support\ClinicTimezone::formatInstant($ticket->check_in_time, 'h:i A', $timezone),
                     'notes' => $ticket->notes,
+                    'is_assigned_to_me' => $isAssignedToMe,
+                    'assigned_label' => $isAssignedToMe ? 'Assigned to You' : 'Unassigned',
                 ];
             });
 
-        // 3. Doctor's appointments today
-        $appointments = Appointment::where('tenant_id', $tenantId)
+        // 3. Doctor's appointments and walk-in encounters for today
+        $scheduledAppointments = Appointment::where('tenant_id', $tenantId)
             ->where('branch_id', $branchId)
             ->where('dentist_user_id', $dentistUserId)
             ->where('appointment_day', $today)
@@ -310,7 +363,7 @@ class DoctorCommandCenterController extends Controller
             ->get()
             ->map(function (Appointment $appt) {
                 $activeTicket = $appt->queueTickets
-                    ->whereIn('status', ['waiting', 'current', 'pending', 'done'])
+                    ->whereIn('status', ['waiting', 'current', 'pending', 'done', 'no_show'])
                     ->first();
 
                 $timeStr = $appt->scheduling_type === 'open_time'
@@ -332,6 +385,37 @@ class DoctorCommandCenterController extends Controller
                     'visit_id' => $activeTicket?->visit_id ? (int) $activeTicket->visit_id : null,
                 ];
             });
+
+        // Doctor's walk-in tickets for today (active, waiting, completed, or no-show)
+        $walkInAppointments = $doctorTickets
+            ->where('is_walk_in', true)
+            ->whereNull('appointment_id')
+            ->whereIn('status', ['waiting', 'current', 'done', 'no_show'])
+            ->map(function (QueueTicket $ticket) use ($timezone) {
+                $status = match ($ticket->status) {
+                    'done' => 'completed',
+                    'no_show' => 'no_show',
+                    'current' => 'in_progress',
+                    default => 'checked_in',
+                };
+
+                return [
+                    'id' => 1000000 + (int) $ticket->id,
+                    'time' => 'Walk-in (' . \App\Support\ClinicTimezone::formatInstant($ticket->check_in_time, 'h:i A', $timezone) . ')',
+                    'patient_id' => (int) $ticket->patient_id,
+                    'patient_name' => $ticket->patient ? trim("{$ticket->patient->first_name} {$ticket->patient->last_name}") : 'Walk-in Patient',
+                    'patient_phone' => $ticket->patient?->phone,
+                    'chart_number' => $ticket->patient?->chart_number,
+                    'status' => $status,
+                    'scheduling_type' => 'walk_in',
+                    'queue_code' => $ticket->queue_code ?? '-',
+                    'queue_status' => $ticket->status,
+                    'queue_id' => (int) $ticket->id,
+                    'visit_id' => $ticket->visit_id ? (int) $ticket->visit_id : null,
+                ];
+            });
+
+        $appointments = $scheduledAppointments->concat($walkInAppointments)->values();
 
         $formatTicket = function (?QueueTicket $ticket) use ($timezone) {
             if (! $ticket) {

@@ -90,6 +90,11 @@ Route::post('/invitations/workforce/setup', [FrontendFoundationController::class
 Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.access'])->prefix('app')->group(function () {
     Route::get('/', [FrontendFoundationController::class, 'root'])->name('app.index');
 
+    // Lightweight CSRF token retrieval for long-lived client sessions
+    Route::get('/csrf-token', function () {
+        return response()->json(['csrf_token' => csrf_token()]);
+    })->name('app.csrf-token');
+
     // Stage 8 Mobile Navigation & Command Center
     Route::get('/home', [MobileHomeController::class, 'index'])->name('app.home');
     Route::get('/more', [MobileHomeController::class, 'more'])->name('app.more');

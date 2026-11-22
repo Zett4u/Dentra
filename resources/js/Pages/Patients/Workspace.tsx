@@ -121,14 +121,18 @@ export default function Workspace({
         if (initialPermissions) return initialPermissions;
         const caps = page.props.capabilities || {};
         const act = (effectiveAccess?.actions || {}) as Record<string, boolean | undefined>;
+        const isSoloPracticeAdmin = Boolean(
+            (effectiveAccess?.is_admin || page.props.tenant?.role === 'admin' || page.props.tenant?.role === 'org_owner') &&
+            (effectiveAccess?.operations_mode === 'solo_practice' || page.props.tenant?.operations_mode === 'solo_practice')
+        );
         return {
             canViewPatients: Boolean(caps['patients.view'] || act.patients_view),
             canCreatePatient: Boolean(caps['patients.create'] || act.patients_create),
             canEditPatient: Boolean(caps['patients.edit'] || act.patients_edit),
-            canViewMedicalAlerts: Boolean(caps['clinical_records.read_limited'] || caps['clinical_records.read'] || act.clinical_read),
-            canEditMedicalAlerts: Boolean(caps['clinical_records.write'] || act.clinical_write),
+            canViewMedicalAlerts: Boolean(caps['clinical_records.read_limited'] || caps['clinical_records.read'] || act.clinical_read || isSoloPracticeAdmin),
+            canEditMedicalAlerts: Boolean(caps['clinical_records.write'] || act.clinical_write || isSoloPracticeAdmin),
         };
-    }, [initialPermissions, page.props.capabilities, effectiveAccess]);
+    }, [initialPermissions, page.props.capabilities, effectiveAccess, page.props.tenant]);
 
     // Modals & Drawer States
     const [isEditDrawerOpen, setIsEditDrawerOpen] = useState(false);
@@ -284,10 +288,10 @@ export default function Workspace({
     const tabs: Array<{ id: WorkspaceTabId; label: string; icon: string; count?: number }> = [
         { id: 'overview', label: 'Overview', icon: 'bi-grid-1x2' },
         { id: 'appointments', label: 'Appointments', icon: 'bi-calendar-week', count: patient.appointments?.length },
-        { id: 'package', label: 'Treatment Package', icon: 'bi-box-seam' },
-        { id: 'ledger', label: 'Treatment', icon: 'bi-card-checklist', count: patient.index_card?.length },
-        { id: 'billing', label: 'Billing & Invoices', icon: 'bi-receipt', count: patient.billing?.length },
-        { id: 'timeline', label: 'Timeline & Activity', icon: 'bi-clock-history' },
+        { id: 'package', label: 'Packages', icon: 'bi-box-seam' },
+        { id: 'ledger', label: 'Workspace', icon: 'bi-activity', count: patient.index_card?.length },
+        { id: 'billing', label: 'Billing', icon: 'bi-receipt', count: patient.billing?.length },
+        { id: 'timeline', label: 'History', icon: 'bi-clock-history' },
     ];
 
     return (
@@ -665,25 +669,34 @@ export default function Workspace({
                         <span>Appointment</span>
                     </button>
 
-                    {/* 2. Enter Payment */}
-                    <button
-                        type="button"
-                        id="dockEnterPaymentBtn"
-                        data-testid="dock-btn-enter-payment"
-                        disabled={isReadOnly}
-                        onClick={() => {
-                            if (patient.active_package) {
-                                handleSwitchTab('package');
-                            } else {
-                                handleSwitchTab('billing');
-                            }
-                        }}
-                        className="inline-flex h-8.5 items-center justify-center gap-1.5 px-3 sm:px-3.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs shrink-0 transition-colors cursor-pointer disabled:opacity-40"
-                        title="Enter payment for treatment package or invoices"
-                    >
-                        <i className="bi bi-cash text-xs" aria-hidden="true" />
-                        <span>Enter Payment</span>
-                    </button>
+                    {/* 2. Package Action: Add Package if no active package, Enter Payment if active package exists */}
+                    {!patient.active_package ? (
+                        <button
+                            type="button"
+                            id="dockAddPackageBtn"
+                            data-testid="dock-btn-add-package"
+                            disabled={isReadOnly}
+                            onClick={() => handleSwitchTab('package')}
+                            className="inline-flex h-8.5 items-center justify-center gap-1.5 px-3 sm:px-3.5 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs shrink-0 transition-colors cursor-pointer disabled:opacity-40"
+                            title="Add clinic treatment package"
+                        >
+                            <i className="bi bi-box-seam text-xs" aria-hidden="true" />
+                            <span>Add Package</span>
+                        </button>
+                    ) : (
+                        <button
+                            type="button"
+                            id="dockEnterPaymentBtn"
+                            data-testid="dock-btn-enter-payment"
+                            disabled={isReadOnly}
+                            onClick={() => handleSwitchTab('package')}
+                            className="inline-flex h-8.5 items-center justify-center gap-1.5 px-3 sm:px-3.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs shrink-0 transition-colors cursor-pointer disabled:opacity-40"
+                            title="Enter payment for treatment package installment"
+                        >
+                            <i className="bi bi-cash-stack text-xs" aria-hidden="true" />
+                            <span>Enter Payment</span>
+                        </button>
+                    )}
 
                     {/* 3. Edit */}
                     <button

@@ -1,6 +1,7 @@
+import './bootstrap';
 import '../css/app.css';
 import { Component, type ErrorInfo, type ReactNode } from 'react';
-import { createInertiaApp } from '@inertiajs/react';
+import { createInertiaApp, router } from '@inertiajs/react';
 import { createRoot } from 'react-dom/client';
 
 const appName = import.meta.env.VITE_APP_NAME || 'DENTRA Clinical Platform';
@@ -81,6 +82,17 @@ createInertiaApp({
         return await loader();
     },
     setup({ el, App, props }) {
+        if (typeof window !== 'undefined') {
+            const initialToken = (props.initialPage.props as any)?.csrf_token;
+            if (initialToken) {
+                (window as any).__dentra_csrf_token = initialToken;
+                const meta = document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement | null;
+                if (meta) {
+                    meta.content = initialToken;
+                }
+            }
+        }
+
         createRoot(el).render(
             <AppErrorBoundary>
                 <App {...props} />
@@ -92,4 +104,20 @@ createInertiaApp({
         showSpinner: false,
     },
 });
+
+if (typeof window !== 'undefined') {
+    router.on('navigate', (event) => {
+        const token = (event.detail.page.props as any)?.csrf_token;
+        if (token && typeof document !== 'undefined') {
+            (window as any).__dentra_csrf_token = token;
+            let meta = document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement | null;
+            if (!meta) {
+                meta = document.createElement('meta');
+                meta.name = 'csrf-token';
+                document.head.appendChild(meta);
+            }
+            meta.content = token;
+        }
+    });
+}
 

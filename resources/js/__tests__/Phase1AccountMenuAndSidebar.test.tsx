@@ -287,7 +287,7 @@ describe('Phase 1: Account Menu, Profile Management & Premium Sidebar Suite', ()
             );
 
             // Check staff management icon is bi-people (outline, not bi-people-fill)
-            const staffLink = container.querySelector('a[data-sidebar-id="admin-team"]');
+            const staffLink = container.querySelector('a[data-sidebar-id="admin-workforce"]') || container.querySelector('a[data-sidebar-id="admin-team"]');
             expect(staffLink?.querySelector('.bi-people')).not.toBeNull();
             expect(staffLink?.querySelector('.bi-people-fill')).toBeNull();
 

@@ -77,4 +77,54 @@ describe('ExpandableSearchBar Component (Lightswind UI Animation)', () => {
         fireEvent.keyDown(window, { key: 'Escape' });
         expect(handleChange).toHaveBeenCalledWith('');
     });
+
+    it('supports universal non-collapsible mode for other panels', () => {
+        const handleChange = vi.fn();
+        const handleClear = vi.fn();
+        const handleSubmit = vi.fn();
+
+        render(
+            <ExpandableSearchBar
+                id="universal-search"
+                testId="universal-input"
+                clearTestId="universal-clear"
+                placeholder="Search patients, chart #..."
+                inputAriaLabel="Search patient directory"
+                clearAriaLabel="Clear patient search"
+                value="Cruz"
+                onChange={handleChange}
+                onClear={handleClear}
+                onSubmit={handleSubmit}
+                collapsible={false}
+                fullWidth
+            />
+        );
+
+        const input = screen.getByTestId('universal-input');
+        expect(input).toBeInTheDocument();
+        expect(input).toHaveAttribute('aria-label', 'Search patient directory');
+        expect(input).toHaveValue('Cruz');
+
+        const clearBtn = screen.getByTestId('universal-clear');
+        expect(clearBtn).toBeInTheDocument();
+        expect(clearBtn).toHaveAttribute('aria-label', 'Clear patient search');
+
+        fireEvent.click(clearBtn);
+        expect(handleChange).toHaveBeenCalledWith('');
+        expect(handleClear).toHaveBeenCalledTimes(1);
+    });
+
+    it('respects disabled state in universal mode', () => {
+        render(
+            <ExpandableSearchBar
+                testId="disabled-input"
+                placeholder="Search disabled..."
+                collapsible={false}
+                disabled
+            />
+        );
+
+        const input = screen.getByTestId('disabled-input');
+        expect(input).toBeDisabled();
+    });
 });

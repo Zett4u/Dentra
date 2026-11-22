@@ -4,7 +4,8 @@ import axios from 'axios';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { Modal, ConfirmModal } from '@/Components/ui/Modal';
 import { AlertBanner } from '@/Components/ui/StateFeedback';
-import type { SharedInertiaProps } from '@/types/inertia';
+import { Activity, User, History, Receipt, Package } from 'lucide-react';
+import type { SharedInertiaProps, PatientProfileRecord, PatientProfileBillingRow } from '@/types/inertia';
 import { extractAxiosError } from '@/lib/httpErrors';
 import { formatPeso } from '@/lib/formatPeso';
 import { PatientEncounterHeader, EncounterPatient, EncounterVisit } from '@/Components/Clinical/PatientEncounterHeader';
@@ -18,6 +19,7 @@ import type { OdontogramPayload } from '@/Components/Clinical/Odontogram/Odontog
 import { CompleteVisitModal } from '@/Components/Clinical/CompleteVisitModal';
 import { VisitReceiptModal } from '@/Components/Clinical/VisitReceiptModal';
 import PatientPackageTab from '@/Components/Clinical/PatientPackageTab';
+import { BillingTab } from '@/Pages/Patients/Components/Tabs/BillingTab';
 
 interface PatientHistoryPastVisit {
     id: number;
@@ -133,6 +135,14 @@ interface EncounterPayload {
     };
     odontogram?: OdontogramPayload;
     patient_history?: PatientHistoryPayload;
+    billing?: PatientProfileBillingRow[];
+    billing_totals?: {
+        subtotal: number;
+        discount: number;
+        total: number;
+        paid: number;
+        balance_due: number;
+    };
 }
 
 interface WorkspaceProps {
@@ -141,6 +151,18 @@ interface WorkspaceProps {
 
 export default function Workspace({ encounter }: WorkspaceProps) {
     const { visit, patient, treating_doctor, scheduled_doctor, queue_ticket, clinical_note, attachments, ledger } = encounter;
+
+    const billingPatient = {
+        ...patient,
+        billing: patient.billing || encounter.billing || [],
+        billing_totals: patient.billing_totals || encounter.billing_totals || {
+            subtotal: 0,
+            discount: 0,
+            total: 0,
+            paid: 0,
+            balance_due: 0,
+        },
+    } as unknown as PatientProfileRecord;
     const initialUrlTab = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('tab') : null;
     const resolvedInitialTab = initialUrlTab && ['clinical', 'overview', 'timeline', 'billing', 'packages'].includes(initialUrlTab)
         ? (initialUrlTab as 'clinical' | 'overview' | 'timeline' | 'billing' | 'packages')
@@ -200,6 +222,17 @@ export default function Workspace({ encounter }: WorkspaceProps) {
     const clinicalNoteDraftRef = useRef<ClinicalNoteData>(clinicalNoteDraft);
     const latestLedgerRowsRef = useRef<TreatmentLedgerRow[]>(latestLedgerRows);
 
+    const overviewNetBilled = currentBalance?.lifetime_net ?? (currentBalance?.lifetime_fee ?? 0);
+    const overviewTotalPaid = currentBalance?.lifetime_paid ?? 0;
+    const overviewClinicalBalance = currentBalance?.running_balance ?? 0;
+    const overviewPackageBalance = patientPackage?.remaining_balance ?? 0;
+    const overviewTotalOutstanding = overviewClinicalBalance + overviewPackageBalance;
+
+    const pkgProgressPercent =
+        patientPackage && (Number(patientPackage.total_payable) || 0) > 0
+            ? Math.min(100, Math.round(((Number(patientPackage.amount_paid) || 0) / Number(patientPackage.total_payable)) * 100))
+            : 0;
+
     hasUnsavedChangesRef.current = hasUnsavedChanges;
     clinicalNoteDraftRef.current = clinicalNoteDraft;
     latestLedgerRowsRef.current = latestLedgerRows;
@@ -253,6 +286,8 @@ export default function Workspace({ encounter }: WorkspaceProps) {
         setIsCompleteModalOpen(false);
         if (result.show_receipt) {
             setIsReceiptModalOpen(true);
+        } else {
+            router.visit('/app/dcc?auto_call=1');
         }
     }, []);
 
@@ -557,23 +592,23 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                 {/* Clinical Safety & Medical Alerts Banner */}
                 <div
                     data-testid="cw-medical-alerts-banner"
-                    className={`border-b ${(patientState.allergies && patientState.allergies.length > 0) ||
+                    className={`border-b transition-colors ${(patientState.allergies && patientState.allergies.length > 0) ||
                         (patientState.medical_alerts && patientState.medical_alerts.length > 0)
                         ? 'bg-rose-50 border-rose-200'
-                        : 'bg-slate-50 border-slate-200'
+                        : 'bg-slate-50/90 border-slate-200'
                         }`}
                 >
-                    <div className="w-full max-w-full px-4 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-bold uppercase tracking-wider text-slate-700">
+                    <div className="w-full max-w-full px-3.5 sm:px-6 lg:px-8 py-1.5 sm:py-2 flex items-center justify-between gap-2 text-xs">
+                        <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                            <span className="font-bold uppercase tracking-wider text-slate-700 text-[10px] sm:text-xs shrink-0">
                                 Clinical Alerts:
                             </span>
                             {patientState.allergies && patientState.allergies.length > 0 && (
-                                <div className="inline-flex flex-wrap items-center gap-1">
+                                <div className="inline-flex items-center gap-1 overflow-x-auto dentra-scrollbar-hidden py-0.5">
                                     {patientState.allergies.map((allergy, idx) => (
                                         <span
                                             key={`allergy-${idx}`}
-                                            className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-300 font-bold text-[11px]"
+                                            className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-300 font-bold text-[11px] shrink-0 whitespace-nowrap"
                                         >
                                             Allergy: {allergy}
                                         </span>
@@ -581,11 +616,11 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                 </div>
                             )}
                             {patientState.medical_alerts && patientState.medical_alerts.length > 0 && (
-                                <div className="inline-flex flex-wrap items-center gap-1">
+                                <div className="inline-flex items-center gap-1 overflow-x-auto dentra-scrollbar-hidden py-0.5">
                                     {patientState.medical_alerts.map((alertItem, idx) => (
                                         <span
                                             key={`alert-${idx}`}
-                                            className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 font-bold text-[11px]"
+                                            className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 font-bold text-[11px] shrink-0 whitespace-nowrap"
                                         >
                                             Alert: {alertItem}
                                         </span>
@@ -594,99 +629,119 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                             )}
                             {(!patientState.allergies || patientState.allergies.length === 0) &&
                                 (!patientState.medical_alerts || patientState.medical_alerts.length === 0) && (
-                                    <span className="text-slate-500">
-                                        No allergies or medical alerts recorded for this patient.
+                                    <span className="text-slate-500 truncate text-[11px] sm:text-xs">
+                                        <span className="hidden sm:inline">No allergies or medical alerts recorded for this patient.</span>
+                                        <span className="sm:hidden">None recorded</span>
                                     </span>
                                 )}
                         </div>
                         <button
                             type="button"
                             onClick={() => setActiveTab('overview')}
-                            className="text-blue-700 hover:text-blue-900 font-semibold hover:underline cursor-pointer"
+                            className="text-blue-700 hover:text-blue-900 font-semibold text-[11px] sm:text-xs whitespace-nowrap shrink-0 hover:underline cursor-pointer ml-auto"
                         >
-                            Update Safety Alerts &rarr;
+                            Update<span className="hidden sm:inline"> Safety Alerts</span> &rarr;
                         </button>
                     </div>
                 </div>
 
-                {/* 2. Workspace Navigation Tabs (Mirrors Legacy V1 Tabs) */}
+                {/* 2. Workspace Navigation Tabs (Mobile Segmented Rail & Desktop Underline) */}
                 <div className="bg-white border-b border-slate-200">
-                    <div className="w-full max-w-full px-4 sm:px-6 lg:px-8">
-                        <nav className="flex space-x-4 sm:space-x-6 overflow-x-auto pb-1 sm:pb-0" aria-label="Tabs">
+                    <div className="w-full max-w-full px-3 sm:px-6 lg:px-8">
+                        <nav
+                            role="tablist"
+                            aria-label="Encounter Navigation Tabs"
+                            className="flex items-center p-1 md:p-0 my-1.5 md:my-0 bg-slate-100/80 md:bg-transparent rounded-xl md:rounded-none space-x-1 md:space-x-6 overflow-x-auto dentra-scrollbar-hidden"
+                        >
                             <button
                                 type="button"
+                                role="tab"
+                                id="tab-clinical"
+                                aria-selected={activeTab === 'clinical'}
+                                aria-controls="panel-clinical"
+                                aria-label="Workspace"
                                 data-testid="cw-tab-clinical"
                                 onClick={() => setActiveTab('clinical')}
-                                className={`py-3 px-1 border-b-2 font-bold text-xs inline-flex items-center gap-2 shrink-0 whitespace-nowrap min-h-[44px] transition-colors cursor-pointer ${activeTab === 'clinical'
-                                    ? 'border-[#0d9488] text-[#122a50]'
-                                    : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300'
+                                className={`inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap min-h-[36px] md:min-h-[44px] text-xs font-bold transition-all cursor-pointer ${activeTab === 'clinical'
+                                    ? 'bg-[#122a50] text-white shadow-2xs rounded-lg px-3 py-1.5 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-[#0d9488] md:text-[#122a50] md:shadow-none'
+                                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 rounded-lg px-3 py-1.5 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-transparent md:text-slate-500 md:hover:text-slate-700 md:hover:border-slate-300 md:hover:bg-transparent'
                                     }`}
                             >
-                                <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z" />
-                                </svg>
-                                <span>Clinical Workspace</span>
+                                <Activity className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                <span>Workspace</span>
                             </button>
 
                             <button
                                 type="button"
+                                role="tab"
+                                id="tab-overview"
+                                aria-selected={activeTab === 'overview'}
+                                aria-controls="panel-overview"
+                                aria-label="Overview"
                                 data-testid="cw-tab-overview"
                                 onClick={() => setActiveTab('overview')}
-                                className={`py-3 px-1 border-b-2 font-bold text-xs inline-flex items-center gap-2 shrink-0 whitespace-nowrap min-h-[44px] transition-colors cursor-pointer ${activeTab === 'overview'
-                                    ? 'border-[#0d9488] text-[#122a50]'
-                                    : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300'
+                                className={`inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap min-h-[36px] md:min-h-[44px] text-xs font-bold transition-all cursor-pointer ${activeTab === 'overview'
+                                    ? 'bg-[#122a50] text-white shadow-2xs rounded-lg px-3 py-1.5 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-[#0d9488] md:text-[#122a50] md:shadow-none'
+                                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 rounded-lg px-3 py-1.5 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-transparent md:text-slate-500 md:hover:text-slate-700 md:hover:border-slate-300 md:hover:bg-transparent'
                                     }`}
                             >
-                                <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
-                                </svg>
+                                <User className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                                 <span>Overview</span>
                             </button>
 
                             <button
                                 type="button"
+                                role="tab"
+                                id="tab-timeline"
+                                aria-selected={activeTab === 'timeline'}
+                                aria-controls="panel-timeline"
+                                aria-label="History"
                                 data-testid="cw-tab-timeline"
                                 onClick={() => setActiveTab('timeline')}
-                                className={`py-3 px-1 border-b-2 font-bold text-xs inline-flex items-center gap-2 shrink-0 whitespace-nowrap min-h-[44px] transition-colors cursor-pointer ${activeTab === 'timeline'
-                                    ? 'border-[#0d9488] text-[#122a50]'
-                                    : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300'
+                                className={`inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap min-h-[36px] md:min-h-[44px] text-xs font-bold transition-all cursor-pointer ${activeTab === 'timeline'
+                                    ? 'bg-[#122a50] text-white shadow-2xs rounded-lg px-3 py-1.5 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-[#0d9488] md:text-[#122a50] md:shadow-none'
+                                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 rounded-lg px-3 py-1.5 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-transparent md:text-slate-500 md:hover:text-slate-700 md:hover:border-slate-300 md:hover:bg-transparent'
                                     }`}
                             >
-                                <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
-                                </svg>
-                                <span>Timeline & History</span>
+                                <History className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                <span>History</span>
                             </button>
 
                             <button
                                 type="button"
+                                role="tab"
+                                id="tab-billing"
+                                aria-selected={activeTab === 'billing'}
+                                aria-controls="panel-billing"
+                                aria-label="Billing"
                                 data-testid="cw-tab-billing"
                                 onClick={() => setActiveTab('billing')}
-                                className={`py-3 px-1 border-b-2 font-bold text-xs inline-flex items-center gap-2 shrink-0 whitespace-nowrap min-h-[44px] transition-colors cursor-pointer ${activeTab === 'billing'
-                                    ? 'border-[#0d9488] text-[#122a50]'
-                                    : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300'
+                                className={`inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap min-h-[36px] md:min-h-[44px] text-xs font-bold transition-all cursor-pointer ${activeTab === 'billing'
+                                    ? 'bg-[#122a50] text-white shadow-2xs rounded-lg px-3 py-1.5 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-[#0d9488] md:text-[#122a50] md:shadow-none'
+                                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 rounded-lg px-3 py-1.5 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-transparent md:text-slate-500 md:hover:text-slate-700 md:hover:border-slate-300 md:hover:bg-transparent'
                                     }`}
                             >
-                                <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z" />
-                                </svg>
-                                <span>Invoices & Billing</span>
+                                <Receipt className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                <span>Billing</span>
                             </button>
 
                             {canUsePackagesModule && (
                                 <button
                                     type="button"
+                                    role="tab"
+                                    id="tab-packages"
+                                    aria-selected={activeTab === 'packages'}
+                                    aria-controls="panel-packages"
+                                    aria-label="Packages"
                                     data-testid="cw-tab-packages"
                                     onClick={() => setActiveTab('packages')}
-                                    className={`py-3 px-1 border-b-2 font-bold text-xs inline-flex items-center gap-2 shrink-0 whitespace-nowrap min-h-[44px] transition-colors cursor-pointer ${activeTab === 'packages'
-                                        ? 'border-[#0d9488] text-[#122a50]'
-                                        : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300'
+                                    className={`inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap min-h-[36px] md:min-h-[44px] text-xs font-bold transition-all cursor-pointer ${activeTab === 'packages'
+                                        ? 'bg-[#122a50] text-white shadow-2xs rounded-lg px-3 py-1.5 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-[#0d9488] md:text-[#122a50] md:shadow-none'
+                                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 rounded-lg px-3 py-1.5 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-transparent md:text-slate-500 md:hover:text-slate-700 md:hover:border-slate-300 md:hover:bg-transparent'
                                         }`}
                                 >
-                                    <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
-                                    </svg>
-                                    <span>Packages & Installments</span>
+                                    <Package className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                    <span>Packages</span>
                                 </button>
                             )}
                         </nav>
@@ -694,7 +749,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                 </div>
 
                 {/* 3. Main Body */}
-                <div className="w-full max-w-full px-4 sm:px-6 lg:px-8 py-6 flex-1 min-w-0 pb-36">
+                <div className="w-full max-w-full px-4 sm:px-6 lg:px-8 py-6 flex-1 min-w-0 pb-40 md:pb-24">
                     {workspaceActionError && (
                         <div className="mb-4" data-testid="cw-action-error-banner">
                             <AlertBanner
@@ -721,29 +776,29 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                             {/* SECTION 1: DIGITAL INDEX CARD & DENTAL CHART */}
                             <section id="cwDigitalIndexCardContainer" aria-label="Digital Index Card" className="space-y-4">
                                 {/* Four Financial Summaries Strip (Legacy V1 Parity: summary_strip.php) */}
-                                <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4" id="dccSummaryStrip" data-testid="dcc-summary-strip">
-                                    <div className="grid grid-cols-2 md:grid-cols-4 divide-y md:divide-y-0 md:divide-x divide-slate-100 text-center">
-                                        <div className="p-3" data-testid="cw-total-fees">
-                                            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Total Fees</div>
-                                            <div className="text-xl font-bold font-sans tabular-nums tracking-tight text-slate-900" id="cwSummaryTotalFees">
+                                <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-3 sm:p-4" id="dccSummaryStrip" data-testid="dcc-summary-strip">
+                                    <div className="grid grid-cols-2 md:grid-cols-4 gap-2 sm:gap-3 md:gap-0 md:divide-x divide-slate-100 text-center">
+                                        <div className="p-2 sm:p-3 rounded-xl bg-slate-50/70 md:bg-transparent border border-slate-100 md:border-0" data-testid="cw-total-fees">
+                                            <div className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-0.5 truncate">Total Billed</div>
+                                            <div className="text-base sm:text-lg md:text-xl font-bold font-sans tabular-nums tracking-tight text-slate-900 truncate" id="cwSummaryTotalFees">
                                                 {formatPeso(latestVisitTotals.fee)}
                                             </div>
                                         </div>
-                                        <div className="p-3" data-testid="cw-package-discount">
-                                            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Package Discount</div>
-                                            <div className="text-xl font-bold font-sans tabular-nums tracking-tight text-emerald-600" id="cwSummaryPackageDiscount">
+                                        <div className="p-2 sm:p-3 rounded-xl bg-slate-50/70 md:bg-transparent border border-slate-100 md:border-0" data-testid="cw-package-discount">
+                                            <div className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-0.5 truncate">Package Discount</div>
+                                            <div className="text-base sm:text-lg md:text-xl font-bold font-sans tabular-nums tracking-tight text-emerald-600 truncate" id="cwSummaryPackageDiscount">
                                                 {formatPeso(latestVisitTotals.discount)}
                                             </div>
                                         </div>
-                                        <div className="p-3" data-testid="cw-total-paid">
-                                            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Total Paid</div>
-                                            <div className="text-xl font-bold font-sans tabular-nums tracking-tight text-blue-600" id="cwSummaryTotalPaid">
+                                        <div className="p-2 sm:p-3 rounded-xl bg-slate-50/70 md:bg-transparent border border-slate-100 md:border-0" data-testid="cw-total-paid">
+                                            <div className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-0.5 truncate">Total Paid</div>
+                                            <div className="text-base sm:text-lg md:text-xl font-bold font-sans tabular-nums tracking-tight text-blue-600 truncate" id="cwSummaryTotalPaid">
                                                 {formatPeso(latestVisitTotals.paid)}
                                             </div>
                                         </div>
-                                        <div className="p-3" data-testid="cw-today-charges">
-                                            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Today's Charges</div>
-                                            <div className="text-xl font-bold font-sans tabular-nums tracking-tight text-rose-600" id="cwSummaryTodayCharges">
+                                        <div className="p-2 sm:p-3 rounded-xl bg-slate-50/70 md:bg-transparent border border-slate-100 md:border-0" data-testid="cw-today-charges">
+                                            <div className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-0.5 truncate">Balance Due</div>
+                                            <div className="text-base sm:text-lg md:text-xl font-bold font-sans tabular-nums tracking-tight text-rose-600 truncate" id="cwSummaryTodayCharges">
                                                 {formatPeso(latestVisitTotals.net)}
                                             </div>
                                         </div>
@@ -823,7 +878,163 @@ export default function Workspace({ encounter }: WorkspaceProps) {
 
                     {/* TAB 2: Overview */}
                     {activeTab === 'overview' && (
-                        <div className="space-y-6">
+                        <div className="space-y-6" data-testid="cw-overview-tab">
+                            {/* 1. Canonical Financial Metric Cards (5 Cards - 1:1 Parity with Patient Records) */}
+                            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3" data-testid="cw-overview-financial-cards">
+                                <div className="p-3.5 rounded-2xl border border-slate-200 bg-white shadow-2xs">
+                                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">
+                                        Total Billed
+                                    </span>
+                                    <span className="font-bold text-base sm:text-lg text-[#122a50] font-mono block truncate">
+                                        {formatPeso(overviewNetBilled)}
+                                    </span>
+                                    <span className="text-[10px] text-slate-500 mt-0.5 block truncate">
+                                        Lifetime Ledger Fees
+                                    </span>
+                                </div>
+
+                                <div className="p-3.5 rounded-2xl border border-slate-200 bg-white shadow-2xs">
+                                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">
+                                        Total Paid
+                                    </span>
+                                    <span className="font-bold text-base sm:text-lg text-emerald-700 font-mono block truncate">
+                                        {formatPeso(overviewTotalPaid)}
+                                    </span>
+                                    <span className="text-[10px] text-slate-500 mt-0.5 block truncate">
+                                        Payments &amp; Receipts
+                                    </span>
+                                </div>
+
+                                <div className="p-3.5 rounded-2xl border border-slate-200 bg-white shadow-2xs">
+                                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">
+                                        Balance Due
+                                    </span>
+                                    <span className="font-bold text-base sm:text-lg text-amber-700 font-mono block truncate">
+                                        {formatPeso(overviewClinicalBalance)}
+                                    </span>
+                                    <span className="text-[10px] text-slate-500 mt-0.5 block truncate">
+                                        Unpaid Procedures
+                                    </span>
+                                </div>
+
+                                <div className="p-3.5 rounded-2xl border border-slate-200 bg-white shadow-2xs">
+                                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">
+                                        Active Package Due
+                                    </span>
+                                    <span className="font-bold text-base sm:text-lg text-blue-700 font-mono block truncate">
+                                        {formatPeso(overviewPackageBalance)}
+                                    </span>
+                                    <span className="text-[10px] text-slate-500 mt-0.5 block truncate">
+                                        Installments Remaining
+                                    </span>
+                                </div>
+
+                                <div className="col-span-2 sm:col-span-1 p-3.5 rounded-2xl border border-rose-300 bg-rose-50/70 shadow-2xs">
+                                    <span className="text-[10px] font-bold uppercase tracking-wider text-rose-800 block mb-1">
+                                        Total Outstanding
+                                    </span>
+                                    <span className="font-bold text-lg sm:text-xl text-rose-900 font-mono block truncate">
+                                        {formatPeso(overviewTotalOutstanding)}
+                                    </span>
+                                    <span className="text-[10px] text-rose-700 mt-0.5 block truncate font-medium">
+                                        Canonical Deduplicated Total
+                                    </span>
+                                </div>
+                            </div>
+
+                            {/* 2. Active Treatment Package Summary Card (1:1 Parity with Patient Records) */}
+                            <div className="p-5 rounded-2xl border border-slate-200 bg-white shadow-2xs flex flex-col justify-between" data-testid="cw-overview-active-package-card">
+                                <div>
+                                    <div className="flex items-center justify-between gap-2 mb-3">
+                                        <div className="flex items-center gap-2">
+                                            <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center font-bold text-sm">
+                                                <i className="bi bi-box-seam" />
+                                            </div>
+                                            <div>
+                                                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-0">
+                                                    Active Treatment Package
+                                                </h3>
+                                                <p className="font-bold text-sm text-[#122a50] mb-0">
+                                                    {patientPackage?.package_name || 'No Active Package'}
+                                                </p>
+                                            </div>
+                                        </div>
+
+                                        {patientPackage ? (
+                                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                                {patientPackage.status}
+                                            </span>
+                                        ) : (
+                                            !isReadOnly && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handlePackageAction('enroll')}
+                                                    className="text-xs font-bold text-[#354a78] hover:text-[#122a50] hover:underline cursor-pointer"
+                                                >
+                                                    + Enroll in Package
+                                                </button>
+                                            )
+                                        )}
+                                    </div>
+
+                                    {patientPackage ? (
+                                        <div className="space-y-3 pt-1">
+                                            <div>
+                                                <div className="flex items-center justify-between text-xs text-slate-600 mb-1">
+                                                    <span>Payment Progress ({pkgProgressPercent}%)</span>
+                                                    <span className="font-mono font-bold">
+                                                        {formatPeso(patientPackage.amount_paid)} / {formatPeso(patientPackage.total_payable)}
+                                                    </span>
+                                                </div>
+                                                <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
+                                                    <div
+                                                        className="h-full bg-gradient-to-r from-blue-500 to-emerald-500 transition-all duration-300"
+                                                        style={{ width: `${pkgProgressPercent}%` }}
+                                                    />
+                                                </div>
+                                            </div>
+
+                                            <div className="grid grid-cols-2 gap-2 text-xs pt-1">
+                                                <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
+                                                    <span className="text-[10px] text-slate-400 block uppercase">
+                                                        Contract Amount
+                                                    </span>
+                                                    <span className="font-bold text-slate-800 font-mono">
+                                                        {formatPeso((patientPackage as any).contract_amount ?? patientPackage.total_payable)}
+                                                    </span>
+                                                </div>
+                                                <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
+                                                    <span className="text-[10px] text-slate-400 block uppercase">
+                                                        Remaining Balance
+                                                    </span>
+                                                    <span className="font-bold text-rose-700 font-mono">
+                                                        {formatPeso(patientPackage.remaining_balance)}
+                                                    </span>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    ) : (
+                                        <div className="py-4 text-center text-xs text-slate-400">
+                                            <p className="mb-0">Patient does not have an active orthodontic or clinical treatment package.</p>
+                                        </div>
+                                    )}
+                                </div>
+
+                                {patientPackage && (
+                                    <div className="pt-3 border-t border-slate-100 mt-3 flex justify-end">
+                                        <button
+                                            type="button"
+                                            onClick={() => handlePackageAction('payment')}
+                                            className="inline-flex items-center gap-1.5 text-xs font-bold text-[#354a78] hover:text-[#122a50] transition cursor-pointer"
+                                        >
+                                            <span>Open Package Details</span>
+                                            <i className="bi bi-arrow-right" />
+                                        </button>
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* 3. Demographics, Doctor Credentials & Chairside Safety Alerts */}
                             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                                 {/* Demographics & Emergency Contact */}
                                 <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
@@ -1134,68 +1345,13 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                         </div>
                     )}
 
-                    {/* TAB 4: Invoices & Billing */}
+                    {/* TAB 4: Invoices & Billing (1:1 Parity with Patient Records Billing Tab) */}
                     {activeTab === 'billing' && (
-                        <div className="space-y-6">
-                            {/* Running Balance Banner */}
-                            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                                <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
-                                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                                        Lifetime Billed
-                                    </span>
-                                    <div className="mt-1 text-xl font-bold font-sans tabular-nums tracking-tight text-slate-900">
-                                        {formatPeso(currentBalance?.lifetime_net || 0)}
-                                    </div>
-                                    <span className="text-[11px] text-slate-400">Total net clinical fees</span>
-                                </div>
-
-                                <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
-                                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                                        Lifetime Paid
-                                    </span>
-                                    <div className="mt-1 text-xl font-bold font-sans tabular-nums tracking-tight text-emerald-700">
-                                        {formatPeso(currentBalance?.lifetime_paid || 0)}
-                                    </div>
-                                    <span className="text-[11px] text-slate-400">Recorded payments received</span>
-                                </div>
-
-                                <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
-                                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                                        Outstanding Balance
-                                    </span>
-                                    <div className={`mt-1 text-xl font-bold font-sans tabular-nums tracking-tight ${(currentBalance?.running_balance || 0) > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
-                                        {formatPeso(currentBalance?.running_balance || 0)}
-                                    </div>
-                                    <span className="text-[11px] text-slate-400">Current account balance</span>
-                                </div>
-                            </div>
-
-                            {/* Sticky Action Toolbar uses solid white surface */}
-
-                            {/* Treatment Ledger Mirror in Billing Tab */}
-                            <TreatmentLedger
-                                context="dcc"
-                                ref={ledgerRef}
-                                patientId={patient.id}
-                                visitId={currentVisit.id}
-                                patientName={patient.name}
-                                patientReference={patient.chart_number || undefined}
-                                isLocked={isEncounterLocked}
-                                isReadOnly={isReadOnly}
-                                initialRows={latestLedgerRows}
-                                initialVisitTotals={latestVisitTotals}
-                                initialPatientHistory={ledger?.patient_history || []}
-                                initialBalanceSummary={currentBalance}
-                                initialEditLogs={latestEditLogs}
-                                currentDoctor={{ id: treating_doctor.id, name: treating_doctor.name }}
-                                onBalanceUpdated={(summary) => setCurrentBalance(summary)}
-                                onLedgerUpdated={handleLedgerUpdated}
-                                onEditLogsUpdated={setLatestEditLogs}
-                                onDirtyChange={setIsLedgerDirty}
-                                activePackage={patientPackage}
-                                initialProcedureTemplates={ledger?.procedure_templates}
-                            />
-                        </div>
+                        <BillingTab
+                            patient={billingPatient}
+                            isReadOnly={isReadOnly}
+                            onRefreshPatient={() => router.reload({ only: ['encounter'] })}
+                        />
                     )}
 
                     {/* TAB 5: Clinic Packages & Installments (Manual pp. 105–119) */}
@@ -1300,7 +1456,10 @@ export default function Workspace({ encounter }: WorkspaceProps) {
 
                 <VisitReceiptModal
                     isOpen={isReceiptModalOpen}
-                    onClose={() => setIsReceiptModalOpen(false)}
+                    onClose={() => {
+                        setIsReceiptModalOpen(false);
+                        router.visit('/app/dcc?auto_call=1');
+                    }}
                     visitId={currentVisit.id}
                     clinicName={sharedProps.tenant?.name}
                     receipt={completedReceipt}

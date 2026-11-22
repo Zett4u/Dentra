@@ -10,7 +10,10 @@ use App\Domains\Patient\Services\PatientCryptoService;
 use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Models\ClinicalFollowUp;
 use App\Models\ClinicalNote;
+use App\Models\Invoice;
+use App\Models\InvoiceItem;
 use App\Models\LedgerEditLog;
+use App\Models\PaymentTransaction;
 use App\Models\PatientToothRecord;
 use App\Models\PatientVisit;
 use App\Models\User;
@@ -84,7 +87,9 @@ class InitializeClinicalEncounterAction
 
         // Professional Credential Governance:
         // Revoking standing immediately blocks new/in-progress clinical encounters while preserving historical completed encounters.
-        if ($actorRole === 'doctor' && $visit->status !== 'completed') {
+        // In Solo Practice mode, standing requirements are waived (parity with CompleteClinicalEncounterAction).
+        $isSoloPractice = ($effectiveMode === 'solo_practice');
+        if (! $isSoloPractice && $actorRole === 'doctor' && $visit->status !== 'completed') {
             if (! $dentistProfile || ! $dentistProfile->isVerified()) {
                 throw new AccessDeniedHttpException('DOCTOR_CREDENTIALS_REVOKED: Clinical encounters require active, verified professional standing.');
             }
@@ -320,8 +325,70 @@ class InitializeClinicalEncounterAction
             ->with('package')
             ->first();
 
+        // Retrieve formal billing invoices for patient records / DCC billing tab parity
+        $invoices = Invoice::where('tenant_id', $tenantId)
+            ->where('patient_id', $visit->patient_id)
+            ->with(['items', 'payments.recordedBy', 'doctor'])
+            ->orderByDesc('id')
+            ->get();
+
+        $billing = [];
+        foreach ($invoices as $inv) {
+            $sub = round((float) $inv->subtotal, 2);
+            $disc = round((float) $inv->discount_amount, 2);
+            $tot = round((float) $inv->total_amount, 2);
+            $pd = round((float) $inv->amount_paid, 2);
+            $bal = round((float) $inv->balance_due, 2);
+
+            $billing[] = [
+                'id' => (int) $inv->id,
+                'invoice_number' => (string) $inv->invoice_number,
+                'visit_id' => $inv->visit_id ? (int) $inv->visit_id : null,
+                'doctor_name' => $inv->doctor ? User::formatDoctorName($inv->doctor) : null,
+                'invoice_status' => (string) $inv->invoice_status,
+                'payment_status' => (string) $inv->payment_status,
+                'subtotal' => $sub,
+                'discount_amount' => $disc,
+                'total_amount' => $tot,
+                'amount_paid' => $pd,
+                'balance_due' => $bal,
+                'issued_at' => ($inv->finalized_at ?? $inv->created_at)?->format('Y-m-d h:i A') ?? 'N/A',
+                'invoice_url' => '/app/billing/invoices/'.$inv->id,
+                'items' => $inv->items->map(fn (InvoiceItem $item) => [
+                    'id' => (int) $item->id,
+                    'source_type' => (string) $item->source_type,
+                    'source_id' => $item->source_id ? (int) $item->source_id : null,
+                    'service_name_snapshot' => (string) $item->service_name_snapshot,
+                    'tooth_number_snapshot' => $item->tooth_number_snapshot,
+                    'unit_price_snapshot' => round((float) $item->unit_price_snapshot, 2),
+                    'quantity' => (int) $item->quantity,
+                    'discount_amount' => round((float) $item->discount_amount, 2),
+                    'line_total' => round((float) $item->line_total, 2),
+                ])->values()->all(),
+                'payments' => $inv->payments->map(fn (PaymentTransaction $tx) => [
+                    'id' => (int) $tx->id,
+                    'payment_number' => (string) $tx->payment_number,
+                    'action' => (string) $tx->action,
+                    'payment_method' => (string) $tx->payment_method,
+                    'amount' => round((float) $tx->amount, 2),
+                    'payment_date' => $tx->payment_date?->format('Y-m-d h:i A') ?? 'N/A',
+                    'recorded_by' => $tx->recordedBy?->name ?? 'Staff',
+                ])->values()->all(),
+            ];
+        }
+
+        $billingTotals = [
+            'subtotal' => round($invoices->whereNotIn('invoice_status', ['void', 'voided'])->sum('subtotal'), 2),
+            'discount' => round($invoices->whereNotIn('invoice_status', ['void', 'voided'])->sum('discount_amount'), 2),
+            'total' => round($invoices->whereNotIn('invoice_status', ['void', 'voided'])->sum('total_amount'), 2),
+            'paid' => round($invoices->whereNotIn('invoice_status', ['void', 'voided'])->sum('amount_paid'), 2),
+            'balance_due' => round($invoices->whereNotIn('invoice_status', ['void', 'voided'])->sum('balance_due'), 2),
+        ];
+
         return [
             'default_clinical_chart' => $defaultClinicalChart,
+            'billing' => $billing,
+            'billing_totals' => $billingTotals,
             'active_package' => $activePackage ? [
                 'id' => (int) $activePackage->id,
                 'package_name' => $activePackage->package?->package_name ?? 'Treatment Package',
@@ -366,6 +433,8 @@ class InitializeClinicalEncounterAction
                 'allergies_text' => $allergiesText,
                 'medical_alerts_text' => $medicalAlertsText,
                 'medical_alerts_updated_at' => $visit->patient?->medical_alerts_updated_at?->toIso8601String(),
+                'billing' => $billing,
+                'billing_totals' => $billingTotals,
             ],
             'treating_doctor' => [
                 'id' => $visit->treatingDoctor?->id ?? $visit->treating_doctor_id,

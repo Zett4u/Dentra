@@ -170,8 +170,17 @@ class ClinicalAttachmentController extends Controller
 
         $actor = $request->user();
         $capabilityResolver = app(CapabilityResolver::class);
+
+        $tenantOperationsMode = $tenantContext->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'solo_practice';
+        $branchOperationsMode = $branchContext->getOperationsMode() ?? Branch::withoutGlobalScopes()->find($branchId)?->operations_mode ?? 'inherited';
+        $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
+        $isSoloPractice = ($effectiveMode === 'solo_practice');
+        $actorRole = $tenantContext->getRole() ?: $actor->role;
+        $isSoloPracticeAdmin = $isSoloPractice && in_array($actorRole, ['org_owner', 'admin', 'branch_admin'], true);
+
         $canRead = $actor && (
-            $capabilityResolver->can($actor, 'clinical_records.read', $tenantContext, $branchContext)
+            $isSoloPracticeAdmin
+            || $capabilityResolver->can($actor, 'clinical_records.read', $tenantContext, $branchContext)
             || ($actor->isVerifiedDentist($tenantId) && (! ($branchContext->isOrgAdminBypass() ?? false)))
         );
 
@@ -304,7 +313,15 @@ class ClinicalAttachmentController extends Controller
         }
 
         $actor = $request->user();
-        if (! $actor || ! $actor->isVerifiedDentist($tenantId)) {
+
+        $tenantOperationsMode = $tenantContext->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'solo_practice';
+        $branchOperationsMode = $branchContext->getOperationsMode() ?? Branch::withoutGlobalScopes()->find($branchId)?->operations_mode ?? 'inherited';
+        $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
+        $isSoloPractice = ($effectiveMode === 'solo_practice');
+        $actorRole = $tenantContext->getRole() ?: $actor->role;
+        $isSoloPracticeAdmin = $isSoloPractice && in_array($actorRole, ['org_owner', 'admin', 'branch_admin'], true);
+
+        if (! $isSoloPracticeAdmin && (! $actor || ! $actor->isVerifiedDentist($tenantId))) {
             abort(403, "UNAUTHORIZED_CLINICAL_ATTACHMENT: Only a verified dentist may {$verb} clinical attachments.");
         }
 

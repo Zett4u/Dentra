@@ -1,0 +1,338 @@
+import React from 'react';
+import { describe, it, expect, vi } from 'vitest';
+import { render, screen, fireEvent } from '@testing-library/react';
+import { TreatmentLedger, TreatmentLedgerRow } from '@/Components/Clinical/TreatmentLedger';
+import Workspace from '@/Pages/Clinical/Workspace';
+
+vi.mock('@inertiajs/react', () => ({
+    Head: ({ title }: any) => <title>{title}</title>,
+    Link: ({ children, href, ...rest }: any) => <a href={href} {...rest}>{children}</a>,
+    usePage: () => ({
+        url: '/app/clinical/encounters/19',
+        props: {
+            auth: {
+                user: { id: 1, name: 'Dr. Victoria Dominguez', role: 'dentist', permissions: [] },
+            },
+            branch: { id: 1, name: 'Main Branch' },
+            active_modules: ['packages'],
+        },
+    }),
+    router: {
+        get: vi.fn(),
+        post: vi.fn(),
+        put: vi.fn(),
+        delete: vi.fn(),
+        reload: vi.fn(),
+    },
+}));
+
+vi.mock('@/Components/ui/AppShellLayout', () => ({
+    AppShellLayout: ({ children }: any) => <div data-testid="app-shell-layout">{children}</div>,
+}));
+
+vi.mock('@/Components/Clinical/NotesAndDocsPanel', () => ({
+    NotesAndDocsPanel: React.forwardRef((_props: any, _ref: any) => (
+        <div data-testid="notes-and-docs-panel">Notes & Docs Panel</div>
+    )),
+}));
+
+describe('Mobile Clinical Workspace Refinements', () => {
+    const mockRow: TreatmentLedgerRow = {
+        id: 101,
+        visit_id: 19,
+        ledger_date: '2026-11-22',
+        tdy: true,
+        tooth_number: '16',
+        finding: 'Composite Restoration (Posterior)',
+        remarks: 'Class II MO cavity filled with composite resin',
+        status: 'in_progress',
+        fee: 2500,
+        discount_amount: 500,
+        paid_amount: 1000,
+        doctor_id: 1,
+        doctor_name: 'Dr. Victoria Dominguez',
+        sort_order: 0,
+    };
+
+    const mockEncounter: any = {
+        visit: {
+            id: 19,
+            tenant_id: 1,
+            branch_id: 1,
+            status: 'open',
+            visit_type: 'walk_in',
+            started_at: '2026-11-22T08:00:00Z',
+            completed_at: null,
+            chief_complaint: 'Tooth pain',
+            notes: null,
+        },
+        patient: {
+            id: 10,
+            name: 'Maria Santos',
+            first_name: 'Maria',
+            last_name: 'Santos',
+            chart_number: 'CHR-2026-001',
+            date_of_birth: '1995-05-15',
+            gender: 'female',
+            contact_number: '09171234567',
+            emergency_contact: 'Juan Santos',
+            allergies: [],
+            medical_alerts: [],
+        },
+        treating_doctor: {
+            id: 1,
+            name: 'Dr. Victoria Dominguez',
+            email: 'victoria@example.com',
+        },
+        scheduled_doctor: {
+            id: 1,
+            name: 'Dr. Victoria Dominguez',
+            email: 'victoria@example.com',
+        },
+        queue_ticket: {
+            id: 101,
+            queue_code: 'Q-001',
+            ticket_number: 1,
+            status: 'serving',
+            is_walk_in: true,
+            checkin_time: '2026-11-22T08:00:00Z',
+        },
+        appointment: null,
+        clinical_note: {
+            id: 1,
+            subjective: '',
+            objective: '',
+            assessment: '',
+            plan: '',
+            is_locked: false,
+            locked_at: null,
+            version: 1,
+            amendments: [],
+        },
+        attachments: [],
+        ledger: {
+            rows: [mockRow],
+            patient_history: [],
+            patient_balance_summary: {
+                total_billed: 2000,
+                total_paid: 1000,
+                outstanding_balance: 1000,
+            },
+        },
+    };
+
+    it('renders segmented encounter navigation tabs with accessible mobile labels and handles switching', () => {
+        render(<Workspace encounter={mockEncounter} />);
+
+        const nav = screen.getByRole('tablist', { name: /Encounter Navigation Tabs/i });
+        expect(nav).toBeInTheDocument();
+
+        // Check tabs exist
+        const clinicalTab = screen.getByTestId('cw-tab-clinical');
+        const overviewTab = screen.getByTestId('cw-tab-overview');
+        const timelineTab = screen.getByTestId('cw-tab-timeline');
+        const billingTab = screen.getByTestId('cw-tab-billing');
+
+        expect(clinicalTab).toBeInTheDocument();
+        expect(overviewTab).toBeInTheDocument();
+        expect(timelineTab).toBeInTheDocument();
+        expect(billingTab).toBeInTheDocument();
+
+        // Verify standardized labels are accessible
+        expect(clinicalTab).toHaveTextContent('Workspace');
+        expect(timelineTab).toHaveTextContent('History');
+
+        // Initially on clinical tab
+        expect(clinicalTab).toHaveAttribute('aria-selected', 'true');
+        expect(screen.getByTestId('patient-record-treatment-ledger')).toBeInTheDocument();
+
+        // Switch to overview tab
+        fireEvent.click(overviewTab);
+        expect(overviewTab).toHaveAttribute('aria-selected', 'true');
+        expect(clinicalTab).toHaveAttribute('aria-selected', 'false');
+        expect(screen.getByText('Patient Demographic & Contact Details')).toBeInTheDocument();
+
+        // Switch to timeline & history tab
+        fireEvent.click(timelineTab);
+        expect(timelineTab).toHaveAttribute('aria-selected', 'true');
+    });
+
+    it('renders single-line high-density collapsed mobile clinical record and expands to full details', () => {
+        render(
+            <TreatmentLedger
+                context="dcc"
+                patientId={10}
+                visitId={19}
+                patientName="Maria Santos"
+                patientReference="CHR-2026-001"
+                initialRows={[mockRow]}
+                currentDoctor={{ id: 1, name: 'Dr. Victoria Dominguez' }}
+            />
+        );
+
+        // 1. Verify single-line collapsed mobile record row
+        const toggleBtn = screen.getByTestId('ledger-mobile-toggle-0');
+        expect(toggleBtn).toBeInTheDocument();
+        expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
+
+        // Check key elements are present in the row
+        expect(toggleBtn).toHaveTextContent('2026-11-22');
+        expect(toggleBtn).toHaveTextContent('Tdy');
+        expect(toggleBtn).toHaveTextContent('T#16');
+        expect(toggleBtn).toHaveTextContent('Composite Restoration (Posterior)');
+        // Balance = (2500 - 500) - 1000 = 1000
+        expect(toggleBtn).toHaveTextContent('₱1,000.00');
+
+        // 2. Expand the mobile row
+        fireEvent.click(toggleBtn);
+        expect(toggleBtn).toHaveAttribute('aria-expanded', 'true');
+
+        // Verify expanded clinical and financial details
+        expect(screen.getByText('Attending Dentist:')).toBeInTheDocument();
+        expect(screen.getByText('Gross Fee')).toBeInTheDocument();
+        expect(screen.getByText('Net Total')).toBeInTheDocument();
+        expect(screen.getByText('Balance Due')).toBeInTheDocument();
+        expect(screen.getByTestId('btn-mobile-edit-row-0')).toBeInTheDocument();
+        expect(screen.getByTestId('btn-mobile-audit-row-0')).toBeInTheDocument();
+        expect(screen.getByTestId('btn-mobile-delete-row-0')).toBeInTheDocument();
+
+        // 3. Switch to edit mode
+        fireEvent.click(screen.getByTestId('btn-mobile-edit-row-0'));
+        expect(screen.getByText('Edit Treatment Entry')).toBeInTheDocument();
+        expect(screen.getByTestId('mobile-row-tdy-0')).toBeChecked();
+        expect(screen.getByPlaceholderText('Procedure description...')).toHaveValue('Composite Restoration (Posterior)');
+        expect(screen.getByPlaceholderText('Tooth #')).toHaveValue('16');
+        expect(screen.getByText('Done Editing')).toBeInTheDocument();
+
+        // Finish editing
+        fireEvent.click(screen.getByText('Done Editing'));
+        expect(screen.queryByText('Edit Treatment Entry')).toBeNull();
+    });
+
+    it('toggles compact collapsible DCC / Treatment Ledger section on mobile', () => {
+        render(
+            <TreatmentLedger
+                context="dcc"
+                patientId={10}
+                visitId={19}
+                patientName="Maria Santos"
+                patientReference="CHR-2026-001"
+                initialRows={[mockRow]}
+                currentDoctor={{ id: 1, name: 'Dr. Victoria Dominguez' }}
+            />
+        );
+
+        // Verify mobile collapsible trigger
+        const collapseTrigger = screen.getByTestId('ledger-mobile-collapse-trigger');
+        expect(collapseTrigger).toBeInTheDocument();
+        expect(collapseTrigger).toHaveAttribute('aria-expanded', 'true');
+        expect(collapseTrigger).toHaveTextContent('DCC / Treatment Ledger');
+        expect(collapseTrigger).toHaveTextContent('1 record');
+        expect(collapseTrigger).toHaveTextContent('Bal: ₱1,000.00');
+
+        const mobileCardsList = screen.getByTestId('ledger-mobile-cards-list');
+        expect(mobileCardsList).not.toHaveClass('hidden');
+
+        // Click to collapse
+        fireEvent.click(collapseTrigger);
+        expect(collapseTrigger).toHaveAttribute('aria-expanded', 'false');
+        expect(mobileCardsList).toHaveClass('hidden');
+
+        // Click to re-expand
+        fireEvent.click(collapseTrigger);
+        expect(collapseTrigger).toHaveAttribute('aria-expanded', 'true');
+        expect(mobileCardsList).not.toHaveClass('hidden');
+    });
+
+    it('renders Billing tab in DCC workspace using BillingTab with invoices and financial summary in 1:1 parity with patient profile', () => {
+        const mockEncounter: any = {
+            visit: {
+                id: 19,
+                tenant_id: 1,
+                branch_id: 1,
+                status: 'open',
+                visit_type: 'consultation',
+                started_at: null,
+                completed_at: null,
+                chief_complaint: 'Routine Checkup',
+                notes: null,
+            },
+            patient: {
+                id: 10,
+                name: 'Maria Santos',
+                first_name: 'Maria',
+                last_name: 'Santos',
+                chart_number: 'CHR-2026-001',
+                date_of_birth: '1995-05-15',
+                gender: 'female',
+                contact_number: '09171234567',
+                emergency_contact: 'Juan Santos',
+                billing: [
+                    {
+                        id: 77,
+                        invoice_number: 'INV-20261122-0077',
+                        visit_id: 19,
+                        invoice_status: 'issued',
+                        payment_status: 'partial',
+                        subtotal: 5000,
+                        discount_amount: 500,
+                        total_amount: 4500,
+                        amount_paid: 2000,
+                        balance_due: 2500,
+                        issued_at: '2026-11-22 10:00 AM',
+                        items: [],
+                        payments: [],
+                    },
+                ],
+                billing_totals: {
+                    subtotal: 5000,
+                    discount: 500,
+                    total: 4500,
+                    paid: 2000,
+                    balance_due: 2500,
+                },
+            },
+            treating_doctor: { id: 1, name: 'Dr. Victoria Dominguez', email: 'victoria@clinic.com' },
+            scheduled_doctor: { id: 1, name: 'Dr. Victoria Dominguez', email: 'victoria@clinic.com' },
+            queue_ticket: null,
+            appointment: null,
+            clinical_note: {
+                id: 1,
+                subjective: '',
+                objective: '',
+                assessment: '',
+                plan: '',
+                is_locked: false,
+                locked_at: null,
+                version: 1,
+                amendments: [],
+            },
+            ledger: {
+                rows: [mockRow],
+                visit_totals: { fee: 2500, discount: 500, net: 2000, paid: 1000, balance: 1000 },
+                patient_history: [],
+                patient_balance_summary: {
+                    previous_balance: 0,
+                    lifetime_fee: 2500,
+                    lifetime_discount: 500,
+                    lifetime_net: 2000,
+                    lifetime_paid: 1000,
+                    running_balance: 1000,
+                },
+            },
+        };
+
+        render(<Workspace encounter={mockEncounter} />);
+
+        // Switch to the Billing tab in DCC Workspace
+        const billingTabBtn = screen.getByTestId('cw-tab-billing');
+        fireEvent.click(billingTabBtn);
+
+        // Verify that it renders the BillingTab rather than mirroring the treatment ledger
+        expect(screen.getByTestId('profile-billing-tab')).toBeInTheDocument();
+        expect(screen.getByText('Billing & Formal Invoices')).toBeInTheDocument();
+        expect(screen.getByText('INV-20261122-0077')).toBeInTheDocument();
+        expect(screen.getByText('Total Invoiced')).toBeInTheDocument();
+        expect(screen.getByText('Invoice Balance Due')).toBeInTheDocument();
+    });
+});

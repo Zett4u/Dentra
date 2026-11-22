@@ -144,6 +144,8 @@ export interface StatusBadgeProps {
     size?: StatusBadgeSize;
     /** Renders a compact semantic indicator dot before the label. */
     dot?: boolean;
+    /** Renders a live ping/pulsing animation on the indicator dot. */
+    pulse?: boolean;
     /** Optional bootstrap-icons class (e.g. "bi-check-circle-fill"). */
     icon?: string;
     children?: React.ReactNode;
@@ -161,6 +163,7 @@ export function StatusBadge({
     status,
     size = 'md',
     dot = false,
+    pulse = false,
     icon,
     children,
     className = '',
@@ -178,10 +181,17 @@ export function StatusBadge({
             className={`inline-flex items-center justify-center whitespace-nowrap rounded-full border font-medium leading-none ${SIZE_CLASSES[size]} ${TONE_CLASSES[resolvedTone]} ${className}`}
         >
             {dot && (
-                <span
-                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${DOT_CLASSES[resolvedTone]}`}
-                    aria-hidden="true"
-                />
+                pulse ? (
+                    <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
+                        <span className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${DOT_CLASSES[resolvedTone]}`} />
+                        <span className={`relative inline-flex rounded-full h-2 w-2 ${DOT_CLASSES[resolvedTone]}`} />
+                    </span>
+                ) : (
+                    <span
+                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${DOT_CLASSES[resolvedTone]}`}
+                        aria-hidden="true"
+                    />
+                )
             )}
             {icon && <i className={`bi ${icon} text-[11px] leading-none`} aria-hidden="true" />}
             <span>{content}</span>

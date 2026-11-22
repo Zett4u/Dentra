@@ -167,6 +167,64 @@ describe('TreatmentLedger Shared Refactoring & Parity Tests', () => {
             expect(document.getElementById('cwTreatmentLedgerContainer')).not.toBeNull();
             expect(screen.getByText('QUICK ADD:')).toBeDefined();
         });
+
+        it('renders mobile accordion card with automated dentist display (no input), tdy toggle, paid input, and live calculations', () => {
+            const initialRows: TreatmentLedgerRow[] = [
+                {
+                    id: 501,
+                    ledger_date: '2026-11-22',
+                    tdy: true,
+                    tooth_number: '16',
+                    finding: 'Composite Restoration',
+                    fee: 2500,
+                    discount_amount: 500,
+                    paid_amount: 1000,
+                    doctor_id: 1,
+                    doctor_name: 'Dr. Victoria Dominguez',
+                    status: 'pending',
+                },
+            ];
+
+            render(
+                <TreatmentLedger
+                    visitId={18}
+                    patientName="Carlos Reyes"
+                    initialRows={initialRows}
+                    currentDoctor={mockDoctor}
+                />
+            );
+
+            // Verify mobile card header contains Tdy, Tooth, Doctor text, Net, Paid, Bal
+            const mobileToggle = screen.getByTestId('ledger-mobile-toggle-0');
+            expect(mobileToggle).toBeInTheDocument();
+            expect(mobileToggle).toHaveTextContent('Tdy');
+            expect(mobileToggle).toHaveTextContent('T#16');
+            expect(mobileToggle).toHaveTextContent('Doctor: Dr. Victoria Dominguez');
+            expect(mobileToggle).toHaveTextContent('Net: ₱2,000.00');
+            expect(mobileToggle).toHaveTextContent('Paid: ₱1,000.00');
+            expect(mobileToggle).toHaveTextContent('Bal: ₱1,000.00');
+
+            // Expand mobile card
+            fireEvent.click(mobileToggle);
+            expect(screen.getByTestId('btn-mobile-edit-row-0')).toBeInTheDocument();
+
+            // Click Edit
+            fireEvent.click(screen.getByTestId('btn-mobile-edit-row-0'));
+
+            // Verify NO dentist name <input> exists
+            expect(screen.queryByPlaceholderText('Dr. Name')).toBeNull();
+            // Verify automated dentist is displayed as text
+            expect(screen.getByText('Attending Dentist')).toBeInTheDocument();
+            expect(screen.getAllByText(/Victoria Dominguez/).length).toBeGreaterThan(0);
+
+            // Verify Tdy checkbox exists in edit mode
+            const tdyCheckbox = screen.getByTestId('mobile-row-tdy-0');
+            expect(tdyCheckbox).toBeInTheDocument();
+            expect(tdyCheckbox).toBeChecked();
+
+            // Verify live calculation numbers (Gross: ₱2,500.00, Net Total: ₱2,000.00, Balance: ₱1,000.00)
+            expect(screen.getAllByText('₱2,000.00').length).toBeGreaterThan(0);
+        });
     });
 
     describe('TreatmentLedger in Patient Record Context (context="patient_record")', () => {
@@ -345,6 +403,29 @@ describe('TreatmentLedger Shared Refactoring & Parity Tests', () => {
             await waitFor(() => {
                 expect(mockOnRecordPayment).toHaveBeenCalled();
             });
+        });
+
+        it('allows recording payment on row with outstanding balance in DCC workspace context', async () => {
+            const mockOnRecordPayment = vi.fn().mockResolvedValue({ success: true });
+
+            render(
+                <TreatmentLedger
+                    context="dcc"
+                    patientId={42}
+                    patientName="Juan Dela Cruz"
+                    initialRows={mockRows}
+                    currentDoctor={mockDoctor}
+                    onRecordRowPayment={mockOnRecordPayment}
+                />
+            );
+
+            // Row 101 has balance of 2500 in DCC context
+            const payBtn = screen.getByTestId('ledger-row-payment-btn');
+            expect(payBtn).toBeDefined();
+
+            fireEvent.click(payBtn);
+            expect(screen.getByTestId('modal-ledger-row-payment')).toBeDefined();
+            expect(screen.getByText('Record Procedure Payment')).toBeDefined();
         });
 
         it('opens row-specific audit history modal when clicking the audit button', () => {

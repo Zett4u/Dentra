@@ -2,11 +2,13 @@ import React, { useState } from 'react';
 import axios from 'axios';
 import type { PatientProfileRecord, PatientProfileBillingRow } from '@/types/inertia';
 import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
+import { RowActionMenu, type RowAction } from '@/Components/ui/RowActionMenu';
 import { StatusBadge } from '@/Components/ui/StatusBadge';
 import { Modal } from '@/Components/ui/Modal';
 import { InputField, SelectField } from '@/Components/ui/InputField';
 import { formatPeso } from '@/lib/formatPeso';
 import { extractAxiosError } from '@/lib/httpErrors';
+import { CreditCard, FileText, Mail, Ban } from 'lucide-react';
 
 export interface BillingTabProps {
     patient: PatientProfileRecord;
@@ -236,58 +238,67 @@ export const BillingTab: React.FC<BillingTabProps> = ({
             key: 'actions',
             header: 'Actions',
             kind: 'actions',
+            headerClassName: 'text-center',
+            cellClassName: 'text-center',
             render: (inv) => {
                 const isVoid = inv.invoice_status === 'void' || inv.payment_status === 'void';
-                const hasBalance = inv.balance_due > 0.001;
+                const canPay = !isReadOnly && !isVoid && inv.balance_due > 0.001;
+                const canEmail = !isVoid;
+                const canVoid = !isReadOnly && !isVoid;
+
+                const actions: RowAction[] = [
+                    ...(canPay
+                        ? [
+                              {
+                                  key: 'pay',
+                                  label: 'Record Payment',
+                                  icon: <CreditCard className="h-3.5 w-3.5" />,
+                                  testId: `btn-record-payment-${inv.id}`,
+                                  onSelect: () => handleOpenPaymentModal(inv),
+                              },
+                          ]
+                        : []),
+                    {
+                        key: 'receipt',
+                        label: 'Receipt',
+                        icon: <FileText className="h-3.5 w-3.5" />,
+                        testId: `btn-view-receipt-${inv.id}`,
+                        onSelect: () => setDetailInvoice(inv),
+                    },
+                    ...(canEmail
+                        ? [
+                              {
+                                  key: 'email',
+                                  label: 'Email Receipt',
+                                  icon: <Mail className="h-3.5 w-3.5" />,
+                                  disabled: emailingInvoiceId === inv.id,
+                                  testId: `btn-email-receipt-${inv.id}`,
+                                  onSelect: () => handleEmailReceipt(inv.id),
+                              },
+                          ]
+                        : []),
+                    ...(canVoid
+                        ? [
+                              {
+                                  key: 'void',
+                                  label: 'Void',
+                                  icon: <Ban className="h-3.5 w-3.5" />,
+                                  destructive: true,
+                                  separatorBefore: true,
+                                  testId: `btn-void-invoice-${inv.id}`,
+                                  onSelect: () => setVoidModalInvoice(inv),
+                              },
+                          ]
+                        : []),
+                ];
 
                 return (
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                        <button
-                            type="button"
-                            onClick={() => setDetailInvoice(inv)}
-                            className="p-1 rounded-lg text-slate-600 hover:bg-slate-100 hover:text-[#354a78] text-xs font-semibold"
-                            title="View Invoice Breakdown"
-                        >
-                            <i className="bi bi-file-earmark-text" />
-                        </button>
-
-                        {!isReadOnly && !isVoid && hasBalance && (
-                            <button
-                                type="button"
-                                onClick={() => handleOpenPaymentModal(inv)}
-                                className="px-2.5 py-0.5 rounded-full bg-emerald-600 text-white hover:bg-emerald-700 text-[11px] font-bold shadow-2xs transition cursor-pointer"
-                            >
-                                Pay
-                            </button>
-                        )}
-
-                        {!isVoid && (
-                            <button
-                                type="button"
-                                disabled={emailingInvoiceId === inv.id}
-                                onClick={() => handleEmailReceipt(inv.id)}
-                                className="p-1 rounded-lg text-blue-600 hover:bg-blue-50 text-xs"
-                                title="Email Official Receipt to Patient"
-                            >
-                                {emailingInvoiceId === inv.id ? (
-                                    <i className="bi bi-arrow-repeat animate-spin" />
-                                ) : (
-                                    <i className="bi bi-envelope-check" />
-                                )}
-                            </button>
-                        )}
-
-                        {!isReadOnly && !isVoid && (
-                            <button
-                                type="button"
-                                onClick={() => setVoidModalInvoice(inv)}
-                                className="p-1 rounded-lg text-rose-500 hover:bg-rose-50 hover:text-rose-700 text-xs"
-                                title="Void Invoice"
-                            >
-                                <i className="bi bi-trash" />
-                            </button>
-                        )}
-                    </div>
+                    <RowActionMenu
+                        actions={actions}
+                        label={`Open actions for invoice #${inv.invoice_number}`}
+                        testId={`btn-invoice-actions-${inv.id}`}
+                        align="center"
+                    />
                 );
             },
         },

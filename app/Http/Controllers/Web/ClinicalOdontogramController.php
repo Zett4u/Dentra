@@ -60,8 +60,17 @@ class ClinicalOdontogramController extends Controller
 
         $actor = $request->user();
         $capabilityResolver = app(\App\Domains\Subscription\Contracts\CapabilityResolver::class);
+
+        $tenantOperationsMode = $tenantContext->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'solo_practice';
+        $branchOperationsMode = $branchContext->getOperationsMode() ?? Branch::withoutGlobalScopes()->find($branchId)?->operations_mode ?? 'inherited';
+        $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
+        $isSoloPractice = ($effectiveMode === 'solo_practice');
+        $actorRole = $tenantContext->getRole() ?: $actor->role;
+        $isSoloPracticeAdmin = $isSoloPractice && in_array($actorRole, ['org_owner', 'admin', 'branch_admin'], true);
+
         $canReadOdontogram = $actor && (
-            $actor->isVerifiedDentist($tenantId)
+            $isSoloPracticeAdmin
+            || $actor->isVerifiedDentist($tenantId)
             || $capabilityResolver->can($actor, 'odontogram.read', $tenantContext, $branchContext)
             || $capabilityResolver->can($actor, 'clinical_records.read', $tenantContext, $branchContext)
             || $capabilityResolver->can($actor, 'clinical_records.read_limited', $tenantContext, $branchContext)
@@ -100,7 +109,15 @@ class ClinicalOdontogramController extends Controller
         $this->assertClinicalWriteAllowed($tenantId);
 
         $actor = $request->user();
-        if (! $actor || ! $actor->isVerifiedDentist($tenantId)) {
+
+        $tenantOperationsMode = $tenantContext->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'solo_practice';
+        $branchOperationsMode = $branchContext->getOperationsMode() ?? Branch::withoutGlobalScopes()->find($branchId)?->operations_mode ?? 'inherited';
+        $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
+        $isSoloPractice = ($effectiveMode === 'solo_practice');
+        $actorRole = $tenantContext->getRole() ?: $actor->role;
+        $isSoloPracticeAdmin = $isSoloPractice && in_array($actorRole, ['org_owner', 'admin', 'branch_admin'], true);
+
+        if (! $isSoloPracticeAdmin && (! $actor || ! $actor->isVerifiedDentist($tenantId))) {
             abort(403, 'UNAUTHORIZED_ODONTOGRAM_WRITE: Only a verified dentist can modify the odontogram.');
         }
 
@@ -210,7 +227,15 @@ class ClinicalOdontogramController extends Controller
         $this->assertClinicalWriteAllowed($tenantId);
 
         $actor = $request->user();
-        if (! $actor || ! $actor->isVerifiedDentist($tenantId)) {
+
+        $tenantOperationsMode = $tenantContext->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'solo_practice';
+        $branchOperationsMode = $branchContext->getOperationsMode() ?? Branch::withoutGlobalScopes()->find($branchId)?->operations_mode ?? 'inherited';
+        $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
+        $isSoloPractice = ($effectiveMode === 'solo_practice');
+        $actorRole = $tenantContext->getRole() ?: $actor->role;
+        $isSoloPracticeAdmin = $isSoloPractice && in_array($actorRole, ['org_owner', 'admin', 'branch_admin'], true);
+
+        if (! $isSoloPracticeAdmin && (! $actor || ! $actor->isVerifiedDentist($tenantId))) {
             abort(403, 'UNAUTHORIZED_ODONTOGRAM_WRITE: Only a verified dentist can modify the odontogram.');
         }
 

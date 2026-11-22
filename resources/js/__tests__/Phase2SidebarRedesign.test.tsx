@@ -127,7 +127,7 @@ describe('Phase 2: DENTRA V2 Sidebar Complete Visual & Interaction Redesign', ()
         );
         expect(groupLabels).toEqual([
             'Clinical Operations',
-            'Patients & Billing',
+            'Records',
             'Administration',
         ]);
 

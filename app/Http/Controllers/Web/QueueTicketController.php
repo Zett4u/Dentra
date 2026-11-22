@@ -128,7 +128,7 @@ class QueueTicketController extends Controller
 
         // In All-in-One (Solo Practice) mode, ensure actor/practitioner has active membership and a dentist profile so chair sessions function
         if ($isSoloPractice) {
-            DentistProfile::withoutGlobalScopes()->firstOrCreate(
+            $profile = DentistProfile::withoutGlobalScopes()->firstOrCreate(
                 [
                     'tenant_id' => $tenantId,
                     'user_id' => $dentistUserId,
@@ -144,6 +144,11 @@ class QueueTicketController extends Controller
                     'queue_status' => 'available',
                 ]
             );
+
+            if ($profile->verification_status !== 'verified') {
+                $profile->verification_status = 'verified';
+                $profile->save();
+            }
 
             return $dentistUserId;
         }
@@ -203,6 +208,21 @@ class QueueTicketController extends Controller
             'tenant_id' => $tenantId,
             'branch_id' => $branchId,
         ]);
+
+        $isWalkIn = ($data['is_walk_in'] ?? false) || ($data['queue_type'] ?? '') === 'walk_in' || empty($data['appointment_id']);
+        if ($isWalkIn && empty($data['appointment_id']) && empty($data['status'])) {
+            $dentistUserId = ! empty($data['dentist_user_id']) ? (int) $data['dentist_user_id'] : null;
+            $actorId = (int) $request->user()->id;
+            // When a doctor intakes a walk-in in DCC with "Assign to Me" ($actorId === $dentistUserId),
+            // it enters their active waiting queue directly.
+            // When reception or another staff intakes a walk-in (whether assigned or unassigned),
+            // it enters Pending Walk-ins ('pending') awaiting doctor acceptance/claim.
+            if ($dentistUserId && $actorId === $dentistUserId) {
+                $data['status'] = 'waiting';
+            } else {
+                $data['status'] = 'pending';
+            }
+        }
 
         try {
             $result = $action->execute($data, $request->user());

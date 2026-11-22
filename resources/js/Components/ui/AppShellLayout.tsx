@@ -400,7 +400,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
         : (isAdmin ? isSoloMode : Boolean(userCaps['queue.view'] || userCaps['queue.manage'])));
     const canSeeDcc = serverModules
         ? Boolean(serverModules.dcc)
-        : ((isDoctor || (isAdmin && isSoloMode)) && Boolean(userCaps['visits.open'] || userCaps['clinical_records.read']));
+        : ((isDoctor || (isAdmin && isSoloMode)) && Boolean(userCaps['visits.open'] || userCaps['clinical_records.read'] || isSoloMode));
     const canSeeCalendar = serverModules
         ? serverModules.calendar
         : Boolean(userCaps['appointments.view'] || userCaps['appointments.create']);
@@ -441,11 +441,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
 
     const canSeeDashboard = Boolean(resolvedTenant);
 
-    const mobileHomeHref = isPlatformOperator
-        ? '/app/platform'
-        : isAdmin
-            ? '/app/admin'
-            : '/app/home';
+    const mobileHomeHref = isPlatformOperator ? '/app/platform' : '/app/home';
     const desktopHomeHref = isPlatformOperator
         ? '/app/platform'
         : isAdmin && canSeeAdmin && canSeeDashboard
@@ -493,9 +489,11 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
         ...(canSeeFollowUp ? [{ id: 'follow-up', label: 'Follow-Up Center', href: '/app/follow-ups', icon: 'bi-clock-history', active: activeSection === 'follow-up', implemented: true }] : []),
     ];
 
+    const isAllInOneAdmin = Boolean(isAdmin && isSoloMode);
+
     const patientAndBillingItems: SidebarNavItem[] = [
         ...(canSeePatients ? [{ id: 'patient-records', label: 'Patient Records', href: '/app/patients', icon: 'bi-person-vcard', active: activeSection === 'patients', implemented: true }] : []),
-        ...((canSeePackageManagement || isAdmin) ? [{ id: 'clinic-packages', label: 'Clinic Packages', href: '/app/billing/packages', icon: 'bi-box-seam', active: activeSection === 'packages', implemented: true }] : []),
+        ...(canSeePackageManagement && !isAdmin && !isAllInOneAdmin ? [{ id: 'clinic-packages', label: 'Clinic Packages', href: '/app/billing/packages', icon: 'bi-box-seam', active: activeSection === 'packages', implemented: true }] : []),
         ...(canSeeBilling ? [{ id: 'billing', label: 'Billing', href: '/app/billing', icon: 'bi-cash-coin', active: activeSection === 'billing', implemented: true }] : []),
     ];
 
@@ -649,6 +647,8 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
         ]
         : [];
 
+    const patientSectionLabel = 'Records';
+
     const sections: SidebarNavSection[] = isPlatformOperator
         ? [
             { label: 'Platform Operations', items: platformItems },
@@ -656,7 +656,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
         ]
         : [
             ...(clinicalItems.length > 0 ? [{ label: 'Clinical Operations', items: clinicalItems }] : []),
-            ...(patientAndBillingItems.length > 0 ? [{ label: 'Patients & Billing', items: patientAndBillingItems }] : []),
+            ...(patientAndBillingItems.length > 0 ? [{ label: patientSectionLabel, items: patientAndBillingItems }] : []),
             ...(adminItems.length > 0 ? [{ label: 'Administration', items: adminItems }] : []),
         ];
 

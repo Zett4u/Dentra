@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { debounce } from 'lodash';
+import { ExpandableSearchBar } from '../ExpandableSearchBar';
 
 export interface UnifiedSearchInputProps {
   id: string;
@@ -8,12 +9,13 @@ export interface UnifiedSearchInputProps {
   onChange: (value: string) => void;
   placeholder?: string;
   debounceMs?: number;
+  className?: string;
+  testId?: string;
+  disabled?: boolean;
 }
 
 /**
- * DENTRA V2 unified search input.
- * Uses type="text" (not "search") to prevent the browser's native ✕ from
- * appearing alongside our own clear button – no duplicate close buttons.
+ * DENTRA V2 unified search input powered by universal ExpandableSearchBar.
  */
 export const UnifiedSearchInput: React.FC<UnifiedSearchInputProps> = ({
   id,
@@ -22,6 +24,9 @@ export const UnifiedSearchInput: React.FC<UnifiedSearchInputProps> = ({
   onChange,
   placeholder = 'Search...',
   debounceMs = 300,
+  className = '',
+  testId,
+  disabled = false,
 }) => {
   const [internal, setInternal] = useState(value);
 
@@ -32,57 +37,36 @@ export const UnifiedSearchInput: React.FC<UnifiedSearchInputProps> = ({
 
   useEffect(() => { setInternal(value); }, [value]);
 
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setInternal(e.target.value);
-    debouncedChange(e.target.value);
+  const handleChange = (v: string) => {
+    setInternal(v);
+    debouncedChange(v);
   };
 
-  const clear = () => {
+  const handleClear = () => {
     setInternal('');
     debouncedChange.cancel();
     onChange('');
   };
 
   return (
-    <div role="search" aria-label={ariaLabel} className="relative flex items-center w-full min-w-0">
+    <div role="search" aria-label={ariaLabel} className={`relative flex items-center w-full min-w-0 ${className}`}>
       <label htmlFor={id} className="sr-only">{ariaLabel}</label>
-
-      {/* search icon */}
-      <span
-        className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400"
-        aria-hidden="true"
-      >
-        <i className="bi bi-search text-sm" />
-      </span>
-
-      {/* type="text" – no native browser clear button */}
-      <input
+      <ExpandableSearchBar
         id={id}
-        type="text"
+        inputAriaLabel={ariaLabel}
+        testId={testId}
         value={internal}
         onChange={handleChange}
+        onClear={handleClear}
         placeholder={placeholder}
-        className={`
-          block w-full rounded-lg border border-[#dfe6e8] bg-white py-2 pl-9
-          text-sm text-[#122a50] placeholder:text-slate-400 shadow-2xs
-          focus-visible:border-[#2897b3] focus-visible:outline-none
-          focus-visible:ring-2 focus-visible:ring-[#2897b3] focus-visible:ring-offset-1
-          transition-all duration-150 motion-reduce:transition-none
-          ${internal.length > 0 ? 'pr-9' : 'pr-3'}
-        `}
+        collapsible={false}
+        fullWidth
+        size="md"
+        clearAriaLabel="Clear search"
+        disabled={disabled}
       />
-
-      {/* single clear button – only appears when there is text */}
-      {internal.length > 0 && (
-        <button
-          type="button"
-          onClick={clear}
-          aria-label="Clear search"
-          className="absolute inset-y-0 right-0 flex items-center pr-3 text-slate-400 hover:text-slate-600 focus-visible:outline-none"
-        >
-          <i className="bi bi-x-lg text-xs" />
-        </button>
-      )}
     </div>
   );
 };
+
+export default UnifiedSearchInput;

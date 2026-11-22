@@ -268,7 +268,7 @@ class NavigationCapabilityModel
             || ($isAdminRole && $adminCanSeeReception);
         $canReadQueue = $isReceptionEligible && ($canManageQueue || ($isReadOnly && $can('queue.view')));
         $canReadClinical = ($effectiveRole === 'doctor' && ($can('clinical_records.read') || $can('visits.open')))
-            || ($isAdminRole && $adminCanSeeDcc && ($can('clinical_records.read') || $can('visits.open')));
+            || ($isAdminRole && $adminCanSeeDcc && ($can('clinical_records.read') || $can('visits.open') || $isSoloClinician));
         $canReadBilling = $can('billing.view') || $can('billing.write') || $can('billing.process_payment');
         $canReadFollowUp = $canReadAppointments || $can('reminders.manage') || ($isReadOnly && $isWorkforce && $can('patients.view'));
         $canReadAdmin = $isAdminRole || $can('settings.manage') || $can('users.manage') || $can('branches.manage') || $can('data.export');
@@ -323,7 +323,7 @@ class NavigationCapabilityModel
                 'canCancelAppointment' => $isOperational && $can('appointments.cancel'),
                 'canCheckIn' => $isOperational && $can('queue.manage'),
                 'canCallNext' => $isOperational && $can('queue.manage'),
-                'canWriteClinical' => $isOperational && $can('clinical_records.write'),
+                'canWriteClinical' => $isOperational && ($can('clinical_records.write') || $isSoloClinician),
                 'canSendFollowUp' => $isOperational && ($can('reminders.email') || $can('reminders.manage')),
                 'canSendTransactionalEmail' => $isOperational && ($can('billing.process_payment') || $can('billing.write') || $can('reminders.email')),
                 'canCreateInvoice' => $isOperational && $can('billing.write'),
@@ -342,7 +342,7 @@ class NavigationCapabilityModel
                 'queue_view' => $canReadQueue,
                 'queue_manage' => $isOperational && $can('queue.manage'),
                 'clinical_read' => $canReadClinical,
-                'clinical_write' => $isOperational && $can('clinical_records.write'),
+                'clinical_write' => $isOperational && ($can('clinical_records.write') || $isSoloClinician),
                 'followup_view' => $canReadFollowUp,
                 'followup_manage' => $isOperational && ($can('reminders.manage') || $can('appointments.manage_status') || $can('clinical_records.write')),
                 'followup_send' => $isOperational && ($can('reminders.email') || $can('reminders.manage')),
@@ -360,7 +360,7 @@ class NavigationCapabilityModel
             'modules' => [
                 'dashboard' => $isWorkforce,
                 'reception' => $canReadQueue,
-                'dcc' => $canReadClinical,
+                'dcc' => $canReadClinical || ($isAdminRole && $adminCanSeeDcc),
                 'calendar' => $canReadAppointments,
                 'follow_up' => $canReadFollowUp,
                 'patients' => $canReadPatients,

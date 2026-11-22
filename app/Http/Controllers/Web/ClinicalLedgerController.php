@@ -58,8 +58,16 @@ class ClinicalLedgerController extends Controller
         $actor = $request->user();
         $actorRole = $tenantContext->getRole() ?: $actor?->role;
         $capabilityResolver = app(CapabilityResolver::class);
+
+        $tenantOperationsMode = $tenantContext->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'solo_practice';
+        $branchOperationsMode = $branchContext->getOperationsMode() ?? Branch::withoutGlobalScopes()->find($branchId)?->operations_mode ?? 'inherited';
+        $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
+        $isSoloPractice = ($effectiveMode === 'solo_practice');
+        $isSoloPracticeAdmin = $isSoloPractice && in_array($actorRole, ['org_owner', 'admin', 'branch_admin'], true);
+
         $canReadLedger = $actor && (
-            $actor->isVerifiedDentist($tenantId)
+            $isSoloPracticeAdmin
+            || $actor->isVerifiedDentist($tenantId)
             || $capabilityResolver->can($actor, 'clinical_records.read', $tenantContext, $branchContext)
             || $capabilityResolver->can($actor, 'clinical_records.read_limited', $tenantContext, $branchContext)
             || ($actorRole !== 'doctor' && $capabilityResolver->can($actor, 'billing.process_payment', $tenantContext, $branchContext))
@@ -186,6 +194,13 @@ class ClinicalLedgerController extends Controller
         // Strict Verified Dentist Authority for clinical authoring vs Reception/Admin payment collection
         $capabilityResolver = app(CapabilityResolver::class);
 
+        $tenantOperationsMode = $tenantContext->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'solo_practice';
+        $branchOperationsMode = $branchContext->getOperationsMode() ?? Branch::withoutGlobalScopes()->find($branchId)?->operations_mode ?? 'inherited';
+        $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
+        $isSoloPractice = ($effectiveMode === 'solo_practice');
+        $actorRole = $tenantContext->getRole() ?: $actor->role;
+        $isSoloPracticeAdmin = $isSoloPractice && in_array($actorRole, ['org_owner', 'admin', 'branch_admin'], true);
+
         $tenantTracksBranches = BranchMembership::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->exists();
@@ -193,7 +208,7 @@ class ClinicalLedgerController extends Controller
             || ($branchContext->isOrgAdminBypass() ?? false)
             || (bool) $actor->getActiveBranchMembership($tenantId, $branchId);
 
-        $canClinicalWrite = $actor->isVerifiedDentist($tenantId) && $hasBranchAccess;
+        $canClinicalWrite = ($isSoloPracticeAdmin || $actor->isVerifiedDentist($tenantId)) && $hasBranchAccess;
 
         $canCollectPayment = $capabilityResolver->can($actor, 'billing.process_payment', $tenantContext, $branchContext);
 

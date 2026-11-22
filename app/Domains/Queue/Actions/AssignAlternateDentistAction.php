@@ -3,10 +3,12 @@
 namespace App\Domains\Queue\Actions;
 
 use App\Domains\Appointment\Services\CalendarChangePublisher;
+use App\Models\Branch;
 use App\Models\BranchMembership;
 use App\Models\DentistProfile;
 use App\Models\QueueAssignmentLog;
 use App\Models\QueueTicket;
+use App\Models\Tenant;
 use App\Models\User;
 use DomainException;
 use Illuminate\Support\Facades\DB;
@@ -40,15 +42,39 @@ class AssignAlternateDentistAction
             $originalDentistUserId = $ticket->dentist_user_id;
 
             if ($newDentistUserId) {
+                $tenant = Tenant::withoutGlobalScopes()->find($ticket->tenant_id);
+                $branch = Branch::withoutGlobalScopes()->find($ticket->branch_id);
+                $effectiveMode = ($branch?->operations_mode && $branch->operations_mode !== 'inherited') ? $branch->operations_mode : ($tenant?->operations_mode ?? 'solo_practice');
+                $isSoloPractice = ($effectiveMode === 'solo_practice');
+
                 // Validate new dentist profile
-                $profile = DentistProfile::where('tenant_id', $ticket->tenant_id)
+                $profile = DentistProfile::withoutGlobalScopes()
+                    ->where('tenant_id', $ticket->tenant_id)
                     ->where('user_id', $newDentistUserId)
                     ->where('status', 'active')
-                    ->where('verification_status', 'verified')
+                    ->when(! $isSoloPractice, fn ($q) => $q->where('verification_status', 'verified'))
                     ->first();
 
                 if (! $profile) {
-                    throw new DomainException('Selected alternate dentist is not verified or active.');
+                    if ($isSoloPractice) {
+                        $profile = DentistProfile::withoutGlobalScopes()->firstOrCreate(
+                            [
+                                'tenant_id' => $ticket->tenant_id,
+                                'user_id' => $newDentistUserId,
+                            ],
+                            [
+                                'license_number' => 'SOLO-PRACTICE',
+                                'status' => 'active',
+                                'specialization' => 'General Clinical Dentistry',
+                                'can_prescribe' => true,
+                                'can_supervise' => true,
+                                'can_collect_payments' => true,
+                                'queue_status' => 'available',
+                            ]
+                        );
+                    } else {
+                        throw new DomainException('Selected alternate dentist is not verified or active.');
+                    }
                 }
 
                 // Validate branch authorization

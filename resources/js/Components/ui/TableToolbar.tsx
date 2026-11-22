@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import type { StatusTone } from './StatusBadge';
+import { ExpandableSearchBar } from './ExpandableSearchBar';
 
 export interface TableToolbarSearchConfig {
     value: string;
@@ -11,6 +12,7 @@ export interface TableToolbarSearchConfig {
     id?: string;
     disabled?: boolean;
     testId?: string;
+    className?: string;
 }
 
 export interface TableToolbarSelectOption {
@@ -39,6 +41,7 @@ export interface TableToolbarFilterBadge {
     tone?: StatusTone;
     disabled?: boolean;
     testId?: string;
+    className?: string;
     ariaLabel?: string;
 }
 
@@ -53,6 +56,7 @@ export interface TableToolbarDateRange {
     max?: string;
     disabled?: boolean;
     testId?: string;
+    className?: string;
 }
 
 export interface TableToolbarProps {
@@ -96,9 +100,9 @@ export function TableToolbar({
     actions,
     children,
     activeFilterSummary,
-    hasActiveFilters = false,
-    onResetFilters,
-    resetLabel = 'Clear filters',
+    hasActiveFilters: _hasActiveFilters = false,
+    onResetFilters: _onResetFilters,
+    resetLabel: _resetLabel = 'Clear filters',
     embedded = false,
     className = '',
     testId,
@@ -131,12 +135,12 @@ export function TableToolbar({
         }
     };
 
-    const handleSearchSubmit = (e: React.FormEvent) => {
-        e.preventDefault();
+    const handleSearchSubmit = (submittedValue?: string) => {
         if (!search) return;
+        const targetValue = submittedValue ?? localSearch;
         if (timerRef.current !== null) { clearTimeout(timerRef.current); timerRef.current = null; }
-        if (localSearch !== search.value) search.onChange(localSearch);
-        search.onSubmit?.(localSearch);
+        if (targetValue !== search.value) search.onChange(targetValue);
+        search.onSubmit?.(targetValue);
     };
 
     const handleSearchClear = () => {
@@ -148,7 +152,7 @@ export function TableToolbar({
     };
 
     const hasPrimaryRow = Boolean(
-        search || filters.length > 0 || dateRange || children || actions || (hasActiveFilters && onResetFilters)
+        search || filters.length > 0 || dateRange || children || actions
     );
 
     const containerChrome = embedded
@@ -165,57 +169,24 @@ export function TableToolbar({
                     {/* Left: search + filters */}
                     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
                         {search && (
-                            <form
-                                role="search"
+                            <ExpandableSearchBar
+                                id={searchId}
+                                testId={search.testId}
+                                clearTestId={search.testId ? `${search.testId}-clear` : 'table-toolbar-search-clear'}
+                                value={localSearch}
+                                onChange={handleSearchInputChange}
                                 onSubmit={handleSearchSubmit}
-                                className="relative flex min-w-[240px] flex-1 items-center sm:max-w-xs md:max-w-sm"
-                            >
-                                <label htmlFor={searchId} className="sr-only">
-                                    {search.label ?? 'Search'}
-                                </label>
-                                {/* search icon */}
-                                <span
-                                    className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400"
-                                    aria-hidden="true"
-                                >
-                                    <i className="bi bi-search text-sm" />
-                                </span>
-                                {/*
-                                  * type="text" — prevents the browser from rendering its own
-                                  * native clear (✕) button alongside our custom one.
-                                  */}
-                                <input
-                                    id={searchId}
-                                    type="text"
-                                    role="searchbox"
-                                    value={localSearch}
-                                    onChange={(e) => handleSearchInputChange(e.target.value)}
-                                    placeholder={search.placeholder ?? 'Search…'}
-                                    disabled={search.disabled}
-                                    data-testid={search.testId}
-                                    className={`
-                                        block w-full rounded-lg border border-[#dfe6e8] bg-white py-2 pl-9 text-sm
-                                        text-[#122a50] shadow-2xs placeholder:text-slate-400
-                                        focus-visible:border-[#2897b3] focus-visible:outline-none
-                                        focus-visible:ring-2 focus-visible:ring-[#2897b3] focus-visible:ring-offset-1
-                                        transition-all duration-150 motion-reduce:transition-none
-                                        disabled:cursor-not-allowed disabled:opacity-50
-                                        ${localSearch.length > 0 ? 'pr-9' : 'pr-3'}
-                                    `}
-                                />
-                                {/* single ✕ button — only when there is text */}
-                                {localSearch.length > 0 && (
-                                    <button
-                                        type="button"
-                                        onClick={handleSearchClear}
-                                        aria-label="Clear search"
-                                        data-testid={search.testId ? `${search.testId}-clear` : 'table-toolbar-search-clear'}
-                                        className="absolute inset-y-0 right-0 flex items-center pr-3 text-slate-400 hover:text-slate-600 focus-visible:outline-none"
-                                    >
-                                        <i className="bi bi-x-lg text-xs" />
-                                    </button>
-                                )}
-                            </form>
+                                onClear={handleSearchClear}
+                                placeholder={search.placeholder ?? 'Search…'}
+                                inputAriaLabel={search.label ?? 'Search'}
+                                disabled={search.disabled}
+                                collapsible={false}
+                                expandDirection="right"
+                                size="md"
+                                shortcutKey="/"
+                                className={`w-full sm:w-auto sm:flex-1 sm:min-w-[240px] sm:max-w-xs md:max-w-sm ${search.className ?? ''}`}
+                                expandedWidth="100%"
+                            />
                         )}
 
                         {/* Select filters */}
@@ -286,20 +257,9 @@ export function TableToolbar({
                         {children}
                     </div>
 
-                    {/* Right: actions + reset */}
-                    {(actions || (hasActiveFilters && onResetFilters)) && (
+                    {/* Right: actions */}
+                    {actions && (
                         <div className="flex shrink-0 max-w-full flex-wrap items-end gap-2">
-                            {hasActiveFilters && onResetFilters && (
-                                <button
-                                    type="button"
-                                    onClick={onResetFilters}
-                                    data-testid={testId ? `${testId}-reset` : undefined}
-                                    className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-700 transition-colors cursor-pointer mb-2"
-                                >
-                                    <i className="bi bi-arrow-counterclockwise text-xs" />
-                                    {resetLabel}
-                                </button>
-                            )}
                             {actions}
                         </div>
                     )}
@@ -308,7 +268,7 @@ export function TableToolbar({
 
             {/* Filter badges row */}
             {filterBadges.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5 overflow-x-auto pb-0.5 dentra-scrollbar-hidden">
+                <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto overflow-y-hidden py-1 dentra-scrollbar-hidden overscroll-x-contain">
                     {filterBadges.map((badge) => {
                         const tone = badge.tone ?? 'neutral';
                         return (
@@ -322,7 +282,7 @@ export function TableToolbar({
                                 aria-pressed={badge.active}
                                 className={`
                                     inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold
-                                    transition-colors duration-150 cursor-pointer whitespace-nowrap
+                                    transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0
                                     disabled:cursor-not-allowed disabled:opacity-50
                                     ${badge.active ? BADGE_ACTIVE_CLASSES[tone] : BADGE_INACTIVE_CLASSES}
                                 `}

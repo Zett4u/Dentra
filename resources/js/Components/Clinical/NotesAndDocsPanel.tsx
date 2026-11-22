@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback, forwardRef, useImperativeHandle } from 'react';
 import axios from 'axios';
+import { ChevronDown } from 'lucide-react';
 import { extractAxiosError } from '@/lib/httpErrors';
 import { getCsrfToken } from '@/lib/csrf';
 import { Modal } from '@/Components/ui/Modal';
@@ -243,6 +244,8 @@ export const NotesAndDocsPanel = forwardRef<NotesAndDocsHandle, NotesAndDocsPane
     const [isUploading, setIsUploading] = useState(false);
     const [uploadError, setUploadError] = useState<string | null>(null);
     const [activeLightbox, setActiveLightbox] = useState<ClinicalAttachmentItem | null>(null);
+    const [isMobileAttachmentCollapsed, setIsMobileAttachmentCollapsed] = useState<boolean>(true);
+    const [isMobileNotesCollapsed, setIsMobileNotesCollapsed] = useState<boolean>(true);
 
     useEffect(() => {
         setAttachments(initialAttachments);
@@ -340,28 +343,52 @@ export const NotesAndDocsPanel = forwardRef<NotesAndDocsHandle, NotesAndDocsPane
     return (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 sm:gap-6 items-start" id="cwNotesAndDocsContainer">
             {/* ---------------------------------------------------- */}
-            {/* CARD 1: Photos & Clinical Attachments (Left)         */}
+            {/* CARD 1: Attachment (Left)                            */}
             {/* ---------------------------------------------------- */}
             <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden flex flex-col">
-                {/* Header */}
-                <div className="px-5 py-3.5 bg-slate-50/70 border-b border-slate-200 flex items-center justify-between flex-wrap gap-2">
-                    <div className="flex items-center gap-2.5">
-                        <div className="w-7 h-7 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
-                            <i className="bi bi-camera text-sm" />
-                        </div>
-                        <h3 className="text-sm font-bold text-slate-900 mb-0">Photos &amp; Clinical Attachments</h3>
-                        <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-600 border border-slate-200">
-                            {attachments.length} files
+                {/* Header (Collapsible on Mobile) */}
+                <div
+                    data-testid="attachment-header-bar"
+                    className="px-4 sm:px-5 py-3 sm:py-3.5 bg-slate-50/70 border-b border-slate-200 flex items-center justify-between gap-2 cursor-pointer md:cursor-default select-none"
+                    onClick={() => {
+                        if (typeof window !== 'undefined' && window.innerWidth < 768) {
+                            setIsMobileAttachmentCollapsed(prev => !prev);
+                        }
+                    }}
+                >
+                    <div className="flex items-center gap-2 min-w-0">
+                        <h3 className="text-sm font-bold text-slate-900 mb-0">Attachment</h3>
+                        <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-600 border border-slate-200 shrink-0">
+                            {attachments.length} {attachments.length === 1 ? 'file' : 'files'}
                         </span>
                     </div>
-                    <div className="flex items-center gap-1.5 text-xs text-emerald-700 font-medium">
-                        <i className="bi bi-shield-check text-emerald-600 text-sm" />
-                        <span>X-Rays &amp; Intraoral</span>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                        <div className="hidden sm:flex items-center gap-1.5 text-xs text-emerald-700 font-medium">
+                            <i className="bi bi-shield-check text-emerald-600 text-sm" />
+                            <span>X-Rays &amp; Intraoral</span>
+                        </div>
+                        <button
+                            type="button"
+                            data-testid="btn-collapse-attachment"
+                            aria-label={isMobileAttachmentCollapsed ? "Expand Attachment" : "Collapse Attachment"}
+                            aria-expanded={!isMobileAttachmentCollapsed}
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                setIsMobileAttachmentCollapsed(prev => !prev);
+                            }}
+                            className="md:hidden p-1 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-200/50 transition cursor-pointer"
+                        >
+                            <ChevronDown
+                                className={`w-4 h-4 transition-transform duration-200 ${isMobileAttachmentCollapsed ? '' : 'rotate-180'}`}
+                                aria-hidden="true"
+                            />
+                        </button>
                     </div>
                 </div>
 
                 {/* Form & Body */}
-                <div className="p-4 sm:p-5 space-y-4">
+                <div className={`${isMobileAttachmentCollapsed ? 'hidden md:block' : 'block'} p-4 sm:p-5 space-y-4`}>
                     {!isInputDisabled && (
                         <form onSubmit={handleUploadAttachment} className="p-4 bg-slate-50/60 border border-slate-200 rounded-xl space-y-3">
                             <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
@@ -396,18 +423,18 @@ export const NotesAndDocsPanel = forwardRef<NotesAndDocsHandle, NotesAndDocsPane
                                     />
                                 </div>
                             </div>
-                            <div className="flex items-center justify-between gap-3 flex-wrap pt-1">
+                            <div className="space-y-2.5 pt-1">
                                 <input
                                     type="file"
                                     id="notesDocsFileInput"
                                     onChange={handleFileChange}
                                     accept="image/*,application/pdf"
-                                    className="text-xs text-slate-500 file:mr-2.5 file:py-1.5 file:px-3 file:rounded-xl file:border file:border-slate-300 file:text-xs file:font-semibold file:bg-white file:text-slate-700 hover:file:bg-slate-50 cursor-pointer"
+                                    className="w-full text-xs text-slate-500 file:mr-2.5 file:py-1.5 file:px-3 file:rounded-xl file:border file:border-slate-300 file:text-xs file:font-semibold file:bg-white file:text-slate-700 hover:file:bg-slate-50 cursor-pointer"
                                 />
                                 <button
                                     type="submit"
                                     disabled={!selectedFile || isUploading}
-                                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#1e3a8a] hover:bg-blue-900 text-white text-xs font-bold transition shadow-xs cursor-pointer disabled:opacity-40"
+                                    className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#1e3a8a] hover:bg-blue-900 text-white text-xs font-bold transition shadow-xs cursor-pointer disabled:opacity-40"
                                 >
                                     <i className="bi bi-upload text-xs" />
                                     <span>{isUploading ? 'Uploading...' : 'Upload'}</span>
@@ -469,21 +496,30 @@ export const NotesAndDocsPanel = forwardRef<NotesAndDocsHandle, NotesAndDocsPane
             </div>
 
             {/* ---------------------------------------------------- */}
-            {/* CARD 2: Clinical SOAP & Consultation Notes (Right)   */}
+            {/* CARD 2: Notes (Right)                                */}
             {/* ---------------------------------------------------- */}
             <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden flex flex-col">
-                {/* Header */}
-                <div className="px-5 py-3.5 bg-slate-50/70 border-b border-slate-200 flex items-center justify-between flex-wrap gap-2">
-                    <div className="flex items-center gap-2.5">
-                        <div className="w-7 h-7 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
-                            <i className="bi bi-card-text text-sm" />
-                        </div>
-                        <h3 className="text-sm font-bold text-slate-900 mb-0">Clinical SOAP &amp; Consultation Notes</h3>
+                {/* Header (Collapsible on Mobile) */}
+                <div
+                    data-testid="notes-header-bar"
+                    className="px-4 sm:px-5 py-3 sm:py-3.5 bg-slate-50/70 border-b border-slate-200 flex items-center justify-between gap-2 cursor-pointer md:cursor-default select-none"
+                    onClick={() => {
+                        if (typeof window !== 'undefined' && window.innerWidth < 768) {
+                            setIsMobileNotesCollapsed(prev => !prev);
+                        }
+                    }}
+                >
+                    <div className="flex items-center gap-2 min-w-0">
+                        <h3 className="text-sm font-bold text-slate-900 mb-0">Notes</h3>
                     </div>
-                    <div className="flex items-center gap-2.5">
+
+                    <div className="flex items-center gap-2 shrink-0">
                         <button
                             type="button"
-                            onClick={() => setIsHistoryModalOpen(true)}
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                setIsHistoryModalOpen(true);
+                            }}
                             className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg shadow-2xs transition cursor-pointer"
                             title="View Past Notes & Documents History"
                         >
@@ -499,25 +535,41 @@ export const NotesAndDocsPanel = forwardRef<NotesAndDocsHandle, NotesAndDocsPane
                             ) : saveStatus === 'dirty' ? (
                                 <span className="text-amber-600 flex items-center gap-1">
                                     <span className="w-2 h-2 rounded-full bg-amber-500" />
-                                    <span>Unsaved changes</span>
+                                    <span>Unsaved</span>
                                 </span>
                             ) : saveStatus === 'error' ? (
                                 <span className="text-rose-600 flex items-center gap-1">
                                     <i className="bi bi-exclamation-triangle-fill text-xs" />
-                                    <span>{saveError || 'Save failed'}</span>
+                                    <span>{saveError || 'Error'}</span>
                                 </span>
                             ) : (
                                 <span className="text-slate-600 flex items-center gap-1">
                                     <i className="bi bi-cloud-check text-emerald-600 text-sm" />
-                                    <span>Autosaved</span>
+                                    <span className="hidden sm:inline">Autosaved</span>
                                 </span>
                             )}
                         </div>
+                        <button
+                            type="button"
+                            data-testid="btn-collapse-notes"
+                            aria-label={isMobileNotesCollapsed ? "Expand Notes" : "Collapse Notes"}
+                            aria-expanded={!isMobileNotesCollapsed}
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                setIsMobileNotesCollapsed(prev => !prev);
+                            }}
+                            className="md:hidden p-1 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-200/50 transition cursor-pointer"
+                        >
+                            <ChevronDown
+                                className={`w-4 h-4 transition-transform duration-200 ${isMobileNotesCollapsed ? '' : 'rotate-180'}`}
+                                aria-hidden="true"
+                            />
+                        </button>
                     </div>
                 </div>
 
                 {/* Body & Textarea */}
-                <div className="p-4 sm:p-5 space-y-3.5 flex-1 flex flex-col">
+                <div className={`${isMobileNotesCollapsed ? 'hidden md:flex' : 'flex'} p-4 sm:p-5 space-y-3.5 flex-1 flex-col`}>
                     {/* Quick Tags Row (Matching legacy media_1795174229653_ca43b0fe.png) */}
                     <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-xs font-bold text-slate-700 select-none mr-1">Quick Tags:</span>

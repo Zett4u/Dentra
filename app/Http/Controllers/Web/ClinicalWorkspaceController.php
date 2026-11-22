@@ -371,8 +371,17 @@ class ClinicalWorkspaceController extends Controller
 
         $actor = $request->user();
         $capabilityResolver = app(CapabilityResolver::class);
+
+        $tenantOperationsMode = $tenantContext->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'solo_practice';
+        $branchOperationsMode = $branchContext->getOperationsMode() ?? Branch::withoutGlobalScopes()->find($branchId)?->operations_mode ?? 'inherited';
+        $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
+        $isSoloPractice = ($effectiveMode === 'solo_practice');
+        $actorRole = $tenantContext->getRole() ?: $actor->role;
+        $isSoloPracticeAdmin = $isSoloPractice && in_array($actorRole, ['org_owner', 'admin', 'branch_admin'], true);
+
         $canSend = $actor && (
-            ($actor->isVerifiedDentist($tenantId) && ! ($branchContext->isOrgAdminBypass() ?? false))
+            $isSoloPracticeAdmin
+            || ($actor->isVerifiedDentist($tenantId) && ! ($branchContext->isOrgAdminBypass() ?? false))
             || $capabilityResolver->can($actor, 'billing.process_payment', $tenantContext, $branchContext)
             || $capabilityResolver->can($actor, 'billing.write', $tenantContext, $branchContext)
         );
@@ -459,7 +468,15 @@ class ClinicalWorkspaceController extends Controller
         }
 
         $actor = $request->user();
-        if (! $actor || ! $actor->isVerifiedDentist($tenantId)) {
+
+        $tenantOperationsMode = TenantContext::current()?->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'solo_practice';
+        $branchOperationsMode = $branchContext?->getOperationsMode() ?? Branch::withoutGlobalScopes()->find($branchId)?->operations_mode ?? 'inherited';
+        $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
+        $isSoloPractice = ($effectiveMode === 'solo_practice');
+        $actorRole = TenantContext::current()?->getRole() ?: $actor->role;
+        $isSoloPracticeAdmin = $isSoloPractice && in_array($actorRole, ['org_owner', 'admin', 'branch_admin'], true);
+
+        if (! $isSoloPracticeAdmin && (! $actor || ! $actor->isVerifiedDentist($tenantId))) {
             abort(403, 'Only a verified dentist can author, sign, or complete clinical encounters.');
         }
 

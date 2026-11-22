@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import Packages, { ClinicPackageItem } from '../Pages/Billing/Packages';
 import PatientPackageTab from '../Components/Clinical/PatientPackageTab';
+import { ClinicalActionToolbar } from '../Components/Clinical/ClinicalActionToolbar';
 
 // Mock Inertia router
 vi.mock('@inertiajs/react', () => ({
@@ -183,11 +184,67 @@ describe('Milestone S1-11.2: Clinic Packages & Installments Parity (Feature G3)'
         expect(screen.getByText(/Downpayment/i)).toBeInTheDocument();
         expect(screen.getByText('INV-20261102-0001')).toBeInTheDocument();
         expect(screen.getByTestId('btn-enter-package-payment')).toHaveTextContent('Record Payment');
+        expect(screen.getByTestId('btn-top-enroll-package')).toHaveTextContent('Change Package');
+        // Top banner Treatment Packages & Amortization card must be removed
+        expect(screen.queryByText('Treatment Packages & Amortization')).not.toBeInTheDocument();
 
         // Click Record Payment
         fireEvent.click(screen.getByTestId('btn-enter-package-payment'));
         expect(screen.getByText('Record Package Installment')).toBeInTheDocument();
         expect(screen.getByText('Month Covered')).toBeInTheDocument();
+    });
+
+    it('renders ClinicalActionToolbar with Add Package when no active package and Enter Payment when active package exists', () => {
+        const onPackageAction = vi.fn();
+
+        // 1. Without active package
+        const { unmount } = render(
+            <ClinicalActionToolbar
+                canUsePackages={true}
+                activePackage={null}
+                onPackageAction={onPackageAction}
+                onSave={vi.fn()}
+                onAddRow={vi.fn()}
+                onComplete={vi.fn()}
+                onRevert={vi.fn()}
+                onNoShow={vi.fn()}
+            />
+        );
+
+        expect(screen.getByTestId('btnCwAddPackage')).toHaveTextContent('Add Package');
+        expect(screen.queryByTestId('btnCwEnterPayment')).not.toBeInTheDocument();
+
+        unmount();
+
+        // 2. With active package
+        render(
+            <ClinicalActionToolbar
+                canUsePackages={true}
+                activePackage={{
+                    id: 101,
+                    patient_id: 10,
+                    package_id: 1,
+                    package_name: 'Orthodontic Metal Braces Comprehensive',
+                    contract_amount: 50000.0,
+                    remaining_balance: 35000.0,
+                    status: 'ACTIVE',
+                    enrolled_at: '2026-11-01',
+                } as any}
+                onPackageAction={onPackageAction}
+                onSave={vi.fn()}
+                onAddRow={vi.fn()}
+                onComplete={vi.fn()}
+                onRevert={vi.fn()}
+                onNoShow={vi.fn()}
+            />
+        );
+
+        expect(screen.getByTestId('btnCwEnterPayment')).toHaveTextContent('Enter Payment');
+        expect(screen.queryByTestId('btnCwAddPackage')).not.toBeInTheDocument();
+
+        // Trigger payment action
+        fireEvent.click(screen.getByTestId('btnCwEnterPayment'));
+        expect(onPackageAction).toHaveBeenCalledWith('payment');
     });
 
     it('renders empty state when patient has no active package', async () => {
@@ -213,7 +270,7 @@ describe('Milestone S1-11.2: Clinic Packages & Installments Parity (Feature G3)'
             expect(screen.getByText('No Active Treatment Package')).toBeInTheDocument();
         });
 
-        expect(screen.getByTestId('btn-enroll-patient-package')).toHaveTextContent('Avail Package Now');
+        expect(screen.getByTestId('btn-enroll-patient-package')).toHaveTextContent('Add Package Now');
     });
 
     it('enforces read-only mode by disabling package enrollment in empty state (DEF-S5-01)', async () => {
@@ -240,7 +297,7 @@ describe('Milestone S1-11.2: Clinic Packages & Installments Parity (Feature G3)'
             expect(screen.getByText('No Active Treatment Package')).toBeInTheDocument();
         });
 
-        // Avail Package Now button must NOT be rendered
+        // Add Package Now button must NOT be rendered
         expect(screen.queryByTestId('btn-enroll-patient-package')).not.toBeInTheDocument();
         // Read-only indicator badge must be displayed
         expect(screen.getByText('Enrollment Disabled (Read-Only Mode)')).toBeInTheDocument();

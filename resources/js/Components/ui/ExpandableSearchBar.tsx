@@ -13,6 +13,8 @@ export interface ExpandableSearchBarProps {
     onChange?: (value: string) => void;
     /** Optional onSubmit handler */
     onSubmit?: (value: string) => void;
+    /** Optional onClear handler */
+    onClear?: () => void;
     /** Additional CSS classes for outer container */
     className?: string;
     /** The maximum expanded width (e.g. "18rem", "240px", "100%") */
@@ -25,16 +27,32 @@ export interface ExpandableSearchBarProps {
     testId?: string;
     /** Data test id for the search button */
     buttonTestId?: string;
+    /** Data test id for the clear button */
+    clearTestId?: string;
     /** Shortcut key label (e.g. "/" or "⌘K") */
     shortcutKey?: string;
     /** Controlled expansion state */
     isExpanded?: boolean;
     /** Callback when expansion state changes */
     onExpandedChange?: (expanded: boolean) => void;
-    /** Expand direction: 'left' expands leftward (for right-aligned bars), 'right' expands rightward */
-    expandDirection?: 'left' | 'right';
+    /** Expand direction: 'left' expands leftward (for right-aligned bars), 'right' expands rightward, 'none' for static alignment */
+    expandDirection?: 'left' | 'right' | 'none';
     /** Auto-collapse when clicking outside with empty value */
     autoCollapseOnBlur?: boolean;
+    /** Whether the search bar can collapse into an icon. Set false for permanent search bars */
+    collapsible?: boolean;
+    /** Whether search bar expands to 100% width of parent container */
+    fullWidth?: boolean;
+    /** Input element ID */
+    id?: string;
+    /** Accessible label for the input element */
+    inputAriaLabel?: string;
+    /** Accessible role for the input element (defaults to 'searchbox') */
+    inputRole?: string;
+    /** Accessible label for the clear button (defaults to 'Clear search') */
+    clearAriaLabel?: string;
+    /** Whether the search input is disabled */
+    disabled?: boolean;
 }
 
 export const ExpandableSearchBar: React.FC<ExpandableSearchBarProps> = ({
@@ -43,22 +61,36 @@ export const ExpandableSearchBar: React.FC<ExpandableSearchBarProps> = ({
     defaultValue = '',
     onChange,
     onSubmit,
+    onClear,
     className = '',
     expandedWidth = '18rem',
     collapsedWidth,
     size = 'sm',
     testId,
     buttonTestId,
+    clearTestId,
     shortcutKey = '/',
     isExpanded: controlledExpanded,
     onExpandedChange,
     expandDirection = 'left',
     autoCollapseOnBlur = true,
+    collapsible = true,
+    fullWidth = false,
+    id,
+    inputAriaLabel,
+    inputRole = 'searchbox',
+    clearAriaLabel = 'Clear search',
+    disabled = false,
 }) => {
     const [internalExpanded, setInternalExpanded] = useState(false);
     const [internalValue, setInternalValue] = useState(defaultValue);
 
-    const isExpanded = controlledExpanded !== undefined ? controlledExpanded : internalExpanded;
+    // If collapsible is false, the search bar is always expanded
+    const isExpanded = !collapsible
+        ? true
+        : controlledExpanded !== undefined
+        ? controlledExpanded
+        : internalExpanded;
     const value = controlledValue !== undefined ? controlledValue : internalValue;
 
     const inputRef = useRef<HTMLInputElement>(null);
@@ -66,7 +98,7 @@ export const ExpandableSearchBar: React.FC<ExpandableSearchBarProps> = ({
 
     const sizeConfig = {
         sm: {
-            height: 'h-8',
+            height: 'h-8 min-h-[32px]',
             btnWidth: 'w-8',
             defaultCollapsed: '2rem',
             iconSize: 'h-3.5 w-3.5',
@@ -75,16 +107,16 @@ export const ExpandableSearchBar: React.FC<ExpandableSearchBarProps> = ({
             paddingRight: 'pr-8',
         },
         md: {
-            height: 'h-9',
+            height: 'h-9 min-h-[36px]',
             btnWidth: 'w-9',
             defaultCollapsed: '2.25rem',
             iconSize: 'h-4 w-4',
-            fontSize: 'text-xs',
+            fontSize: 'text-sm',
             paddingLeft: 'pl-9',
             paddingRight: 'pr-9',
         },
         lg: {
-            height: 'h-10',
+            height: 'h-10 min-h-[40px]',
             btnWidth: 'w-10',
             defaultCollapsed: '2.5rem',
             iconSize: 'h-4 w-4',
@@ -97,6 +129,7 @@ export const ExpandableSearchBar: React.FC<ExpandableSearchBarProps> = ({
     const actualCollapsedWidth = collapsedWidth || sizeConfig.defaultCollapsed;
 
     const setExpanded = (next: boolean) => {
+        if (!collapsible) return;
         if (controlledExpanded === undefined) {
             setInternalExpanded(next);
         }
@@ -112,24 +145,24 @@ export const ExpandableSearchBar: React.FC<ExpandableSearchBarProps> = ({
 
     // Auto-expand if value is externally set to non-empty
     useEffect(() => {
-        if (controlledValue && controlledValue.trim() !== '') {
+        if (collapsible && controlledValue && controlledValue.trim() !== '') {
             setInternalExpanded(true);
         }
-    }, [controlledValue]);
+    }, [controlledValue, collapsible]);
 
-    // Auto-focus input when expanded
+    // Auto-focus input when expanded (only if collapsible and transitions to expanded)
     useEffect(() => {
-        if (isExpanded) {
+        if (collapsible && isExpanded) {
             const timer = setTimeout(() => {
                 inputRef.current?.focus();
             }, 60);
             return () => clearTimeout(timer);
         }
-    }, [isExpanded]);
+    }, [isExpanded, collapsible]);
 
     // Handle outside click to collapse if empty
     useEffect(() => {
-        if (!autoCollapseOnBlur || !isExpanded) return;
+        if (!collapsible || !autoCollapseOnBlur || !isExpanded) return;
 
         const handleClickOutside = (e: MouseEvent | TouchEvent) => {
             if (
@@ -147,7 +180,7 @@ export const ExpandableSearchBar: React.FC<ExpandableSearchBarProps> = ({
             document.removeEventListener('mousedown', handleClickOutside);
             document.removeEventListener('touchstart', handleClickOutside);
         };
-    }, [isExpanded, value, autoCollapseOnBlur]);
+    }, [isExpanded, value, autoCollapseOnBlur, collapsible]);
 
     // Keyboard navigation: Escape collapses/clears, "/" key focuses when unexpanded
     useEffect(() => {
@@ -164,8 +197,13 @@ export const ExpandableSearchBar: React.FC<ExpandableSearchBarProps> = ({
             if (e.key === 'Escape' && isExpanded) {
                 e.preventDefault();
                 updateValue('');
-                setExpanded(false);
-            } else if (e.key === '/' && !isExpanded && !isTypingInOtherInput) {
+                onClear?.();
+                if (collapsible) {
+                    setExpanded(false);
+                } else {
+                    inputRef.current?.blur();
+                }
+            } else if (e.key === '/' && !isExpanded && !isTypingInOtherInput && collapsible) {
                 e.preventDefault();
                 setExpanded(true);
             }
@@ -173,7 +211,7 @@ export const ExpandableSearchBar: React.FC<ExpandableSearchBarProps> = ({
 
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [isExpanded]);
+    }, [isExpanded, collapsible, onClear]);
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
@@ -182,30 +220,39 @@ export const ExpandableSearchBar: React.FC<ExpandableSearchBarProps> = ({
 
     const handleClear = () => {
         updateValue('');
+        onClear?.();
         inputRef.current?.focus();
     };
 
-    const targetWidth = isExpanded
+    const targetWidth = fullWidth
+        ? '100%'
+        : isExpanded
         ? typeof expandedWidth === 'number'
             ? `${expandedWidth}px`
             : expandedWidth
         : actualCollapsedWidth;
 
+    const alignmentClass =
+        fullWidth || expandDirection === 'none'
+            ? 'w-full'
+            : expandDirection === 'left'
+            ? 'justify-end'
+            : 'justify-start';
+
     return (
         <div
             ref={containerRef}
-            className={`relative flex items-center ${
-                expandDirection === 'left' ? 'justify-end' : 'justify-start'
-            } ${className}`}
+            className={`relative flex items-center ${alignmentClass} ${className}`}
             style={{
                 width: targetWidth,
                 transition: 'width 0.3s cubic-bezier(0.16, 1, 0.3, 1)',
             }}
         >
             <motion.form
+                role="search"
                 initial={false}
                 animate={{
-                    width: targetWidth,
+                    width: fullWidth ? '100%' : targetWidth,
                     backgroundColor: isExpanded ? '#ffffff' : '#f8fafc',
                 }}
                 transition={{
@@ -214,12 +261,20 @@ export const ExpandableSearchBar: React.FC<ExpandableSearchBarProps> = ({
                     damping: 30,
                 }}
                 onSubmit={handleSubmit}
-                className={`relative flex ${sizeConfig.height} items-center overflow-hidden rounded-full border shadow-2xs transition-colors duration-200 ${
-                    isExpanded
-                        ? 'border-slate-300 bg-white ring-2 ring-[#2897b3]/25'
+                className={`relative flex ${sizeConfig.height} ${
+                    fullWidth ? 'w-full' : ''
+                } items-center overflow-hidden rounded-full border shadow-2xs transition-colors duration-200 ${
+                    disabled
+                        ? 'border-slate-200 bg-slate-100 opacity-50 cursor-not-allowed'
+                        : isExpanded
+                        ? 'border-slate-300 bg-white ring-2 ring-[#2897b3]/25 focus-within:border-[#2897b3]'
                         : 'border-slate-200 bg-slate-50/90 hover:border-slate-300 hover:bg-white cursor-pointer'
                 }`}
-                onClick={() => !isExpanded && setExpanded(true)}
+                onClick={() => {
+                    if (disabled) return;
+                    if (!isExpanded) setExpanded(true);
+                    else inputRef.current?.focus();
+                }}
             >
                 {/* Search Icon / Toggle Button */}
                 <button
@@ -227,15 +282,25 @@ export const ExpandableSearchBar: React.FC<ExpandableSearchBarProps> = ({
                     data-testid={buttonTestId || (testId ? `${testId}-btn` : undefined)}
                     onClick={(e) => {
                         e.stopPropagation();
+                        if (disabled) return;
+                        if (!collapsible) {
+                            inputRef.current?.focus();
+                            return;
+                        }
                         if (isExpanded && value === '') {
                             setExpanded(false);
                         } else if (!isExpanded) {
                             setExpanded(true);
                         }
                     }}
-                    aria-label="Search"
-                    disabled={isExpanded && value !== ''}
-                    className={`absolute left-0 flex h-full ${sizeConfig.btnWidth} items-center justify-center text-slate-500 transition-colors hover:text-[#122a50] z-10 focus:outline-none`}
+                    aria-label={collapsible ? 'Search' : (inputAriaLabel || 'Search')}
+                    disabled={disabled || (collapsible && isExpanded && value !== '')}
+                    tabIndex={collapsible ? 0 : -1}
+                    className={`absolute left-0 flex h-full ${
+                        sizeConfig.btnWidth
+                    } items-center justify-center text-slate-500 transition-colors hover:text-[#122a50] z-10 focus:outline-none ${
+                        !collapsible ? 'pointer-events-none' : ''
+                    }`}
                 >
                     <Search className={sizeConfig.iconSize} />
                 </button>
@@ -243,18 +308,22 @@ export const ExpandableSearchBar: React.FC<ExpandableSearchBarProps> = ({
                 {/* Search Text Input */}
                 <input
                     ref={inputRef}
+                    id={id}
                     type="text"
+                    role={inputRole}
+                    aria-label={inputAriaLabel}
                     data-testid={testId}
                     value={value}
+                    disabled={disabled}
                     onChange={(e) => updateValue(e.target.value)}
                     placeholder={placeholder}
-                    className={`h-full w-full border-none bg-transparent ${sizeConfig.paddingLeft} ${sizeConfig.paddingRight} ${sizeConfig.fontSize} font-medium text-slate-800 outline-none placeholder:text-slate-400 focus:outline-none focus:ring-0`}
+                    className={`h-full w-full border-none bg-transparent ${sizeConfig.paddingLeft} ${sizeConfig.paddingRight} ${sizeConfig.fontSize} font-medium text-slate-800 outline-none placeholder:text-slate-400 focus:outline-none focus:ring-0 disabled:cursor-not-allowed`}
                     style={{
-                        pointerEvents: isExpanded ? 'auto' : 'none',
+                        pointerEvents: isExpanded && !disabled ? 'auto' : 'none',
                         opacity: isExpanded ? 1 : 0,
                         transition: 'opacity 0.15s ease-in-out',
                     }}
-                    tabIndex={isExpanded ? 0 : -1}
+                    tabIndex={isExpanded && !disabled ? 0 : -1}
                 />
 
                 {/* Right-Side Accessories: Keyboard shortcut badge or Clear button */}
@@ -265,7 +334,7 @@ export const ExpandableSearchBar: React.FC<ExpandableSearchBarProps> = ({
                             animate={{ opacity: 1, scale: 1 }}
                             exit={{ opacity: 0, scale: 0.8 }}
                             transition={{ duration: 0.15 }}
-                            className="absolute right-2 flex items-center justify-center pointer-events-none"
+                            className="absolute right-2.5 flex items-center justify-center pointer-events-none"
                         >
                             <span className="flex h-5 items-center gap-0.5 rounded bg-slate-100 px-1.5 text-[10px] font-bold text-slate-500 border border-slate-200/80">
                                 {shortcutKey}
@@ -284,8 +353,9 @@ export const ExpandableSearchBar: React.FC<ExpandableSearchBarProps> = ({
                                 e.stopPropagation();
                                 handleClear();
                             }}
-                            className={`absolute right-0 flex h-full ${sizeConfig.btnWidth} items-center justify-center text-slate-400 hover:text-slate-600 focus:outline-none cursor-pointer`}
-                            aria-label="Clear search"
+                            className={`absolute right-0 flex h-full ${sizeConfig.btnWidth} items-center justify-center text-slate-400 hover:text-slate-600 focus:outline-none cursor-pointer z-10`}
+                            aria-label={clearAriaLabel}
+                            data-testid={clearTestId}
                         >
                             <X className={sizeConfig.iconSize} />
                         </motion.button>

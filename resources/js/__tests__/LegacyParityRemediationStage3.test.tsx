@@ -379,10 +379,18 @@ describe('Stage 3 Legacy Parity Remediation (FE-T2..FE-T6)', () => {
 
         render(<CommandCenter {...dummyProps} />);
 
-        // Live Queue Refresh calls router.reload(), NOT axios.post
-        fireEvent.click(screen.getByTestId('btnDccRefresh'));
-        expect(router.reload).toHaveBeenCalledTimes(1);
-        expect(axios.post).not.toHaveBeenCalled();
+        // Live Queue Active Consultation Action Buttons
+        expect(screen.getByTestId('btnDccWorkspace')).toBeInTheDocument();
+        expect(screen.getByTestId('btnDccRevert')).toBeInTheDocument();
+        expect(screen.getByTestId('btnDccNoShow')).toBeInTheDocument();
+        expect(screen.queryByTestId('btnDccRefresh')).not.toBeInTheDocument();
+
+        // Appointments table toolbar: Full Schedule Calendar link removed from card toolbar
+        expect(screen.queryByText(/Full Schedule Calendar/i)).not.toBeInTheDocument();
+        // Serving status badge with pulse rendered
+        const servingBadges = screen.getAllByText('Serving');
+        expect(servingBadges.length).toBeGreaterThanOrEqual(1);
+        expect(servingBadges.some((b) => b.closest('[data-status-tone="success"]'))).toBe(true);
 
         // Today's Appointments modal shows confirmed appointment under Scheduled tab & links Open Workspace using appt.visit_id
         fireEvent.click(screen.getByText(/Full Modal List/i));

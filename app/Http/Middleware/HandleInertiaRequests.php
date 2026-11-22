@@ -57,6 +57,7 @@ class HandleInertiaRequests extends Middleware
     {
         return [
             ...parent::share($request),
+            'csrf_token' => fn () => csrf_token(),
             'auth' => function () use ($request) {
                 if (! $request->user()) {
                     return null;

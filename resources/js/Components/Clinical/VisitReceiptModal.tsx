@@ -289,7 +289,7 @@ export const VisitReceiptModal: React.FC<VisitReceiptModalProps> = ({
                             Close
                         </button>
                         <Link
-                            href="/app/dcc"
+                            href="/app/dcc?auto_call=1"
                             className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl transition-colors inline-flex items-center gap-1.5 shadow-xs"
                         >
                             <span>Return to DCC →</span>

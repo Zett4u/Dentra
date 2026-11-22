@@ -375,7 +375,7 @@ describe('DENTRA V2 Table Core Foundation', () => {
     });
 
     describe('TableToolbar', () => {
-        it('supports debounced search, instant Enter submit, clear button, filters, badges, date range, and reset', () => {
+        it('supports debounced search, instant Enter submit, clear button, filters, badges, and date range', () => {
             vi.useFakeTimers();
             const onSearchChange = vi.fn();
             const onSearchSubmit = vi.fn();
@@ -460,9 +460,6 @@ describe('DENTRA V2 Table Core Foundation', () => {
 
             fireEvent.change(screen.getByTestId('toolbar-dates-from'), { target: { value: '2026-11-05' } });
             expect(onFromChange).toHaveBeenCalledWith('2026-11-05');
-
-            fireEvent.click(screen.getByTestId('main-toolbar-reset'));
-            expect(onReset).toHaveBeenCalledTimes(1);
         });
     });
 

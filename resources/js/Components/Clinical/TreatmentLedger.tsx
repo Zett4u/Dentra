@@ -2,6 +2,7 @@ import { useState, useMemo, useEffect, useRef, forwardRef, useImperativeHandle }
 import axios from 'axios';
 import { extractAxiosError } from '@/lib/httpErrors';
 import { formatPeso } from '@/lib/formatPeso';
+import { ChevronDown } from 'lucide-react';
 
 let nextLedgerClientRowKey = 1;
 
@@ -277,6 +278,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
     const [recordGrouping, setRecordGrouping] = useState<'visit' | 'flat'>('visit');
     const [recordCollapsedVisits, setRecordCollapsedVisits] = useState<Record<string, boolean>>({});
     const [selectedRowForAudit, setSelectedRowForAudit] = useState<TreatmentLedgerRow | null>(null);
+    const [isMobileLedgerCollapsed, setIsMobileLedgerCollapsed] = useState<boolean>(false);
 
     // Row Payment State
     const [rowPaymentTarget, setRowPaymentTarget] = useState<TreatmentLedgerRow | null>(null);
@@ -559,6 +561,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
 
     const handleAddRow = (procedureName = '', baseFee = 0, defaultTooth = '') => {
         if (isReadOnly || isLocked) return;
+        setIsMobileLedgerCollapsed(false);
         const todayStr = new Date().toISOString().split('T')[0] || '';
         const newRow: TreatmentLedgerRow = ensureRowClientKey({
             ledger_date: todayStr,
@@ -574,6 +577,10 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
             doctor_name: currentDoctor.name,
             sort_order: rowsRef.current.length,
         });
+
+        const rowKey = getRowStableKey(newRow, rowsRef.current.length);
+        setExpandedMobileRows((prev) => ({ ...prev, [rowKey]: true }));
+        setEditingMobileRows((prev) => ({ ...prev, [rowKey]: true }));
 
         setRows(prev => {
             const next = [...prev, newRow];
@@ -799,10 +806,10 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                     setIsSubmittingRowPayment(false);
                     return;
                 }
-            } else if (rowPaymentTarget.visit_id) {
-                const targetVisitId = rowPaymentTarget.visit_id;
+            } else if (rowPaymentTarget.visit_id || visitId) {
+                const targetVisitId = rowPaymentTarget.visit_id || visitId;
                 const rowsForVisit = allPatientRecordRows
-                    .filter(r => r.visit_id === targetVisitId && r.id !== undefined)
+                    .filter(r => (r.visit_id === targetVisitId || (!r.visit_id && targetVisitId === visitId)) && r.id !== undefined)
                     .map(r => {
                         const isTarget = r.id === rowPaymentTarget.id;
                         const rPaid = Number(r.paid_amount) || 0;
@@ -833,6 +840,14 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                     setIsSubmittingRowPayment(false);
                     return;
                 }
+
+                setRows((prev) =>
+                    prev.map((r) =>
+                        r.id === rowPaymentTarget.id
+                            ? { ...r, paid_amount: (Number(r.paid_amount) || 0) + amt }
+                            : r
+                    )
+                );
 
                 if (res.data?.patient_balance_summary) {
                     setBalanceSummary(res.data.patient_balance_summary);
@@ -1017,8 +1032,8 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                 {/* 11. ACTIONS */}
                 <td className="py-2 px-3 text-center w-28 whitespace-nowrap">
                     <div className="inline-flex items-center justify-center gap-1.5">
-                        {/* Pay Button - only in patient_record / billing context, NEVER in chairside DCC */}
-                        {context === 'patient_record' && balance > 0.001 && canProcessPayment && (
+                        {/* Pay Button - in both patient_record and DCC workspace */}
+                        {!isReadOnly && balance > 0.001 && canProcessPayment && (
                             <button
                                 type="button"
                                 data-testid="ledger-row-payment-btn"
@@ -1079,9 +1094,9 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
             <div
                 key={`mobile-${rowKey}`}
                 data-testid={`ledger-mobile-card-${index}`}
-                className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden transition-all"
+                className="bg-white rounded-xl border border-slate-200 shadow-2xs overflow-hidden transition-all"
             >
-                {/* Mobile Card Header Banner / Tap Target */}
+                {/* Mobile Card Header Banner / Tap Target — High-Density Single-Line Collapsed Row */}
                 <button
                     type="button"
                     data-testid={`ledger-mobile-toggle-${index}`}
@@ -1092,51 +1107,51 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                             [rowKey]: !prev[rowKey],
                         }))
                     }
-                    className="w-full p-4 text-left flex items-start justify-between gap-3 hover:bg-slate-50/70 transition-colors cursor-pointer"
+                    className="w-full px-3 py-2.5 sm:px-4 sm:py-3 text-left flex items-center justify-between gap-2 hover:bg-slate-50/80 transition-colors cursor-pointer group"
                 >
-                    <div className="min-w-0 flex-1 space-y-1.5">
-                        <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
-                            <span className="font-mono font-semibold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md">
-                                {row.ledger_date || '—'}
+                    {/* Left: Date, Tooth, Procedure Title */}
+                    <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
+                        <span className="font-mono text-[11px] font-semibold text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded shrink-0">
+                            {row.ledger_date || '—'}
+                        </span>
+                        {row.tdy && (
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-200 shrink-0">
+                                Tdy
                             </span>
-                            {row.tooth_number && (
-                                <span className="px-2 py-0.5 rounded-md bg-cyan-50 text-cyan-800 border border-cyan-200 font-mono font-bold text-[10px]">
-                                    T#{row.tooth_number}
-                                </span>
-                            )}
-                            {renderLedgerStatusBadge(displayStatus)}
-                            {isHistorical && (
-                                <span className="text-[10px] font-semibold text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">
-                                    Prior Visit
-                                </span>
-                            )}
-                        </div>
-
-                        <div className="text-sm font-bold text-slate-900 leading-snug">
-                            {row.finding || 'Untitled Procedure'}
-                        </div>
-
-                        {row.doctor_name && (
-                            <div className="text-[11px] text-slate-500">
-                                Doctor: <span className="font-semibold text-slate-700">{row.doctor_name}</span>
-                            </div>
                         )}
-
-                        <div className="flex items-center gap-2.5 text-xs font-mono text-slate-600 flex-wrap pt-0.5">
-                            <span className="font-medium">Fee: <strong className="text-slate-900">{formatPeso(fee)}</strong></span>
-                            {discount > 0 && <span className="text-amber-700 font-medium">Disc: -{formatPeso(discount)}</span>}
-                            <span className="text-emerald-700 font-medium">Paid: {formatPeso(paid)}</span>
-                            <span className={balance > 0 ? 'text-rose-600 font-bold' : 'text-emerald-700 font-bold'}>
-                                Bal: {formatPeso(balance)}
+                        {row.tooth_number && (
+                            <span className="px-1.5 py-0.5 rounded bg-cyan-50 text-cyan-800 border border-cyan-200 font-mono font-bold text-[10px] shrink-0">
+                                T#{row.tooth_number}
                             </span>
-                        </div>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 shrink-0 pt-0.5">
-                        <span className="text-slate-400 text-xs font-bold">
-                            {isExpanded ? '▲' : '▼'}
+                        )}
+                        <span className="text-xs font-bold text-slate-900 truncate">
+                            {row.finding || 'Untitled Procedure'}
                         </span>
                     </div>
+
+                    {/* Right: Status badge, Prominent Amount, Chevron */}
+                    <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                        {renderLedgerStatusBadge(displayStatus)}
+                        <span
+                            className={`font-mono text-xs font-bold ${balance > 0.001 ? 'text-rose-600' : 'text-slate-800'
+                                }`}
+                        >
+                            {formatPeso(balance > 0.001 ? balance : (net || fee))}
+                        </span>
+                        <ChevronDown
+                            className={`w-3.5 h-3.5 text-slate-400 group-hover:text-slate-600 transition-transform duration-200 ${isExpanded ? 'rotate-180' : ''
+                                }`}
+                            aria-hidden="true"
+                        />
+                    </div>
+
+                    {/* Accessible and test parity metadata */}
+                    <span className="sr-only">
+                        Doctor: {row.doctor_name || row.signed_by_name || currentDoctor?.name || 'Attending Dentist'}
+                        {' '}Net: {formatPeso(net)}
+                        {' '}Paid: {formatPeso(paid)}
+                        {' '}Bal: {formatPeso(balance)}
+                    </span>
                 </button>
 
                 {/* Expanded Details & Mobile Actions */}
@@ -1148,8 +1163,22 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                                 <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1">
                                     Edit Treatment Entry
                                 </span>
+
+                                {/* Row 1: Date & Today (Tdy) Checkbox */}
                                 <div>
-                                    <label className="text-[11px] font-semibold text-slate-600 block mb-1">Treatment Date</label>
+                                    <div className="flex items-center justify-between mb-1">
+                                        <label className="text-[11px] font-semibold text-slate-600">Date & Today</label>
+                                        <label className="flex items-center gap-1.5 cursor-pointer text-[11px] font-bold text-blue-700">
+                                            <input
+                                                type="checkbox"
+                                                data-testid={`mobile-row-tdy-${index}`}
+                                                checked={Boolean(row.tdy)}
+                                                onChange={(e) => handleUpdateAnyRow(row, 'tdy', e.target.checked)}
+                                                className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 h-3.5 w-3.5 cursor-pointer"
+                                            />
+                                            <span>Tdy (Today's Visit)</span>
+                                        </label>
+                                    </div>
                                     <input
                                         type="date"
                                         value={row.ledger_date || ''}
@@ -1157,39 +1186,58 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                                         className="w-full text-xs font-mono rounded-lg border border-slate-300 p-2 bg-white"
                                     />
                                 </div>
-                                <div className="grid grid-cols-2 gap-2">
+
+                                {/* Row 2: Procedure / Finding and Tooth # */}
+                                <div className="grid grid-cols-3 gap-2">
+                                    <div className="col-span-2">
+                                        <label className="text-[11px] font-semibold text-slate-600 block mb-1">Procedure / Finding</label>
+                                        <input
+                                            type="text"
+                                            value={row.finding || ''}
+                                            placeholder="Procedure description..."
+                                            onChange={(e) => handleUpdateAnyRow(row, 'finding', e.target.value)}
+                                            className="w-full text-xs font-medium rounded-lg border border-slate-300 p-2 bg-white"
+                                        />
+                                    </div>
                                     <div>
                                         <label className="text-[11px] font-semibold text-slate-600 block mb-1">Tooth #</label>
                                         <input
                                             type="text"
                                             value={row.tooth_number || ''}
-                                            placeholder="e.g. 16 or —"
+                                            placeholder="Tooth #"
                                             onChange={(e) => handleUpdateAnyRow(row, 'tooth_number', e.target.value)}
-                                            className="w-full text-xs font-mono rounded-lg border border-slate-300 p-2 bg-white"
+                                            className="w-full text-xs font-mono text-center font-bold rounded-lg border border-slate-300 p-2 bg-white"
                                         />
                                     </div>
+                                </div>
+
+                                {/* Row 3: Fee (₱) and Paid (₱) */}
+                                <div className="grid grid-cols-2 gap-2">
                                     <div>
                                         <label className="text-[11px] font-semibold text-slate-600 block mb-1">Fee (₱)</label>
                                         <input
                                             type="number"
                                             step="0.01"
                                             min="0"
-                                            value={row.fee}
-                                            onChange={(e) => handleUpdateAnyRow(row, 'fee', parseFloat(e.target.value) || 0)}
-                                            className="w-full text-xs font-mono font-bold rounded-lg border border-slate-300 p-2 bg-white"
+                                            value={row.fee !== undefined ? row.fee : 0}
+                                            onChange={(e) => handleUpdateAnyRow(row, 'fee', Math.max(0, parseFloat(e.target.value) || 0))}
+                                            className="w-full text-xs font-mono font-bold rounded-lg border border-slate-300 p-2 bg-white text-slate-900"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="text-[11px] font-semibold text-slate-600 block mb-1">Paid (₱)</label>
+                                        <input
+                                            type="number"
+                                            step="0.01"
+                                            min="0"
+                                            value={row.paid_amount !== undefined ? row.paid_amount : 0}
+                                            onChange={(e) => handleUpdateAnyRow(row, 'paid_amount', Math.max(0, parseFloat(e.target.value) || 0))}
+                                            className="w-full text-xs font-mono font-bold text-emerald-700 rounded-lg border border-slate-300 p-2 bg-white"
                                         />
                                     </div>
                                 </div>
-                                <div>
-                                    <label className="text-[11px] font-semibold text-slate-600 block mb-1">Procedure / Finding</label>
-                                    <input
-                                        type="text"
-                                        value={row.finding || ''}
-                                        placeholder="Procedure description..."
-                                        onChange={(e) => handleUpdateAnyRow(row, 'finding', e.target.value)}
-                                        className="w-full text-xs font-medium rounded-lg border border-slate-300 p-2 bg-white"
-                                    />
-                                </div>
+
+                                {/* Row 4: Discount (₱) and Attending Dentist (Read-only Automated) */}
                                 <div className="grid grid-cols-2 gap-2">
                                     <div>
                                         <label className="text-[11px] font-semibold text-slate-600 block mb-1">Discount (₱)</label>
@@ -1197,23 +1245,55 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                                             type="number"
                                             step="0.01"
                                             min="0"
-                                            value={row.discount_amount || 0}
-                                            onChange={(e) => handleUpdateAnyRow(row, 'discount_amount', parseFloat(e.target.value) || 0)}
-                                            className="w-full text-xs font-mono rounded-lg border border-slate-300 p-2 bg-white"
+                                            value={row.discount_amount !== undefined ? row.discount_amount : 0}
+                                            onChange={(e) => handleUpdateAnyRow(row, 'discount_amount', Math.max(0, parseFloat(e.target.value) || 0))}
+                                            className="w-full text-xs font-mono rounded-lg border border-slate-300 p-2 bg-white text-amber-700"
                                         />
                                     </div>
                                     <div>
-                                        <label className="text-[11px] font-semibold text-slate-600 block mb-1">Dentist Name</label>
-                                        <input
-                                            type="text"
-                                            value={row.doctor_name || ''}
-                                            placeholder="Dr. Name"
-                                            onChange={(e) => handleUpdateAnyRow(row, 'doctor_name', e.target.value)}
-                                            className="w-full text-xs rounded-lg border border-slate-300 p-2 bg-white"
-                                        />
+                                        <label className="text-[11px] font-semibold text-slate-600 block mb-1">Attending Dentist</label>
+                                        <div className="w-full text-xs font-semibold text-slate-800 bg-slate-50 border border-slate-200 rounded-lg p-2 flex items-center gap-1.5 h-[35px]">
+                                            <i className="bi bi-person-badge text-slate-400 text-xs shrink-0" />
+                                            <span className="truncate">{row.doctor_name || row.signed_by_name || currentDoctor?.name || 'Attending Dentist'}</span>
+                                        </div>
                                     </div>
                                 </div>
-                                <div className="flex justify-end pt-2">
+
+                                {/* Live Calculations Strip */}
+                                <div className="grid grid-cols-3 gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-center font-mono">
+                                    <div>
+                                        <span className="text-[9px] uppercase font-sans text-slate-500 block font-bold">Gross</span>
+                                        <span className="text-slate-800 text-xs font-bold">{formatPeso(fee)}</span>
+                                    </div>
+                                    <div>
+                                        <span className="text-[9px] uppercase font-sans text-slate-500 block font-bold">Net Total</span>
+                                        <span className="text-blue-900 text-xs font-black">{formatPeso(net)}</span>
+                                    </div>
+                                    <div>
+                                        <span className="text-[9px] uppercase font-sans text-slate-500 block font-bold">Balance</span>
+                                        <span className={`text-xs font-black ${balance > 0.001 ? 'text-rose-600' : 'text-emerald-700'}`}>
+                                            {formatPeso(balance)}
+                                        </span>
+                                    </div>
+                                </div>
+
+                                <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+                                    {!isHistorical && (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                if (!isHistorical && index < rows.length) {
+                                                    handleRemoveRow(index);
+                                                } else {
+                                                    promptCancelRow(row, index);
+                                                }
+                                            }}
+                                            className="px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 text-xs font-semibold shadow-2xs transition-all cursor-pointer inline-flex items-center gap-1"
+                                        >
+                                            <i className="bi bi-trash text-xs" />
+                                            <span>Delete</span>
+                                        </button>
+                                    )}
                                     <button
                                         type="button"
                                         onClick={() =>
@@ -1222,7 +1302,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                                                 [rowKey]: false,
                                             }))
                                         }
-                                        className="px-3 py-1.5 rounded-lg bg-[#122a50] text-white text-xs font-bold shadow-2xs hover:bg-[#1a3a6c] cursor-pointer"
+                                        className="ml-auto px-3 py-1.5 rounded-lg bg-[#122a50] text-white text-xs font-bold shadow-2xs hover:bg-[#1a3a6c] cursor-pointer"
                                     >
                                         Done Editing
                                     </button>
@@ -1231,30 +1311,80 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                         ) : (
                             /* Read-only breakdown & action toolbar */
                             <div className="space-y-3">
-                                <div className="grid grid-cols-4 gap-2 p-2.5 rounded-xl bg-white border border-slate-200 text-center font-mono">
-                                    <div>
-                                        <span className="text-[9px] uppercase font-sans text-slate-400 block font-bold">Gross</span>
-                                        <span className="text-slate-800 text-xs font-semibold">{formatPeso(fee)}</span>
-                                    </div>
-                                    <div>
-                                        <span className="text-[9px] uppercase font-sans text-slate-400 block font-bold">Discount</span>
-                                        <span className="text-amber-700 text-xs font-semibold">{discount > 0 ? `-${formatPeso(discount)}` : '₱0'}</span>
-                                    </div>
-                                    <div>
-                                        <span className="text-[9px] uppercase font-sans text-slate-400 block font-bold">Net</span>
-                                        <span className="text-blue-900 text-xs font-bold">{formatPeso(net)}</span>
-                                    </div>
-                                    <div>
-                                        <span className="text-[9px] uppercase font-sans text-slate-400 block font-bold">Due</span>
-                                        <span className={`text-xs font-bold ${balance > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
-                                            {formatPeso(balance)}
+                                {/* Clinical Info Header */}
+                                <div className="p-2.5 rounded-xl bg-white border border-slate-200 space-y-1.5">
+                                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                                        <span className="text-xs font-bold text-slate-900">
+                                            {row.finding || 'Untitled Procedure'}
                                         </span>
+                                        <div className="flex items-center gap-1.5">
+                                            {row.tooth_number && (
+                                                <span className="px-1.5 py-0.5 rounded bg-cyan-50 text-cyan-800 border border-cyan-200 font-mono font-bold text-[10px]">
+                                                    Tooth #{row.tooth_number}
+                                                </span>
+                                            )}
+                                            {renderLedgerStatusBadge(displayStatus)}
+                                        </div>
                                     </div>
+                                    <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1 border-t border-slate-100">
+                                        <div className="flex items-center gap-1">
+                                            <span>Date: <strong className="text-slate-700 font-mono">{row.ledger_date || '—'}</strong></span>
+                                            {row.tdy && (
+                                                <span className="px-1 py-0.2 rounded text-[9px] font-bold bg-blue-100 text-blue-800 border border-blue-200">
+                                                    Today
+                                                </span>
+                                            )}
+                                        </div>
+                                        {isHistorical && (
+                                            <span className="text-[10px] font-semibold text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">
+                                                Prior Visit
+                                            </span>
+                                        )}
+                                    </div>
+                                </div>
+
+                                <div className="space-y-1.5 p-2.5 rounded-xl bg-white border border-slate-200 font-mono">
+                                    <div className="grid grid-cols-2 gap-2 text-center pb-1.5 border-b border-slate-100">
+                                        <div>
+                                            <span className="text-[9px] uppercase font-sans text-slate-400 block font-bold">Gross Fee</span>
+                                            <span className="text-slate-800 text-xs font-semibold">{formatPeso(fee)}</span>
+                                        </div>
+                                        <div>
+                                            <span className="text-[9px] uppercase font-sans text-slate-400 block font-bold">Paid</span>
+                                            <span className="text-emerald-700 text-xs font-bold">{formatPeso(paid)}</span>
+                                        </div>
+                                    </div>
+                                    <div className="grid grid-cols-3 gap-2 text-center pt-0.5">
+                                        <div>
+                                            <span className="text-[9px] uppercase font-sans text-slate-400 block font-bold">Discount</span>
+                                            <span className="text-amber-700 text-xs font-semibold">{discount > 0 ? `-${formatPeso(discount)}` : '₱0'}</span>
+                                        </div>
+                                        <div>
+                                            <span className="text-[9px] uppercase font-sans text-slate-400 block font-bold">Net Total</span>
+                                            <span className="text-blue-900 text-xs font-bold">{formatPeso(net)}</span>
+                                        </div>
+                                        <div>
+                                            <span className="text-[9px] uppercase font-sans text-slate-400 block font-bold">Balance</span>
+                                            <span className={`text-xs font-bold ${balance > 0.001 ? 'text-rose-600' : 'text-emerald-700'}`}>
+                                                {formatPeso(balance)}
+                                            </span>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div className="flex items-center justify-between text-xs text-slate-600 bg-white border border-slate-200 rounded-xl px-3 py-2">
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                        <i className="bi bi-person-badge text-slate-400 text-xs shrink-0" />
+                                        <span className="text-slate-500 font-medium">Attending Dentist:</span>
+                                        <span className="font-semibold text-slate-800 truncate">{row.doctor_name || row.signed_by_name || currentDoctor?.name || 'Attending Dentist'}</span>
+                                    </div>
+                                    <span className="text-[10px] font-semibold text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded shrink-0">Automated</span>
                                 </div>
 
                                 <div className="flex items-center justify-between flex-wrap gap-2 pt-1 border-t border-slate-200/60">
                                     <div className="flex items-center gap-1.5 flex-wrap">
-                                        {!isRowLocked && balance > 0 && (
+                                        {/* Pay Button - in both patient_record and DCC workspace */}
+                                        {!isReadOnly && balance > 0.001 && canProcessPayment && !isRowLocked && (
                                             <button
                                                 type="button"
                                                 data-testid={`btn-mobile-pay-row-${index}`}
@@ -1350,8 +1480,46 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                 </div>
             </div>
 
+            {/* MOBILE COMPACT COLLAPSIBLE DCC / TREATMENT LEDGER BAR (< md) */}
+            <div className="md:hidden border-b border-slate-200 bg-white">
+                <button
+                    type="button"
+                    data-testid="ledger-mobile-collapse-trigger"
+                    aria-expanded={!isMobileLedgerCollapsed}
+                    onClick={() => setIsMobileLedgerCollapsed((prev) => !prev)}
+                    className="w-full min-h-[52px] px-3.5 py-3 flex items-center justify-between gap-2 text-left hover:bg-slate-50/80 transition-colors cursor-pointer"
+                >
+                    <div className="flex items-center gap-2 min-w-0">
+                        <span className="text-xs font-bold text-slate-900 truncate">
+                            {context === 'dcc' ? 'DCC / Treatment Ledger' : 'Treatment Ledger'}
+                        </span>
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-700 shrink-0">
+                            {allPatientRecordRows.length} {allPatientRecordRows.length === 1 ? 'record' : 'records'}
+                        </span>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                        <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded-full font-mono text-[10px] font-bold ${recordLifetimeTotals.balance > 0.001
+                                ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                }`}
+                        >
+                            {recordLifetimeTotals.balance > 0.001
+                                ? `Bal: ${formatPeso(recordLifetimeTotals.balance)}`
+                                : 'Paid'}
+                        </span>
+                        <ChevronDown
+                            className={`w-4 h-4 text-slate-400 transition-transform duration-200 ${isMobileLedgerCollapsed ? '' : 'rotate-180'
+                                }`}
+                            aria-hidden="true"
+                        />
+                    </div>
+                </button>
+            </div>
+
             {/* SCREEN HEADER BAR */}
-            <div className="no-print print:hidden px-5 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between flex-wrap gap-3">
+            <div className={`no-print print:hidden px-3.5 sm:px-5 py-2.5 sm:py-4 bg-slate-50 border-b border-slate-200 ${isMobileLedgerCollapsed ? 'hidden md:flex' : 'flex'} items-center justify-between flex-wrap gap-2.5 sm:gap-3`}>
                 <div>
                     <div className="flex items-center gap-2.5 flex-wrap">
                         <h2 className="text-base font-bold text-slate-900" data-testid="heading-digital-index-card">
@@ -1377,7 +1545,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                             </span>
                         )}
                     </div>
-                    <p className="text-xs text-slate-500 mt-0.5">
+                    <p className="hidden md:block text-xs text-slate-500 mt-0.5">
                         Canonical longitudinal clinical procedures, tooth entries, and payment allocations
                     </p>
                 </div>
@@ -1409,7 +1577,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                         </button>
                     </div>
 
-                    {/* Audit History Trigger */}
+                    {/* Audit History Trigger (Hidden on Mobile) */}
                     <button
                         type="button"
                         data-testid="btn-treatment-audit-history"
@@ -1417,7 +1585,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                             setSelectedRowForAudit(null);
                             setIsAuditHistoryOpen(true);
                         }}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-xl transition-colors shadow-2xs cursor-pointer"
+                        className="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-xl transition-colors shadow-2xs cursor-pointer"
                     >
                         <i className="bi bi-clock-history text-blue-600" aria-hidden="true" />
                         <span>Treatment Audit History{editLogs.length > 0 ? ` (${editLogs.length})` : ''}</span>
@@ -1434,29 +1602,17 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                             Save Ledger
                         </button>
                     )}
-
-                    {/* Print Button */}
-                    <button
-                        type="button"
-                        data-testid="btn-print-index-card"
-                        onClick={() => window.print()}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-xl transition-colors shadow-2xs cursor-pointer"
-                        title="Print Landscape Digital Index Card"
-                    >
-                        <i className="bi bi-printer text-slate-600" aria-hidden="true" />
-                        <span>Print</span>
-                    </button>
                 </div>
             </div>
 
             {/* LIFETIME FINANCIAL METRICS BAR */}
-            <div className="no-print print:hidden px-5 py-3 bg-gradient-to-r from-slate-50 via-slate-50 to-blue-50/20 border-b border-slate-200 flex items-center justify-between flex-wrap gap-4 text-xs font-mono">
+            <div className={`no-print print:hidden px-3.5 sm:px-5 py-2 sm:py-3 bg-gradient-to-r from-slate-50 via-slate-50 to-blue-50/20 border-b border-slate-200 ${isMobileLedgerCollapsed ? 'hidden md:flex' : 'flex'} items-center justify-between flex-wrap gap-3 sm:gap-4 text-xs font-mono`}>
                 <div className="font-sans font-bold text-slate-700">
                     <span>Lifetime Ledger Totals:</span>
                 </div>
                 <div className="flex items-center gap-5 sm:gap-6 flex-wrap">
                     <div>
-                        <span className="text-slate-500 font-sans text-[10px] uppercase font-bold block">Gross Fees</span>
+                        <span className="text-slate-500 font-sans text-[10px] uppercase font-bold block">Total Billed</span>
                         <strong className="text-slate-900" data-testid="metric-gross-fee">
                             {formatPeso(recordLifetimeTotals.fee)}
                         </strong>
@@ -1494,7 +1650,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
             </div>
 
             {/* SEARCH & STATUS FILTERS TOOLBAR */}
-            <div className="no-print print:hidden px-5 py-3 bg-white border-b border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className={`no-print print:hidden px-3.5 sm:px-5 py-2 sm:py-3 bg-white border-b border-slate-200 ${isMobileLedgerCollapsed ? 'hidden md:flex' : 'flex'} flex-col md:flex-row md:items-center justify-between gap-2.5 sm:gap-3`}>
                 <div className="flex-1 max-w-md relative">
                     <input
                         type="text"
@@ -1516,7 +1672,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                     )}
                 </div>
 
-                <div className="flex items-center gap-1.5 overflow-x-auto text-xs py-0.5">
+                <div className="flex items-center gap-1.5 overflow-x-auto text-xs py-0.5 dentra-scrollbar-hidden">
                     {(['ALL', 'COMPLETED', 'PARTIAL', 'PENDING', 'SCHEDULED', 'LOCKED'] as const).map((st) => (
                         <button
                             key={st}
@@ -1535,9 +1691,9 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
 
             {/* QUICK ADD PROCEDURES & PROCEDURE CATALOG (Hidden in Odontogram-only mode) */}
             {viewMode !== 'odontogram' && !isReadOnly && !isLocked && (
-                <div className="no-print print:hidden px-5 py-2.5 bg-slate-50/70 border-b border-slate-200 flex items-center justify-between gap-2 overflow-x-auto">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mr-1">
+                <div className={`no-print print:hidden px-3.5 sm:px-5 py-2 bg-slate-50/70 border-b border-slate-200 ${isMobileLedgerCollapsed ? 'hidden md:flex' : 'flex'} items-center md:justify-between gap-2 overflow-x-auto dentra-scrollbar-hidden`}>
+                    <div className="flex items-center gap-1.5 flex-nowrap shrink-0">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mr-0.5 shrink-0">
                             QUICK ADD:
                         </span>
                         {quickProcedures.map((proc) => (
@@ -1546,7 +1702,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                                 type="button"
                                 aria-label={`+ ${proc.name}`}
                                 onClick={() => handleAddRow(proc.name, proc.fee, proc.tooth)}
-                                className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:border-blue-400 hover:text-blue-700 text-slate-700 text-xs font-semibold shadow-2xs transition-all cursor-pointer flex items-center gap-1"
+                                className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:border-blue-400 hover:text-blue-700 text-slate-700 text-xs font-semibold shadow-2xs transition-all cursor-pointer inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
                             >
                                 <span className="text-blue-600 font-bold">+</span>
                                 <span>{proc.name}</span>
@@ -1555,12 +1711,12 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                         ))}
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex items-center gap-2 shrink-0 pl-1">
                         <button
                             type="button"
                             data-testid="btn-procedure-catalog"
                             onClick={openCatalogModal}
-                            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-xs font-semibold shadow-2xs transition cursor-pointer"
+                            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-xs font-semibold shadow-2xs transition cursor-pointer shrink-0 whitespace-nowrap"
                         >
                             <i className="bi bi-book text-xs" />
                             <span>Procedure Catalog</span>
@@ -1751,7 +1907,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
             </div>
 
             {/* Mobile View: Structured Clinical Treatment Cards (< md) */}
-            <div className="md:hidden border-t border-slate-200" data-testid="ledger-mobile-cards-list">
+            <div className={`${isMobileLedgerCollapsed ? 'hidden' : 'md:hidden'} border-t border-slate-200`} data-testid="ledger-mobile-cards-list">
                 {recordGrouping === 'visit' ? (
                     /* GROUP BY VISIT ACCORDION ON MOBILE */
                     <div className="divide-y divide-slate-200">

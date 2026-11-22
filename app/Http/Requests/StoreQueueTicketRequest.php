@@ -88,6 +88,7 @@ class StoreQueueTicketRequest extends FormRequest
             'walk_in_intake_id' => ['nullable', 'integer', 'min:1'],
             'is_walk_in' => ['nullable', 'boolean'],
             'queue_type' => ['nullable', 'string', 'in:fixed_one_hour,open_time,walk_in'],
+            'status' => ['nullable', 'string', 'in:pending,waiting'],
             'notes' => ['nullable', 'string', 'max:1000'],
             'idempotency_key' => ['nullable', 'string', 'max:64'],
         ];
