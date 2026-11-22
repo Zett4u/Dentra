@@ -275,8 +275,9 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
     const [editingMobileRows, setEditingMobileRows] = useState<Record<string, boolean>>({});
     const [recordSearch, setRecordSearch] = useState<string>('');
     const [recordStatusFilter, setRecordStatusFilter] = useState<'ALL' | AutomatedRowStatus>('ALL');
-    const [recordGrouping, setRecordGrouping] = useState<'visit' | 'flat'>('visit');
+    const [recordGrouping, setRecordGrouping] = useState<'visit' | 'flat'>('flat');
     const [recordCollapsedVisits, setRecordCollapsedVisits] = useState<Record<string, boolean>>({});
+    const pendingFocusRowKeyRef = useRef<string | null>(null);
     const [selectedRowForAudit, setSelectedRowForAudit] = useState<TreatmentLedgerRow | null>(null);
     const [isMobileLedgerCollapsed, setIsMobileLedgerCollapsed] = useState<boolean>(false);
     const [isNarrowViewport, setIsNarrowViewport] = useState<boolean>(
@@ -430,7 +431,8 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
         onLedgerUpdated?.(rows, visitTotals);
     }, [rows, visitTotals, onLedgerUpdated]);
 
-    // All patient longitudinal rows combining current visit and history
+    // All patient longitudinal rows combining current visit and history:
+    // Newly added & incomplete/active rows stay in the upper section unless done (COMPLETED / LOCKED).
     const allPatientRecordRows = useMemo<TreatmentLedgerRow[]>(() => {
         const seen = new Set<string>();
         const combined: TreatmentLedgerRow[] = [];
@@ -448,8 +450,18 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                 combined.push(r);
             }
         }
-        return combined;
-    }, [rows, patientHistory]);
+        const upperActive: TreatmentLedgerRow[] = [];
+        const lowerDone: TreatmentLedgerRow[] = [];
+        for (const r of combined) {
+            const { displayStatus } = computeRowStatus(r, { isReadOnly, isEncounterLocked: isLocked });
+            if (displayStatus === 'COMPLETED' || displayStatus === 'LOCKED') {
+                lowerDone.push(r);
+            } else {
+                upperActive.push(r);
+            }
+        }
+        return [...upperActive, ...lowerDone];
+    }, [rows, patientHistory, isReadOnly, isLocked]);
 
     // Filtered rows for display
     const filteredRecordRows = useMemo(() => {
@@ -554,8 +566,11 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
     const handleAddRow = (procedureName = '', baseFee = 0, defaultTooth = '') => {
         if (isReadOnly || isLocked) return;
         setIsMobileLedgerCollapsed(false);
+        setRecordGrouping('flat');
+        setRecordStatusFilter('ALL');
         const todayStr = new Date().toISOString().split('T')[0] || '';
         const newRow: TreatmentLedgerRow = ensureRowClientKey({
+            visit_id: visitId ?? undefined,
             ledger_date: todayStr,
             tdy: true,
             tooth_number: defaultTooth || null,
@@ -567,21 +582,38 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
             paid_amount: 0,
             doctor_id: currentDoctor.id,
             doctor_name: currentDoctor.name,
-            sort_order: rowsRef.current.length,
+            sort_order: 0,
         });
 
-        const rowKey = getRowStableKey(newRow, rowsRef.current.length);
+        const rowKey = getRowStableKey(newRow, 0);
+        pendingFocusRowKeyRef.current = rowKey;
         setExpandedMobileRows((prev) => ({ ...prev, [rowKey]: true }));
         setEditingMobileRows((prev) => ({ ...prev, [rowKey]: true }));
 
         setRows(prev => {
-            const next = [...prev, newRow];
+            const next = [newRow, ...prev];
             rowsRef.current = next;
             return next;
         });
         setSaveStatus('dirty');
         onDirtyChange?.(true);
     };
+
+    useEffect(() => {
+        const key = pendingFocusRowKeyRef.current;
+        if (!key || typeof document === 'undefined') return;
+        pendingFocusRowKeyRef.current = null;
+        const inputs = Array.from(
+            document.querySelectorAll<HTMLInputElement>(`[data-row-finding-input="${key}"]`)
+        );
+        const target = inputs.find((el) => el.offsetParent !== null) || inputs[0];
+        if (target) {
+            if (typeof target.scrollIntoView === 'function') {
+                target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+            target.focus();
+        }
+    }, [rows, recordGrouping]);
 
     const handleUpdateRow = (index: number, field: keyof TreatmentLedgerRow, value: any) => {
         if (isReadOnly) return;
@@ -627,10 +659,18 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
         onDirtyChange?.(true);
     };
 
+    const handleRemoveAnyRow = (targetRow: TreatmentLedgerRow, fallbackIndex: number) => {
+        if (isReadOnly || isLocked) return;
+        const rowIndex = rows.findIndex(
+            (r) => (targetRow.id && r.id === targetRow.id) || (targetRow._clientKey && r._clientKey === targetRow._clientKey)
+        );
+        handleRemoveRow(rowIndex !== -1 ? rowIndex : fallbackIndex);
+    };
+
     const promptCancelRow = (row: TreatmentLedgerRow, index: number) => {
         if (isReadOnly || isLocked) return;
         if (!row.id) {
-            handleRemoveRow(index);
+            handleRemoveAnyRow(row, index);
             return;
         }
         setRowPendingCancellation({ row, index });
@@ -948,6 +988,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                         <div className="relative">
                             <input
                                 type="text"
+                                data-row-finding-input={stableKey}
                                 placeholder="Enter clinical finding or procedure..."
                                 value={row.finding || ''}
                                 onChange={(e) => handleUpdateAnyRow(row, 'finding', e.target.value)}
@@ -1177,6 +1218,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                                         <label className="text-[11px] font-semibold text-slate-600 block mb-1">Procedure / Finding</label>
                                         <input
                                             type="text"
+                                            data-row-finding-input={rowKey}
                                             value={row.finding || ''}
                                             placeholder="Procedure description..."
                                             onChange={(e) => handleUpdateAnyRow(row, 'finding', e.target.value)}
@@ -1255,8 +1297,8 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                                         <button
                                             type="button"
                                             onClick={() => {
-                                                if (!isHistorical && index < rows.length) {
-                                                    handleRemoveRow(index);
+                                                if (!isHistorical && !row.id) {
+                                                    handleRemoveAnyRow(row, index);
                                                 } else {
                                                     promptCancelRow(row, index);
                                                 }
@@ -1361,8 +1403,8 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                                             type="button"
                                             data-testid={`btn-mobile-delete-row-${index}`}
                                             onClick={() => {
-                                                if (!isHistorical && index < rows.length) {
-                                                    handleRemoveRow(index);
+                                                if (!isHistorical && !row.id) {
+                                                    handleRemoveAnyRow(row, index);
                                                 } else {
                                                     promptCancelRow(row, index);
                                                 }
@@ -1446,52 +1488,52 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                 </button>
             </div>
 
-            {/* GROUPING & PACKAGE STATUS BAR (Group by Visit / Chronological first on left, Package status on right) */}
+            {/* GROUPING & PACKAGE STATUS BAR (Chronological / Group by Visit first on left, Package status on right) */}
             <div
                 data-testid="ledger-grouping-package-row"
-                className={`no-print print:hidden px-3.5 sm:px-5 py-2 sm:py-2.5 bg-slate-50 border-b border-slate-200 ${isMobileLedgerCollapsed ? 'hidden md:flex' : 'flex'
-                    } items-center justify-between flex-wrap gap-2`}
+                className={`no-print print:hidden px-2.5 sm:px-5 py-2 sm:py-2.5 bg-slate-50 border-b border-slate-200 ${isMobileLedgerCollapsed ? 'hidden md:flex' : 'flex'
+                    } items-center justify-between gap-1.5 sm:gap-2`}
             >
                 <h2 className="sr-only" data-testid="heading-digital-index-card">
                     Treatment Ledger
                 </h2>
 
-                {/* Left: View Grouping Toggle */}
-                <div className="inline-flex rounded-xl border border-slate-200 bg-white p-0.5 shadow-2xs text-xs font-semibold">
-                    <button
-                        type="button"
-                        data-testid="btn-grouping-visit"
-                        onClick={() => setRecordGrouping('visit')}
-                        className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${recordGrouping === 'visit'
-                            ? 'bg-[#122a50] text-white shadow-2xs'
-                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-                            }`}
-                    >
-                        Group by Visit
-                    </button>
+                {/* Left: View Grouping Toggle (Chronological default first) */}
+                <div className="inline-flex rounded-xl border border-slate-200 bg-white p-0.5 shadow-2xs text-[11px] sm:text-xs font-semibold shrink-0">
                     <button
                         type="button"
                         data-testid="btn-grouping-flat"
                         onClick={() => setRecordGrouping('flat')}
-                        className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${recordGrouping === 'flat'
+                        className={`px-2 sm:px-3 py-1 sm:py-1.5 rounded-lg transition-all cursor-pointer whitespace-nowrap ${recordGrouping === 'flat'
                             ? 'bg-[#122a50] text-white shadow-2xs'
                             : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
                             }`}
                     >
                         Chronological
                     </button>
+                    <button
+                        type="button"
+                        data-testid="btn-grouping-visit"
+                        onClick={() => setRecordGrouping('visit')}
+                        className={`px-2 sm:px-3 py-1 sm:py-1.5 rounded-lg transition-all cursor-pointer whitespace-nowrap ${recordGrouping === 'visit'
+                            ? 'bg-[#122a50] text-white shadow-2xs'
+                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                            }`}
+                    >
+                        Group by Visit
+                    </button>
                 </div>
 
                 {/* Right: Active Package Status Badge & Desktop Audit History */}
-                <div className="flex items-center gap-2 flex-wrap ml-auto">
+                <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 ml-auto">
                     {activePackage && (
                         <span
                             data-testid="badge-digital-index-package"
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200"
+                            className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-[11px] sm:text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 truncate"
                         >
-                            <span>Pkg: {activePackage.package_name || activePackage.name}</span>
+                            <span className="truncate">Pkg: {activePackage.package_name || activePackage.name}</span>
                             {Boolean(activePackage.discount_percentage || activePackage.discount) && (
-                                <span>({activePackage.discount_percentage || activePackage.discount}% Discount)</span>
+                                <span className="hidden sm:inline">({activePackage.discount_percentage || activePackage.discount}% Discount)</span>
                             )}
                         </span>
                     )}

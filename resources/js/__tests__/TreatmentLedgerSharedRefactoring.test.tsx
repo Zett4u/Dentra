@@ -304,7 +304,8 @@ describe('TreatmentLedger Shared Refactoring & Parity Tests', () => {
             expect(screen.getByTestId('metric-paid-amount')).toBeDefined();
             expect(screen.getByTestId('metric-balance-due')).toBeDefined();
 
-            // Visit groupings
+            // Visit groupings when toggled to Group by Visit
+            fireEvent.click(screen.getByTestId('btn-grouping-visit'));
             expect(screen.getByText('Encounter #501')).toBeDefined();
             expect(screen.getByText('Encounter #502')).toBeDefined();
 

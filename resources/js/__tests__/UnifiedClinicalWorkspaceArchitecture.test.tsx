@@ -104,6 +104,9 @@ describe('DENTRA V2 — Unified Clinical Workspace Architecture Tests', () => {
                 />
             );
 
+            // Switch from default Chronological to Group by Visit to verify encounter headers
+            fireEvent.click(screen.getByTestId('btn-grouping-visit'));
+
             // Encounter banners appear in Group by Visit headers
             expect(screen.getByText('Encounter #101')).toBeDefined();
             expect(screen.getByText('Encounter #102')).toBeDefined();

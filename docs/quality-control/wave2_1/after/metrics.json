@@ -37,14 +37,14 @@
         "x": 31,
         "w": 172,
         "h": 39,
-        "y": 477,
+        "y": 439,
         "right": 203
       },
       "statusSelect": {
         "x": 211,
         "w": 118,
         "h": 39,
-        "y": 477,
+        "y": 440,
         "right": 329
       },
       "pillsVisible": false,
@@ -55,7 +55,7 @@
         "x": 239,
         "w": 90,
         "h": 26,
-        "y": 531,
+        "y": 494,
         "right": 329
       },
       "rail": {
@@ -65,7 +65,7 @@
       "fadeRightOpacity": "0",
       "cards": 3,
       "tableVisible": false,
-      "tableCols": 22
+      "tableCols": 11
     },
     "filterCompletedCards": 1,
     "catalogDialogVisible": 2,
@@ -116,14 +116,14 @@
         "x": 31,
         "w": 202,
         "h": 39,
-        "y": 462,
+        "y": 425,
         "right": 233
       },
       "statusSelect": {
         "x": 241,
         "w": 118,
         "h": 39,
-        "y": 462,
+        "y": 425,
         "right": 359
       },
       "pillsVisible": false,
@@ -134,7 +134,7 @@
         "x": 269,
         "w": 90,
         "h": 26,
-        "y": 517,
+        "y": 479,
         "right": 359
       },
       "rail": {
@@ -144,7 +144,7 @@
       "fadeRightOpacity": "0",
       "cards": 3,
       "tableVisible": false,
-      "tableCols": 22
+      "tableCols": 11
     },
     "filterCompletedCards": 1,
     "catalogDialogVisible": 2,
@@ -195,14 +195,14 @@
         "x": 31,
         "w": 242,
         "h": 39,
-        "y": 408,
+        "y": 405,
         "right": 273
       },
       "statusSelect": {
         "x": 281,
         "w": 118,
         "h": 39,
-        "y": 408,
+        "y": 405,
         "right": 399
       },
       "pillsVisible": false,
@@ -213,7 +213,7 @@
         "x": 309,
         "w": 90,
         "h": 26,
-        "y": 463,
+        "y": 459,
         "right": 399
       },
       "rail": {
@@ -223,7 +223,7 @@
       "fadeRightOpacity": "0",
       "cards": 3,
       "tableVisible": false,
-      "tableCols": 22
+      "tableCols": 11
     },
     "filterCompletedCards": 1,
     "catalogDialogVisible": 2,
@@ -302,7 +302,7 @@
       "fadeRightOpacity": "0",
       "cards": 3,
       "tableVisible": true,
-      "tableCols": 22
+      "tableCols": 11
     },
     "patientTabs": {
       "tabs": 6,
@@ -378,7 +378,7 @@
       "fadeRightOpacity": "0",
       "cards": 3,
       "tableVisible": true,
-      "tableCols": 22
+      "tableCols": 11
     },
     "patientTabs": {
       "tabs": 6,

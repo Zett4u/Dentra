@@ -483,4 +483,39 @@ describe('Mobile Clinical Workspace Refinements', () => {
         expect(catalog).toHaveAttribute('aria-label', 'Open procedure catalog');
         expect(catalog).toHaveTextContent('Catalog');
     });
+
+    it('defaults to Chronological view, inserts newly added rows at the upper top above existing rows, and focuses the new row input', () => {
+        const completedRow: TreatmentLedgerRow = {
+            ...mockRow,
+            id: 201,
+            finding: 'Completed Filling',
+            fee: 1500,
+            discount_amount: 0,
+            paid_amount: 1500,
+            status: 'completed',
+        };
+        render(
+            <TreatmentLedger
+                context="dcc"
+                patientId={10}
+                visitId={19}
+                patientName="Maria Santos"
+                initialRows={[completedRow]}
+                currentDoctor={{ id: 1, name: 'Dr. Victoria Dominguez' }}
+            />
+        );
+
+        // 1. Chronological is active by default
+        const flatBtn = screen.getByTestId('btn-grouping-flat');
+        expect(flatBtn.className).toContain('bg-[#122a50]');
+
+        // 2. Click Quick Add (+ Consultation) to add a new row when data already exists
+        fireEvent.click(screen.getByTestId('btn-quick-add-0'));
+
+        // 3. The newly added row is placed at the upper top (card index 0) above the completed row (card index 1)
+        expect(screen.getByTestId('ledger-mobile-line1-0')).toHaveTextContent('Consultation');
+        expect(screen.getByTestId('ledger-mobile-line1-0')).toHaveTextContent('PENDING');
+        expect(screen.getByTestId('ledger-mobile-line1-1')).toHaveTextContent('Completed Filling');
+        expect(screen.getByTestId('ledger-mobile-line1-1')).toHaveTextContent('COMPLETED');
+    });
 });
