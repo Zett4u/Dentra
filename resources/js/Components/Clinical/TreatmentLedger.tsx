@@ -237,7 +237,7 @@ export interface TreatmentLedgerHandle {
 }
 
 export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedgerProps>(({
-    context = 'dcc',
+    context: _context = 'dcc',
     patientId,
     visitId,
     patientName,
@@ -1434,7 +1434,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                 >
                     <div className="flex items-center gap-2 min-w-0">
                         <span className="text-xs font-bold text-slate-900 truncate">
-                            {context === 'dcc' ? 'DCC / Treatment Ledger' : 'Treatment Ledger'}
+                            Treatment Ledger
                         </span>
                         <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-700 shrink-0">
                             {allPatientRecordRows.length} {allPatientRecordRows.length === 1 ? 'record' : 'records'}
