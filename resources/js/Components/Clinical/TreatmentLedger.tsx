@@ -1128,16 +1128,14 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
 
                         <div className="flex items-center gap-1.5 shrink-0">
                             <span
-                                className={`font-mono text-xs font-bold ${
-                                    balance > 0.001 ? 'text-rose-600' : 'text-slate-800'
-                                }`}
+                                className={`font-mono text-xs font-bold ${balance > 0.001 ? 'text-rose-600' : 'text-slate-800'
+                                    }`}
                             >
                                 {formatPeso(balance > 0.001 ? balance : (net || fee))}
                             </span>
                             <ChevronDown
-                                className={`w-4 h-4 text-slate-400 group-hover:text-slate-600 transition-transform duration-200 ${
-                                    isExpanded ? 'rotate-180 text-blue-600' : ''
-                                }`}
+                                className={`w-4 h-4 text-slate-400 group-hover:text-slate-600 transition-transform duration-200 ${isExpanded ? 'rotate-180 text-blue-600' : ''
+                                    }`}
                                 aria-hidden="true"
                             />
                         </div>
@@ -1197,8 +1195,8 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                                     </div>
                                 </div>
 
-                                {/* Row 3: Fee (₱) and Paid (₱) */}
-                                <div className="grid grid-cols-2 gap-2">
+                                {/* Row 3: Fee (₱), Discount (₱), and Paid (₱) */}
+                                <div className="grid grid-cols-3 gap-2">
                                     <div>
                                         <label className="text-[11px] font-semibold text-slate-600 block mb-1">Fee (₱)</label>
                                         <input
@@ -1211,21 +1209,6 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                                         />
                                     </div>
                                     <div>
-                                        <label className="text-[11px] font-semibold text-slate-600 block mb-1">Paid (₱)</label>
-                                        <input
-                                            type="number"
-                                            step="0.01"
-                                            min="0"
-                                            value={row.paid_amount !== undefined ? row.paid_amount : 0}
-                                            onChange={(e) => handleUpdateAnyRow(row, 'paid_amount', Math.max(0, parseFloat(e.target.value) || 0))}
-                                            className="w-full text-xs font-mono font-bold text-emerald-700 rounded-lg border border-slate-300 p-2 bg-white"
-                                        />
-                                    </div>
-                                </div>
-
-                                {/* Row 4: Discount (₱) and Attending Dentist (Read-only Automated) */}
-                                <div className="grid grid-cols-2 gap-2">
-                                    <div>
                                         <label className="text-[11px] font-semibold text-slate-600 block mb-1">Discount (₱)</label>
                                         <input
                                             type="number"
@@ -1237,11 +1220,15 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                                         />
                                     </div>
                                     <div>
-                                        <label className="text-[11px] font-semibold text-slate-600 block mb-1">Attending Dentist</label>
-                                        <div className="w-full text-xs font-semibold text-slate-800 bg-slate-50 border border-slate-200 rounded-lg p-2 flex items-center gap-1.5 h-[35px]">
-                                            <i className="bi bi-person-badge text-slate-400 text-xs shrink-0" />
-                                            <span className="truncate">{row.doctor_name || row.signed_by_name || currentDoctor?.name || 'Attending Dentist'}</span>
-                                        </div>
+                                        <label className="text-[11px] font-semibold text-slate-600 block mb-1">Paid (₱)</label>
+                                        <input
+                                            type="number"
+                                            step="0.01"
+                                            min="0"
+                                            value={row.paid_amount !== undefined ? row.paid_amount : 0}
+                                            onChange={(e) => handleUpdateAnyRow(row, 'paid_amount', Math.max(0, parseFloat(e.target.value) || 0))}
+                                            className="w-full text-xs font-mono font-bold text-emerald-700 rounded-lg border border-slate-300 p-2 bg-white"
+                                        />
                                     </div>
                                 </div>
 
@@ -1353,63 +1340,23 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                                     </div>
                                 </div>
 
-                                <div className="flex items-center justify-between text-xs text-slate-600 bg-white border border-slate-200 rounded-xl px-3 py-2">
-                                    <div className="flex items-center gap-1.5 min-w-0">
-                                        <i className="bi bi-person-badge text-slate-400 text-xs shrink-0" />
-                                        <span className="text-slate-500 font-medium">Attending Dentist:</span>
-                                        <span className="font-semibold text-slate-800 truncate">{row.doctor_name || row.signed_by_name || currentDoctor?.name || 'Attending Dentist'}</span>
-                                    </div>
-                                    <span className="text-[10px] font-semibold text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded shrink-0">Automated</span>
-                                </div>
-
-                                <div className="flex items-center justify-between flex-wrap gap-2 pt-1 border-t border-slate-200/60">
-                                    <div className="flex items-center gap-1.5 flex-wrap">
-                                        {/* Pay Button - in both patient_record and DCC workspace */}
-                                        {!isReadOnly && balance > 0.001 && canProcessPayment && !isRowLocked && (
-                                            <button
-                                                type="button"
-                                                data-testid={`btn-mobile-pay-row-${index}`}
-                                                onClick={() => handleOpenRowPayment(row)}
-                                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 text-xs font-bold shadow-2xs transition-all cursor-pointer"
-                                            >
-                                                <i className="bi bi-cash-stack text-xs" />
-                                                <span>Record Payment</span>
-                                            </button>
-                                        )}
-
-                                        {!isRowLocked && (
-                                            <button
-                                                type="button"
-                                                data-testid={`btn-mobile-edit-row-${index}`}
-                                                onClick={() =>
-                                                    setEditingMobileRows((prev) => ({
-                                                        ...prev,
-                                                        [rowKey]: true,
-                                                    }))
-                                                }
-                                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 text-xs font-semibold shadow-2xs transition-all cursor-pointer"
-                                            >
-                                                <i className="bi bi-pencil text-xs" />
-                                                <span>Edit</span>
-                                            </button>
-                                        )}
-
+                                {!isRowLocked && (
+                                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/60">
                                         <button
                                             type="button"
-                                            data-testid={`btn-mobile-audit-row-${index}`}
-                                            onClick={() => {
-                                                setSelectedRowForAudit(row);
-                                                setIsAuditHistoryOpen(true);
-                                            }}
-                                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 text-xs font-semibold shadow-2xs transition-all cursor-pointer"
-                                            title="View Audit Trail"
+                                            data-testid={`btn-mobile-edit-row-${index}`}
+                                            onClick={() =>
+                                                setEditingMobileRows((prev) => ({
+                                                    ...prev,
+                                                    [rowKey]: true,
+                                                }))
+                                            }
+                                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 text-xs font-semibold shadow-2xs transition-all cursor-pointer"
                                         >
-                                            <i className="bi bi-clock-history text-xs text-blue-600" />
-                                            <span>Audit</span>
+                                            <i className="bi bi-pencil text-xs" />
+                                            <span>Edit</span>
                                         </button>
-                                    </div>
 
-                                    {!isRowLocked && (
                                         <button
                                             type="button"
                                             data-testid={`btn-mobile-delete-row-${index}`}
@@ -1425,8 +1372,8 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                                             <i className="bi bi-trash text-xs" />
                                             <span>Delete Row</span>
                                         </button>
-                                    )}
-                                </div>
+                                    </div>
+                                )}
                             </div>
                         )}
                     </div>
@@ -1480,7 +1427,12 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
-                        <span className="sr-only">
+                        <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded-full font-mono text-[10px] font-bold ${recordLifetimeTotals.balance > 0.001
+                                ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                }`}
+                        >
                             {recordLifetimeTotals.balance > 0.001
                                 ? `Bal: ${formatPeso(recordLifetimeTotals.balance)}`
                                 : 'Paid'}
@@ -1497,25 +1449,23 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
             {/* GROUPING & PACKAGE STATUS BAR (Group by Visit / Chronological first on left, Package status on right) */}
             <div
                 data-testid="ledger-grouping-package-row"
-                className={`no-print print:hidden px-2.5 sm:px-5 py-2 sm:py-2.5 bg-slate-50 border-b border-slate-200 ${
-                    isMobileLedgerCollapsed ? 'hidden md:flex' : 'flex'
-                } items-center justify-between gap-1.5 sm:gap-2`}
+                className={`no-print print:hidden px-3.5 sm:px-5 py-2 sm:py-2.5 bg-slate-50 border-b border-slate-200 ${isMobileLedgerCollapsed ? 'hidden md:flex' : 'flex'
+                    } items-center justify-between flex-wrap gap-2`}
             >
                 <h2 className="sr-only" data-testid="heading-digital-index-card">
                     Treatment Ledger
                 </h2>
 
                 {/* Left: View Grouping Toggle */}
-                <div className="inline-flex rounded-xl border border-slate-200 bg-white p-0.5 shadow-2xs text-[11px] sm:text-xs font-semibold shrink-0">
+                <div className="inline-flex rounded-xl border border-slate-200 bg-white p-0.5 shadow-2xs text-xs font-semibold">
                     <button
                         type="button"
                         data-testid="btn-grouping-visit"
                         onClick={() => setRecordGrouping('visit')}
-                        className={`px-2 sm:px-3 py-1 sm:py-1.5 rounded-lg transition-all cursor-pointer whitespace-nowrap ${
-                            recordGrouping === 'visit'
-                                ? 'bg-[#122a50] text-white shadow-2xs'
-                                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-                        }`}
+                        className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${recordGrouping === 'visit'
+                            ? 'bg-[#122a50] text-white shadow-2xs'
+                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                            }`}
                     >
                         Group by Visit
                     </button>
@@ -1523,26 +1473,25 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                         type="button"
                         data-testid="btn-grouping-flat"
                         onClick={() => setRecordGrouping('flat')}
-                        className={`px-2 sm:px-3 py-1 sm:py-1.5 rounded-lg transition-all cursor-pointer whitespace-nowrap ${
-                            recordGrouping === 'flat'
-                                ? 'bg-[#122a50] text-white shadow-2xs'
-                                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-                        }`}
+                        className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${recordGrouping === 'flat'
+                            ? 'bg-[#122a50] text-white shadow-2xs'
+                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                            }`}
                     >
                         Chronological
                     </button>
                 </div>
 
                 {/* Right: Active Package Status Badge & Desktop Audit History */}
-                <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 ml-auto">
+                <div className="flex items-center gap-2 flex-wrap ml-auto">
                     {activePackage && (
                         <span
                             data-testid="badge-digital-index-package"
-                            className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-[11px] sm:text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 truncate"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200"
                         >
-                            <span className="truncate">Pkg: {activePackage.package_name || activePackage.name}</span>
+                            <span>Pkg: {activePackage.package_name || activePackage.name}</span>
                             {Boolean(activePackage.discount_percentage || activePackage.discount) && (
-                                <span className="hidden sm:inline">({activePackage.discount_percentage || activePackage.discount}% Discount)</span>
+                                <span>({activePackage.discount_percentage || activePackage.discount}% Discount)</span>
                             )}
                         </span>
                     )}

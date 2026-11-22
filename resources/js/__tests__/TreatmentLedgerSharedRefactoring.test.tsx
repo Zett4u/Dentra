@@ -211,10 +211,9 @@ describe('TreatmentLedger Shared Refactoring & Parity Tests', () => {
             // Click Edit
             fireEvent.click(screen.getByTestId('btn-mobile-edit-row-0'));
 
-            // Verify NO dentist name <input> exists
+            // Verify NO dentist name <input> or redundant Attending Dentist box exists in mobile card (dentist is shown in card header & visit header)
             expect(screen.queryByPlaceholderText('Dr. Name')).toBeNull();
-            // Verify automated dentist is displayed as text
-            expect(screen.getByText('Attending Dentist')).toBeInTheDocument();
+            expect(screen.queryByText('Attending Dentist')).toBeNull();
             expect(screen.getAllByText(/Victoria Dominguez/).length).toBeGreaterThan(0);
 
             // Verify Tdy checkbox is removed in mobile edit mode (date defaults to today)

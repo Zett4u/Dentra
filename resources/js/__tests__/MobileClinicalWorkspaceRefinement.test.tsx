@@ -192,13 +192,14 @@ describe('Mobile Clinical Workspace Refinements', () => {
         fireEvent.click(toggleBtn);
         expect(toggleBtn).toHaveAttribute('aria-expanded', 'true');
 
-        // Verify expanded clinical and financial details
-        expect(screen.getByText('Attending Dentist:')).toBeInTheDocument();
+        // Verify expanded clinical and financial details (no redundant Attending Dentist box, Record Payment, or Audit button)
+        expect(screen.queryByText('Attending Dentist:')).toBeNull();
         expect(screen.getByText('Gross Fee')).toBeInTheDocument();
         expect(screen.getByText('Net Total')).toBeInTheDocument();
         expect(screen.getByText('Balance Due')).toBeInTheDocument();
         expect(screen.getByTestId('btn-mobile-edit-row-0')).toBeInTheDocument();
-        expect(screen.getByTestId('btn-mobile-audit-row-0')).toBeInTheDocument();
+        expect(screen.queryByTestId('btn-mobile-pay-row-0')).toBeNull();
+        expect(screen.queryByTestId('btn-mobile-audit-row-0')).toBeNull();
         expect(screen.getByTestId('btn-mobile-delete-row-0')).toBeInTheDocument();
 
         // 3. Switch to edit mode
