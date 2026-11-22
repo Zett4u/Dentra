@@ -49,7 +49,7 @@ const metrics = {};
           search: r('[data-testid="input-ledger-search"]'), statusSelect: r('[data-testid="select-ledger-status"]'), pillsVisible: vis('[data-testid="ledger-status-pills"]'),
           quick0: vis('[data-testid="btn-quick-add-0"]'), quick1: vis('[data-testid="btn-quick-add-1"]'), quick2: vis('[data-testid="btn-quick-add-2"]'), catalog: r('[data-testid="btn-procedure-catalog"]'),
           rail: (() => { const n = document.querySelector('[role="tablist"][aria-label="Encounter Navigation Tabs"]'); const sc = n?.parentElement; return sc ? { scrollW: sc.scrollWidth, clientW: sc.clientWidth } : null; })(),
-          fadeRightOpacity: getComputedStyle(document.querySelector('[data-testid="cw-tabs-rail-fade-right"]')).opacity,
+          fadeRightOpacity: document.querySelector('[data-testid="cw-tabs-rail-fade-right"]') ? getComputedStyle(document.querySelector('[data-testid="cw-tabs-rail-fade-right"]')).opacity : '0',
           cards: document.querySelectorAll('[data-testid^="ledger-mobile-toggle-"]').length,
           tableVisible: vis('[data-testid="record-screen-table-container"]'),
           tableCols: document.querySelectorAll('[data-testid="record-screen-table-container"] thead th').length,
@@ -58,7 +58,7 @@ const metrics = {};
       metrics[key] = { encounter: m };
       const shot = async (name, loc) => { const f = path.join(OUT, `${key}-${name}.png`); await (loc ? loc.screenshot({ path: f }) : page.screenshot({ path: f })); };
       await shot('encounter-top');
-      await shot('tabs', page.locator('[data-testid="cw-tabs-rail"]'));
+      await shot('tabs', page.locator(mobile ? '[data-testid="cw-m-mobile"]' : '[data-testid="cw-tabs-desktop"]'));
       await page.locator('[data-testid="ledger-search-status-row"]').scrollIntoViewIfNeeded();
       await shot('ledger-controls', page.locator('#cwTreatmentLedgerContainer'));
       if (mobile) {
@@ -69,10 +69,17 @@ const metrics = {};
         await page.waitForTimeout(300);
         metrics[key].filterCompletedCards = await page.locator('[data-testid^="ledger-mobile-toggle-"]').count();
         await page.selectOption('[data-testid="select-ledger-status"]', 'ALL');
-        // expand first row
-        await page.locator('[data-testid="ledger-mobile-toggle-0"]').first().click();
+        // expand first editable row (row 1: in_progress)
+        await page.locator('[data-testid="ledger-mobile-toggle-1"]').first().click();
         await page.waitForTimeout(300);
         await shot('ledger-expanded', page.locator('#cwTreatmentLedgerContainer'));
+        // open edit form on that row and screenshot it
+        const editBtn = page.locator('[data-testid="btn-mobile-edit-row-1"]').first();
+        if (await editBtn.count()) {
+          await editBtn.click();
+          await page.waitForTimeout(300);
+          await shot('ledger-editing', page.locator('[data-testid="ledger-mobile-card-1"]').first());
+        }
         // catalog opens + lists all procedures
         await page.locator('[data-testid="btn-procedure-catalog"]').click();
         await page.waitForTimeout(800);
@@ -91,12 +98,12 @@ const metrics = {};
       }
       // Patient record page
       await page.goto('http://127.0.0.1:8000/app/patients/1', { waitUntil: 'domcontentloaded' });
-      await page.waitForSelector('[data-testid="patient-tabs-container"]');
+      await page.waitForSelector('[data-testid="patient-tabs-container"]', { state: 'attached' });
       await page.waitForTimeout(800);
       metrics[key].patientTabs = await page.evaluate(() => { const n = document.querySelector('nav[aria-label="Patient Workspace Sections"]'); const sc = n.parentElement; return { tabs: n.querySelectorAll('button').length, scrollW: sc.scrollWidth, clientW: sc.clientWidth, docScrollW: document.documentElement.scrollWidth, vw: innerWidth }; });
-      await shot('patient-tabs', page.locator('[data-testid="patient-tabs-container"]'));
+      await shot('patient-tabs', page.locator(mobile ? '[data-testid="patient-m-mobile"]' : '[data-testid="patient-tabs-container"]'));
       await shot('patient-top');
-      const ledgerTab = page.locator('[data-testid="workspace-tab-ledger"], [data-testid="workspace-tab-workspace"], [data-testid^="workspace-tab-"]:has-text("Workspace")').first();
+      const ledgerTab = page.locator(mobile ? '[data-testid="patient-m-tab-ledger"]' : '[data-testid="workspace-tab-ledger"]').first();
       if (await ledgerTab.count()) { await ledgerTab.click(); await page.waitForTimeout(1200); await shot('patient-ledger-tab'); }
       await ctx.close();
     }

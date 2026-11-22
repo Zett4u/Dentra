@@ -176,11 +176,15 @@ describe('Mobile Clinical Workspace Refinements', () => {
         expect(toggleBtn).toBeInTheDocument();
         expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
 
-        // Check key elements are present in the row
+        // Check key elements are present in the row: Line 1 = name + status, Line 2 = date + doctor name (no Tdy badge)
         expect(toggleBtn).toHaveTextContent('2026-11-22');
-        expect(toggleBtn).toHaveTextContent('Tdy');
+        expect(toggleBtn).not.toHaveTextContent('Tdy');
         expect(toggleBtn).toHaveTextContent('T#16');
         expect(toggleBtn).toHaveTextContent('Composite Restoration (Posterior)');
+        expect(screen.getByTestId('ledger-mobile-line1-0')).toHaveTextContent('Composite Restoration (Posterior)');
+        expect(screen.getByTestId('ledger-mobile-line1-0')).toHaveTextContent('PARTIAL');
+        expect(screen.getByTestId('ledger-mobile-line2-0')).toHaveTextContent('2026-11-22');
+        expect(screen.getByTestId('ledger-mobile-line2-0')).toHaveTextContent('Dr. Victoria Dominguez');
         // Balance = (2500 - 500) - 1000 = 1000
         expect(toggleBtn).toHaveTextContent('₱1,000.00');
 
@@ -200,7 +204,7 @@ describe('Mobile Clinical Workspace Refinements', () => {
         // 3. Switch to edit mode
         fireEvent.click(screen.getByTestId('btn-mobile-edit-row-0'));
         expect(screen.getByText('Edit Treatment Entry')).toBeInTheDocument();
-        expect(screen.getByTestId('mobile-row-tdy-0')).toBeChecked();
+        expect(screen.queryByTestId('mobile-row-tdy-0')).toBeNull();
         expect(screen.getByPlaceholderText('Procedure description...')).toHaveValue('Composite Restoration (Posterior)');
         expect(screen.getByPlaceholderText('Tooth #')).toHaveValue('16');
         expect(screen.getByText('Done Editing')).toBeInTheDocument();

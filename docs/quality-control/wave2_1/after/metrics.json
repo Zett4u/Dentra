@@ -59,10 +59,10 @@
         "right": 329
       },
       "rail": {
-        "scrollW": 437,
-        "clientW": 336
+        "scrollW": 0,
+        "clientW": 0
       },
-      "fadeRightOpacity": "1",
+      "fadeRightOpacity": "0",
       "cards": 3,
       "tableVisible": false,
       "tableCols": 22
@@ -72,8 +72,8 @@
     "moreSheetHasAddRow": 1,
     "patientTabs": {
       "tabs": 6,
-      "scrollW": 600,
-      "clientW": 288,
+      "scrollW": 0,
+      "clientW": 0,
       "docScrollW": 360,
       "vw": 360
     }
@@ -138,10 +138,10 @@
         "right": 359
       },
       "rail": {
-        "scrollW": 437,
-        "clientW": 366
+        "scrollW": 0,
+        "clientW": 0
       },
-      "fadeRightOpacity": "1",
+      "fadeRightOpacity": "0",
       "cards": 3,
       "tableVisible": false,
       "tableCols": 22
@@ -151,8 +151,8 @@
     "moreSheetHasAddRow": 1,
     "patientTabs": {
       "tabs": 6,
-      "scrollW": 600,
-      "clientW": 318,
+      "scrollW": 0,
+      "clientW": 0,
       "docScrollW": 390,
       "vw": 390
     }
@@ -217,10 +217,10 @@
         "right": 399
       },
       "rail": {
-        "scrollW": 437,
-        "clientW": 406
+        "scrollW": 0,
+        "clientW": 0
       },
-      "fadeRightOpacity": "1",
+      "fadeRightOpacity": "0",
       "cards": 3,
       "tableVisible": false,
       "tableCols": 22
@@ -230,8 +230,8 @@
     "moreSheetHasAddRow": 1,
     "patientTabs": {
       "tabs": 6,
-      "scrollW": 600,
-      "clientW": 358,
+      "scrollW": 0,
+      "clientW": 0,
       "docScrollW": 430,
       "vw": 430
     }
@@ -306,8 +306,8 @@
     },
     "patientTabs": {
       "tabs": 6,
-      "scrollW": 870,
-      "clientW": 870,
+      "scrollW": 882,
+      "clientW": 882,
       "docScrollW": 1280,
       "vw": 1280
     }
@@ -317,25 +317,25 @@
       "vw": 1440,
       "docScrollW": 1440,
       "addRow": {
-        "x": 976,
-        "w": 105,
+        "x": 971,
+        "w": 100,
         "h": 34,
         "y": 843,
-        "right": 1082
+        "right": 1072
       },
       "save": {
-        "x": 1090,
-        "w": 81,
+        "x": 1080,
+        "w": 76,
         "h": 34,
         "y": 843,
-        "right": 1170
+        "right": 1155
       },
       "complete": {
-        "x": 1178,
-        "w": 112,
+        "x": 1163,
+        "w": 107,
         "h": 34,
         "y": 843,
-        "right": 1291
+        "right": 1271
       },
       "more": {
         "x": 0,
@@ -366,10 +366,10 @@
       "quick2": true,
       "catalog": {
         "x": 1308,
-        "w": 169,
+        "w": 164,
         "h": 26,
         "y": 578,
-        "right": 1477
+        "right": 1472
       },
       "rail": {
         "scrollW": 1108,
@@ -382,8 +382,8 @@
     },
     "patientTabs": {
       "tabs": 6,
-      "scrollW": 1030,
-      "clientW": 1030,
+      "scrollW": 1042,
+      "clientW": 1042,
       "docScrollW": 1440,
       "vw": 1440
     }

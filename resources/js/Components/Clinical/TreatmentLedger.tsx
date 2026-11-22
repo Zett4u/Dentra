@@ -1117,53 +1117,48 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                             [rowKey]: !prev[rowKey],
                         }))
                     }
-                    className="w-full px-3 py-2 sm:px-4 sm:py-2.5 text-left flex items-center justify-between gap-2.5 hover:bg-slate-50/80 transition-colors cursor-pointer group min-h-[48px]"
+                    className="w-full px-3 py-2 sm:px-4 sm:py-2.5 text-left flex flex-col justify-center gap-1 hover:bg-slate-50/80 transition-colors cursor-pointer group min-h-[48px]"
                 >
-                    {/* Left: Compact Clinical Hierarchy */}
-                    <div className="min-w-0 flex-1">
-                        {/* Line 1: Tooth reference · Procedure Title · Today badge */}
-                        <div className="flex items-center gap-1.5 min-w-0">
+                    {/* Line 1: Tooth reference · Procedure Name + Status Badge */}
+                    <div className="w-full flex items-center justify-between gap-2 min-w-0" data-testid={`ledger-mobile-line1-${index}`}>
+                        <div className="flex items-center gap-1.5 min-w-0 flex-1">
                             {row.tooth_number ? (
                                 <span className="px-1.5 py-0.2 rounded bg-cyan-50 text-cyan-800 border border-cyan-200 font-mono font-bold text-[10px] shrink-0">
                                     T#{row.tooth_number}
                                 </span>
                             ) : null}
-                            {row.tdy && (
-                                <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-200 shrink-0">
-                                    Tdy
-                                </span>
-                            )}
                             <span className="text-xs font-bold text-slate-900 truncate">
                                 {row.finding || 'Untitled Procedure'}
                             </span>
                         </div>
+                        <span className="shrink-0">{renderLedgerStatusBadge(displayStatus)}</span>
+                    </div>
 
-                        {/* Line 2: Status badge · Date & Attending Doctor */}
-                        <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-slate-500">
-                            <span className="shrink-0">{renderLedgerStatusBadge(displayStatus)}</span>
+                    {/* Line 2: Date & Attending Doctor + Amount & Expand Chevron */}
+                    <div className="w-full flex items-center justify-between gap-2 text-[11px] text-slate-500 min-w-0" data-testid={`ledger-mobile-line2-${index}`}>
+                        <div className="flex items-center gap-1.5 min-w-0 flex-1">
                             <span className="font-mono text-slate-600 text-[10px] shrink-0">{row.ledger_date || '—'}</span>
-                            <span className="text-slate-300 text-[10px]">&bull;</span>
+                            <span className="text-slate-300 text-[10px] shrink-0">&bull;</span>
                             <span className="truncate text-slate-600 text-[11px]">
                                 {row.doctor_name || row.signed_by_name || currentDoctor?.name || 'Dentist'}
                             </span>
                         </div>
-                    </div>
 
-                    {/* Right: Balance Due (or Net Total) + Expand Chevron */}
-                    <div className="flex items-center gap-2 shrink-0">
-                        <span
-                            className={`font-mono text-xs font-bold ${
-                                balance > 0.001 ? 'text-rose-600' : 'text-slate-800'
-                            }`}
-                        >
-                            {formatPeso(balance > 0.001 ? balance : (net || fee))}
-                        </span>
-                        <ChevronDown
-                            className={`w-4 h-4 text-slate-400 group-hover:text-slate-600 transition-transform duration-200 ${
-                                isExpanded ? 'rotate-180 text-blue-600' : ''
-                            }`}
-                            aria-hidden="true"
-                        />
+                        <div className="flex items-center gap-1.5 shrink-0">
+                            <span
+                                className={`font-mono text-xs font-bold ${
+                                    balance > 0.001 ? 'text-rose-600' : 'text-slate-800'
+                                }`}
+                            >
+                                {formatPeso(balance > 0.001 ? balance : (net || fee))}
+                            </span>
+                            <ChevronDown
+                                className={`w-4 h-4 text-slate-400 group-hover:text-slate-600 transition-transform duration-200 ${
+                                    isExpanded ? 'rotate-180 text-blue-600' : ''
+                                }`}
+                                aria-hidden="true"
+                            />
+                        </div>
                     </div>
 
                     {/* Accessible and test parity metadata */}
@@ -1185,21 +1180,9 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                                     Edit Treatment Entry
                                 </span>
 
-                                {/* Row 1: Date & Today (Tdy) Checkbox */}
+                                {/* Row 1: Date (defaults to today) */}
                                 <div>
-                                    <div className="flex items-center justify-between mb-1">
-                                        <label className="text-[11px] font-semibold text-slate-600">Date & Today</label>
-                                        <label className="flex items-center gap-1.5 cursor-pointer text-[11px] font-bold text-blue-700">
-                                            <input
-                                                type="checkbox"
-                                                data-testid={`mobile-row-tdy-${index}`}
-                                                checked={Boolean(row.tdy)}
-                                                onChange={(e) => handleUpdateAnyRow(row, 'tdy', e.target.checked)}
-                                                className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 h-3.5 w-3.5 cursor-pointer"
-                                            />
-                                            <span>Tdy (Today's Visit)</span>
-                                        </label>
-                                    </div>
+                                    <label className="text-[11px] font-semibold text-slate-600 block mb-1">Date</label>
                                     <input
                                         type="date"
                                         value={row.ledger_date || ''}
@@ -1350,11 +1333,6 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                                     <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1 border-t border-slate-100">
                                         <div className="flex items-center gap-1">
                                             <span>Date: <strong className="text-slate-700 font-mono">{row.ledger_date || '—'}</strong></span>
-                                            {row.tdy && (
-                                                <span className="px-1 py-0.2 rounded text-[9px] font-bold bg-blue-100 text-blue-800 border border-blue-200">
-                                                    Today
-                                                </span>
-                                            )}
                                         </div>
                                         {isHistorical && (
                                             <span className="text-[10px] font-semibold text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">

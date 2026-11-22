@@ -194,10 +194,10 @@ describe('TreatmentLedger Shared Refactoring & Parity Tests', () => {
                 />
             );
 
-            // Verify mobile card header contains Tdy, Tooth, Doctor text, Net, Paid, Bal
+            // Verify mobile card header contains Tooth, Status on line 1; Date & Doctor on line 2 (no Tdy badge)
             const mobileToggle = screen.getByTestId('ledger-mobile-toggle-0');
             expect(mobileToggle).toBeInTheDocument();
-            expect(mobileToggle).toHaveTextContent('Tdy');
+            expect(mobileToggle).not.toHaveTextContent('Tdy');
             expect(mobileToggle).toHaveTextContent('T#16');
             expect(mobileToggle).toHaveTextContent('Doctor: Dr. Victoria Dominguez');
             expect(mobileToggle).toHaveTextContent('Net: ₱2,000.00');
@@ -217,10 +217,8 @@ describe('TreatmentLedger Shared Refactoring & Parity Tests', () => {
             expect(screen.getByText('Attending Dentist')).toBeInTheDocument();
             expect(screen.getAllByText(/Victoria Dominguez/).length).toBeGreaterThan(0);
 
-            // Verify Tdy checkbox exists in edit mode
-            const tdyCheckbox = screen.getByTestId('mobile-row-tdy-0');
-            expect(tdyCheckbox).toBeInTheDocument();
-            expect(tdyCheckbox).toBeChecked();
+            // Verify Tdy checkbox is removed in mobile edit mode (date defaults to today)
+            expect(screen.queryByTestId('mobile-row-tdy-0')).toBeNull();
 
             // Verify live calculation numbers (Gross: ₱2,500.00, Net Total: ₱2,000.00, Balance: ₱1,000.00)
             expect(screen.getAllByText('₱2,000.00').length).toBeGreaterThan(0);
