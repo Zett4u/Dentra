@@ -650,15 +650,11 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
             { label: 'Platform Operations', items: platformItems },
             { label: 'System & Settings', items: platformSystemItems },
         ]
-        : (isAdmin && !isSoloMode)
-            ? [
-                ...(adminItems.length > 0 ? [{ label: 'Administration', items: adminItems }] : []),
-            ]
-            : [
-                ...(clinicalItems.length > 0 ? [{ label: 'Clinical Operations', items: clinicalItems }] : []),
-                ...(patientAndBillingItems.length > 0 ? [{ label: 'Patients & Billing', items: patientAndBillingItems }] : []),
-                ...(adminItems.length > 0 ? [{ label: 'Administration', items: adminItems }] : []),
-            ];
+        : [
+            ...(clinicalItems.length > 0 ? [{ label: 'Clinical Operations', items: clinicalItems }] : []),
+            ...(patientAndBillingItems.length > 0 ? [{ label: 'Patients & Billing', items: patientAndBillingItems }] : []),
+            ...(adminItems.length > 0 ? [{ label: 'Administration', items: adminItems }] : []),
+        ];
 
     const capabilityPills = useMemo(() => {
         if (isPlatformOperator) {
@@ -797,7 +793,9 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                         {/* Frosted-Glass Application Header (<= 64px) */}
                         <header
                             style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
-                            className="dentra-glass-header sticky top-0 z-[1020] flex h-16 shrink-0 items-center justify-between gap-2 sm:gap-3 border-b border-slate-200/80 bg-white/85 backdrop-blur-md px-2.5 sm:px-5 lg:px-6"
+                            className={`dentra-glass-header sticky top-0 z-[1020] ${
+                                activeSection === 'calendar' ? 'hidden lg:flex' : 'flex'
+                            } h-16 shrink-0 items-center justify-between gap-2 sm:gap-3 border-b border-slate-200/80 bg-white/85 backdrop-blur-md px-2.5 sm:px-5 lg:px-6`}
                         >
                             {/* LEFT: Mobile Drawer Trigger (< lg) + Compact Brand Mark (< lg) + Current Page Title */}
                             <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2.5 overflow-hidden">
@@ -823,7 +821,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                                     href={mobileHomeHref}
                                     data-testid="header-brand-link"
                                     aria-label={isPlatformOperator ? 'DENTRA Platform Control Center' : `${brandName} home`}
-                                    className="inline-flex shrink-0 items-center gap-2 rounded-xl p-1 hover:bg-slate-900/5 transition-colors no-underline lg:hidden focus-visible:outline-2 focus-visible:outline-[#0d9488]"
+                                    className="hidden shrink-0 items-center gap-2 rounded-xl p-1 hover:bg-slate-900/5 transition-colors no-underline focus-visible:outline-2 focus-visible:outline-[#0d9488]"
                                 >
                                     {isPlatformOperator ? (
                                         <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-purple-950 text-purple-200 text-[11px] font-bold tracking-tight shadow-2xs">
@@ -844,6 +842,39 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                                     )}
                                 </Link>
 
+                                {resolvedSubscriptionSummary && activeSection !== 'calendar' && (
+                                    <Link
+                                        href={resolvedSubscriptionSummary.upgrade_route || '/app/admin/preferences'}
+                                        data-testid="mobile-subscription-days"
+                                        className="inline-flex lg:hidden items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white/90 px-2.5 py-1 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 transition-colors no-underline"
+                                        aria-label={`Subscription: ${
+                                            resolvedSubscriptionSummary.days_remaining !== null &&
+                                            Number.isFinite(resolvedSubscriptionSummary.days_remaining)
+                                                ? `${resolvedSubscriptionSummary.days_remaining} days left`
+                                                : resolvedSubscriptionSummary.status
+                                        }`}
+                                    >
+                                        <span
+                                            className={`h-2 w-2 shrink-0 rounded-full ${
+                                                resolvedSubscriptionSummary.status === 'active'
+                                                    ? 'bg-emerald-500'
+                                                    : resolvedSubscriptionSummary.status === 'trial'
+                                                    ? 'bg-teal-500'
+                                                    : 'bg-amber-500'
+                                            }`}
+                                            aria-hidden="true"
+                                        />
+                                        <span className="text-[#122a50] font-bold">
+                                            {resolvedSubscriptionSummary.days_remaining !== null &&
+                                            Number.isFinite(resolvedSubscriptionSummary.days_remaining)
+                                                ? resolvedSubscriptionSummary.days_remaining === 1
+                                                    ? '1 day left'
+                                                    : `${resolvedSubscriptionSummary.days_remaining} days left`
+                                                : (resolvedSubscriptionSummary.renewal_date_label || resolvedSubscriptionSummary.plan_label)}
+                                        </span>
+                                    </Link>
+                                )}
+
                                 <span className="hidden h-5 w-px shrink-0 bg-slate-200/90" aria-hidden="true" />
 
                                 <h1
@@ -858,7 +889,11 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                             </div>
 
                             {/* RIGHT: Subscription Indicator (Authorized Owners/Admins) + NotificationBell + Account Menu */}
-                            <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+                            <div
+                                className={`${
+                                    activeSection === 'calendar' ? 'hidden lg:flex' : 'flex'
+                                } items-center gap-1.5 sm:gap-2.5 shrink-0`}
+                            >
                                 {resolvedSubscriptionSummary && (
                                     <div className="hidden md:inline-flex shrink-0">
                                         <SubscriptionBadge
