@@ -2,6 +2,7 @@ import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { TreatmentLedger, TreatmentLedgerRow } from '@/Components/Clinical/TreatmentLedger';
+import { ClinicalActionToolbar } from '@/Components/Clinical/ClinicalActionToolbar';
 import Workspace from '@/Pages/Clinical/Workspace';
 
 vi.mock('@inertiajs/react', () => ({
@@ -334,5 +335,103 @@ describe('Mobile Clinical Workspace Refinements', () => {
         expect(screen.getByText('INV-20261122-0077')).toBeInTheDocument();
         expect(screen.getByText('Total Invoiced')).toBeInTheDocument();
         expect(screen.getByText('Invoice Balance Due')).toBeInTheDocument();
+    });
+
+    it('enforces 2-button primary mobile toolbar with Save, Complete, and More, placing Add Row in More sheet', () => {
+        const onAddRowMock = vi.fn();
+        const onSaveMock = vi.fn();
+        const onCompleteMock = vi.fn();
+        const onApptMock = vi.fn();
+        const onRevertMock = vi.fn();
+        const onNoShowMock = vi.fn();
+
+        render(
+            <ClinicalActionToolbar
+                onAddRow={onAddRowMock}
+                onSave={onSaveMock}
+                onComplete={onCompleteMock}
+                onAppointment={onApptMock}
+                onRevert={onRevertMock}
+                onNoShow={onNoShowMock}
+                hasUnsavedChanges={true}
+                context="dcc"
+                hasQueueTicket={true}
+            />
+        );
+
+        // 1. Primary buttons
+        const saveBtn = screen.getByTestId('btnCwSaveNotes');
+        expect(saveBtn).toBeInTheDocument();
+        expect(saveBtn).toHaveTextContent('Save *');
+        expect(saveBtn.className).toContain('animate-pulse');
+
+        const completeBtn = screen.getByTestId('btnCwComplete');
+        expect(completeBtn).toBeInTheDocument();
+        expect(completeBtn).toHaveTextContent('Complete');
+
+        const moreBtn = screen.getByTestId('btnCwMobileMore');
+        expect(moreBtn).toBeInTheDocument();
+
+        // 2. Desktop Add Row is present in DOM with responsive class
+        const desktopAddRow = screen.getByTestId('btnCwAddRow');
+        expect(desktopAddRow).toBeInTheDocument();
+        expect(desktopAddRow.className).toContain('hidden md:inline-flex');
+
+        // 3. Open More BottomSheet on mobile
+        fireEvent.click(moreBtn);
+        expect(screen.getByTestId('cw-mobile-actions-sheet')).toBeInTheDocument();
+
+        // 4. Verify Add Procedure Row inside More sheet and invoke handler
+        const mobileAddRow = screen.getByTestId('btnCwMobileAddRow');
+        expect(mobileAddRow).toBeInTheDocument();
+        expect(mobileAddRow).toHaveTextContent('Add Procedure Row');
+        fireEvent.click(mobileAddRow);
+        expect(onAddRowMock).toHaveBeenCalledTimes(1);
+
+        // 5. Verify secondary actions remain accessible inside More sheet
+        fireEvent.click(moreBtn);
+        expect(screen.getByTestId('btnCwMobileAppointment')).toBeInTheDocument();
+        expect(screen.getByTestId('btnCwMobileNotesDocs')).toBeInTheDocument();
+        expect(screen.getByTestId('btnCwMobileRevert')).toBeInTheDocument();
+        expect(screen.getByTestId('btnCwMobileNoShow')).toBeInTheDocument();
+    });
+
+    it('preserves desktop spreadsheet table with 11-column contract and visit totals footer', () => {
+        render(
+            <TreatmentLedger
+                context="dcc"
+                patientId={10}
+                visitId={19}
+                patientName="Maria Santos"
+                patientReference="CHR-2026-001"
+                initialRows={[mockRow]}
+                currentDoctor={{ id: 1, name: 'Dr. Victoria Dominguez' }}
+            />
+        );
+
+        // Desktop spreadsheet container
+        const tableContainer = screen.getByTestId('record-screen-table-container');
+        expect(tableContainer).toBeInTheDocument();
+        expect(tableContainer.className).toContain('hidden md:block');
+
+        // Verify the 11-column contract headers
+        expect(tableContainer).toHaveTextContent('Date');
+        expect(tableContainer).toHaveTextContent('Tooth');
+        expect(tableContainer).toHaveTextContent('Procedure / Clinical Finding');
+        expect(tableContainer).toHaveTextContent('Dentist');
+        expect(tableContainer).toHaveTextContent('Status');
+        expect(tableContainer).toHaveTextContent('Fee');
+        expect(tableContainer).toHaveTextContent('Disc');
+        expect(tableContainer).toHaveTextContent('Net');
+        expect(tableContainer).toHaveTextContent('Paid');
+        expect(tableContainer).toHaveTextContent('Bal');
+        expect(tableContainer).toHaveTextContent('Actions');
+
+        // Verify Totals row
+        expect(tableContainer).toHaveTextContent('Current Visit Totals');
+        expect(tableContainer).toHaveTextContent('₱2,500.00'); // Gross Fee
+        expect(tableContainer).toHaveTextContent('-₱500.00'); // Disc
+        expect(tableContainer).toHaveTextContent('₱2,000.00'); // Net
+        expect(tableContainer).toHaveTextContent('₱1,000.00'); // Paid
     });
 });

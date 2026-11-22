@@ -224,7 +224,7 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
                     <button type="button" data-testid="btnCwDocs" onClick={onScrollToDocs} className="sr-only" tabIndex={-1} aria-hidden="true">Docs</button>
 
                     {/* PRIMARY ACTIONS: Directly accessible on ALL viewports (320px+) */}
-                    {/* 7. Add Row (Hidden in Odontogram-only mode) */}
+                    {/* 7. Add Row (Desktop >= 768px: visible in toolbar; Mobile < 768px: placed in More menu) */}
                     {workspaceViewMode !== 'odontogram' && (
                         <button
                             type="button"
@@ -232,7 +232,7 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
                             data-testid="btnCwAddRow"
                             disabled={isReadOnly || isEncounterLocked}
                             onClick={onAddRow}
-                            className="inline-flex h-8.5 items-center justify-center gap-1 px-2.5 sm:px-3.5 rounded-full border border-blue-500 bg-white text-blue-600 hover:bg-blue-50 text-xs font-semibold shrink-0 transition-colors shadow-2xs cursor-pointer disabled:opacity-40"
+                            className="hidden md:inline-flex h-8.5 items-center justify-center gap-1 px-2.5 sm:px-3.5 rounded-full border border-blue-500 bg-white text-blue-600 hover:bg-blue-50 text-xs font-semibold shrink-0 transition-colors shadow-2xs cursor-pointer disabled:opacity-40"
                             title="Add row to active treatment ledger"
                         >
                             <i className="bi bi-plus-lg text-xs font-bold" aria-hidden="true" />
@@ -314,6 +314,30 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
                 testId="cw-mobile-actions-sheet"
             >
                 <div className="space-y-2 py-1">
+                    {/* Primary Workflow Shortcut on Mobile: Add Row */}
+                    {workspaceViewMode !== 'odontogram' && (
+                        <button
+                            type="button"
+                            id="dccMobileAddRowBtn"
+                            data-testid="btnCwMobileAddRow"
+                            disabled={isReadOnly || isEncounterLocked}
+                            onClick={() => {
+                                setIsMobileMoreOpen(false);
+                                onAddRow();
+                            }}
+                            className="w-full flex items-center justify-between px-3.5 py-3 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-800 text-xs font-semibold disabled:opacity-40 cursor-pointer transition-colors"
+                        >
+                            <div className="flex items-center gap-2.5">
+                                <i className="bi bi-plus-circle text-base text-blue-600" aria-hidden="true" />
+                                <div className="text-left">
+                                    <div className="font-bold">Add Procedure Row</div>
+                                    <div className="text-[11px] text-blue-600/80">Insert new clinical treatment entry</div>
+                                </div>
+                            </div>
+                            <i className="bi bi-chevron-right text-xs text-blue-400" aria-hidden="true" />
+                        </button>
+                    )}
+
                     {onAppointment && (
                         <button
                             type="button"

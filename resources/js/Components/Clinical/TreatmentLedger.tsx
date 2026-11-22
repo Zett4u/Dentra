@@ -1107,40 +1107,51 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                             [rowKey]: !prev[rowKey],
                         }))
                     }
-                    className="w-full px-3 py-2.5 sm:px-4 sm:py-3 text-left flex items-center justify-between gap-2 hover:bg-slate-50/80 transition-colors cursor-pointer group"
+                    className="w-full px-3 py-2 sm:px-4 sm:py-2.5 text-left flex items-center justify-between gap-2.5 hover:bg-slate-50/80 transition-colors cursor-pointer group min-h-[48px]"
                 >
-                    {/* Left: Date, Tooth, Procedure Title */}
-                    <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
-                        <span className="font-mono text-[11px] font-semibold text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded shrink-0">
-                            {row.ledger_date || '—'}
-                        </span>
-                        {row.tdy && (
-                            <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-200 shrink-0">
-                                Tdy
+                    {/* Left: Compact Clinical Hierarchy */}
+                    <div className="min-w-0 flex-1">
+                        {/* Line 1: Tooth reference · Procedure Title · Today badge */}
+                        <div className="flex items-center gap-1.5 min-w-0">
+                            {row.tooth_number ? (
+                                <span className="px-1.5 py-0.2 rounded bg-cyan-50 text-cyan-800 border border-cyan-200 font-mono font-bold text-[10px] shrink-0">
+                                    T#{row.tooth_number}
+                                </span>
+                            ) : null}
+                            {row.tdy && (
+                                <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-200 shrink-0">
+                                    Tdy
+                                </span>
+                            )}
+                            <span className="text-xs font-bold text-slate-900 truncate">
+                                {row.finding || 'Untitled Procedure'}
                             </span>
-                        )}
-                        {row.tooth_number && (
-                            <span className="px-1.5 py-0.5 rounded bg-cyan-50 text-cyan-800 border border-cyan-200 font-mono font-bold text-[10px] shrink-0">
-                                T#{row.tooth_number}
+                        </div>
+
+                        {/* Line 2: Status badge · Date & Attending Doctor */}
+                        <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-slate-500">
+                            <span className="shrink-0">{renderLedgerStatusBadge(displayStatus)}</span>
+                            <span className="font-mono text-slate-600 text-[10px] shrink-0">{row.ledger_date || '—'}</span>
+                            <span className="text-slate-300 text-[10px]">&bull;</span>
+                            <span className="truncate text-slate-600 text-[11px]">
+                                {row.doctor_name || row.signed_by_name || currentDoctor?.name || 'Dentist'}
                             </span>
-                        )}
-                        <span className="text-xs font-bold text-slate-900 truncate">
-                            {row.finding || 'Untitled Procedure'}
-                        </span>
+                        </div>
                     </div>
 
-                    {/* Right: Status badge, Prominent Amount, Chevron */}
-                    <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-                        {renderLedgerStatusBadge(displayStatus)}
+                    {/* Right: Balance Due (or Net Total) + Expand Chevron */}
+                    <div className="flex items-center gap-2 shrink-0">
                         <span
-                            className={`font-mono text-xs font-bold ${balance > 0.001 ? 'text-rose-600' : 'text-slate-800'
-                                }`}
+                            className={`font-mono text-xs font-bold ${
+                                balance > 0.001 ? 'text-rose-600' : 'text-slate-800'
+                            }`}
                         >
                             {formatPeso(balance > 0.001 ? balance : (net || fee))}
                         </span>
                         <ChevronDown
-                            className={`w-3.5 h-3.5 text-slate-400 group-hover:text-slate-600 transition-transform duration-200 ${isExpanded ? 'rotate-180' : ''
-                                }`}
+                            className={`w-4 h-4 text-slate-400 group-hover:text-slate-600 transition-transform duration-200 ${
+                                isExpanded ? 'rotate-180 text-blue-600' : ''
+                            }`}
                             aria-hidden="true"
                         />
                     </div>

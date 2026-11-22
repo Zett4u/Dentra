@@ -662,9 +662,9 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                 aria-label="Workspace"
                                 data-testid="cw-tab-clinical"
                                 onClick={() => setActiveTab('clinical')}
-                                className={`inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap min-h-[36px] md:min-h-[44px] text-xs font-bold transition-all cursor-pointer ${activeTab === 'clinical'
-                                    ? 'bg-[#122a50] text-white shadow-2xs rounded-lg px-3 py-1.5 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-[#0d9488] md:text-[#122a50] md:shadow-none'
-                                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 rounded-lg px-3 py-1.5 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-transparent md:text-slate-500 md:hover:text-slate-700 md:hover:border-slate-300 md:hover:bg-transparent'
+                                className={`inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap min-h-[40px] md:min-h-[44px] text-xs font-bold transition-all cursor-pointer ${activeTab === 'clinical'
+                                    ? 'bg-[#122a50] text-white shadow-2xs rounded-lg px-3.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-[#0d9488] md:text-[#122a50] md:shadow-none'
+                                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 rounded-lg px-3.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-transparent md:text-slate-500 md:hover:text-slate-700 md:hover:border-slate-300 md:hover:bg-transparent'
                                     }`}
                             >
                                 <Activity className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -680,9 +680,9 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                 aria-label="Overview"
                                 data-testid="cw-tab-overview"
                                 onClick={() => setActiveTab('overview')}
-                                className={`inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap min-h-[36px] md:min-h-[44px] text-xs font-bold transition-all cursor-pointer ${activeTab === 'overview'
-                                    ? 'bg-[#122a50] text-white shadow-2xs rounded-lg px-3 py-1.5 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-[#0d9488] md:text-[#122a50] md:shadow-none'
-                                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 rounded-lg px-3 py-1.5 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-transparent md:text-slate-500 md:hover:text-slate-700 md:hover:border-slate-300 md:hover:bg-transparent'
+                                className={`inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap min-h-[40px] md:min-h-[44px] text-xs font-bold transition-all cursor-pointer ${activeTab === 'overview'
+                                    ? 'bg-[#122a50] text-white shadow-2xs rounded-lg px-3.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-[#0d9488] md:text-[#122a50] md:shadow-none'
+                                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 rounded-lg px-3.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-transparent md:text-slate-500 md:hover:text-slate-700 md:hover:border-slate-300 md:hover:bg-transparent'
                                     }`}
                             >
                                 <User className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -698,9 +698,9 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                 aria-label="History"
                                 data-testid="cw-tab-timeline"
                                 onClick={() => setActiveTab('timeline')}
-                                className={`inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap min-h-[36px] md:min-h-[44px] text-xs font-bold transition-all cursor-pointer ${activeTab === 'timeline'
-                                    ? 'bg-[#122a50] text-white shadow-2xs rounded-lg px-3 py-1.5 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-[#0d9488] md:text-[#122a50] md:shadow-none'
-                                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 rounded-lg px-3 py-1.5 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-transparent md:text-slate-500 md:hover:text-slate-700 md:hover:border-slate-300 md:hover:bg-transparent'
+                                className={`inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap min-h-[40px] md:min-h-[44px] text-xs font-bold transition-all cursor-pointer ${activeTab === 'timeline'
+                                    ? 'bg-[#122a50] text-white shadow-2xs rounded-lg px-3.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-[#0d9488] md:text-[#122a50] md:shadow-none'
+                                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 rounded-lg px-3.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-transparent md:text-slate-500 md:hover:text-slate-700 md:hover:border-slate-300 md:hover:bg-transparent'
                                     }`}
                             >
                                 <History className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -716,9 +716,9 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                 aria-label="Billing"
                                 data-testid="cw-tab-billing"
                                 onClick={() => setActiveTab('billing')}
-                                className={`inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap min-h-[36px] md:min-h-[44px] text-xs font-bold transition-all cursor-pointer ${activeTab === 'billing'
-                                    ? 'bg-[#122a50] text-white shadow-2xs rounded-lg px-3 py-1.5 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-[#0d9488] md:text-[#122a50] md:shadow-none'
-                                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 rounded-lg px-3 py-1.5 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-transparent md:text-slate-500 md:hover:text-slate-700 md:hover:border-slate-300 md:hover:bg-transparent'
+                                className={`inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap min-h-[40px] md:min-h-[44px] text-xs font-bold transition-all cursor-pointer ${activeTab === 'billing'
+                                    ? 'bg-[#122a50] text-white shadow-2xs rounded-lg px-3.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-[#0d9488] md:text-[#122a50] md:shadow-none'
+                                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 rounded-lg px-3.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-transparent md:text-slate-500 md:hover:text-slate-700 md:hover:border-slate-300 md:hover:bg-transparent'
                                     }`}
                             >
                                 <Receipt className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -735,9 +735,9 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                     aria-label="Packages"
                                     data-testid="cw-tab-packages"
                                     onClick={() => setActiveTab('packages')}
-                                    className={`inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap min-h-[36px] md:min-h-[44px] text-xs font-bold transition-all cursor-pointer ${activeTab === 'packages'
-                                        ? 'bg-[#122a50] text-white shadow-2xs rounded-lg px-3 py-1.5 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-[#0d9488] md:text-[#122a50] md:shadow-none'
-                                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 rounded-lg px-3 py-1.5 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-transparent md:text-slate-500 md:hover:text-slate-700 md:hover:border-slate-300 md:hover:bg-transparent'
+                                    className={`inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap min-h-[40px] md:min-h-[44px] text-xs font-bold transition-all cursor-pointer ${activeTab === 'packages'
+                                        ? 'bg-[#122a50] text-white shadow-2xs rounded-lg px-3.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-[#0d9488] md:text-[#122a50] md:shadow-none'
+                                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 rounded-lg px-3.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-transparent md:text-slate-500 md:hover:text-slate-700 md:hover:border-slate-300 md:hover:bg-transparent'
                                         }`}
                                 >
                                     <Package className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
