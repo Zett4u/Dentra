@@ -23,6 +23,20 @@
     --color-dentra-teal: #0d9488;
     --color-dentra-teal-dark: #0f766e;
     --color-dentra-gold: #c5a059;
+
+    /* Semantic Brand Tokens (Wave 1 Standardization) */
+    --color-brand-navy: #122a50;
+    --color-brand-navy-dark: #0e2238;
+    --color-brand-primary: #354a78;
+    --color-brand-interactive: #2897b3;
+    --color-brand-teal: #0d9488;
+    --color-brand-gold: #c5a059;
+
+    /* Semantic Surface & Border Tokens */
+    --color-surface-canvas: #f8fafc;
+    --color-surface-card: #ffffff;
+    --color-border-subtle: #e2e8f0;
+    --color-border-muted: #cbd5e1;
 }
 
 :root {

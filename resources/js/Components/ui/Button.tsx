@@ -1,13 +1,22 @@
 import React from 'react';
 
-export type ButtonVariant = 'primary' | 'secondary' | 'outline' | 'danger' | 'ghost';
-export type ButtonSize = 'sm' | 'md' | 'lg';
+export type ButtonVariant =
+    | 'primary'
+    | 'secondary'
+    | 'outline'
+    | 'destructive'
+    | 'ghost'
+    | 'link'
+    | 'danger'; // Backwards-compatible alias for destructive
+
+export type ButtonSize = 'sm' | 'md' | 'lg' | 'icon';
 
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
     variant?: ButtonVariant;
     size?: ButtonSize;
     isPill?: boolean;
     isLoading?: boolean;
+    fullWidth?: boolean;
     leftIcon?: React.ReactNode;
     rightIcon?: React.ReactNode;
 }
@@ -19,16 +28,21 @@ const variantClasses: Record<ButtonVariant, string> = {
         'bg-slate-100 text-[#122a50] hover:bg-slate-200 active:bg-slate-300 border border-slate-300 font-semibold',
     outline:
         'bg-white text-slate-700 border border-slate-300 hover:bg-slate-50 active:bg-slate-100 shadow-2xs font-semibold',
+    destructive:
+        'bg-[#dc3545] text-white hover:bg-[#b91c1c] active:bg-[#991b1b] shadow-xs border border-transparent font-semibold',
     danger:
         'bg-[#dc3545] text-white hover:bg-[#b91c1c] active:bg-[#991b1b] shadow-xs border border-transparent font-semibold',
     ghost:
         'bg-transparent text-slate-600 hover:bg-slate-100 active:bg-slate-200 border border-transparent font-medium',
+    link:
+        'bg-transparent text-[#354a78] underline-offset-4 hover:underline border border-transparent font-medium shadow-none p-0 min-h-0',
 };
 
 const sizeClasses: Record<ButtonSize, string> = {
-    sm: 'px-3 py-1.5 text-xs rounded-lg gap-1.5 min-h-[40px] md:min-h-8',
+    sm: 'px-3 py-1.5 text-xs rounded-lg gap-1.5 min-h-[38px] md:min-h-8',
     md: 'px-4 py-2 text-sm rounded-lg gap-2 min-h-[44px] md:min-h-10',
     lg: 'px-5 py-2.5 text-base rounded-lg gap-2.5 min-h-[44px] md:min-h-11',
+    icon: 'p-2 rounded-lg gap-0 min-h-[44px] min-w-[44px] md:min-h-9 md:min-w-9 justify-center',
 };
 
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
@@ -38,6 +52,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
             size = 'md',
             isPill = false,
             isLoading = false,
+            fullWidth = false,
             leftIcon,
             rightIcon,
             disabled,
@@ -49,6 +64,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         ref
     ) => {
         const isDisabled = disabled || isLoading;
+        const isIconOnly = size === 'icon';
 
         return (
             <button
@@ -63,6 +79,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
                     variantClasses[variant],
                     sizeClasses[size],
                     isPill ? '!rounded-full' : '',
+                    fullWidth ? 'w-full' : '',
                     className,
                 ]
                     .filter(Boolean)
@@ -77,7 +94,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
                 ) : (
                     leftIcon && <span aria-hidden="true">{leftIcon}</span>
                 )}
-                <span>{children}</span>
+                {isIconOnly ? children : (children !== undefined && children !== null ? <span>{children}</span> : null)}
                 {!isLoading && rightIcon && <span aria-hidden="true">{rightIcon}</span>}
             </button>
         );

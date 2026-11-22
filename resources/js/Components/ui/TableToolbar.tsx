@@ -165,7 +165,7 @@ export function TableToolbar({
             className={`table-toolbar print:hidden w-full max-w-full min-w-0 space-y-3 ${containerChrome} ${className}`}
         >
             {hasPrimaryRow && (
-                <div className="flex w-full min-w-0 flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+                <div className="flex w-full min-w-0 flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
                     {/* Left: search + filters */}
                     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
                         {search && (
@@ -259,7 +259,7 @@ export function TableToolbar({
 
                     {/* Right: actions */}
                     {actions && (
-                        <div className="flex shrink-0 max-w-full flex-wrap items-end gap-2">
+                        <div className="flex shrink-0 max-w-full flex-wrap items-center gap-2">
                             {actions}
                         </div>
                     )}

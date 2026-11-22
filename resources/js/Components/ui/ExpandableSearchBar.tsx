@@ -96,6 +96,8 @@ export const ExpandableSearchBar: React.FC<ExpandableSearchBarProps> = ({
     const inputRef = useRef<HTMLInputElement>(null);
     const containerRef = useRef<HTMLDivElement>(null);
 
+    const accessibleInputName = inputAriaLabel || placeholder || 'Search';
+
     const sizeConfig = {
         sm: {
             height: 'h-8 min-h-[32px]',
@@ -250,6 +252,7 @@ export const ExpandableSearchBar: React.FC<ExpandableSearchBarProps> = ({
         >
             <motion.form
                 role="search"
+                aria-label={accessibleInputName}
                 initial={false}
                 animate={{
                     width: fullWidth ? '100%' : targetWidth,
@@ -267,8 +270,8 @@ export const ExpandableSearchBar: React.FC<ExpandableSearchBarProps> = ({
                     disabled
                         ? 'border-slate-200 bg-slate-100 opacity-50 cursor-not-allowed'
                         : isExpanded
-                        ? 'border-slate-300 bg-white ring-2 ring-[#2897b3]/25 focus-within:border-[#2897b3]'
-                        : 'border-slate-200 bg-slate-50/90 hover:border-slate-300 hover:bg-white cursor-pointer'
+                        ? 'border-[#2897b3] bg-white ring-2 ring-[#2897b3]/30 focus-within:border-[#2897b3] focus-within:ring-2 focus-within:ring-[#2897b3]/40'
+                        : 'border-slate-200 bg-slate-50/90 hover:border-slate-300 hover:bg-white cursor-pointer focus-within:border-[#2897b3] focus-within:ring-2 focus-within:ring-[#2897b3]/30'
                 }`}
                 onClick={() => {
                     if (disabled) return;
@@ -311,7 +314,7 @@ export const ExpandableSearchBar: React.FC<ExpandableSearchBarProps> = ({
                     id={id}
                     type="text"
                     role={inputRole}
-                    aria-label={inputAriaLabel}
+                    aria-label={accessibleInputName}
                     data-testid={testId}
                     value={value}
                     disabled={disabled}
