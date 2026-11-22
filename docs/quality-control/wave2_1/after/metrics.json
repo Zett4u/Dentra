@@ -1,0 +1,392 @@
+{
+  "360x800": {
+    "encounter": {
+      "vw": 360,
+      "docScrollW": 360,
+      "addRow": {
+        "x": 23,
+        "w": 93,
+        "h": 34,
+        "y": 695,
+        "right": 116
+      },
+      "save": {
+        "x": 122,
+        "w": 53,
+        "h": 34,
+        "y": 695,
+        "right": 175
+      },
+      "complete": {
+        "x": 181,
+        "w": 84,
+        "h": 34,
+        "y": 695,
+        "right": 265
+      },
+      "more": {
+        "x": 271,
+        "w": 65,
+        "h": 34,
+        "y": 695,
+        "right": 337
+      },
+      "addRowVisible": true,
+      "moreVisible": true,
+      "search": {
+        "x": 31,
+        "w": 172,
+        "h": 39,
+        "y": 823,
+        "right": 203
+      },
+      "statusSelect": {
+        "x": 211,
+        "w": 118,
+        "h": 39,
+        "y": 823,
+        "right": 329
+      },
+      "pillsVisible": false,
+      "quick0": true,
+      "quick1": true,
+      "quick2": false,
+      "catalog": {
+        "x": 239,
+        "w": 90,
+        "h": 26,
+        "y": 877,
+        "right": 329
+      },
+      "rail": {
+        "scrollW": 437,
+        "clientW": 336
+      },
+      "fadeRightOpacity": "1",
+      "cards": 3,
+      "tableVisible": false,
+      "tableCols": 22
+    },
+    "filterCompletedCards": 1,
+    "catalogDialogVisible": 2,
+    "moreSheetHasAddRow": 1,
+    "patientTabs": {
+      "tabs": 6,
+      "scrollW": 600,
+      "clientW": 288,
+      "docScrollW": 360,
+      "vw": 360
+    }
+  },
+  "390x844": {
+    "encounter": {
+      "vw": 390,
+      "docScrollW": 390,
+      "addRow": {
+        "x": 22,
+        "w": 93,
+        "h": 34,
+        "y": 739,
+        "right": 115
+      },
+      "save": {
+        "x": 121,
+        "w": 69,
+        "h": 34,
+        "y": 739,
+        "right": 190
+      },
+      "complete": {
+        "x": 196,
+        "w": 100,
+        "h": 34,
+        "y": 739,
+        "right": 296
+      },
+      "more": {
+        "x": 302,
+        "w": 65,
+        "h": 34,
+        "y": 739,
+        "right": 368
+      },
+      "addRowVisible": true,
+      "moreVisible": true,
+      "search": {
+        "x": 31,
+        "w": 202,
+        "h": 39,
+        "y": 808,
+        "right": 233
+      },
+      "statusSelect": {
+        "x": 241,
+        "w": 118,
+        "h": 39,
+        "y": 808,
+        "right": 359
+      },
+      "pillsVisible": false,
+      "quick0": true,
+      "quick1": true,
+      "quick2": false,
+      "catalog": {
+        "x": 269,
+        "w": 90,
+        "h": 26,
+        "y": 862,
+        "right": 359
+      },
+      "rail": {
+        "scrollW": 437,
+        "clientW": 366
+      },
+      "fadeRightOpacity": "1",
+      "cards": 3,
+      "tableVisible": false,
+      "tableCols": 22
+    },
+    "filterCompletedCards": 1,
+    "catalogDialogVisible": 2,
+    "moreSheetHasAddRow": 1,
+    "patientTabs": {
+      "tabs": 6,
+      "scrollW": 600,
+      "clientW": 318,
+      "docScrollW": 390,
+      "vw": 390
+    }
+  },
+  "430x932": {
+    "encounter": {
+      "vw": 430,
+      "docScrollW": 430,
+      "addRow": {
+        "x": 42,
+        "w": 93,
+        "h": 34,
+        "y": 827,
+        "right": 135
+      },
+      "save": {
+        "x": 141,
+        "w": 69,
+        "h": 34,
+        "y": 827,
+        "right": 210
+      },
+      "complete": {
+        "x": 216,
+        "w": 100,
+        "h": 34,
+        "y": 827,
+        "right": 316
+      },
+      "more": {
+        "x": 322,
+        "w": 65,
+        "h": 34,
+        "y": 827,
+        "right": 388
+      },
+      "addRowVisible": true,
+      "moreVisible": true,
+      "search": {
+        "x": 31,
+        "w": 242,
+        "h": 39,
+        "y": 788,
+        "right": 273
+      },
+      "statusSelect": {
+        "x": 281,
+        "w": 118,
+        "h": 39,
+        "y": 788,
+        "right": 399
+      },
+      "pillsVisible": false,
+      "quick0": true,
+      "quick1": true,
+      "quick2": false,
+      "catalog": {
+        "x": 309,
+        "w": 90,
+        "h": 26,
+        "y": 842,
+        "right": 399
+      },
+      "rail": {
+        "scrollW": 437,
+        "clientW": 406
+      },
+      "fadeRightOpacity": "1",
+      "cards": 3,
+      "tableVisible": false,
+      "tableCols": 22
+    },
+    "filterCompletedCards": 1,
+    "catalogDialogVisible": 2,
+    "moreSheetHasAddRow": 1,
+    "patientTabs": {
+      "tabs": 6,
+      "scrollW": 600,
+      "clientW": 358,
+      "docScrollW": 430,
+      "vw": 430
+    }
+  },
+  "1280x800": {
+    "encounter": {
+      "vw": 1280,
+      "docScrollW": 1280,
+      "addRow": {
+        "x": 891,
+        "w": 105,
+        "h": 34,
+        "y": 743,
+        "right": 996
+      },
+      "save": {
+        "x": 1004,
+        "w": 81,
+        "h": 34,
+        "y": 743,
+        "right": 1085
+      },
+      "complete": {
+        "x": 1093,
+        "w": 112,
+        "h": 34,
+        "y": 743,
+        "right": 1205
+      },
+      "more": {
+        "x": 0,
+        "w": 0,
+        "h": 0,
+        "y": 0,
+        "right": 0
+      },
+      "addRowVisible": true,
+      "moreVisible": false,
+      "search": {
+        "x": 321,
+        "w": 416,
+        "h": 34,
+        "y": 569,
+        "right": 737
+      },
+      "statusSelect": {
+        "x": 0,
+        "w": 0,
+        "h": 0,
+        "y": 0,
+        "right": 0
+      },
+      "pillsVisible": true,
+      "quick0": true,
+      "quick1": true,
+      "quick2": true,
+      "catalog": {
+        "x": 1308,
+        "w": 169,
+        "h": 26,
+        "y": 624,
+        "right": 1477
+      },
+      "rail": {
+        "scrollW": 948,
+        "clientW": 948
+      },
+      "fadeRightOpacity": "0",
+      "cards": 3,
+      "tableVisible": true,
+      "tableCols": 22
+    },
+    "patientTabs": {
+      "tabs": 6,
+      "scrollW": 870,
+      "clientW": 870,
+      "docScrollW": 1280,
+      "vw": 1280
+    }
+  },
+  "1440x900": {
+    "encounter": {
+      "vw": 1440,
+      "docScrollW": 1440,
+      "addRow": {
+        "x": 976,
+        "w": 105,
+        "h": 34,
+        "y": 843,
+        "right": 1082
+      },
+      "save": {
+        "x": 1090,
+        "w": 81,
+        "h": 34,
+        "y": 843,
+        "right": 1170
+      },
+      "complete": {
+        "x": 1178,
+        "w": 112,
+        "h": 34,
+        "y": 843,
+        "right": 1291
+      },
+      "more": {
+        "x": 0,
+        "w": 0,
+        "h": 0,
+        "y": 0,
+        "right": 0
+      },
+      "addRowVisible": true,
+      "moreVisible": false,
+      "search": {
+        "x": 321,
+        "w": 448,
+        "h": 34,
+        "y": 523,
+        "right": 769
+      },
+      "statusSelect": {
+        "x": 0,
+        "w": 0,
+        "h": 0,
+        "y": 0,
+        "right": 0
+      },
+      "pillsVisible": true,
+      "quick0": true,
+      "quick1": true,
+      "quick2": true,
+      "catalog": {
+        "x": 1308,
+        "w": 169,
+        "h": 26,
+        "y": 578,
+        "right": 1477
+      },
+      "rail": {
+        "scrollW": 1108,
+        "clientW": 1108
+      },
+      "fadeRightOpacity": "0",
+      "cards": 3,
+      "tableVisible": true,
+      "tableCols": 22
+    },
+    "patientTabs": {
+      "tabs": 6,
+      "scrollW": 1030,
+      "clientW": 1030,
+      "docScrollW": 1440,
+      "vw": 1440
+    }
+  },
+  "cleanupRemainingTaggedRows": "0"
+}

@@ -9,6 +9,7 @@ import type { SharedInertiaProps, PatientProfileRecord, PatientProfileBillingRow
 import { extractAxiosError } from '@/lib/httpErrors';
 import { formatPeso } from '@/lib/formatPeso';
 import { PatientEncounterHeader, EncounterPatient, EncounterVisit } from '@/Components/Clinical/PatientEncounterHeader';
+import { ScrollFadeRail } from '@/Components/Clinical/ScrollFadeRail';
 import { ClinicalActionToolbar } from '@/Components/Clinical/ClinicalActionToolbar';
 import { type ClinicalNoteData, type SoapNotesEditorHandle } from '@/Components/Clinical/SoapNotesEditor';
 import { type EncounterAttachment } from '@/Components/Clinical/VisitAttachments';
@@ -648,10 +649,11 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                 {/* 2. Workspace Navigation Tabs (Mobile Segmented Rail & Desktop Underline) */}
                 <div className="bg-white border-b border-slate-200">
                     <div className="w-full max-w-full px-3 sm:px-6 lg:px-8">
+                        <ScrollFadeRail testId="cw-tabs-rail" className="my-1.5 md:my-0">
                         <nav
                             role="tablist"
                             aria-label="Encounter Navigation Tabs"
-                            className="flex items-center p-1 md:p-0 my-1.5 md:my-0 bg-slate-100/80 md:bg-transparent rounded-xl md:rounded-none space-x-1 md:space-x-6 overflow-x-auto dentra-scrollbar-hidden"
+                            className="flex items-center w-max min-w-full p-1 md:p-0 bg-slate-100/80 md:bg-transparent rounded-xl md:rounded-none gap-1 md:gap-0 md:space-x-6"
                         >
                             <button
                                 type="button"
@@ -663,11 +665,11 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                 data-testid="cw-tab-clinical"
                                 onClick={() => setActiveTab('clinical')}
                                 className={`inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap min-h-[40px] md:min-h-[44px] text-xs font-bold transition-all cursor-pointer ${activeTab === 'clinical'
-                                    ? 'bg-[#122a50] text-white shadow-2xs rounded-lg px-3.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-[#0d9488] md:text-[#122a50] md:shadow-none'
-                                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 rounded-lg px-3.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-transparent md:text-slate-500 md:hover:text-slate-700 md:hover:border-slate-300 md:hover:bg-transparent'
+                                    ? 'bg-[#122a50] text-white shadow-2xs rounded-lg px-3 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-[#0d9488] md:text-[#122a50] md:shadow-none'
+                                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 rounded-lg px-3 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-transparent md:text-slate-500 md:hover:text-slate-700 md:hover:border-slate-300 md:hover:bg-transparent'
                                     }`}
                             >
-                                <Activity className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                <Activity className="hidden sm:block w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                                 <span>Workspace</span>
                             </button>
 
@@ -681,11 +683,11 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                 data-testid="cw-tab-overview"
                                 onClick={() => setActiveTab('overview')}
                                 className={`inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap min-h-[40px] md:min-h-[44px] text-xs font-bold transition-all cursor-pointer ${activeTab === 'overview'
-                                    ? 'bg-[#122a50] text-white shadow-2xs rounded-lg px-3.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-[#0d9488] md:text-[#122a50] md:shadow-none'
-                                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 rounded-lg px-3.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-transparent md:text-slate-500 md:hover:text-slate-700 md:hover:border-slate-300 md:hover:bg-transparent'
+                                    ? 'bg-[#122a50] text-white shadow-2xs rounded-lg px-3 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-[#0d9488] md:text-[#122a50] md:shadow-none'
+                                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 rounded-lg px-3 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-transparent md:text-slate-500 md:hover:text-slate-700 md:hover:border-slate-300 md:hover:bg-transparent'
                                     }`}
                             >
-                                <User className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                <User className="hidden sm:block w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                                 <span>Overview</span>
                             </button>
 
@@ -699,11 +701,11 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                 data-testid="cw-tab-timeline"
                                 onClick={() => setActiveTab('timeline')}
                                 className={`inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap min-h-[40px] md:min-h-[44px] text-xs font-bold transition-all cursor-pointer ${activeTab === 'timeline'
-                                    ? 'bg-[#122a50] text-white shadow-2xs rounded-lg px-3.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-[#0d9488] md:text-[#122a50] md:shadow-none'
-                                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 rounded-lg px-3.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-transparent md:text-slate-500 md:hover:text-slate-700 md:hover:border-slate-300 md:hover:bg-transparent'
+                                    ? 'bg-[#122a50] text-white shadow-2xs rounded-lg px-3 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-[#0d9488] md:text-[#122a50] md:shadow-none'
+                                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 rounded-lg px-3 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-transparent md:text-slate-500 md:hover:text-slate-700 md:hover:border-slate-300 md:hover:bg-transparent'
                                     }`}
                             >
-                                <History className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                <History className="hidden sm:block w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                                 <span>History</span>
                             </button>
 
@@ -717,11 +719,11 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                 data-testid="cw-tab-billing"
                                 onClick={() => setActiveTab('billing')}
                                 className={`inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap min-h-[40px] md:min-h-[44px] text-xs font-bold transition-all cursor-pointer ${activeTab === 'billing'
-                                    ? 'bg-[#122a50] text-white shadow-2xs rounded-lg px-3.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-[#0d9488] md:text-[#122a50] md:shadow-none'
-                                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 rounded-lg px-3.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-transparent md:text-slate-500 md:hover:text-slate-700 md:hover:border-slate-300 md:hover:bg-transparent'
+                                    ? 'bg-[#122a50] text-white shadow-2xs rounded-lg px-3 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-[#0d9488] md:text-[#122a50] md:shadow-none'
+                                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 rounded-lg px-3 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-transparent md:text-slate-500 md:hover:text-slate-700 md:hover:border-slate-300 md:hover:bg-transparent'
                                     }`}
                             >
-                                <Receipt className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                <Receipt className="hidden sm:block w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                                 <span>Billing</span>
                             </button>
 
@@ -736,15 +738,16 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                     data-testid="cw-tab-packages"
                                     onClick={() => setActiveTab('packages')}
                                     className={`inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap min-h-[40px] md:min-h-[44px] text-xs font-bold transition-all cursor-pointer ${activeTab === 'packages'
-                                        ? 'bg-[#122a50] text-white shadow-2xs rounded-lg px-3.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-[#0d9488] md:text-[#122a50] md:shadow-none'
-                                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 rounded-lg px-3.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-transparent md:text-slate-500 md:hover:text-slate-700 md:hover:border-slate-300 md:hover:bg-transparent'
+                                        ? 'bg-[#122a50] text-white shadow-2xs rounded-lg px-3 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-[#0d9488] md:text-[#122a50] md:shadow-none'
+                                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 rounded-lg px-3 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-transparent md:text-slate-500 md:hover:text-slate-700 md:hover:border-slate-300 md:hover:bg-transparent'
                                         }`}
                                 >
-                                    <Package className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                    <Package className="hidden sm:block w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                                     <span>Packages</span>
                                 </button>
                             )}
                         </nav>
+                        </ScrollFadeRail>
                     </div>
                 </div>
 

@@ -337,7 +337,7 @@ describe('Mobile Clinical Workspace Refinements', () => {
         expect(screen.getByText('Invoice Balance Due')).toBeInTheDocument();
     });
 
-    it('enforces 2-button primary mobile toolbar with Save, Complete, and More, placing Add Row in More sheet', () => {
+    it('shows Add Row beside Save, Complete and More on mobile, with Add Row also available in More sheet', () => {
         const onAddRowMock = vi.fn();
         const onSaveMock = vi.fn();
         const onCompleteMock = vi.fn();
@@ -372,10 +372,15 @@ describe('Mobile Clinical Workspace Refinements', () => {
         const moreBtn = screen.getByTestId('btnCwMobileMore');
         expect(moreBtn).toBeInTheDocument();
 
-        // 2. Desktop Add Row is present in DOM with responsive class
-        const desktopAddRow = screen.getByTestId('btnCwAddRow');
-        expect(desktopAddRow).toBeInTheDocument();
-        expect(desktopAddRow.className).toContain('hidden md:inline-flex');
+        // 2. Add Row is visible beside Save on ALL viewports (no md-only hiding) and uses the original handler
+        const primaryAddRow = screen.getByTestId('btnCwAddRow');
+        expect(primaryAddRow).toBeInTheDocument();
+        expect(primaryAddRow.className).not.toContain('hidden');
+        expect(primaryAddRow).toHaveTextContent('Add Row');
+        expect(primaryAddRow.compareDocumentPosition(saveBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        fireEvent.click(primaryAddRow);
+        expect(onAddRowMock).toHaveBeenCalledTimes(1);
+        onAddRowMock.mockClear();
 
         // 3. Open More BottomSheet on mobile
         fireEvent.click(moreBtn);
@@ -433,5 +438,44 @@ describe('Mobile Clinical Workspace Refinements', () => {
         expect(tableContainer).toHaveTextContent('-₱500.00'); // Disc
         expect(tableContainer).toHaveTextContent('₱2,000.00'); // Net
         expect(tableContainer).toHaveTextContent('₱1,000.00'); // Paid
+    });
+
+    it('renders Search and Status on one row with a status selector that filters rows, preserving desktop pills', () => {
+        const rows: TreatmentLedgerRow[] = [
+            { ...mockRow, id: 1, finding: 'Alpha Filling', paid_amount: 0, discount_amount: 0 },
+            { ...mockRow, id: 2, finding: 'Beta Cleaning', paid_amount: 2500, discount_amount: 0 },
+        ];
+        render(
+            <TreatmentLedger context="dcc" patientId={10} visitId={19} patientName="Maria Santos" initialRows={rows}
+                currentDoctor={{ id: 1, name: 'Dr. Victoria Dominguez' }} />
+        );
+        const row = screen.getByTestId('ledger-search-status-row');
+        const search = screen.getByLabelText('Search treatment ledger');
+        const select = screen.getByLabelText('Filter by status') as HTMLSelectElement;
+        expect(row).toContainElement(search);
+        expect(row).toContainElement(select);
+        expect(row.className).not.toContain('flex-col');
+        expect(Array.from(select.options).map((o) => o.value)).toEqual(['ALL', 'COMPLETED', 'PARTIAL', 'PENDING', 'SCHEDULED', 'LOCKED']);
+        // Desktop pills still exist
+        expect(screen.getByTestId('ledger-status-pills').children).toHaveLength(6);
+        fireEvent.change(select, { target: { value: 'ALL' } });
+        expect(select.value).toBe('ALL');
+        fireEvent.change(search, { target: { value: 'Alpha' } });
+        expect(screen.queryAllByTestId('ledger-mobile-card-0').length).toBeGreaterThan(0);
+    });
+
+    it('shows two Quick Add procedures on mobile plus a Catalog action; remaining procedures stay desktop-visible', () => {
+        render(
+            <TreatmentLedger context="dcc" patientId={10} visitId={19} patientName="Maria Santos" initialRows={[]}
+                currentDoctor={{ id: 1, name: 'Dr. Victoria Dominguez' }} />
+        );
+        const quick: HTMLElement[] = [0, 1, 2, 3].map((i) => screen.getByTestId(`btn-quick-add-${i}`));
+        expect(quick[0]!.className).not.toContain('hidden');
+        expect(quick[1]!.className).not.toContain('hidden');
+        expect(quick[2]!.className).toContain('hidden md:inline-flex');
+        expect(quick[3]!.className).toContain('hidden md:inline-flex');
+        const catalog = screen.getByTestId('btn-procedure-catalog');
+        expect(catalog).toHaveAttribute('aria-label', 'Open procedure catalog');
+        expect(catalog).toHaveTextContent('Catalog');
     });
 });

@@ -224,7 +224,7 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
                     <button type="button" data-testid="btnCwDocs" onClick={onScrollToDocs} className="sr-only" tabIndex={-1} aria-hidden="true">Docs</button>
 
                     {/* PRIMARY ACTIONS: Directly accessible on ALL viewports (320px+) */}
-                    {/* 7. Add Row (Desktop >= 768px: visible in toolbar; Mobile < 768px: placed in More menu) */}
+                    {/* 7. Add Row (visible beside Save on all viewports; also available in the mobile More sheet) */}
                     {workspaceViewMode !== 'odontogram' && (
                         <button
                             type="button"
@@ -232,7 +232,7 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
                             data-testid="btnCwAddRow"
                             disabled={isReadOnly || isEncounterLocked}
                             onClick={onAddRow}
-                            className="hidden md:inline-flex h-8.5 items-center justify-center gap-1 px-2.5 sm:px-3.5 rounded-full border border-blue-500 bg-white text-blue-600 hover:bg-blue-50 text-xs font-semibold shrink-0 transition-colors shadow-2xs cursor-pointer disabled:opacity-40"
+                            className="inline-flex h-8.5 items-center justify-center gap-1 px-2 sm:px-3.5 rounded-full border border-blue-500 bg-white text-blue-600 hover:bg-blue-50 text-xs font-semibold shrink-0 transition-colors shadow-2xs cursor-pointer disabled:opacity-40"
                             title="Add row to active treatment ledger"
                         >
                             <i className="bi bi-plus-lg text-xs font-bold" aria-hidden="true" />
@@ -247,14 +247,14 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
                         data-testid="btnCwSaveNotes"
                         disabled={isReadOnly || isEncounterLocked || isSaving}
                         onClick={onSave}
-                        className={`inline-flex h-8.5 items-center justify-center gap-1 px-3 sm:px-4 rounded-full text-xs font-bold shadow-xs shrink-0 transition-colors cursor-pointer ${
+                        className={`inline-flex h-8.5 items-center justify-center gap-1 px-2.5 sm:px-4 rounded-full text-xs font-bold shadow-xs shrink-0 transition-colors cursor-pointer ${
                             hasUnsavedChanges
                                 ? 'bg-amber-500 hover:bg-amber-600 text-slate-950 font-black animate-pulse'
                                 : 'bg-amber-400 hover:bg-amber-500 text-amber-950'
                         } disabled:opacity-40`}
                         title="Save all clinical notes and treatment ledger entries"
                     >
-                        <i className="bi bi-floppy text-xs" aria-hidden="true" />
+                        <i className="bi bi-floppy text-xs max-[380px]:hidden" aria-hidden="true" />
                         <span>{isSaving ? 'Saving...' : hasUnsavedChanges ? 'Save *' : 'Save'}</span>
                     </button>
 
@@ -265,10 +265,10 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
                         data-testid="btnCwComplete"
                         disabled={isReadOnly || isCompleted}
                         onClick={onComplete}
-                        className="inline-flex h-8.5 items-center justify-center gap-1 px-3 sm:px-4 rounded-full bg-[#1e293b] hover:bg-slate-900 text-white text-xs font-bold shadow-xs shrink-0 transition-colors cursor-pointer disabled:opacity-40"
+                        className="inline-flex h-8.5 items-center justify-center gap-1 px-2.5 sm:px-4 rounded-full bg-[#1e293b] hover:bg-slate-900 text-white text-xs font-bold shadow-xs shrink-0 transition-colors cursor-pointer disabled:opacity-40"
                         title={context === 'patient_record' ? 'Finalize transaction and post to records' : 'Complete visit, discharge patient, and generate official receipt'}
                     >
-                        <i className="bi bi-check2-circle text-xs" aria-hidden="true" />
+                        <i className="bi bi-check2-circle text-xs max-[380px]:hidden" aria-hidden="true" />
                         <span>{context === 'patient_record' ? 'Finalize' : 'Complete'}</span>
                     </button>
 
@@ -278,7 +278,7 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
                         id="dccMobileMoreBtn"
                         data-testid="btnCwMobileMore"
                         onClick={() => setIsMobileMoreOpen(true)}
-                        className="md:hidden inline-flex h-8.5 items-center justify-center gap-1 px-2.5 rounded-full border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 text-xs font-semibold shrink-0 cursor-pointer shadow-2xs transition-colors"
+                        className="md:hidden inline-flex h-8.5 items-center justify-center gap-1 px-2 rounded-full border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 text-xs font-semibold shrink-0 cursor-pointer shadow-2xs transition-colors"
                         title="More encounter actions"
                         aria-label="More encounter actions"
                         aria-expanded={isMobileMoreOpen}

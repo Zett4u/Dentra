@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { ScrollFadeRail } from '@/Components/Clinical/ScrollFadeRail';
 import { Head, router, usePage } from '@inertiajs/react';
 import type {
     EligibleDoctorOption,
@@ -331,8 +332,9 @@ export default function Workspace({
                     />
 
                     {/* Navigation Bar */}
-                    <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs p-1.5 mb-6 overflow-x-auto">
-                        <nav className="flex items-center gap-1.5 min-w-max" role="tablist" aria-label="Patient Workspace Sections">
+                    <div className="bg-slate-100/80 md:bg-white rounded-xl md:rounded-2xl md:border md:border-slate-200 md:shadow-2xs p-1 md:p-1.5 mb-4 md:mb-6" data-testid="patient-tabs-container">
+                        <ScrollFadeRail testId="patient-tabs-rail">
+                        <nav className="flex items-center gap-1 md:gap-1.5 w-max min-w-full" role="tablist" aria-label="Patient Workspace Sections">
                             {tabs.map((tab) => {
                                 const isActive = activeTab === tab.id;
                                 return (
@@ -342,12 +344,12 @@ export default function Workspace({
                                         aria-selected={isActive}
                                         data-testid={`workspace-tab-${tab.id}`}
                                         onClick={() => handleSwitchTab(tab.id)}
-                                        className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs transition cursor-pointer ${isActive
-                                            ? 'bg-[#354a78] text-white shadow-xs'
-                                            : 'text-slate-600 hover:text-[#122a50] hover:bg-slate-100/80'
+                                        className={`inline-flex items-center shrink-0 whitespace-nowrap gap-1.5 md:gap-2 px-3 py-2 md:px-4 md:py-2.5 min-h-[40px] md:min-h-0 rounded-lg md:rounded-xl font-bold text-xs transition cursor-pointer ${isActive
+                                            ? 'bg-[#122a50] md:bg-[#354a78] text-white shadow-xs'
+                                            : 'text-slate-600 hover:text-[#122a50] hover:bg-white/70 md:hover:bg-slate-100/80'
                                             }`}
                                     >
-                                        <i className={`bi ${tab.icon}`} />
+                                        <i className={`hidden sm:inline bi ${tab.icon}`} />
                                         <span>{tab.label}</span>
                                         {tab.count !== undefined && tab.count > 0 && (
                                             <span
@@ -361,6 +363,7 @@ export default function Workspace({
                                 );
                             })}
                         </nav>
+                        </ScrollFadeRail>
                     </div>
 
                     {/* Tab Panels */}

@@ -279,6 +279,16 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
     const [recordCollapsedVisits, setRecordCollapsedVisits] = useState<Record<string, boolean>>({});
     const [selectedRowForAudit, setSelectedRowForAudit] = useState<TreatmentLedgerRow | null>(null);
     const [isMobileLedgerCollapsed, setIsMobileLedgerCollapsed] = useState<boolean>(false);
+    const [isNarrowViewport, setIsNarrowViewport] = useState<boolean>(
+        typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 767px)').matches : false
+    );
+    useEffect(() => {
+        if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+        const mq = window.matchMedia('(max-width: 767px)');
+        const onChange = () => setIsNarrowViewport(mq.matches);
+        mq.addEventListener?.('change', onChange);
+        return () => mq.removeEventListener?.('change', onChange);
+    }, []);
 
     // Row Payment State
     const [rowPaymentTarget, setRowPaymentTarget] = useState<TreatmentLedgerRow | null>(null);
@@ -1661,21 +1671,24 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
             </div>
 
             {/* SEARCH & STATUS FILTERS TOOLBAR */}
-            <div className={`no-print print:hidden px-3.5 sm:px-5 py-2 sm:py-3 bg-white border-b border-slate-200 ${isMobileLedgerCollapsed ? 'hidden md:flex' : 'flex'} flex-col md:flex-row md:items-center justify-between gap-2.5 sm:gap-3`}>
-                <div className="flex-1 max-w-md relative">
+            <div className={`no-print print:hidden px-3.5 sm:px-5 py-2 sm:py-3 bg-white border-b border-slate-200 ${isMobileLedgerCollapsed ? 'hidden md:flex' : 'flex'} flex-row items-center justify-between gap-2 sm:gap-3`} data-testid="ledger-search-status-row">
+                <div className="flex-1 min-w-0 max-w-md relative">
+                    <label htmlFor="ledger-search-input" className="sr-only">Search treatment ledger</label>
                     <input
                         type="text"
+                        id="ledger-search-input"
                         data-testid="input-ledger-search"
                         value={recordSearch}
                         onChange={(e) => setRecordSearch(e.target.value)}
-                        placeholder="Search procedures, tooth #, dentist, date..."
-                        className="w-full text-xs rounded-xl border border-slate-200 pl-8 pr-8 py-2 bg-slate-50 focus:bg-white focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all placeholder:text-slate-400"
+                        placeholder={isNarrowViewport ? 'Search…' : 'Search procedures, tooth #, dentist, date...'}
+                        className="w-full min-w-0 text-xs rounded-xl border border-slate-200 pl-8 pr-8 py-2 bg-slate-50 focus:bg-white focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all placeholder:text-slate-400"
                     />
                     <i className="bi bi-search text-slate-400 absolute left-2.5 top-2.5 text-xs" />
                     {recordSearch && (
                         <button
                             type="button"
                             onClick={() => setRecordSearch('')}
+                            aria-label="Clear search"
                             className="absolute right-2.5 top-2 text-slate-400 hover:text-slate-600 text-sm font-bold p-0.5 cursor-pointer"
                         >
                             &times;
@@ -1683,7 +1696,24 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                     )}
                 </div>
 
-                <div className="flex items-center gap-1.5 overflow-x-auto text-xs py-0.5 dentra-scrollbar-hidden">
+                {/* Mobile: compact status selector on the same row as search */}
+                <div className="md:hidden shrink-0 relative">
+                    <label htmlFor="ledger-status-select" className="sr-only">Filter by status</label>
+                    <i className="bi bi-funnel absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none" aria-hidden="true" />
+                    <select
+                        id="ledger-status-select"
+                        data-testid="select-ledger-status"
+                        value={recordStatusFilter}
+                        onChange={(e) => setRecordStatusFilter(e.target.value as 'ALL' | AutomatedRowStatus)}
+                        className="text-xs font-semibold rounded-xl border border-slate-200 bg-white text-slate-700 py-2 pl-7 pr-7 min-h-[36px] w-[118px] focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                    >
+                        {(['ALL', 'COMPLETED', 'PARTIAL', 'PENDING', 'SCHEDULED', 'LOCKED'] as const).map((st) => (
+                            <option key={st} value={st}>{st === 'ALL' ? 'All' : st.charAt(0) + st.slice(1).toLowerCase()}</option>
+                        ))}
+                    </select>
+                </div>
+
+                <div className="hidden md:flex items-center gap-1.5 overflow-x-auto text-xs py-0.5 dentra-scrollbar-hidden" data-testid="ledger-status-pills">
                     {(['ALL', 'COMPLETED', 'PARTIAL', 'PENDING', 'SCHEDULED', 'LOCKED'] as const).map((st) => (
                         <button
                             key={st}
@@ -1702,35 +1732,38 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
 
             {/* QUICK ADD PROCEDURES & PROCEDURE CATALOG (Hidden in Odontogram-only mode) */}
             {viewMode !== 'odontogram' && !isReadOnly && !isLocked && (
-                <div className={`no-print print:hidden px-3.5 sm:px-5 py-2 bg-slate-50/70 border-b border-slate-200 ${isMobileLedgerCollapsed ? 'hidden md:flex' : 'flex'} items-center md:justify-between gap-2 overflow-x-auto dentra-scrollbar-hidden`}>
-                    <div className="flex items-center gap-1.5 flex-nowrap shrink-0">
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mr-0.5 shrink-0">
+                <div data-testid="ledger-quick-add-row" className={`no-print print:hidden px-3.5 sm:px-5 py-1.5 md:py-2 bg-slate-50/70 border-b border-slate-200 ${isMobileLedgerCollapsed ? 'hidden md:flex' : 'flex'} items-center justify-between gap-2 md:overflow-x-auto dentra-scrollbar-hidden`}>
+                    <div className="flex items-center gap-1.5 flex-nowrap min-w-0 md:shrink-0">
+                        <span className="hidden md:inline text-[10px] font-bold uppercase tracking-wider text-slate-500 mr-0.5 shrink-0">
                             QUICK ADD:
                         </span>
-                        {quickProcedures.map((proc) => (
+                        {quickProcedures.map((proc, procIdx) => (
                             <button
                                 key={proc.name}
                                 type="button"
                                 aria-label={`+ ${proc.name}`}
                                 onClick={() => handleAddRow(proc.name, proc.fee, proc.tooth)}
-                                className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:border-blue-400 hover:text-blue-700 text-slate-700 text-xs font-semibold shadow-2xs transition-all cursor-pointer inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
+                                data-testid={`btn-quick-add-${procIdx}`}
+                                className={`${procIdx >= 2 ? 'hidden md:inline-flex' : 'inline-flex'} px-2 md:px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:border-blue-400 hover:text-blue-700 text-slate-700 text-xs font-semibold shadow-2xs transition-all cursor-pointer items-center gap-1 min-w-0 md:shrink-0 whitespace-nowrap max-w-[34vw] md:max-w-none`}
                             >
                                 <span className="text-blue-600 font-bold">+</span>
-                                <span>{proc.name}</span>
-                                <span className="font-mono text-[10px] text-slate-400">({formatPeso(proc.fee)})</span>
+                                <span className="truncate">{proc.name}</span>
+                                <span className="hidden sm:inline font-mono text-[10px] text-slate-400">({formatPeso(proc.fee)})</span>
                             </button>
                         ))}
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0 pl-1">
+                    <div className="flex items-center gap-2 shrink-0 md:pl-1">
                         <button
                             type="button"
                             data-testid="btn-procedure-catalog"
                             onClick={openCatalogModal}
-                            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-xs font-semibold shadow-2xs transition cursor-pointer shrink-0 whitespace-nowrap"
+                            aria-label="Open procedure catalog"
+                            className="inline-flex items-center gap-1 md:gap-1.5 px-2.5 md:px-3 py-1 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-xs font-semibold shadow-2xs transition cursor-pointer shrink-0 whitespace-nowrap"
                         >
                             <i className="bi bi-book text-xs" />
-                            <span>Procedure Catalog</span>
+                            <span className="md:hidden">Catalog</span>
+                            <span className="hidden md:inline">Procedure Catalog</span>
                         </button>
                     </div>
                 </div>
