@@ -18,6 +18,7 @@ export interface MobileAgendaViewProps {
     onNewAppointment: (slot?: string) => void;
     onEventSelect: (appointment: CalendarEventProps) => void;
     appointmentDates?: string[];
+    onSwitchToMonth?: () => void;
 }
 
 function addDaysToDateStr(dateStr: string, days: number): string {
@@ -75,6 +76,7 @@ export const MobileAgendaView: React.FC<MobileAgendaViewProps> = ({
     onNewAppointment,
     onEventSelect,
     appointmentDates = [],
+    onSwitchToMonth,
 }) => {
     const [viewMode, setViewMode] = useState<'agenda' | 'week_list'>('agenda');
 
@@ -283,7 +285,7 @@ export const MobileAgendaView: React.FC<MobileAgendaViewProps> = ({
                         </button>
                     </div>
 
-                    {/* View switcher pill (Agenda | Week List) */}
+                    {/* View switcher pill (Day | Agenda | Month) */}
                     <div className="flex items-center shrink-0 rounded-xl bg-slate-100 p-0.5 sm:p-1 border border-slate-200">
                         <button
                             type="button"
@@ -295,7 +297,7 @@ export const MobileAgendaView: React.FC<MobileAgendaViewProps> = ({
                                     : 'text-slate-600 hover:text-slate-900',
                             ].join(' ')}
                         >
-                            Agenda
+                            Day
                         </button>
                         <button
                             type="button"
@@ -307,8 +309,18 @@ export const MobileAgendaView: React.FC<MobileAgendaViewProps> = ({
                                     : 'text-slate-600 hover:text-slate-900',
                             ].join(' ')}
                         >
-                            Week<span className="hidden sm:inline"> List</span>
+                            Agenda
                         </button>
+                        {onSwitchToMonth && (
+                            <button
+                                type="button"
+                                onClick={onSwitchToMonth}
+                                className="min-h-[34px] px-2 sm:px-2.5 rounded-lg text-xs font-bold whitespace-nowrap text-slate-600 hover:text-slate-900 transition-all cursor-pointer"
+                                aria-label="Switch to Month View"
+                            >
+                                Month
+                            </button>
+                        )}
                     </div>
 
                     {/* Book CTA (Single plus icon + Book text, never clipped) */}

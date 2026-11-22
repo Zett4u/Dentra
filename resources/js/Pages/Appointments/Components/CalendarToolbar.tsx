@@ -277,6 +277,20 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
                 )}
                 <button
                     type="button"
+                    onClick={() => onViewChange(currentView === 'dayGridMonth' ? 'timeGridDay' : 'dayGridMonth')}
+                    data-testid="calendar-view-toggle-mobile"
+                    aria-label={currentView === 'dayGridMonth' ? 'Switch to Day Card View' : 'Switch to Month Grid View'}
+                    title={currentView === 'dayGridMonth' ? 'Day Card View' : 'Month Grid View'}
+                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-xs font-bold text-[#122a50] shadow-2xs hover:bg-slate-50 active:scale-95 transition-all"
+                >
+                    <i
+                        className={`bi ${currentView === 'dayGridMonth' ? 'bi-view-list' : 'bi-calendar3'} text-xs text-[#0d9488]`}
+                        aria-hidden="true"
+                    />
+                    <span>{currentView === 'dayGridMonth' ? 'Day' : 'Month'}</span>
+                </button>
+                <button
+                    type="button"
                     onClick={() => setMobileSearchOpen(true)}
                     className="inline-flex h-8 w-8 items-center justify-center rounded-lg border-[1.5px] border-slate-200 bg-white text-slate-600"
                     aria-label="Search appointments"

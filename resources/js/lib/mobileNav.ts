@@ -396,7 +396,7 @@ export function resolveMoreMenuSections(params: NavigationResolverParams): MoreM
             ? [
                   {
                       id: 'billing',
-                      label: 'Billing & POS Invoices',
+                      label: 'Billing',
                       href: '/app/billing',
                       icon: 'bi-cash-coin',
                   },
@@ -416,29 +416,27 @@ export function resolveMoreMenuSections(params: NavigationResolverParams): MoreM
 
     const adminItems: MoreMenuItem[] = canSeeAdmin
         ? [
+              ...(isAdmin
+                  ? [
+                        {
+                            id: 'admin-dashboard',
+                            label: 'Admin Overview',
+                            href: '/app/admin',
+                            icon: 'bi-speedometer2',
+                        },
+                    ]
+                  : []),
               {
-                  id: 'admin-staff',
-                  label: 'Staff & Team Management',
-                  href: '/app/admin/staff',
-                  icon: 'bi-people-fill',
-              },
-              {
-                  id: 'admin-doctors',
-                  label: 'Doctors & Verification',
-                  href: '/app/admin/doctors',
-                  icon: 'bi-person-badge-fill',
-              },
-              {
-                  id: 'admin-schedules',
-                  label: 'Workforce Schedules',
-                  href: '/app/admin/schedules',
-                  icon: 'bi-calendar-week-fill',
+                  id: 'admin-workforce',
+                  label: 'Workforce Management',
+                  href: '/app/admin/workforce',
+                  icon: 'bi-people',
               },
               {
                   id: 'admin-branches',
                   label: 'Branch Management',
                   href: '/app/admin/branches',
-                  icon: 'bi-building-fill',
+                  icon: 'bi-building',
               },
               ...(canSeeReports
                   ? [
@@ -446,7 +444,7 @@ export function resolveMoreMenuSections(params: NavigationResolverParams): MoreM
                             id: 'admin-reports',
                             label: 'Management Reports',
                             href: '/app/admin/reports',
-                            icon: 'bi-graph-up-arrow',
+                            icon: 'bi-bar-chart-line',
                         },
                     ]
                   : []),
@@ -454,7 +452,7 @@ export function resolveMoreMenuSections(params: NavigationResolverParams): MoreM
                   ? [
                         {
                             id: 'admin-settings',
-                            label: 'Clinic Settings & Preferences',
+                            label: 'Clinic Settings',
                             href: '/app/admin/settings',
                             icon: 'bi-sliders2',
                         },
@@ -464,9 +462,9 @@ export function resolveMoreMenuSections(params: NavigationResolverParams): MoreM
                   ? [
                         {
                             id: 'admin-exports',
-                            label: 'Cryptographic Data Export',
+                            label: 'Data Portability & Exports',
                             href: '/app/admin/exports',
-                            icon: 'bi-download',
+                            icon: 'bi-cloud-arrow-down',
                         },
                     ]
                   : []),

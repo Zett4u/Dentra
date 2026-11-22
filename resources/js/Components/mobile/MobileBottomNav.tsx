@@ -206,11 +206,6 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                         ? 'Super Admin governance & system controls'
                         : `${resolvedTenant?.name ?? 'Clinic'} • More operations & settings`
                 }
-                icon={
-                    <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#122a50] text-[#c5a059] text-sm">
-                        <i className="bi bi-grid-3x3-gap-fill" aria-hidden="true" />
-                    </div>
-                }
                 testId="mobile-more-bottom-sheet"
             >
                 <div className="space-y-5 py-1">

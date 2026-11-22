@@ -666,9 +666,9 @@ class MobileHomeController extends Controller
         if ($canBilling) {
             $practiceItems[] = [
                 'id' => 'billing',
-                'label' => 'Billing & Invoices',
+                'label' => 'Billing',
                 'href' => route('app.billing.index'),
-                'icon' => 'bi-receipt-cutoff',
+                'icon' => 'bi-cash-coin',
                 'badge' => null,
                 'description' => 'Invoices, POS payments, and collections',
             ];
@@ -690,9 +690,9 @@ class MobileHomeController extends Controller
         if ($isAdmin || $can('reports.view')) {
             $practiceItems[] = [
                 'id' => 'audit-logs',
-                'label' => 'Security & Audit Logs',
+                'label' => 'Audit Logs',
                 'href' => route('app.audit-logs.index'),
-                'icon' => 'bi-shield-lock',
+                'icon' => 'bi-shield-check',
                 'badge' => null,
                 'description' => 'Access logs and compliance trails',
             ];
@@ -701,7 +701,7 @@ class MobileHomeController extends Controller
         if (! empty($practiceItems)) {
             $sections[] = [
                 'id' => 'clinical_practice',
-                'title' => 'Clinical & Practice Operations',
+                'title' => 'Practice Operations',
                 'items' => $practiceItems,
             ];
         }
@@ -710,40 +710,32 @@ class MobileHomeController extends Controller
         if ($isAdmin) {
             $adminItems = [
                 [
-                    'id' => 'admin-staff',
-                    'label' => 'Team & Workforce',
-                    'href' => route('app.admin.staff'),
-                    'icon' => 'bi-people-fill',
+                    'id' => 'admin-dashboard',
+                    'label' => 'Admin Overview',
+                    'href' => route('app.admin.dashboard'),
+                    'icon' => 'bi-speedometer2',
+                    'badge' => null,
+                    'description' => 'Clinic admin KPI overview and alerts',
+                ],
+                [
+                    'id' => 'admin-workforce',
+                    'label' => 'Workforce Management',
+                    'href' => route('app.admin.workforce'),
+                    'icon' => 'bi-people',
                     'badge' => $pendingInvitationsCount > 0 ? $pendingInvitationsCount : null,
-                    'description' => 'Staff directory and invitations',
-                ],
-                [
-                    'id' => 'admin-doctors',
-                    'label' => 'Doctors & Verification',
-                    'href' => route('app.admin.doctors'),
-                    'icon' => 'bi-person-badge',
-                    'badge' => null,
-                    'description' => 'Dentist credentials and PRC verification',
-                ],
-                [
-                    'id' => 'admin-schedules',
-                    'label' => 'Workforce Schedules',
-                    'href' => route('app.admin.schedules'),
-                    'icon' => 'bi-calendar-range',
-                    'badge' => null,
-                    'description' => 'Provider shifts and operating hours',
+                    'description' => 'Staff directory, doctors, and workforce shifts',
                 ],
                 [
                     'id' => 'admin-branches',
                     'label' => 'Branch Management',
                     'href' => route('app.admin.branches'),
-                    'icon' => 'bi-buildings',
+                    'icon' => 'bi-building',
                     'badge' => null,
                     'description' => 'Location settings and chair capacity',
                 ],
                 [
                     'id' => 'admin-reports',
-                    'label' => 'Practice Reports',
+                    'label' => 'Management Reports',
                     'href' => route('app.admin.reports'),
                     'icon' => 'bi-bar-chart-line',
                     'badge' => null,
@@ -753,7 +745,7 @@ class MobileHomeController extends Controller
                     'id' => 'admin-settings',
                     'label' => 'Clinic Settings',
                     'href' => route('app.admin.settings'),
-                    'icon' => 'bi-gear',
+                    'icon' => 'bi-sliders2',
                     'badge' => null,
                     'description' => 'Branding and clinical preferences',
                 ],
@@ -762,9 +754,9 @@ class MobileHomeController extends Controller
             if ($effectiveAccess->canExport()) {
                 $adminItems[] = [
                     'id' => 'admin-exports',
-                    'label' => 'Cryptographic Data Export',
+                    'label' => 'Data Portability & Exports',
                     'href' => route('app.admin.exports'),
-                    'icon' => 'bi-download',
+                    'icon' => 'bi-cloud-arrow-down',
                     'badge' => null,
                     'description' => 'DPA-compliant secure tenant export',
                 ];
@@ -772,7 +764,7 @@ class MobileHomeController extends Controller
 
             $sections[] = [
                 'id' => 'clinic_admin',
-                'title' => 'Clinic Administration',
+                'title' => 'Administration',
                 'items' => $adminItems,
             ];
         }

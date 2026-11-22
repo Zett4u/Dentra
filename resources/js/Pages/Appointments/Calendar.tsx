@@ -1177,14 +1177,15 @@ export default function CalendarPage({
                             ref={swipeContainerRef}
                             className="calendar-grid-container flex min-w-0 min-h-0 flex-1 flex-col overflow-hidden relative"
                         >
-                            {/* In Agenda mode on mobile, render MobileAgendaView; otherwise, render FullCalendar Google Calendar experience */}
-                            {isMobile && currentView === 'listWeek' ? (
+                            {/* In Day or Agenda mode on mobile, render MobileAgendaView (card mode); otherwise, render FullCalendar Google Calendar experience */}
+                            {isMobile && (currentView === 'listWeek' || currentView === 'timeGridDay') ? (
                                 <MobileAgendaView
                                     activeDate={activeDate}
                                     onSelectDate={handleJumpToDate}
                                     onPrevDay={handlePrev}
                                     onNextDay={handleNext}
                                     onToday={handleToday}
+                                    onSwitchToMonth={() => handleViewChange('dayGridMonth')}
                                     appointments={visibleAppointments}
                                     effectiveCanCreate={effectiveCanCreate}
                                     effectiveReadOnly={effectiveReadOnly}
