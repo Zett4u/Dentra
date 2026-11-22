@@ -1,5 +1,6 @@
 import React from 'react';
 import { MiniCalendar } from './MiniCalendar';
+import { ExpandableSearchBar } from '@/Components/ui/ExpandableSearchBar';
 
 export type CalendarViewType = 'dayGridMonth' | 'timeGridWeek' | 'timeGridDay' | 'listWeek';
 
@@ -55,8 +56,6 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
     onReconnect,
     onPrint,
 }) => {
-    const searchRef = React.useRef<HTMLInputElement>(null);
-    const [mobileSearchOpen, setMobileSearchOpen] = React.useState(false);
     const [mobilePickerOpen, setMobilePickerOpen] = React.useState(false);
 
     // Close mobile month picker drawer on tap outside
@@ -79,26 +78,6 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
             document.removeEventListener('touchstart', handleOutsideClick);
         };
     }, [mobilePickerOpen]);
-
-    // Legacy V1 shortcut: "/" focuses the universal search
-    React.useEffect(() => {
-        const onKey = (e: KeyboardEvent) => {
-            const el = e.target as HTMLElement | null;
-            const typing =
-                el &&
-                (el.tagName === 'INPUT' ||
-                    el.tagName === 'TEXTAREA' ||
-                    el.tagName === 'SELECT' ||
-                    el.isContentEditable);
-            if (e.key === '/' && !typing) {
-                e.preventDefault();
-                setMobileSearchOpen(true);
-                searchRef.current?.focus();
-            }
-        };
-        window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
-    }, []);
 
     const todayNum = new Date().getDate();
 
@@ -288,14 +267,17 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
                         />
                         <span>{currentView === 'dayGridMonth' ? 'Day' : 'Month'}</span>
                     </button>
-                    <button
-                        type="button"
-                        onClick={() => setMobileSearchOpen(true)}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border-[1.5px] border-slate-200 bg-white text-slate-600"
-                        aria-label="Search appointments"
-                    >
-                        <i className="bi bi-search" aria-hidden="true" />
-                    </button>
+                    {/* Mobile Lightswind Expandable Search Bar */}
+                    <ExpandableSearchBar
+                        testId="calendarSearchMobile"
+                        placeholder="Search appointments..."
+                        value={searchQuery}
+                        onChange={onSearchChange}
+                        expandedWidth="min(220px, 52vw)"
+                        size="sm"
+                        shortcutKey="/"
+                        expandDirection="left"
+                    />
                     <button
                         type="button"
                         onClick={onToday}
@@ -307,55 +289,20 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
                     </button>
                 </div>
 
-                {/* Mobile Search Overlay (only visible when mobileSearchOpen is true on mobile) */}
-                {mobileSearchOpen && (
-                    <div className="absolute inset-0 z-30 flex items-center bg-white px-2.5 md:hidden">
-                        <div className="relative flex w-full items-center">
-                            <i className="bi bi-search pointer-events-none absolute left-3 text-sm text-slate-400" aria-hidden="true" />
-                            <input
-                                ref={searchRef}
-                                type="text"
-                                data-testid="calendarSearchMobile"
-                                value={searchQuery}
-                                onChange={(e) => onSearchChange(e.target.value)}
-                                placeholder="Search patient, procedure, doctor..."
-                                aria-label="Search appointments"
-                                autoComplete="off"
-                                autoFocus
-                                className="w-full rounded-[10px] border border-[#e2e8f0] bg-[#f8fafc] py-2 pl-9 pr-9 text-xs font-medium text-slate-800 placeholder:text-slate-400 focus:border-[#2897b3] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2897b3]/20"
-                            />
-                        </div>
-                        <button
-                            type="button"
-                            onClick={() => setMobileSearchOpen(false)}
-                            className="ml-1 flex items-center justify-center rounded-md p-2 text-slate-500 hover:bg-slate-100"
-                            aria-label="Close search"
-                        >
-                            <i className="bi bi-x-lg" aria-hidden="true" />
-                        </button>
-                    </div>
-                )}
-
                 {/* Right: Stable Desktop Search Bar + View Selector (Desktop & Tablet >= 768px inline) */}
                 <div className="relative z-10 ml-auto hidden shrink-0 items-center justify-end gap-2.5 md:flex">
-                    {/* Desktop Search Bar: fixed width, positioned stably on the right side next to Month view switcher */}
-                    <div className="relative hidden lg:flex items-center lg:w-[220px]">
-                        <i className="bi bi-search pointer-events-none absolute left-2.5 text-xs text-slate-400" aria-hidden="true" />
-                        <input
-                            ref={searchRef}
-                            type="text"
-                            data-testid="calendarSearch"
-                            value={searchQuery}
-                            onChange={(e) => onSearchChange(e.target.value)}
-                            placeholder="Search... (/)"
-                            aria-label="Search appointments"
-                            autoComplete="off"
-                            className="w-full h-8 rounded-[8px] border border-slate-200 bg-slate-50/80 py-1 pl-8 pr-7 text-xs font-medium text-slate-800 placeholder:text-slate-400 transition hover:bg-white focus:border-[#2897b3] focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#2897b3]/30"
-                        />
-                        <kbd className="pointer-events-none absolute right-2 hidden rounded-[3px] bg-slate-200/70 px-1 py-0.5 text-[0.65rem] font-bold leading-none text-slate-500 lg:inline">
-                            /
-                        </kbd>
-                    </div>
+                    {/* Desktop Search Bar with Lightswind Expandable Spring Animation */}
+                    <ExpandableSearchBar
+                        testId="calendarSearch"
+                        placeholder="Search appointments... (/)"
+                        value={searchQuery}
+                        onChange={onSearchChange}
+                        expandedWidth="240px"
+                        size="sm"
+                        shortcutKey="/"
+                        expandDirection="left"
+                        className="hidden lg:flex"
+                    />
 
                     {/* View switcher segmented control: Month / Week / Day / Agenda */}
                     <div
