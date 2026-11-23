@@ -45,12 +45,12 @@ export const ContextualSelectionBar: React.FC<ContextualSelectionBarProps> = ({
             aria-live="polite"
             className={`fixed z-[1020] inset-x-3 sm:inset-x-auto sm:right-6 max-w-xl mx-auto sm:mx-0 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] lg:bottom-6 pointer-events-auto transition-all duration-200 ease-out animate-in fade-in slide-in-from-bottom-3 ${className}`}
         >
-            <div className="bg-[#122a50]/95 backdrop-blur-md text-white rounded-2xl px-4 py-2.5 sm:py-3 shadow-2xl border border-slate-700/60 flex items-center justify-between gap-3">
+            <div className="bg-[#122a50]/95 backdrop-blur-md text-white rounded-2xl px-4 py-2.5 sm:px-5 sm:py-3 shadow-[0_16px_36px_-6px_rgba(18,42,80,0.36),0_4px_12px_rgba(0,0,0,0.12)] border border-white/12 ring-1 ring-black/10 flex items-center justify-between gap-3">
                 {/* Left: Count Indicator & Clear Button */}
-                <div className="flex items-center gap-2.5 min-w-0">
+                <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
                     <span
                         data-testid="selection-count-badge"
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-teal-500/20 text-teal-300 border border-teal-400/30 tabular-nums shrink-0"
+                        className="inline-flex items-center gap-2 px-2.5 sm:px-3 py-1 rounded-full text-xs font-medium tracking-tight bg-teal-500/15 text-teal-200 border border-teal-400/25 tabular-nums shrink-0"
                     >
                         <span className="w-1.5 h-1.5 rounded-full bg-teal-400 animate-pulse" />
                         <span>
@@ -61,7 +61,7 @@ export const ContextualSelectionBar: React.FC<ContextualSelectionBarProps> = ({
                         type="button"
                         onClick={onClearSelection}
                         data-testid="btn-clear-selection"
-                        className="text-xs font-semibold text-slate-300 hover:text-white transition cursor-pointer underline underline-offset-2 shrink-0 select-none"
+                        className="text-xs font-medium text-slate-300 hover:text-white hover:bg-white/10 px-2.5 py-1 rounded-lg transition-colors cursor-pointer shrink-0 select-none"
                     >
                         Clear
                     </button>

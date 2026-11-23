@@ -2743,10 +2743,14 @@ export default function FollowUpCenterIndex({
                   data-testid="btn-bulk-action-floating"
                   disabled={Boolean(busyId?.startsWith('bulk-'))}
                   onClick={handleBulkAction}
-                  className="inline-flex items-center gap-2 px-4 py-2 min-h-[40px] rounded-xl bg-[#0d9488] hover:bg-[#0f766e] active:bg-[#115e59] disabled:opacity-50 text-white text-xs font-bold transition shadow-xs cursor-pointer whitespace-nowrap select-none"
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] rounded-xl bg-[#0d9488] hover:bg-[#0f766e] active:bg-[#115e59] disabled:opacity-50 text-white text-sm font-semibold tracking-tight transition-all duration-150 shadow-md shadow-teal-950/25 active:scale-[0.98] cursor-pointer whitespace-nowrap select-none border border-teal-400/30 antialiased"
                 >
-                  <Mail className="w-3.5 h-3.5" />
-                  <span>Send Email</span>
+                  {busyId?.startsWith('bulk-') ? (
+                    <RefreshCw className="w-4 h-4 animate-spin shrink-0 text-white" />
+                  ) : (
+                    <Mail className="w-4 h-4 shrink-0 text-white" />
+                  )}
+                  <span>{busyId?.startsWith('bulk-') ? 'Sending...' : 'Send Email'}</span>
                 </button>
               </div>
             ) : undefined
