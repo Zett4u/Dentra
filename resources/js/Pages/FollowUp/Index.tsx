@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Head, router } from '@inertiajs/react';
 import { AppShellLayout } from '../../Components/ui/AppShellLayout';
-import { PageContainer, MobileRecordCard } from '@/Components/framework';
+import { PageContainer, MobileRecordCard, ContextualSelectionBar } from '@/Components/framework';
 import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
 import { RowActionMenu, type RowAction } from '@/Components/ui/RowActionMenu';
 import { StatusBadge } from '@/Components/ui/StatusBadge';
@@ -1117,7 +1117,7 @@ export default function FollowUpCenterIndex({
                       data-testid={`followup-package-balance-${row.id}`}
                       className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-[10px] font-bold font-sans tabular-nums text-amber-800 whitespace-nowrap"
                     >
-                      Package: {formatPeso(pkgBal)}
+                      {activeTab === 'with_balance' ? 'Subscription:' : 'Package:'} {formatPeso(pkgBal)}
                     </span>
                   </>
                 ) : isLedger ? (
@@ -1132,7 +1132,7 @@ export default function FollowUpCenterIndex({
                     data-testid={`followup-package-balance-${row.id}`}
                     className="inline-flex items-center px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-[10px] font-bold font-sans tabular-nums text-blue-800 whitespace-nowrap"
                   >
-                    Package Only ({formatPeso(pkgBal)})
+                    Subscription Only ({formatPeso(pkgBal)})
                   </span>
                 ) : null}
               </div>
@@ -1547,7 +1547,7 @@ export default function FollowUpCenterIndex({
     >
       <Head title="Follow-Up Center" />
 
-      <PageContainer testId="followup-center-root">
+      <PageContainer testId="followup-center-root" className="space-y-4 pb-36 sm:pb-20">
         {toast && (
           <div
             data-testid="followup-toast"
@@ -1571,12 +1571,12 @@ export default function FollowUpCenterIndex({
         <div className="bg-white rounded-2xl border border-slate-200/90 p-3 sm:p-4 shadow-2xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           {/* Touch-Scrollable Mode Switcher (Never clipped on 360-430px screens) */}
           <div className="w-full sm:w-auto overflow-x-auto no-scrollbar scroll-smooth -mx-1 px-1 sm:mx-0 sm:px-0">
-            <div className="flex items-center gap-1.5 p-1 rounded-xl bg-slate-100 border border-slate-200/80 w-max sm:w-auto">
+            <div className="flex items-center gap-1.5 p-1 rounded-2xl bg-slate-100 border border-slate-200/80 w-max sm:w-auto">
               <button
                 type="button"
                 data-testid="mode-legacy-tabs"
                 onClick={() => setSectionMode('legacy_tabs')}
-                className={`px-3 py-2 min-h-[40px] rounded-lg text-xs font-bold transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-bold transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer select-none ${
                   sectionMode === 'legacy_tabs'
                     ? 'bg-[#122a50] text-white shadow-xs'
                     : 'text-slate-700 hover:text-slate-900 hover:bg-white/60'
@@ -1590,7 +1590,7 @@ export default function FollowUpCenterIndex({
                 type="button"
                 data-testid="mode-clinical-recalls"
                 onClick={() => setSectionMode('clinical_recalls')}
-                className={`px-3 py-2 min-h-[40px] rounded-lg text-xs font-bold transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-bold transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer select-none ${
                   sectionMode === 'clinical_recalls'
                     ? 'bg-[#122a50] text-white shadow-xs'
                     : 'text-slate-700 hover:text-slate-900 hover:bg-white/60'
@@ -1609,7 +1609,7 @@ export default function FollowUpCenterIndex({
                 type="button"
                 data-testid="mode-email-log"
                 onClick={() => setSectionMode('email_log')}
-                className={`px-3 py-2 min-h-[40px] rounded-lg text-xs font-bold transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-bold transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer select-none ${
                   sectionMode === 'email_log'
                     ? 'bg-[#122a50] text-white shadow-xs'
                     : 'text-slate-700 hover:text-slate-900 hover:bg-white/60'
@@ -1628,7 +1628,7 @@ export default function FollowUpCenterIndex({
                   type="button"
                   data-testid="btn-open-create-followup"
                   onClick={() => setShowCreateModal(true)}
-                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 min-h-[44px] rounded-xl bg-[#0d9488] hover:bg-[#0f766e] active:bg-[#115e59] text-white text-xs font-bold shadow-xs transition whitespace-nowrap cursor-pointer"
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-[#0d9488] hover:bg-[#0f766e] active:bg-[#115e59] text-white text-xs font-bold shadow-xs transition whitespace-nowrap cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5 shrink-0" />
                   <span>New Clinical Recall</span>
@@ -1645,7 +1645,7 @@ export default function FollowUpCenterIndex({
                     (activeTab === 'all' && tabCounts.pending_confirmation === 0 && selectedIds.length === 0)
                   }
                   onClick={handleBulkAction}
-                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 min-h-[44px] rounded-xl bg-[#122a50] hover:bg-[#1e3f73] active:bg-[#0e2238] disabled:opacity-50 text-white text-xs font-bold shadow-xs transition whitespace-nowrap cursor-pointer"
+                  className="hidden sm:inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-[#122a50] hover:bg-[#1e3f73] active:bg-[#0e2238] disabled:opacity-50 text-white text-xs font-bold shadow-xs transition whitespace-nowrap cursor-pointer"
                 >
                   <Send className="w-3.5 h-3.5 shrink-0" />
                   <span>{getBulkButtonLabel()}</span>
@@ -1667,6 +1667,14 @@ export default function FollowUpCenterIndex({
             testId: 'followup-search-input',
           }}
           filters={followUpSelectFilters}
+          hasActiveFilters={Boolean(search || dentistFilter > 0 || (dateFilter && dateFilter !== 'all'))}
+          onResetFilters={() => {
+            setSearch('');
+            setDentistFilter(0);
+            setDateFilter('all');
+            applyFilters(activeTab, clinicalFilter, 0, '', emailStatusFilter, 'all');
+          }}
+          resetLabel="Reset filters"
         />
 
         {/* SECTION A: LEGACY 6-TAB APPOINTMENT CONFIRMATION & PATIENT FOLLOW-UP QUEUE */}
@@ -1738,35 +1746,51 @@ export default function FollowUpCenterIndex({
                 }
               />
             ) : (
-              <div className="w-full max-w-full min-w-0 bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-                {/* Mobile Cards View */}
-                <div className="divide-y divide-slate-100">
-                  {paginatedAppointmentFollowUps.length === 0 ? (
-                    <div className="py-12 text-center text-slate-500 text-sm">
-                      No follow-up items match the selected tab and filters.
-                    </div>
-                  ) : (
-                    paginatedAppointmentFollowUps.map((row) => {
+              <div className="w-full max-w-full min-w-0 space-y-4">
+                {/* Mobile Cards List */}
+                {paginatedAppointmentFollowUps.length === 0 ? (
+                  <div className="bg-white rounded-2xl border border-slate-200/90 py-12 px-4 text-center text-slate-500 text-sm shadow-2xs">
+                    <i className="bi bi-calendar2-check text-2xl text-slate-300 block mb-2" aria-hidden="true" />
+                    <span className="font-semibold text-slate-700 block">No follow-up items found</span>
+                    <span className="text-xs text-slate-500 mt-1 block">No follow-up items match the selected tab and filters.</span>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {paginatedAppointmentFollowUps.map((row) => {
                       const isRowSelectable = !isReadOnly && selectableIdSet.has(row.id);
+                      const isSelected = selectedIdSet.has(row.id);
                       return (
-                        <div key={`m-followup-${row.id}`} className="p-4 space-y-3">
+                        <div
+                          key={`m-followup-${row.id}`}
+                          data-testid={`m-followup-card-${row.id}`}
+                          className={`p-4 rounded-2xl border transition-all space-y-3 ${
+                            isSelected
+                              ? 'border-[#0d9488] ring-2 ring-[#0d9488]/20 bg-teal-50/15 shadow-xs'
+                              : 'border-slate-200/90 bg-white shadow-2xs hover:border-slate-300'
+                          }`}
+                        >
                           {/* Top: Selection, Name, Chart, Status */}
-                          <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="flex items-start justify-between gap-2.5">
                             <div className="flex items-start gap-2.5 min-w-0 flex-1">
                               {isRowSelectable && (
-                                <input
-                                  type="checkbox"
-                                  aria-label={`Select ${row.patient_name}`}
-                                  checked={selectedIdSet.has(row.id)}
-                                  onChange={() => toggleSelectRow(row.id)}
-                                  className="w-5 h-5 mt-0.5 shrink-0 rounded border-slate-300 text-[#122a50] focus:ring-[#122a50] cursor-pointer"
-                                />
+                                <label className="flex items-center justify-center p-1 -m-1 cursor-pointer select-none shrink-0 min-h-[36px] min-w-[36px]">
+                                  <input
+                                    type="checkbox"
+                                    data-testid={`followup-select-row-${row.id}`}
+                                    aria-label={`Select ${row.patient_name}`}
+                                    checked={isSelected}
+                                    onChange={() => toggleSelectRow(row.id)}
+                                    className="w-5 h-5 rounded border-slate-300 text-[#122a50] focus:ring-[#122a50] cursor-pointer"
+                                  />
+                                </label>
                               )}
                               <div className="min-w-0 flex-1">
-                                <div className="font-bold text-slate-900 text-sm break-words">{row.patient_name}</div>
+                                <div className="font-bold text-slate-900 text-sm leading-snug break-words">
+                                  {row.patient_name}
+                                </div>
                                 <div className="text-xs text-slate-500 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-0.5 font-mono">
-                                  <span className="break-all">#{row.patient_chart_number}</span>
-                                  {row.patient_phone && <span className="whitespace-nowrap">• {row.patient_phone}</span>}
+                                  <span className="break-all font-semibold text-slate-600">#{row.patient_chart_number}</span>
+                                  {row.patient_phone && <span className="whitespace-nowrap font-sans text-slate-500">• {row.patient_phone}</span>}
                                 </div>
                               </div>
                             </div>
@@ -1788,16 +1812,20 @@ export default function FollowUpCenterIndex({
                           </div>
 
                           {/* Mid: Schedule & Doctor */}
-                          <div className="text-xs bg-slate-50 p-2.5 rounded-xl space-y-1">
+                          <div className="text-xs bg-slate-50/80 border border-slate-100 p-2.5 rounded-xl space-y-1.5">
                             <div className="font-semibold text-slate-900 flex items-center gap-1.5 font-sans tabular-nums">
-                              <CalendarCheck className="w-3.5 h-3.5 text-[#122a50]" />
+                              <CalendarCheck className="w-3.5 h-3.5 text-[#122a50] shrink-0" />
                               <span>{row.appointment_day} • {row.time_label}</span>
                             </div>
                             <div className="text-slate-600 flex items-center gap-1.5">
-                              <Stethoscope className="w-3.5 h-3.5 text-slate-500" />
+                              <Stethoscope className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                               <span>{row.dentist_name}</span>
                             </div>
-                            {row.notes && <div className="text-slate-500 italic mt-0.5">{row.notes}</div>}
+                            {row.notes && (
+                              <div className="text-slate-500 italic mt-0.5 border-t border-slate-200/60 pt-1">
+                                {row.notes}
+                              </div>
+                            )}
                             {row.outstanding_balance > 0 && (() => {
                               const ledgerBal = Number(row.ledger_balance ?? row.invoice_balance ?? 0);
                               const pkgBal = Number(row.package_balance ?? 0);
@@ -1812,7 +1840,7 @@ export default function FollowUpCenterIndex({
                                 : 'No Balance';
 
                               return (
-                                <div className="pt-1 border-t border-slate-200 space-y-1">
+                                <div className="pt-1.5 border-t border-slate-200/60 space-y-1">
                                   <div className="flex items-center justify-between">
                                     <div className="flex items-center gap-1.5">
                                       <span className="text-slate-500 font-medium">Balance Due:</span>
@@ -1834,147 +1862,150 @@ export default function FollowUpCenterIndex({
                                 </div>
                               );
                             })()}
-                            <div className="pt-1 flex items-center justify-between">
-                              <span className="text-slate-500">Email:</span>
+                            <div className="pt-1 border-t border-slate-200/60 flex items-center justify-between">
+                              <span className="text-slate-500 font-medium">Email Delivery:</span>
                               {renderEmailStatusBadge(row.email_status)}
                             </div>
                           </div>
 
-                          {/* Action Chips: Non-wrapping min-h-[44px] touch targets */}
-                          <div className="pt-1 flex flex-wrap items-center justify-end gap-1.5">
-                            {!isReadOnly && row.id > 0 && (row.status === 'pending_confirmation' || activeTab === 'pending_confirmation') && (
-                              <>
-                                <button
-                                  type="button"
-                                  disabled={busyId === `confirm-${row.id}`}
-                                  onClick={() => handleConfirmAppointment(row)}
-                                  className="min-h-[44px] px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs"
-                                >
-                                  <Check className="w-4 h-4 shrink-0" />
-                                  <span>Confirm</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  data-testid={`btn-resend-confirm-${row.id}`}
-                                  title="Resend appointment confirmation request email"
-                                  disabled={busyId === `resend-${row.id}`}
-                                  onClick={() => handleResendConfirmation(row)}
-                                  className="min-h-[44px] px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs"
-                                >
-                                  <Send className="w-4 h-4 shrink-0" />
-                                  <span>Resend Confirmation</span>
-                                </button>
-                              </>
-                            )}
-
-                            {!isReadOnly &&
-                              row.id > 0 &&
-                              row.status !== 'pending_confirmation' &&
-                              activeTab !== 'pending_confirmation' &&
-                              (row.status === 'confirmed' || activeTab === 'confirmed') && (
-                                <button
-                                  type="button"
-                                  title="Send Reminder"
-                                  disabled={busyId === `remind-${row.id}`}
-                                  onClick={() => handleSendAppointmentReminder(row)}
-                                  className="min-h-[44px] px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs"
-                                >
-                                  <Send className="w-4 h-4 shrink-0" />
-                                  <span>Remind</span>
-                                </button>
-                              )}
-
-                            {!isReadOnly &&
-                              activeTab === 'inactive' &&
-                              row.status !== 'pending_confirmation' && (
-                                <button
-                                  type="button"
-                                  title="Send Availability Invite"
-                                  disabled={busyId === `invite-${row.id}`}
-                                  onClick={() => handleSendAvailabilityInvite(row)}
-                                  className="min-h-[44px] px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs"
-                                >
-                                  <Send className="w-4 h-4 shrink-0" />
-                                  <span>Send Reminder</span>
-                                </button>
-                              )}
-
-                            {(activeTab === 'with_balance' || row.outstanding_balance > 0) && (
-                              <>
-                                {!isReadOnly && (row.id !== 0 || row.patient_id > 0) && activeTab === 'with_balance' && (
-                                  <button
-                                    type="button"
-                                    data-testid={`btn-send-balance-${row.id}`}
-                                    title="Send outstanding balance payment reminder email"
-                                    disabled={busyId === `balance-${row.id}`}
-                                    onClick={() => handleSendPaymentReminder(row)}
-                                    className="min-h-[44px] px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs"
-                                  >
-                                    <Wallet className="w-4 h-4 shrink-0" />
-                                    <span>Send Balance Reminder</span>
-                                  </button>
-                                )}
-                                <a
-                                  href={`/app/patients?patient_id=${row.patient_id}&tab=billing`}
-                                  className="min-h-[44px] px-3.5 py-2 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
-                                >
-                                  <Wallet className="w-4 h-4 shrink-0" />
-                                  <span>View Billing</span>
-                                </a>
-                              </>
-                            )}
-
-                            {!isReadOnly && (activeTab === 'ready_to_schedule' || row.ready_to_schedule) && (
-                              <button
-                                type="button"
-                                onClick={() => openAvailabilityModal(row)}
-                                className="min-h-[44px] px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs"
-                              >
-                                <CalendarPlus className="w-4 h-4 shrink-0" />
-                                <span>Review Availability</span>
-                              </button>
-                            )}
-
-                            {!isReadOnly && row.id > 0 && !['cancelled', 'completed'].includes(row.status) && (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => openRescheduleModal(row)}
-                                  className="min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer"
-                                >
-                                  <span>Reschedule</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => openCancelModal(row)}
-                                  className="min-h-[44px] px-3.5 py-2 rounded-xl border border-rose-200 hover:bg-rose-50 text-rose-700 text-xs font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer"
-                                >
-                                  <span>Cancel</span>
-                                </button>
-                              </>
-                            )}
-
+                          {/* Action Bar: Purpose-built hierarchy with comfortable >=40px touch targets */}
+                          <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
                             <a
                               href={`/app/patients?patient_id=${row.patient_id}`}
-                              className="min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+                              className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-[#122a50] transition min-h-[38px] px-2"
                             >
-                              <ExternalLink className="w-4 h-4 shrink-0" />
+                              <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
                               <span>Patient Record</span>
                             </a>
+
+                            <div className="flex flex-wrap items-center gap-1.5 ml-auto">
+                              {!isReadOnly && row.id > 0 && (row.status === 'pending_confirmation' || activeTab === 'pending_confirmation') && (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={busyId === `confirm-${row.id}`}
+                                    onClick={() => handleConfirmAppointment(row)}
+                                    className="min-h-[40px] px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs"
+                                  >
+                                    <Check className="w-3.5 h-3.5 shrink-0" />
+                                    <span>Confirm</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    data-testid={`btn-resend-confirm-${row.id}`}
+                                    title="Resend appointment confirmation request email"
+                                    disabled={busyId === `resend-${row.id}`}
+                                    onClick={() => handleResendConfirmation(row)}
+                                    className="min-h-[40px] px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs"
+                                  >
+                                    <Send className="w-3.5 h-3.5 shrink-0" />
+                                    <span>Resend</span>
+                                  </button>
+                                </>
+                              )}
+
+                              {!isReadOnly &&
+                                row.id > 0 &&
+                                row.status !== 'pending_confirmation' &&
+                                activeTab !== 'pending_confirmation' &&
+                                (row.status === 'confirmed' || activeTab === 'confirmed') && (
+                                  <button
+                                    type="button"
+                                    title="Send Reminder"
+                                    disabled={busyId === `remind-${row.id}`}
+                                    onClick={() => handleSendAppointmentReminder(row)}
+                                    className="min-h-[40px] px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs"
+                                  >
+                                    <Send className="w-3.5 h-3.5 shrink-0" />
+                                    <span>Remind</span>
+                                  </button>
+                                )}
+
+                              {!isReadOnly &&
+                                activeTab === 'inactive' &&
+                                row.status !== 'pending_confirmation' && (
+                                  <button
+                                    type="button"
+                                    title="Send Availability Invite"
+                                    disabled={busyId === `invite-${row.id}`}
+                                    onClick={() => handleSendAvailabilityInvite(row)}
+                                    className="min-h-[40px] px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs"
+                                  >
+                                    <Send className="w-3.5 h-3.5 shrink-0" />
+                                    <span>Invite</span>
+                                  </button>
+                                )}
+
+                              {(activeTab === 'with_balance' || row.outstanding_balance > 0) && (
+                                <>
+                                  {!isReadOnly && (row.id !== 0 || row.patient_id > 0) && activeTab === 'with_balance' && (
+                                    <button
+                                      type="button"
+                                      data-testid={`btn-send-balance-${row.id}`}
+                                      title="Send outstanding balance payment reminder email"
+                                      disabled={busyId === `balance-${row.id}`}
+                                      onClick={() => handleSendPaymentReminder(row)}
+                                      className="min-h-[40px] px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs"
+                                    >
+                                      <Wallet className="w-3.5 h-3.5 shrink-0" />
+                                      <span>Send Balance</span>
+                                    </button>
+                                  )}
+                                  <a
+                                    href={`/app/patients?patient_id=${row.patient_id}&tab=billing`}
+                                    className="min-h-[40px] px-3 py-2 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer"
+                                  >
+                                    <Wallet className="w-3.5 h-3.5 shrink-0" />
+                                    <span>Billing</span>
+                                  </a>
+                                </>
+                              )}
+
+                              {!isReadOnly && (activeTab === 'ready_to_schedule' || row.ready_to_schedule) && (
+                                <button
+                                  type="button"
+                                  onClick={() => openAvailabilityModal(row)}
+                                  className="min-h-[40px] px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs"
+                                >
+                                  <CalendarPlus className="w-3.5 h-3.5 shrink-0" />
+                                  <span>Review</span>
+                                </button>
+                              )}
+
+                              {!isReadOnly && row.id > 0 && !['cancelled', 'completed'].includes(row.status) && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => openRescheduleModal(row)}
+                                    className="min-h-[40px] px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer"
+                                  >
+                                    <span>Reschedule</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => openCancelModal(row)}
+                                    className="min-h-[40px] px-3 py-2 rounded-xl border border-rose-200 hover:bg-rose-50 text-rose-700 text-xs font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer"
+                                  >
+                                    <span>Cancel</span>
+                                  </button>
+                                </>
+                              )}
+                            </div>
                           </div>
                         </div>
                       );
-                    })
-                  )}
-                </div>
+                    })}
+                  </div>
+                )}
 
                 {appointmentFollowUps.length > 0 && (
-                  <TablePagination
-                    currentPage={safeApptPage}
-                    totalPages={apptTotalPages}
-                    totalItems={appointmentFollowUps.length}
-                    pageSize={apptPageSize}
-                    pageSizeOptions={DEFAULT_PAGE_SIZE_OPTIONS}
+                  <div className="bg-white rounded-2xl border border-slate-200/90 p-2 shadow-2xs">
+                    <TablePagination
+                      currentPage={safeApptPage}
+                      totalPages={apptTotalPages}
+                      totalItems={appointmentFollowUps.length}
+                      pageSize={apptPageSize}
+                      pageSizeOptions={DEFAULT_PAGE_SIZE_OPTIONS}
                     onPageChange={setApptPage}
                     onPageSizeChange={(size) => {
                       setApptPageSize(size);
@@ -1984,8 +2015,9 @@ export default function FollowUpCenterIndex({
                     embedded
                     testId="legacy-followup-pagination"
                   />
-                )}
-              </div>
+                </div>
+              )}
+            </div>
             )}
           </div>
         )}
@@ -2616,6 +2648,88 @@ export default function FollowUpCenterIndex({
             isReadOnly={isReadOnly}
           />
         )}
+
+        {/* Floating Contextual Selection Bar for Mobile & Desktop */}
+        <ContextualSelectionBar
+          selectedCount={selectedIds.length}
+          onClearSelection={() => setSelectedIds([])}
+          testId="followup-contextual-bar"
+          actions={
+            !isReadOnly ? (
+              <div className="flex items-center gap-2">
+                {/* 1 Item Selected: Contextual Single-Item Action */}
+                {selectedIds.length === 1 && (() => {
+                  const singleRow = appointmentFollowUps.find((r) => r.id === selectedIds[0]);
+                  if (!singleRow) return null;
+                  if (singleRow.status === 'pending_confirmation' || activeTab === 'pending_confirmation') {
+                    return (
+                      <button
+                        type="button"
+                        data-testid="btn-contextual-confirm-single"
+                        disabled={busyId === `confirm-${singleRow.id}`}
+                        onClick={() => handleConfirmAppointment(singleRow)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition shadow-xs cursor-pointer select-none"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Confirm</span>
+                      </button>
+                    );
+                  }
+                  if (singleRow.status === 'confirmed' || activeTab === 'confirmed') {
+                    return (
+                      <button
+                        type="button"
+                        data-testid="btn-contextual-remind-single"
+                        disabled={busyId === `remind-${singleRow.id}`}
+                        onClick={() => handleSendAppointmentReminder(singleRow)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold transition shadow-xs cursor-pointer select-none"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        <span>Remind</span>
+                      </button>
+                    );
+                  }
+                  if (activeTab === 'with_balance') {
+                    return (
+                      <button
+                        type="button"
+                        data-testid="btn-contextual-balance-single"
+                        disabled={busyId === `balance-${singleRow.id}`}
+                        onClick={() => handleSendPaymentReminder(singleRow)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition shadow-xs cursor-pointer select-none"
+                      >
+                        <Wallet className="w-3.5 h-3.5" />
+                        <span>Send Balance</span>
+                      </button>
+                    );
+                  }
+                  return null;
+                })()}
+
+                {/* Multiple Items Selected: Primary Bulk Action Trigger */}
+                {selectedIds.length > 1 && (
+                  <button
+                    type="button"
+                    data-testid="btn-bulk-action-floating"
+                    disabled={
+                      Boolean(busyId?.startsWith('bulk-')) ||
+                      (activeTab === 'pending_confirmation' && tabCounts.pending_confirmation === 0 && selectedIds.length === 0) ||
+                      (activeTab === 'confirmed' && tabCounts.confirmed === 0 && selectedIds.length === 0) ||
+                      (activeTab === 'inactive' && tabCounts.inactive === 0 && selectedIds.length === 0) ||
+                      (activeTab === 'with_balance' && tabCounts.with_balance === 0 && selectedIds.length === 0) ||
+                      (activeTab === 'all' && tabCounts.pending_confirmation === 0 && selectedIds.length === 0)
+                    }
+                    onClick={handleBulkAction}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 min-h-[38px] rounded-xl bg-[#0d9488] hover:bg-[#0f766e] active:bg-[#115e59] disabled:opacity-50 text-white text-xs font-bold transition shadow-xs cursor-pointer whitespace-nowrap select-none"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>{getBulkButtonLabel()}</span>
+                  </button>
+                )}
+              </div>
+            ) : undefined
+          }
+        />
       </PageContainer>
     </AppShellLayout>
   );

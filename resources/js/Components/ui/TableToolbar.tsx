@@ -207,7 +207,7 @@ export function TableToolbar({
 
                         {/* Select filters */}
                         {filters.map((f) => (
-                            <div key={f.key} className={`flex items-center gap-1.5 ${f.className ?? ''}`}>
+                            <div key={f.key} className={`flex items-center gap-1.5 w-full sm:w-auto ${f.className ?? ''}`}>
                                 <label
                                     htmlFor={`filter-${f.key}`}
                                     className="shrink-0 text-xs font-medium text-slate-600"
@@ -220,7 +220,7 @@ export function TableToolbar({
                                     onChange={(e) => f.onChange(e.target.value)}
                                     disabled={f.disabled}
                                     data-testid={f.testId}
-                                    className="rounded-lg border border-[#dfe6e8] bg-white py-2 pl-3 pr-8 text-sm text-[#122a50] shadow-2xs focus-visible:border-[#2897b3] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2897b3] focus-visible:ring-offset-1 transition-all duration-150 disabled:cursor-not-allowed disabled:opacity-50"
+                                    className="w-full sm:w-auto min-w-0 max-w-full rounded-lg border border-[#dfe6e8] bg-white py-2 pl-3 pr-8 text-xs sm:text-sm text-[#122a50] shadow-2xs focus-visible:border-[#2897b3] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2897b3] focus-visible:ring-offset-1 transition-all duration-150 disabled:cursor-not-allowed disabled:opacity-50"
                                 >
                                     {f.allLabel !== undefined && (
                                         <option value="">{f.allLabel}</option>
