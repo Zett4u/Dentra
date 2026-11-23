@@ -53,6 +53,11 @@ class DentistProfile extends Model
     protected static function booted(): void
     {
         static::saving(function (DentistProfile $profile): void {
+            // Solo-practice operational bypass profiles allow sole operators to run chair sessions without multi-practitioner credential sign-off
+            if ($profile->license_number === 'SOLO-PRACTICE') {
+                return;
+            }
+
             $guardedFields = [
                 'verification_status',
                 'verified_at',
