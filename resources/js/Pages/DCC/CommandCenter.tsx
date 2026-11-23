@@ -1083,7 +1083,7 @@ export default function DoctorCommandCenter({
         >
             <Head title="Doctor Command Center (DCC)" />
 
-            <div className="space-y-6 max-w-7xl mx-auto">
+            <div className="space-y-6 max-w-7xl mx-auto pb-36 sm:pb-12">
                 {/* DCC Readonly Banner (FE-S6-07) */}
                 {isReadOnly && (
                     <div
@@ -1316,7 +1316,7 @@ export default function DoctorCommandCenter({
                                                         </div>
                                                     </div>
                                                 </div>
-                                                <div className="pt-1 flex justify-end">
+                                                <div className="pt-2 w-full flex justify-end">
                                                     <button
                                                         type="button"
                                                         disabled={isActionLoading}
@@ -1485,7 +1485,7 @@ export default function DoctorCommandCenter({
                                                     </div>
                                                 </div>
 
-                                                <div className="pt-1 flex items-center justify-end gap-2">
+                                                <div className="pt-2 w-full flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2">
                                                     {appt.queue_status === 'current' && (appt.visit_id || currentPatient?.visit_id) ? (
                                                         <Link
                                                             href={`/app/clinical/encounters/${appt.visit_id || currentPatient?.visit_id}`}
@@ -1596,6 +1596,16 @@ export default function DoctorCommandCenter({
                                                 {availableWalkIns.length}
                                             </span>
                                         </div>
+                                        {!isReadOnly && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setIsAddWalkInOpen(true)}
+                                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#122a50] hover:bg-[#1a3a6c] text-white text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
+                                            >
+                                                <i className="bi bi-plus-lg text-[10px]" aria-hidden="true" />
+                                                <span>Walk-In</span>
+                                            </button>
+                                        )}
                                     </div>
                                 }
                                 pagination={
@@ -1627,6 +1637,16 @@ export default function DoctorCommandCenter({
                                             {availableWalkIns.length}
                                         </span>
                                     </div>
+                                    {!isReadOnly && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setIsAddWalkInOpen(true)}
+                                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#122a50] hover:bg-[#1a3a6c] text-white text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
+                                        >
+                                            <i className="bi bi-plus-lg text-[10px]" aria-hidden="true" />
+                                            <span>Walk-In</span>
+                                        </button>
+                                    )}
                                 </div>
 
                                 {/* Mobile Walk-Ins Cards: Mobile */}
@@ -1662,7 +1682,7 @@ export default function DoctorCommandCenter({
                                                         <div className="text-[11px] font-sans tabular-nums text-slate-400 mt-0.5">{wi.check_in_time || '—'}</div>
                                                     </div>
                                                 </div>
-                                                <div className="pt-1 flex justify-end">
+                                                <div className="pt-2 w-full flex justify-end">
                                                     <button
                                                         type="button"
                                                         disabled={isActionLoading}

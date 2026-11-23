@@ -369,9 +369,9 @@ export const AdminHomeView: React.FC<AdminHomeViewProps> = ({
                ========================================================================= */}
             {mode === 'team_based' && teamBased && (
                 <div data-testid="admin-team-based-experience" className="space-y-6">
-                    {/* 1. Authorized Team & Branch Scope Selector */}
+                    {/* 1. Authorized Branch Scope Selector */}
                     <HomeSection
-                        title="Authorized Team & Branch Scope"
+                        title="Authorized Branch Scope"
                         subtitle="Operational branch context"
                         testId="section-team-based-scope"
                     >

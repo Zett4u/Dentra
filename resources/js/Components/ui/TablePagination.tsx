@@ -290,7 +290,7 @@ export function TablePagination<T = unknown>({
             </div>
 
             {/* Right: Stepper controls */}
-            <div className="flex items-center justify-between gap-1 sm:justify-end">
+            <div className="flex items-center justify-between gap-1 sm:justify-end max-sm:pr-14">
                 <button
                     type="button"
                     onClick={() => handlePageChange(resolvedCurrentPage - 1)}

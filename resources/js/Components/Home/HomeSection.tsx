@@ -31,7 +31,7 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
                 {action ? (
                     <div className="shrink-0">{action}</div>
                 ) : subtitle ? (
-                    <span className="text-[11px] text-slate-500 font-medium truncate shrink-0">{subtitle}</span>
+                    <span className="text-[11px] text-slate-500 font-medium truncate shrink-0 hidden sm:inline">{subtitle}</span>
                 ) : null}
             </div>
             {children}

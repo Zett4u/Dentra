@@ -181,7 +181,7 @@ export const ReceptionistHomeView: React.FC<ReceptionistHomeViewProps> = ({
                                     </p>
                                 </div>
 
-                                <TapScale className="shrink-0 self-start sm:self-auto">
+                                <TapScale className="w-full sm:w-auto shrink-0 sm:self-auto">
                                     <Link
                                         href={receptionUrl}
                                         className="inline-flex items-center justify-center px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold transition-colors min-h-[40px] no-underline w-full sm:w-auto"
