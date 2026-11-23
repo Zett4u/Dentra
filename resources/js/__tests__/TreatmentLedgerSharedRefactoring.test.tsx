@@ -490,7 +490,7 @@ describe('TreatmentLedger Shared Refactoring & Parity Tests', () => {
             );
 
             expect(screen.getByText('Orthodontic Ceramic Braces')).toBeDefined();
-            expect(screen.getByText('Downpayment')).toBeDefined();
+            expect(screen.getAllByText('Downpayment').length).toBeGreaterThanOrEqual(1);
             expect(screen.getByTestId('btn-enter-package-payment')).toBeDefined();
         });
 

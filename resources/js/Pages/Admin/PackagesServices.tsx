@@ -3,6 +3,7 @@ import { Head, Link } from '@inertiajs/react';
 import { ServiceCatalogPanel } from '@/Components/Admin/ServiceCatalogPanel';
 import type { AdminBaseProps, FoundationProcedureTemplate } from '@/Components/Admin/types';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
+import { PageContainer } from '@/Components/framework';
 import { ClinicPackagesPanel, type ClinicPackageItem } from '@/Pages/Billing/Packages';
 
 type TabKey = 'packages' | 'services';
@@ -82,7 +83,7 @@ export default function PackagesServices({
         >
             <Head title="Clinic Packages & Services · Clinic Admin · DENTRA" />
 
-            <div className="space-y-5 min-w-0 max-w-full" data-testid="packages-services-console">
+            <PageContainer testId="packages-services-console" className="space-y-5 min-w-0 max-w-full">
                 <header className="rounded-2xl border border-slate-200 bg-white px-4 py-3 sm:px-5 shadow-2xs">
                     <nav className="flex items-center justify-between text-xs text-slate-500">
                         <div className="flex items-center gap-2 min-w-0">
@@ -210,7 +211,7 @@ export default function PackagesServices({
                         />
                     )}
                 </section>
-            </div>
+            </PageContainer>
         </AppShellLayout>
     );
 }

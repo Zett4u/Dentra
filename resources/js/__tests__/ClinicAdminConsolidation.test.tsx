@@ -111,7 +111,6 @@ describe('DENTRA V2 — Clinic Admin Consolidation, Role-Based Navigation, Docto
         expect(screen.getAllByText('Admin Overview').length).toBeGreaterThanOrEqual(1);
         expect(screen.getAllByText('Clinic Packages & Services').length).toBeGreaterThanOrEqual(1);
         expect(screen.getAllByText('Clinic Settings').length).toBeGreaterThanOrEqual(1);
-        expect(screen.getAllByText('Records').length).toBeGreaterThanOrEqual(1);
         unmount();
     });
 

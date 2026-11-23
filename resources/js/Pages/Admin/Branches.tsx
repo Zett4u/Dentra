@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react';
 import { Head, Link, router } from '@inertiajs/react';
 import axios from 'axios';
+import { AppShellLayout } from '@/Components/ui/AppShellLayout';
+import { PageContainer } from '@/Components/framework';
 import { AdminModuleNav } from '@/Components/Admin/AdminModuleNav';
 import { BranchFormModal } from '@/Components/Admin/BranchFormModal';
 import type { AdminBaseProps, FoundationBranch } from '@/Components/Admin/types';
-import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { ConfirmDialog } from '@/Components/ui/ConfirmDialog';
 import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
 import { RowActionMenu, RowActionsCell } from '@/Components/ui/RowActionMenu';
@@ -220,7 +221,7 @@ export default function AdminBranches({
         >
             <Head title="Operational Branches · Clinic Administration" />
 
-            <div className="min-w-0 max-w-full space-y-5">
+            <PageContainer testId="branches-root" className="min-w-0 max-w-full space-y-5">
                 <header className="rounded-2xl border border-slate-200 bg-white px-4 py-3 sm:px-5 shadow-2xs">
                     <nav
                         aria-label="Clinic Administration Breadcrumb"
@@ -428,7 +429,7 @@ export default function AdminBranches({
                                 : undefined,
                     }}
                 />
-            </div>
+            </PageContainer>
 
             <BranchFormModal
                 isOpen={showAddModal || Boolean(editingBranch)}

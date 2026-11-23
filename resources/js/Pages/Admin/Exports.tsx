@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
 import { Head, Link, router } from '@inertiajs/react';
 import axios from 'axios';
+import { AppShellLayout } from '@/Components/ui/AppShellLayout';
+import { PageContainer } from '@/Components/framework';
 import { AdminModuleNav } from '@/Components/Admin/AdminModuleNav';
 import type { AdminBaseProps, FoundationBranch, FoundationExport } from '@/Components/Admin/types';
-import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
 import { RowActionsCell } from '@/Components/ui/RowActionMenu';
 import { StatusBadge } from '@/Components/ui/StatusBadge';
@@ -192,7 +193,7 @@ export default function AdminExports({
         >
             <Head title="Cryptographic Data Exports · Clinic Administration" />
 
-            <div className="space-y-5 min-w-0 max-w-full">
+            <PageContainer testId="exports-root" className="space-y-5 min-w-0 max-w-full">
                 <header
                     className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-2xs space-y-4"
                     data-testid="export-scope-controls"
@@ -363,7 +364,7 @@ export default function AdminExports({
                               }
                     }
                 />
-            </div>
+            </PageContainer>
         </AppShellLayout>
     );
 }

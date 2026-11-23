@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Head, router } from '@inertiajs/react';
 import { AppShellLayout } from '../../Components/ui/AppShellLayout';
+import { PageContainer, PageHeader } from '@/Components/framework';
 import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
 import { RowActionMenu, type RowAction } from '@/Components/ui/RowActionMenu';
 import { StatusBadge } from '@/Components/ui/StatusBadge';
@@ -1116,7 +1117,7 @@ export default function FollowUpCenterIndex({
                       data-testid={`followup-package-balance-${row.id}`}
                       className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-[10px] font-bold font-sans tabular-nums text-amber-800 whitespace-nowrap"
                     >
-                      Subscription: {formatPeso(pkgBal)}
+                      Package: {formatPeso(pkgBal)}
                     </span>
                   </>
                 ) : isLedger ? (
@@ -1131,7 +1132,7 @@ export default function FollowUpCenterIndex({
                     data-testid={`followup-package-balance-${row.id}`}
                     className="inline-flex items-center px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-[10px] font-bold font-sans tabular-nums text-blue-800 whitespace-nowrap"
                   >
-                    Subscription Only ({formatPeso(pkgBal)})
+                    Package Only ({formatPeso(pkgBal)})
                   </span>
                 ) : null}
               </div>
@@ -1546,7 +1547,13 @@ export default function FollowUpCenterIndex({
     >
       <Head title="Follow-Up Center" />
 
-      <div className="space-y-6" data-testid="followup-center-root">
+      <PageContainer testId="followup-center-root">
+        <PageHeader
+          title="Follow-Up Center"
+          eyebrow={`${tenant.name} · ${branch.name}`}
+          subtitle="Appointment Confirmations, Clinical Recalls, Payment Reminders & Email Delivery"
+          testId="followup-page-header"
+        />
         {toast && (
           <div
             data-testid="followup-toast"
@@ -2535,7 +2542,7 @@ export default function FollowUpCenterIndex({
             isReadOnly={isReadOnly}
           />
         )}
-      </div>
+      </PageContainer>
     </AppShellLayout>
   );
 }

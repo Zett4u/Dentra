@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { Head, Link } from '@inertiajs/react';
 import axios from 'axios';
+import { AppShellLayout } from '@/Components/ui/AppShellLayout';
+import { PageContainer } from '@/Components/framework';
 import { AdminModuleNav } from '@/Components/Admin/AdminModuleNav';
 import type { AdminBaseProps, ClinicSettings } from '@/Components/Admin/types';
-import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { ConfirmDialog } from '@/Components/ui/ConfirmDialog';
 import { extractAxiosError } from '@/lib/httpErrors';
 
@@ -180,7 +181,7 @@ export default function AdminPreferences({
         >
             <Head title="Clinic Settings · Clinic Admin · DENTRA" />
 
-            <div className="space-y-5 min-w-0 max-w-full">
+            <PageContainer testId="preferences-root" className="space-y-5 min-w-0 max-w-full">
                 <AdminModuleNav activeModule="settings" adminPermissions={adminPermissions} seatGovernance={seatGovernance} />
 
                 {actionMessage && (
@@ -520,7 +521,7 @@ export default function AdminPreferences({
                         </div>
                     </div>
                 </div>
-            </div>
+            </PageContainer>
 
             <ConfirmDialog
                 open={showRemoveLogoConfirm}

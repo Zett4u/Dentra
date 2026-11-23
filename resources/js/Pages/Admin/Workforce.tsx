@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { Head, Link, router } from '@inertiajs/react';
 import axios from 'axios';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
+import { PageContainer } from '@/Components/framework';
 import { ConfirmDialog } from '@/Components/ui/ConfirmDialog';
 import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
 import { Modal } from '@/Components/ui/Modal';
@@ -872,7 +873,7 @@ export default function AdminWorkforce({
         >
             <Head title="Workforce Management · Clinic Administration" />
 
-            <div className="space-y-5 min-w-0 max-w-full">
+            <PageContainer testId="workforce-root" className="space-y-5 min-w-0 max-w-full">
                 {/* Header Banner */}
                 <header className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-2xs">
                     <nav
@@ -1457,7 +1458,7 @@ export default function AdminWorkforce({
                         )}
                     </div>
                 )}
-            </div>
+            </PageContainer>
 
             {/* MODALS & DRAWERS */}
             <InviteTeamModal

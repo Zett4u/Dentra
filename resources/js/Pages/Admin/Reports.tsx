@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Head, Link, router } from '@inertiajs/react';
 import axios from 'axios';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
+import { PageContainer } from '@/Components/framework';
 import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
 import { RowActionsCell } from '@/Components/ui/RowActionMenu';
 import { StatusBadge } from '@/Components/ui/StatusBadge';
@@ -226,7 +227,7 @@ export default function AdminReports({
         >
             <Head title="Management Reports · Clinic Admin · DENTRA" />
 
-            <div className="space-y-5 min-w-0 max-w-full print-landscape" data-print-orientation="landscape">
+            <PageContainer testId="reports-root" className="space-y-5 min-w-0 max-w-full print-landscape" data-print-orientation="landscape">
                 {/* Print-Only Formal Management Report Header (A4 Landscape) */}
                 <div
                     data-testid="printable-reports-header"
@@ -564,7 +565,7 @@ export default function AdminReports({
                         </div>
                     </>
                 )}
-            </div>
+            </PageContainer>
         </AppShellLayout>
     );
 }

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Head, Link, router } from '@inertiajs/react';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
+import { PageContainer } from '@/Components/framework';
 import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
 import { Modal } from '@/Components/ui/Modal';
 import { RowActionsCell } from '@/Components/ui/RowActionMenu';
@@ -220,7 +221,7 @@ export default function AuditLogs({
     >
       <Head title="Audit Logs · DENTRA" />
 
-      <div className="space-y-5 min-w-0 max-w-full" data-testid="audit-logs-root">
+      <PageContainer testId="audit-logs-root" className="space-y-5 min-w-0 max-w-full">
         <header className="rounded-2xl border border-slate-200 bg-white px-4 py-3 sm:px-5 shadow-2xs">
           <nav
             aria-label="Clinic Administration Breadcrumb"
@@ -376,7 +377,7 @@ export default function AuditLogs({
             </div>
           )}
         />
-      </div>
+      </PageContainer>
 
       {/* Inspect Audit Context Modal */}
       <Modal
