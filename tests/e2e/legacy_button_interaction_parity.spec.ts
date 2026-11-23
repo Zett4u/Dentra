@@ -351,7 +351,7 @@ test.describe('P0 Legacy Button Name & Interaction Parity Suite (Modules 1–7)'
         await expect(viewBtn).toHaveAttribute('href', `/app/patients?patient_id=${fixtures.patientId}`);
 
         // Walk-In Admission Modal & Ticket Slip Modal Exact Button Labels
-        await page.getByTestId('btn-add-walkin-header').click();
+        await page.getByTestId('btn-floating-add-walkin').click();
         await page.getByTestId('walkin-patient-select').selectOption(String(fixtures.patientId));
         await page.getByTestId('walkin-doctor-select').selectOption(String(fixtures.dentistId));
         await page.getByTestId('btnSubmitWalkIn').click();
@@ -546,8 +546,8 @@ test.describe('P0 Legacy Button Name & Interaction Parity Suite (Modules 1–7)'
 
         // Verify 'Next Patient' button in Hero Live Queue & '+ Add Walk-In' modal controls
         await expect(page.getByTestId('btnDccCallNext')).toHaveText('Next Patient');
-        await expect(page.getByTestId('btn-dcc-add-walkin')).toHaveText('+ Add Walk-In');
-        await page.getByTestId('btn-dcc-add-walkin').click();
+        await expect(page.getByTestId('btn-floating-add-walkin')).toBeVisible();
+        await page.getByTestId('btn-floating-add-walkin').click();
         await expect(page.getByText('Assign to Me')).toBeVisible();
         await expect(page.getByTestId('btn-submit-dcc-walkin')).toHaveText('Add Walk-in');
         await page.getByRole('button', { name: 'Cancel' }).click();

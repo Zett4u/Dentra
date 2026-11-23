@@ -641,15 +641,6 @@ export default function StaffDashboard({
                 onClick: () => setApptFilter('all'),
             },
             {
-                key: 'in_consultation',
-                label: 'In Consult',
-                ariaLabel: 'In Consultation',
-                count: inConsultApptsCount,
-                active: apptFilter === 'in_consultation',
-                tone: 'info',
-                onClick: () => setApptFilter('in_consultation'),
-            },
-            {
                 key: 'waiting',
                 label: 'Waiting',
                 count: waitingApptsCount,
@@ -659,11 +650,20 @@ export default function StaffDashboard({
             },
             {
                 key: 'walkin',
-                label: 'Walk-in',
+                label: 'Walk-In',
                 count: walkinApptsCount,
                 active: apptFilter === 'walkin',
                 tone: 'warning',
                 onClick: () => setApptFilter('walkin'),
+            },
+            {
+                key: 'in_consultation',
+                label: 'In Consult',
+                ariaLabel: 'In Consultation',
+                count: inConsultApptsCount,
+                active: apptFilter === 'in_consultation',
+                tone: 'info',
+                onClick: () => setApptFilter('in_consultation'),
             },
             {
                 key: 'scheduled',
@@ -700,9 +700,9 @@ export default function StaffDashboard({
         ],
         [
             unifiedAppointments.length,
-            inConsultApptsCount,
             waitingApptsCount,
             walkinApptsCount,
+            inConsultApptsCount,
             scheduledApptsCount,
             pendingApptsCount,
             completedApptsCount,
@@ -769,136 +769,155 @@ export default function StaffDashboard({
     };
 
     const appointmentColumns: DataTableColumn<AppointmentItem>[] = [
-            {
-                key: 'patient',
-                header: 'Patient',
-                kind: 'text',
-                sortValue: (appt) => appt.patient_name,
-                render: (appt) => (
-                    <div className="font-semibold text-slate-900 leading-tight truncate max-w-[200px]" title={appt.patient_name}>
-                        {appt.patient_name}
-                    </div>
-                ),
-            },
-            {
-                key: 'schedule',
-                header: 'Schedule',
-                kind: 'datetime',
-                sortValue: (appt) => appt.scheduled_start_at ?? appt.time_display,
-                render: (appt) => {
-                    const ticket = resolveAppointmentTicket(appt);
-                    const isWalkInRow = appt.scheduling_type === 'walk_in' || Boolean(ticket?.is_walk_in);
-                    const isOpenTime = appt.scheduling_type === 'open_time';
-                    const compactTimeDisplay = isOpenTime
-                        ? 'Flexible Slot'
-                        : (appt.time_display || 'Flexible').replace('Open Time (Anytime)', 'Flexible Slot');
-                    return (
-                        <div>
-                            <div className="font-semibold text-slate-900 tabular-nums text-xs leading-tight">
-                                {compactTimeDisplay}
-                            </div>
-                            <span
-                                className={`text-[10px] font-semibold uppercase tracking-wide ${
-                                    isWalkInRow ? 'text-amber-700' : 'text-slate-400'
-                                }`}
-                            >
-                                {isWalkInRow ? 'Walk-in' : isOpenTime ? 'Open Time' : 'Fixed Time'}
-                            </span>
+        {
+            key: 'patient',
+            header: 'Patient',
+            kind: 'text',
+            sortValue: (appt) => appt.patient_name,
+            render: (appt) => (
+                <div className="font-semibold text-slate-900 leading-tight truncate max-w-[200px]" title={appt.patient_name}>
+                    {appt.patient_name}
+                </div>
+            ),
+        },
+        {
+            key: 'schedule',
+            header: 'Schedule',
+            kind: 'datetime',
+            sortValue: (appt) => appt.scheduled_start_at ?? appt.time_display,
+            render: (appt) => {
+                const ticket = resolveAppointmentTicket(appt);
+                const isWalkInRow = appt.scheduling_type === 'walk_in' || Boolean(ticket?.is_walk_in);
+                const isOpenTime = appt.scheduling_type === 'open_time';
+                const compactTimeDisplay = isOpenTime
+                    ? 'Flexible Slot'
+                    : (appt.time_display || 'Flexible').replace('Open Time (Anytime)', 'Flexible Slot');
+                return (
+                    <div>
+                        <div className="font-semibold text-slate-900 tabular-nums text-xs leading-tight">
+                            {compactTimeDisplay}
                         </div>
-                    );
-                },
+                        <span
+                            className={`text-[10px] font-semibold uppercase tracking-wide ${isWalkInRow ? 'text-amber-700' : 'text-slate-400'
+                                }`}
+                        >
+                            {isWalkInRow ? 'Walk-in' : isOpenTime ? 'Open Time' : 'Fixed Time'}
+                        </span>
+                    </div>
+                );
             },
-            {
-                key: 'doctor',
-                header: 'Doctor',
-                kind: 'text',
-                nowrap: true,
-                sortValue: (appt) => appt.dentist_name,
-                render: (appt) => (
-                    <span className="text-slate-700 font-medium text-xs">{appt.dentist_name}</span>
-                ),
-            },
-            {
-                key: 'status',
-                header: 'Status',
-                kind: 'status',
-                render: (appt) => renderAppointmentStatusBadge(appt, resolveAppointmentTicket(appt)),
-            },
-            {
-                key: 'action',
-                header: 'Action',
-                kind: 'actions',
-                render: (appt) => {
-                    const ticket = resolveAppointmentTicket(appt);
-                    return (
-                        <RowActionsCell>
-                            {!allowQueueWrites ? (
+        },
+        {
+            key: 'doctor',
+            header: 'Doctor',
+            kind: 'text',
+            nowrap: true,
+            sortValue: (appt) => appt.dentist_name,
+            render: (appt) => (
+                <span className="text-slate-700 font-medium text-xs">{appt.dentist_name}</span>
+            ),
+        },
+        {
+            key: 'status',
+            header: 'Status',
+            kind: 'status',
+            render: (appt) => renderAppointmentStatusBadge(appt, resolveAppointmentTicket(appt)),
+        },
+        {
+            key: 'action',
+            header: 'Action',
+            kind: 'actions',
+            render: (appt) => {
+                const ticket = resolveAppointmentTicket(appt) ?? (
+                    (appt.active_ticket_id || appt.id < 0)
+                        ? ({
+                            id: appt.active_ticket_id ?? Math.abs(appt.id),
+                            queue_code: appt.active_ticket_code ?? 'W-00',
+                            status: 'waiting',
+                            patient_name: appt.patient_name,
+                            dentist_user_id: appt.dentist_user_id,
+                            dentist_name: appt.dentist_name,
+                            is_walk_in: true,
+                        } as QueueTicketItem)
+                        : undefined
+                );
+                const isTicketWaitingOrPending =
+                    (ticket && (ticket.status === 'waiting' || ticket.status === 'pending')) ||
+                    (appt.scheduling_type === 'walk_in' &&
+                        (appt.status === 'checked_in' || appt.status === 'waiting') &&
+                        ticket?.status !== 'current');
+
+                return (
+                    <RowActionsCell>
+                        {!allowQueueWrites ? (
+                            <Link
+                                href={`/app/patients?patient_id=${appt.patient_id}`}
+                                data-testid={`staff-appt-view-${appt.id}`}
+                                className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg text-[11px] transition-colors inline-flex items-center whitespace-nowrap"
+                            >
+                                View
+                            </Link>
+                        ) : isTicketWaitingOrPending && ticket ? (
+                            <>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setReassignTicket(ticket);
+                                        setNewDentistId(ticket.dentist_user_id ? String(ticket.dentist_user_id) : '');
+                                    }}
+                                    className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg text-[11px] transition-colors whitespace-nowrap cursor-pointer"
+                                    title="Reassign to another available dentist"
+                                >
+                                    Reassign
+                                </button>
+                                <button
+                                    type="button"
+                                    data-testid={`staff-appt-cancel-${appt.id}`}
+                                    onClick={() => setCancelTicket(ticket)}
+                                    className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold rounded-lg text-[11px] transition-colors whitespace-nowrap cursor-pointer"
+                                    title="Cancel ticket / walk-in"
+                                >
+                                    Cancel
+                                </button>
                                 <Link
                                     href={`/app/patients?patient_id=${appt.patient_id}`}
                                     data-testid={`staff-appt-view-${appt.id}`}
-                                    className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg text-[11px] transition-colors inline-flex items-center whitespace-nowrap"
+                                    className="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg text-[11px] transition-colors inline-flex items-center whitespace-nowrap"
                                 >
                                     View
                                 </Link>
-                            ) : !appt.has_active_ticket && !ticket && isCheckInEligibleStatus(appt.status) && appt.scheduling_type !== 'walk_in' ? (
-                                <>
-                                    <button
-                                        type="button"
-                                        disabled={isSubmitting}
-                                        onClick={() => handleCheckInSubmit(appt)}
-                                        className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-xs shadow-xs transition-all inline-flex items-center justify-center hover:shadow-sm whitespace-nowrap cursor-pointer"
-                                    >
-                                        Check In
-                                    </button>
-                                    <Link
-                                        href={`/app/patients?patient_id=${appt.patient_id}`}
-                                        data-testid={`staff-appt-view-${appt.id}`}
-                                        className="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg text-[11px] transition-colors inline-flex items-center whitespace-nowrap"
-                                    >
-                                        View
-                                    </Link>
-                                </>
-                            ) : ticket && ticket.status === 'waiting' ? (
-                                <>
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setReassignTicket(ticket);
-                                            setNewDentistId(ticket.dentist_user_id ? String(ticket.dentist_user_id) : '');
-                                        }}
-                                        className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg text-[11px] transition-colors whitespace-nowrap cursor-pointer"
-                                        title="Reassign to another available dentist"
-                                    >
-                                        Reassign
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => setCancelTicket(ticket)}
-                                        className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold rounded-lg text-[11px] transition-colors whitespace-nowrap cursor-pointer"
-                                    >
-                                        Cancel
-                                    </button>
-                                    <Link
-                                        href={`/app/patients?patient_id=${appt.patient_id}`}
-                                        data-testid={`staff-appt-view-${appt.id}`}
-                                        className="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg text-[11px] transition-colors inline-flex items-center whitespace-nowrap"
-                                    >
-                                        View
-                                    </Link>
-                                </>
-                            ) : (
+                            </>
+                        ) : !appt.has_active_ticket && !ticket && isCheckInEligibleStatus(appt.status) && appt.scheduling_type !== 'walk_in' ? (
+                            <>
+                                <button
+                                    type="button"
+                                    disabled={isSubmitting}
+                                    onClick={() => handleCheckInSubmit(appt)}
+                                    className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-xs shadow-xs transition-all inline-flex items-center justify-center hover:shadow-sm whitespace-nowrap cursor-pointer"
+                                >
+                                    Check In
+                                </button>
                                 <Link
                                     href={`/app/patients?patient_id=${appt.patient_id}`}
                                     data-testid={`staff-appt-view-${appt.id}`}
-                                    className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg text-[11px] transition-colors inline-flex items-center whitespace-nowrap"
+                                    className="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg text-[11px] transition-colors inline-flex items-center whitespace-nowrap"
                                 >
                                     View
                                 </Link>
-                            )}
-                        </RowActionsCell>
-                    );
-                },
+                            </>
+                        ) : (
+                            <Link
+                                href={`/app/patients?patient_id=${appt.patient_id}`}
+                                data-testid={`staff-appt-view-${appt.id}`}
+                                className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg text-[11px] transition-colors inline-flex items-center whitespace-nowrap"
+                            >
+                                View
+                            </Link>
+                        )}
+                    </RowActionsCell>
+                );
             },
+        },
     ];
 
     // Scalable searchable dentists list
@@ -1131,7 +1150,25 @@ export default function StaffDashboard({
                                         </div>
                                     ) : (
                                         paginatedAppointments.map((appt) => {
-                                            const ticket = resolveAppointmentTicket(appt);
+                                            const ticket = resolveAppointmentTicket(appt) ?? (
+                                                (appt.active_ticket_id || appt.id < 0)
+                                                    ? ({
+                                                        id: appt.active_ticket_id ?? Math.abs(appt.id),
+                                                        queue_code: appt.active_ticket_code ?? 'W-00',
+                                                        status: 'waiting',
+                                                        patient_name: appt.patient_name,
+                                                        dentist_user_id: appt.dentist_user_id,
+                                                        dentist_name: appt.dentist_name,
+                                                        is_walk_in: true,
+                                                    } as QueueTicketItem)
+                                                    : undefined
+                                            );
+                                            const isTicketWaitingOrPending =
+                                                (ticket && (ticket.status === 'waiting' || ticket.status === 'pending')) ||
+                                                (appt.scheduling_type === 'walk_in' &&
+                                                    (appt.status === 'checked_in' || appt.status === 'waiting') &&
+                                                    ticket?.status !== 'current');
+
                                             return (
                                                 <div key={`m-staff-appt-${appt.id}`} className="p-4 space-y-2.5">
                                                     <div className="flex items-start justify-between gap-2">
@@ -1149,6 +1186,39 @@ export default function StaffDashboard({
                                                                 {appt.dentist_name}
                                                             </div>
                                                         </div>
+                                                    </div>
+
+                                                    {/* Mobile Card Quick Actions */}
+                                                    <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                                                        {allowQueueWrites && isTicketWaitingOrPending && ticket && (
+                                                            <>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => {
+                                                                        setReassignTicket(ticket);
+                                                                        setNewDentistId(ticket.dentist_user_id ? String(ticket.dentist_user_id) : '');
+                                                                    }}
+                                                                    className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg text-xs transition-colors cursor-pointer"
+                                                                >
+                                                                    Reassign
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    data-testid={`staff-appt-cancel-mobile-${appt.id}`}
+                                                                    onClick={() => setCancelTicket(ticket)}
+                                                                    className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold rounded-lg text-xs transition-colors cursor-pointer"
+                                                                >
+                                                                    Cancel
+                                                                </button>
+                                                            </>
+                                                        )}
+                                                        <Link
+                                                            href={`/app/patients?patient_id=${appt.patient_id}`}
+                                                            data-testid={`staff-appt-view-mobile-${appt.id}`}
+                                                            className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg text-xs transition-colors inline-flex items-center whitespace-nowrap"
+                                                        >
+                                                            View
+                                                        </Link>
                                                     </div>
                                                 </div>
                                             );
@@ -1177,20 +1247,8 @@ export default function StaffDashboard({
                         )}
                     </div>
 
-                    {/* Right Column: Add Walk-in Action + Dentist Duty & Availability */}
+                    {/* Right Column: Dentist Duty & Availability */}
                     <div className="w-full xl:w-[260px] 2xl:w-[270px] shrink-0 flex flex-col gap-3.5">
-                        {/* Add Walk-in Button Positioned Directly Above Dentist Duty & Availability */}
-                        {allowQueueWrites && (
-                            <button
-                                type="button"
-                                data-testid="btn-add-walkin-header"
-                                onClick={() => setIsWalkInModalOpen(true)}
-                                className="w-full inline-flex items-center justify-center px-4 py-3 min-h-[46px] bg-[#122a50] hover:bg-[#0c1f38] text-white rounded-2xl text-xs font-bold shadow-xs hover:shadow-md transition-all cursor-pointer"
-                            >
-                                <span>Add Walk-in</span>
-                            </button>
-                        )}
-
                         {/* Dentist on Duty Status Card */}
                         <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4 sm:p-4.5 flex flex-col">
                             <div className="mb-3 pb-2.5 border-b border-slate-100">
@@ -1518,16 +1576,13 @@ export default function StaffDashboard({
                     className="fixed inset-0 z-[1100] flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4"
                     role="dialog"
                     aria-modal="true"
-                    aria-label="Add Walk-in Patient"
+                    aria-label="Add Walk-In Patient"
                 >
                     <div className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-md w-full p-6 animate-in fade-in zoom-in-95 duration-150">
                         <div className="flex items-center justify-between pb-3.5 border-b border-slate-100 mb-4">
-                            <div className="flex items-center gap-2">
-                                <i className="bi bi-person-plus-fill text-[#122a50] text-base" aria-hidden="true" />
-                                <h3 className="font-bold text-slate-900 text-base">
-                                    Add Walk-in Patient
-                                </h3>
-                            </div>
+                            <h3 className="font-bold text-slate-900 text-base">
+                                Add Walk-In Patient
+                            </h3>
                             <button
                                 type="button"
                                 aria-label="Close modal"
@@ -1733,13 +1788,27 @@ export default function StaffDashboard({
                                         disabled={isSubmitting || !selectedPatientId}
                                         className="px-4 py-2 min-h-[44px] text-xs font-semibold text-white bg-[#122a50] hover:bg-[#0c1f38] rounded-xl shadow-xs transition-colors disabled:opacity-50 inline-flex items-center justify-center cursor-pointer"
                                     >
-                                        {isSubmitting ? 'Admitting...' : 'Admit Walk-in'}
+                                        {isSubmitting ? 'Admitting...' : 'Admit Walk-In'}
                                     </button>
                                 </div>
                             </form>
                         )}
                     </div>
                 </div>
+            )}
+
+            {/* Floating Action Button (+): Always accessible trigger for Add Walk-In modal */}
+            {allowQueueWrites && (
+                <button
+                    type="button"
+                    data-testid="btn-floating-add-walkin"
+                    onClick={() => setIsWalkInModalOpen(true)}
+                    title="Add Walk-In"
+                    aria-label="Add Walk-In"
+                    className="fixed bottom-20 right-5 sm:bottom-8 sm:right-8 z-[1050] inline-flex items-center justify-center h-13 w-13 sm:h-14 sm:w-14 rounded-full bg-[#122a50] text-white shadow-xl hover:bg-[#0c1f38] hover:scale-105 active:scale-95 transition-all duration-150 cursor-pointer"
+                >
+                    <i className="bi bi-plus text-3xl font-bold leading-none" aria-hidden="true" />
+                </button>
             )}
 
             {/* Hidden Thermal Ticket Slip for 80mm Print */}

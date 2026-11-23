@@ -711,24 +711,6 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                 <button
                                     type="button"
                                     role="tab"
-                                    id="tab-clinical"
-                                    aria-selected={activeTab === 'clinical'}
-                                    aria-controls="panel-clinical"
-                                    aria-label="Workspace"
-                                    data-testid="cw-tab-clinical"
-                                    onClick={() => setActiveTab('clinical')}
-                                    className={`inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap min-h-[40px] md:min-h-[44px] text-xs font-bold transition-all cursor-pointer ${activeTab === 'clinical'
-                                        ? 'bg-[#122a50] text-white shadow-2xs rounded-lg px-1.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-[#0d9488] md:text-[#122a50] md:shadow-none'
-                                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 rounded-lg px-1.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-transparent md:text-slate-500 md:hover:text-slate-700 md:hover:border-slate-300 md:hover:bg-transparent'
-                                        }`}
-                                >
-                                    <Activity className="hidden sm:block w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                                    <span>Workspace</span>
-                                </button>
-
-                                <button
-                                    type="button"
-                                    role="tab"
                                     id="tab-overview"
                                     aria-selected={activeTab === 'overview'}
                                     aria-controls="panel-overview"
@@ -742,6 +724,24 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                 >
                                     <User className="hidden sm:block w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                                     <span>Overview</span>
+                                </button>
+
+                                <button
+                                    type="button"
+                                    role="tab"
+                                    id="tab-clinical"
+                                    aria-selected={activeTab === 'clinical'}
+                                    aria-controls="panel-clinical"
+                                    aria-label="Workspace"
+                                    data-testid="cw-tab-clinical"
+                                    onClick={() => setActiveTab('clinical')}
+                                    className={`inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap min-h-[40px] md:min-h-[44px] text-xs font-bold transition-all cursor-pointer ${activeTab === 'clinical'
+                                        ? 'bg-[#122a50] text-white shadow-2xs rounded-lg px-1.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-[#0d9488] md:text-[#122a50] md:shadow-none'
+                                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 rounded-lg px-1.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-transparent md:text-slate-500 md:hover:text-slate-700 md:hover:border-slate-300 md:hover:bg-transparent'
+                                        }`}
+                                >
+                                    <Activity className="hidden sm:block w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                    <span>Workspace</span>
                                 </button>
 
                                 <button

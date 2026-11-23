@@ -134,8 +134,8 @@ export function resolveWorkspaceRoute(params: {
 /**
  * Resolves the Mobile Navigation array for Clinic or Platform users.
  * Dynamically responds to Clinic Operations Mode (Solo Practice vs Team-Based vs Custom/Hybrid).
- * Admin Home always opens Admin Overview (/app/admin).
- * Team-Based Admin bottom nav has exactly 2 tabs (Home, More).
+ * Admin Home opens the native Role-Based Mobile Home (/app/home).
+ * Team-Based Admin bottom nav has exactly 5 tabs (Home, Workforce, Reports, Branch, More).
  * Solo Practice Admin & Operational Workforce have 5 tabs.
  */
 export function resolveMobileTabs(params: NavigationResolverParams): MobileTabItem[] {
@@ -195,7 +195,7 @@ export function resolveMobileTabs(params: NavigationResolverParams): MobileTabIt
         const adminHomeTab: MobileTabItem = {
             id: 'home',
             label: 'Home',
-            href: '/app/admin',
+            href: '/app/home',
             icon: 'Home',
             activeIcon: 'Home',
         };
@@ -556,9 +556,9 @@ export function resolveMoreMenuSections(params: NavigationResolverParams): MoreM
         ? serverModules.billing
         : Boolean(userCaps['billing.view'] || userCaps['billing.process_payment'] || userCaps['billing.write']);
 
-    const canSeeAudit = serverModules
-        ? serverModules.audit
-        : Boolean(isAdmin || userCaps['settings.manage']);
+    const canSeeAudit = serverModules?.audit !== undefined
+        ? Boolean(serverModules.audit)
+        : Boolean(params.tenant || params.effectiveAccess);
 
     const canSeeAdmin = serverModules
         ? serverModules.admin
@@ -603,6 +603,14 @@ export function resolveMoreMenuSections(params: NavigationResolverParams): MoreM
                 label: 'Billing',
                 href: '/app/billing',
                 icon: 'bi-cash-coin',
+            });
+        }
+        if (!isAdmin && canSeeAudit) {
+            operationItems.push({
+                id: 'audit-logs',
+                label: 'Audit Logs',
+                href: '/app/audit-logs',
+                icon: 'bi-shield-check',
             });
         }
     }

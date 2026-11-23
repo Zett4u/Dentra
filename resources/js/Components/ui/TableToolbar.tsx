@@ -1,6 +1,7 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { StatusTone } from './StatusBadge';
 import { ExpandableSearchBar } from './ExpandableSearchBar';
+import { BottomSheet } from '../mobile/BottomSheet';
 
 export interface TableToolbarSearchConfig {
     value: string;
@@ -34,7 +35,7 @@ export interface TableToolbarSelectFilter {
 
 export interface TableToolbarFilterBadge {
     key: string;
-    label: string;
+    label: React.ReactNode;
     count?: number;
     active: boolean;
     onClick: () => void;
@@ -63,6 +64,10 @@ export interface TableToolbarProps {
     search?: TableToolbarSearchConfig;
     filters?: TableToolbarSelectFilter[];
     filterBadges?: TableToolbarFilterBadge[];
+    mobileMaxBadges?: number;
+    showMobileMore?: boolean;
+    filterSheetTitle?: string;
+    filterSheetSubtitle?: string;
     dateRange?: TableToolbarDateRange;
     actions?: React.ReactNode;
     children?: React.ReactNode;
@@ -75,18 +80,6 @@ export interface TableToolbarProps {
     testId?: string;
 }
 
-const BADGE_ACTIVE_CLASSES: Record<StatusTone, string> = {
-    brand:   'border-[#122a50] bg-[#122a50] text-white',
-    neutral: 'border-[#122a50] bg-[#122a50] text-white',
-    success: 'border-emerald-700 bg-emerald-700 text-white',
-    warning: 'border-amber-600 bg-amber-600 text-white',
-    danger:  'border-rose-700 bg-rose-700 text-white',
-    info:    'border-sky-700 bg-sky-700 text-white',
-};
-
-const BADGE_INACTIVE_CLASSES =
-    'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50 hover:text-[#122a50]';
-
 /**
  * DENTRA V2 standardised table toolbar.
  * Uses type="text" (never type="search") so the browser never injects its own
@@ -96,6 +89,10 @@ export function TableToolbar({
     search,
     filters = [],
     filterBadges = [],
+    mobileMaxBadges = 3,
+    showMobileMore = true,
+    filterSheetTitle = 'Filter by Status',
+    filterSheetSubtitle = 'Select status filter',
     dateRange,
     actions,
     children,
@@ -110,6 +107,25 @@ export function TableToolbar({
     const generatedSearchId = useId();
     const fromDateId = useId();
     const toDateId = useId();
+
+    const [isFilterSheetOpen, setIsFilterSheetOpen] = useState(false);
+
+    const activeBadgeIndex = filterBadges.findIndex((b) => b.active);
+    const isMoreActive = activeBadgeIndex >= mobileMaxBadges;
+
+    const visibleMobileKeys = useMemo<Set<string>>(() => {
+        if (!showMobileMore || filterBadges.length <= mobileMaxBadges) {
+            return new Set(filterBadges.map((b) => b.key));
+        }
+
+        if (activeBadgeIndex === -1 || activeBadgeIndex < mobileMaxBadges) {
+            return new Set(filterBadges.slice(0, mobileMaxBadges).map((b) => b.key));
+        }
+
+        const primaryKeys = filterBadges.slice(0, mobileMaxBadges - 1).map((b) => b.key);
+        const activeKey = filterBadges[activeBadgeIndex]?.key;
+        return new Set(activeKey ? [...primaryKeys, activeKey] : primaryKeys);
+    }, [filterBadges, activeBadgeIndex, mobileMaxBadges, showMobileMore]);
 
     const searchId = search?.id ?? generatedSearchId;
     const debounceMs = search?.debounceMs ?? 0;
@@ -259,46 +275,150 @@ export function TableToolbar({
 
                     {/* Right: actions */}
                     {actions && (
-                        <div className="flex shrink-0 max-w-full flex-wrap items-center gap-2">
+                        <div className="flex w-full sm:w-auto shrink-0 max-w-full flex-wrap sm:flex-nowrap items-center gap-2">
                             {actions}
                         </div>
                     )}
                 </div>
             )}
 
-            {/* Filter badges row */}
+            {/* Filter badges row (Preference Segmented Control + Mobile More Button) */}
             {filterBadges.length > 0 && (
-                <div className="flex items-center gap-1.5 py-1 overflow-x-auto no-scrollbar sm:flex-wrap max-w-full">
-                    {filterBadges.map((badge) => {
-                        const tone = badge.tone ?? 'neutral';
-                        return (
-                            <button
-                                key={badge.key}
-                                type="button"
-                                onClick={badge.onClick}
-                                disabled={badge.disabled}
-                                data-testid={badge.testId}
-                                aria-label={badge.ariaLabel ?? badge.label}
-                                aria-pressed={badge.active}
-                                className={`
-                                    inline-flex items-center gap-1.5 rounded-full border px-2.5 sm:px-3 py-1 text-xs font-semibold
-                                    transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0
-                                    disabled:cursor-not-allowed disabled:opacity-50
-                                    ${badge.active ? BADGE_ACTIVE_CLASSES[tone] : BADGE_INACTIVE_CLASSES}
-                                `}
-                            >
-                                {badge.label}
-                                {badge.count !== undefined && (
-                                    <span className={`
-                                        inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-bold
-                                        ${badge.active ? 'bg-white/20 text-inherit' : 'bg-slate-100 text-slate-600'}
-                                    `}>
-                                        {badge.count}
-                                    </span>
-                                )}
-                            </button>
-                        );
-                    })}
+                <div
+                    className="flex items-center gap-1.5 sm:gap-2 py-1 max-w-full overflow-x-auto dentra-scrollbar-hidden no-scrollbar"
+                    style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
+                >
+                    {/* Preference-style Segmented Control Container */}
+                    <div
+                        className="inline-flex p-1 bg-slate-100/90 rounded-xl gap-1 overflow-x-auto max-w-full dentra-scrollbar-hidden no-scrollbar shrink-0"
+                        style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
+                        role="tablist"
+                        aria-label="Status filter preference"
+                    >
+                        {filterBadges.map((badge) => {
+                            const isVisibleOnMobile = visibleMobileKeys.has(badge.key);
+                            return (
+                                <button
+                                    key={badge.key}
+                                    type="button"
+                                    onClick={badge.onClick}
+                                    disabled={badge.disabled}
+                                    data-testid={badge.testId}
+                                    aria-label={badge.ariaLabel ?? (typeof badge.label === 'string' ? badge.label : undefined)}
+                                    aria-pressed={badge.active}
+                                    role="tab"
+                                    aria-selected={badge.active}
+                                    className={`
+                                        ${isVisibleOnMobile ? 'inline-flex' : 'hidden md:inline-flex'}
+                                        items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold
+                                        transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0
+                                        disabled:cursor-not-allowed disabled:opacity-50
+                                        ${badge.active
+                                            ? 'bg-[#122a50] text-white shadow-xs'
+                                            : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'}
+                                        ${badge.className ?? ''}
+                                    `}
+                                >
+                                    <span>{badge.label}</span>
+                                    {badge.count !== undefined && (
+                                        <span
+                                            className={`
+                                                inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1.5 text-[10px] font-bold tabular-nums
+                                                ${badge.active ? 'bg-white/20 text-white' : 'bg-slate-200/80 text-slate-700'}
+                                            `}
+                                        >
+                                            {badge.count}
+                                        </span>
+                                    )}
+                                </button>
+                            );
+                        })}
+                    </div>
+
+                    {/* Quick More Menu Button (Mobile UI only, hidden on desktop md+) */}
+                    {showMobileMore && filterBadges.length > mobileMaxBadges && (
+                        <button
+                            type="button"
+                            onClick={() => setIsFilterSheetOpen(true)}
+                            data-testid="filter-badges-burger-btn"
+                            title="More status filters"
+                            aria-label="More status filters"
+                            className={`md:hidden inline-flex items-center justify-center h-8.5 px-2.5 rounded-xl border transition-colors shrink-0 cursor-pointer shadow-2xs gap-1.5 text-xs font-semibold ${
+                                isMoreActive
+                                    ? 'border-[#122a50] bg-[#122a50]/10 text-[#122a50]'
+                                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:text-slate-900'
+                            }`}
+                        >
+                            <i className="bi bi-list text-base" aria-hidden="true" />
+                            <span className="text-xs font-bold">More</span>
+                            {isMoreActive && (
+                                <span className="w-1.5 h-1.5 rounded-full bg-[#122a50] shrink-0" aria-hidden="true" />
+                            )}
+                        </button>
+                    )}
+
+                    {/* Mobile Status Filter BottomSheet */}
+                    <BottomSheet
+                        isOpen={isFilterSheetOpen}
+                        onClose={() => setIsFilterSheetOpen(false)}
+                        title={filterSheetTitle}
+                        subtitle={filterSheetSubtitle}
+                        testId="table-toolbar-status-sheet"
+                    >
+                        <div className="space-y-1.5 p-1">
+                            {filterBadges.map((badge) => (
+                                <button
+                                    key={`sheet-${badge.key}`}
+                                    type="button"
+                                    onClick={() => {
+                                        badge.onClick();
+                                        setIsFilterSheetOpen(false);
+                                    }}
+                                    data-testid={`sheet-badge-${badge.key}`}
+                                    className={`w-full flex items-center justify-between p-3 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                                        badge.active
+                                            ? 'bg-[#122a50] text-white shadow-xs'
+                                            : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-100'
+                                    }`}
+                                >
+                                    <div className="flex items-center gap-2.5">
+                                        <span
+                                            className={`h-2.5 w-2.5 rounded-full ${
+                                                badge.tone === 'success'
+                                                    ? 'bg-emerald-500'
+                                                    : badge.tone === 'warning'
+                                                    ? 'bg-amber-500'
+                                                    : badge.tone === 'danger'
+                                                    ? 'bg-rose-500'
+                                                    : badge.tone === 'info'
+                                                    ? 'bg-sky-500'
+                                                    : badge.active
+                                                    ? 'bg-white'
+                                                    : 'bg-slate-400'
+                                            }`}
+                                        />
+                                        <span className="text-sm">{badge.label}</span>
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                        {badge.count !== undefined && (
+                                            <span
+                                                className={`px-2 py-0.5 rounded-full text-xs font-mono font-bold ${
+                                                    badge.active
+                                                        ? 'bg-white/20 text-white'
+                                                        : 'bg-slate-200 text-slate-700'
+                                                }`}
+                                            >
+                                                {badge.count}
+                                            </span>
+                                        )}
+                                        {badge.active && (
+                                            <i className="bi bi-check2 text-lg text-white ml-1" />
+                                        )}
+                                    </div>
+                                </button>
+                            ))}
+                        </div>
+                    </BottomSheet>
                 </div>
             )}
 

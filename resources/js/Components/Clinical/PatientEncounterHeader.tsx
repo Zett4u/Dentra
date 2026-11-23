@@ -4,6 +4,7 @@ import { formatPeso } from '@/lib/formatPeso';
 import { StatusBadge } from '@/Components/ui/StatusBadge';
 import { ArrowLeft, CreditCard, Package, CheckCircle2 } from 'lucide-react';
 import type { PatientProfileBillingRow } from '@/types/inertia';
+import { formatPatientDisplayName } from '@/lib/formatPatientName';
 
 export interface EncounterPatient {
     id: number;
@@ -123,6 +124,14 @@ export const PatientEncounterHeader: React.FC<PatientEncounterHeaderProps> = ({
         }
     };
 
+    const nameInfo = formatPatientDisplayName(
+        patient.name,
+        patient.first_name,
+        patient.last_name,
+        null,
+        18
+    );
+
     return (
         <header className="bg-white border-b border-slate-200/90 shadow-2xs" data-testid="patient-encounter-header">
             <div className="w-full max-w-full px-3.5 sm:px-6 lg:px-8 py-2.5 sm:py-3.5">
@@ -145,9 +154,17 @@ export const PatientEncounterHeader: React.FC<PatientEncounterHeaderProps> = ({
                             <div className="flex items-center justify-between lg:justify-start gap-2 sm:gap-2.5">
                                 <h1
                                     data-testid="patient-encounter-name"
-                                    className="text-base sm:text-xl font-bold text-slate-900 tracking-tight leading-tight truncate"
+                                    className="text-base sm:text-xl font-bold text-slate-900 tracking-tight leading-tight truncate min-w-0"
+                                    title={nameInfo.full}
                                 >
-                                    {patient.name}
+                                    {nameInfo.isLong ? (
+                                        <>
+                                            <span className="sm:hidden">{nameInfo.short}</span>
+                                            <span className="hidden sm:inline">{nameInfo.full}</span>
+                                        </>
+                                    ) : (
+                                        nameInfo.full
+                                    )}
                                 </h1>
 
                                 <div className="inline-flex items-center gap-1.5 shrink-0 ml-auto lg:ml-0">

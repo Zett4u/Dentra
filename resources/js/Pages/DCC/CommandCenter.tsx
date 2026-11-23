@@ -768,6 +768,22 @@ export default function DoctorCommandCenter({
                 active: apptFilter === 'all',
                 onClick: () => setApptFilter('all'),
             },
+            {
+                key: 'waiting',
+                label: 'Waiting',
+                count: waitingCount,
+                tone: 'warning' as const,
+                active: apptFilter === 'waiting',
+                onClick: () => setApptFilter('waiting'),
+            },
+            {
+                key: 'walkin',
+                label: 'Walk-In',
+                count: walkinCount,
+                tone: 'neutral' as const,
+                active: apptFilter === 'walkin',
+                onClick: () => setApptFilter('walkin'),
+            },
             ...(servingCount > 0
                 ? [
                     {
@@ -780,22 +796,6 @@ export default function DoctorCommandCenter({
                     },
                 ]
                 : []),
-            {
-                key: 'walkin',
-                label: 'Walk-in',
-                count: walkinCount,
-                tone: 'neutral' as const,
-                active: apptFilter === 'walkin',
-                onClick: () => setApptFilter('walkin'),
-            },
-            {
-                key: 'waiting',
-                label: 'Waiting',
-                count: waitingCount,
-                tone: 'warning' as const,
-                active: apptFilter === 'waiting',
-                onClick: () => setApptFilter('waiting'),
-            },
             {
                 key: 'completed',
                 label: 'Done',
@@ -821,7 +821,7 @@ export default function DoctorCommandCenter({
                 onClick: () => setApptFilter('no_show'),
             },
         ],
-        [appointments.length, servingCount, walkinCount, waitingCount, completedCount, scheduledCount, noShowCount, apptFilter]
+        [appointments.length, waitingCount, walkinCount, servingCount, completedCount, scheduledCount, noShowCount, apptFilter]
     );
 
     const waitingQueueColumns: DataTableColumn<DCCPatient>[] = [
@@ -1596,15 +1596,6 @@ export default function DoctorCommandCenter({
                                                 {availableWalkIns.length}
                                             </span>
                                         </div>
-
-                                        <button
-                                            type="button"
-                                            data-testid="btn-dcc-add-walkin"
-                                            onClick={() => setIsAddWalkInOpen(true)}
-                                            className="px-3 py-1.5 min-h-[36px] bg-[#122a50] hover:bg-[#1a3a6e] text-white font-bold rounded-lg text-xs shadow-xs transition-all inline-flex items-center justify-center gap-1.5 hover:shadow-sm cursor-pointer whitespace-nowrap shrink-0"
-                                        >
-                                            <span>+ Add Walk-In</span>
-                                        </button>
                                     </div>
                                 }
                                 pagination={
@@ -1636,15 +1627,6 @@ export default function DoctorCommandCenter({
                                             {availableWalkIns.length}
                                         </span>
                                     </div>
-
-                                    <button
-                                        type="button"
-                                        data-testid="btn-dcc-add-walkin"
-                                        onClick={() => setIsAddWalkInOpen(true)}
-                                        className="px-3 py-1.5 min-h-[44px] bg-[#122a50] hover:bg-[#1a3a6e] text-white font-bold rounded-xl text-xs shadow-xs transition-all inline-flex items-center justify-center gap-1.5 hover:shadow-sm cursor-pointer whitespace-nowrap shrink-0"
-                                    >
-                                        <span>+ Add Walk-In</span>
-                                    </button>
                                 </div>
 
                                 {/* Mobile Walk-Ins Cards: Mobile */}
@@ -2418,6 +2400,20 @@ export default function DoctorCommandCenter({
                     arrivalTime={walkInSuccess.arrival_time}
                     doctorName={walkInSuccess.doctor_name}
                 />
+            )}
+
+            {/* Floating Action Button (+): Always accessible trigger for Add Walk-In modal */}
+            {!isReadOnly && (
+                <button
+                    type="button"
+                    data-testid="btn-floating-add-walkin"
+                    onClick={() => setIsAddWalkInOpen(true)}
+                    title="Add Walk-In"
+                    aria-label="Add Walk-In"
+                    className="fixed bottom-20 right-5 sm:bottom-8 sm:right-8 z-[1050] inline-flex items-center justify-center h-13 w-13 sm:h-14 sm:w-14 rounded-full bg-[#122a50] text-white shadow-xl hover:bg-[#0c1f38] hover:scale-105 active:scale-95 transition-all duration-150 cursor-pointer"
+                >
+                    <i className="bi bi-plus text-3xl font-bold leading-none" aria-hidden="true" />
+                </button>
             )}
         </AppShellLayout>
     );

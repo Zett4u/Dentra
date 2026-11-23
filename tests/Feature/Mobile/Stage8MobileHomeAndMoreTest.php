@@ -766,4 +766,34 @@ class Stage8MobileHomeAndMoreTest extends TestCase
             }
         });
     }
+
+    public function test_all_clinic_accounts_can_access_audit_logs(): void
+    {
+        // Doctor access to audit logs
+        $docResp = $this->actingAs($this->doctorA)
+            ->withSession([
+                'active_tenant_id' => $this->tenantA->id,
+                'active_branch_id' => $this->branchA1->id,
+            ])
+            ->get('/app/audit-logs');
+        $docResp->assertOk();
+
+        // Staff / Receptionist access to audit logs
+        $staffResp = $this->actingAs($this->staffA)
+            ->withSession([
+                'active_tenant_id' => $this->tenantA->id,
+                'active_branch_id' => $this->branchA1->id,
+            ])
+            ->get('/app/audit-logs');
+        $staffResp->assertOk();
+
+        // Admin / Owner access to audit logs
+        $ownerResp = $this->actingAs($this->ownerA)
+            ->withSession([
+                'active_tenant_id' => $this->tenantA->id,
+                'active_branch_id' => $this->branchA1->id,
+            ])
+            ->get('/app/audit-logs');
+        $ownerResp->assertOk();
+    }
 }

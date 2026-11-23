@@ -2,6 +2,7 @@ import React from 'react';
 import { Link } from '@inertiajs/react';
 import { ArrowLeft } from 'lucide-react';
 import { formatPeso } from '@/lib/formatPeso';
+import { formatPatientDisplayName } from '@/lib/formatPatientName';
 
 export interface EncounterPatient {
     id: number;
@@ -81,6 +82,13 @@ export const WorkspaceHeader: React.FC<WorkspaceHeaderProps> = ({
     };
 
     const patientAge = calculateAge(patient.date_of_birth);
+    const nameInfo = formatPatientDisplayName(
+        patient.name,
+        patient.first_name,
+        patient.last_name,
+        null,
+        18
+    );
 
     return (
         <header className="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-xs">
@@ -101,8 +109,18 @@ export const WorkspaceHeader: React.FC<WorkspaceHeaderProps> = ({
 
                         <div>
                             <div className="flex items-center gap-2.5 flex-wrap">
-                                <h1 className="text-lg font-bold text-slate-900 tracking-tight">
-                                    {patient.name}
+                                <h1
+                                    className="text-lg font-bold text-slate-900 tracking-tight truncate min-w-0"
+                                    title={nameInfo.full}
+                                >
+                                    {nameInfo.isLong ? (
+                                        <>
+                                            <span className="sm:hidden">{nameInfo.short}</span>
+                                            <span className="hidden sm:inline">{nameInfo.full}</span>
+                                        </>
+                                    ) : (
+                                        nameInfo.full
+                                    )}
                                 </h1>
 
                                 {patient.chart_number && (

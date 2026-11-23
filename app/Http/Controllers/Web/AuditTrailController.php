@@ -66,15 +66,15 @@ class AuditTrailController extends Controller
         }
 
         $role = $membership->role;
-        if (! in_array($role, ['org_owner', 'admin', 'branch_admin', 'doctor'], true)) {
-            abort(403, 'AUDIT_ACCESS_DENIED: Administrative or Attending Clinician standing required to view clinic audit logs.');
+        if (! in_array($role, ['org_owner', 'admin', 'branch_admin', 'doctor', 'staff', 'receptionist'], true)) {
+            abort(403, 'AUDIT_ACCESS_DENIED: Active clinic membership required to view clinic audit logs.');
         }
 
         $branchCtx = BranchContext::current();
         $canReadClinical = app(\App\Domains\Subscription\Contracts\CapabilityResolver::class)
             ->can($user, 'clinical_records.read', $tenantCtx, $branchCtx);
 
-        $isBranchScoped = in_array($role, ['branch_admin', 'doctor'], true);
+        $isBranchScoped = in_array($role, ['branch_admin', 'doctor', 'staff', 'receptionist'], true);
         $authorizedBranchIds = $isBranchScoped
             ? BranchMembership::where('tenant_id', $tenantId)
                 ->where('user_id', $user->id)

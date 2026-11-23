@@ -1,11 +1,13 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { Search, ChevronDown, FileText, X, AlertCircle } from 'lucide-react';
+import { Search, ChevronDown, FileText, X, AlertCircle, RefreshCw } from 'lucide-react';
 import type { PatientActivityTimelineEvent } from '@/types/inertia';
+import { BottomSheet } from '@/Components/mobile/BottomSheet';
 
 export interface PatientLogsSectionProps {
     patientId: number;
     canViewClinical?: boolean;
     initialOpen?: boolean;
+    initialEvents?: PatientActivityTimelineEvent[];
     className?: string;
     testIdPrefix?: string;
 }
@@ -52,12 +54,26 @@ function formatCategoryLabel(cat: string): string {
         case 'patient_release':
             return 'Release';
         case 'billing_invoice':
+        case 'invoice':
         case 'payment':
+        case 'payment_receipt':
             return 'Billing';
+        case 'void_refund':
+            return 'Void / Refund';
+        case 'package_enrollment':
+            return 'Package';
         case 'patient_registration':
             return 'Registration';
+        case 'clinical_encounter':
+            return 'Encounter';
         case 'soap_note':
             return 'SOAP';
+        case 'medical_alert':
+            return 'Medical Alert';
+        case 'follow_up':
+            return 'Follow-Up';
+        case 'email_delivery':
+            return 'Notification';
         default:
             return cat.replace(/_/g, ' ');
     }
@@ -74,40 +90,96 @@ function getCategoryBadge(cat: string): string {
         case 'doctor_assignment':
             return 'bg-blue-50 text-blue-700 border border-blue-200';
         case 'patient_release':
+        case 'void_refund':
             return 'bg-rose-50 text-rose-700 border border-rose-200';
         case 'billing_invoice':
+        case 'invoice':
         case 'payment':
+        case 'payment_receipt':
+        case 'package_enrollment':
         case 'financial':
             return 'bg-emerald-50 text-emerald-700 border border-emerald-200';
         case 'patient_registration':
             return 'bg-teal-50 text-teal-700 border border-teal-200';
         case 'clinical':
+        case 'clinical_encounter':
         case 'soap_note':
             return 'bg-cyan-50 text-cyan-700 border border-cyan-200';
         case 'appointment':
         case 'appointments':
+        case 'email_delivery':
             return 'bg-purple-50 text-purple-700 border border-purple-200';
+        case 'medical_alert':
+            return 'bg-amber-50 text-amber-700 border border-amber-200';
+        case 'follow_up':
+            return 'bg-sky-50 text-sky-700 border border-sky-200';
         default:
             return 'bg-slate-100 text-slate-700 border border-slate-200';
     }
 }
 
+const isCategoryMatchingFilter = (category: string, filter: LogFilterType): boolean => {
+    if (filter === 'all') return true;
+    switch (filter) {
+        case 'clinical':
+            return [
+                'clinical',
+                'clinical_encounter',
+                'soap_note',
+                'treatment_ledger',
+                'ledger_audit',
+                'digital_index_card',
+                'odontogram',
+                'medical_alert',
+            ].includes(category);
+        case 'appointments':
+            return ['appointment', 'appointments', 'follow_up', 'email_delivery', 'patient_registration'].includes(category);
+        case 'financial':
+            return [
+                'invoice',
+                'billing_invoice',
+                'payment',
+                'payment_receipt',
+                'void_refund',
+                'package_enrollment',
+                'financial',
+            ].includes(category);
+        case 'transfers':
+            return ['doctor_transfer', 'doctor_assignment', 'patient_release'].includes(category);
+        default:
+            return true;
+    }
+};
+
 export const PatientLogsSection: React.FC<PatientLogsSectionProps> = ({
     patientId,
     canViewClinical = true,
     initialOpen = false,
+    initialEvents,
     className = '',
     testIdPrefix = 'patient-logs',
 }) => {
     const [isOpen, setIsOpen] = useState(initialOpen);
-    const [events, setEvents] = useState<PatientActivityTimelineEvent[]>([]);
+    const [events, setEvents] = useState<PatientActivityTimelineEvent[]>(initialEvents || []);
+    const [hasLoaded, setHasLoaded] = useState(Boolean(initialEvents && initialEvents.length > 0));
     const [isLoading, setIsLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [activeFilter, setActiveFilter] = useState<LogFilterType>('all');
     const [searchQuery, setSearchQuery] = useState('');
+    const [isFilterSheetOpen, setIsFilterSheetOpen] = useState(false);
+
+    const activeFilterIndex = FILTER_OPTIONS.findIndex((f) => f.id === activeFilter);
+    const isMoreFilterActive = activeFilterIndex >= 3;
+
+    const visibleMobileFilterKeys = useMemo<Set<LogFilterType>>(() => {
+        if (activeFilterIndex === -1 || activeFilterIndex < 3) {
+            return new Set<LogFilterType>(['all', 'clinical', 'appointments']);
+        }
+        return new Set<LogFilterType>(['all', 'clinical', activeFilter]);
+    }, [activeFilter, activeFilterIndex]);
 
     const fetchLogs = useCallback(
-        async (filter: LogFilterType) => {
+        async (filter: LogFilterType = 'all') => {
             if (!patientId) return;
             setIsLoading(true);
             setError(null);
@@ -115,7 +187,10 @@ export const PatientLogsSection: React.FC<PatientLogsSectionProps> = ({
             try {
                 const params = new URLSearchParams();
                 if (filter !== 'all') {
-                    params.set('filter', filter);
+                    if (filter === 'transfers') params.set('filter', 'transfers');
+                    else if (filter === 'clinical') params.set('filter', 'visits');
+                    else if (filter === 'financial') params.set('filter', 'services');
+                    else params.set('filter', filter);
                 }
                 const qs = params.toString();
                 const res = await fetch(`/app/patients/${patientId}/activity${qs ? `?${qs}` : ''}`, {
@@ -130,7 +205,16 @@ export const PatientLogsSection: React.FC<PatientLogsSectionProps> = ({
                 }
 
                 const json = await res.json();
-                setEvents(Array.isArray(json?.data?.activity) ? json.data.activity : []);
+                const rawList = Array.isArray(json?.activity)
+                    ? json.activity
+                    : Array.isArray(json?.data?.activity)
+                    ? json.data.activity
+                    : Array.isArray(json?.data)
+                    ? json.data
+                    : [];
+
+                setEvents(rawList);
+                setHasLoaded(true);
             } catch (err: unknown) {
                 setError(err instanceof Error ? err.message : 'Error loading logs.');
             } finally {
@@ -140,12 +224,12 @@ export const PatientLogsSection: React.FC<PatientLogsSectionProps> = ({
         [patientId]
     );
 
-    // Fetch on initial expand or when filter changes
+    // Fetch on initial expand
     useEffect(() => {
-        if (isOpen && events.length === 0 && !isLoading) {
+        if (isOpen && !hasLoaded && !isLoading && !error) {
             fetchLogs(activeFilter);
         }
-    }, [isOpen, activeFilter, events.length, isLoading, fetchLogs]);
+    }, [isOpen, hasLoaded, isLoading, error, fetchLogs, activeFilter]);
 
     const handleFilterChange = (filter: LogFilterType) => {
         setActiveFilter(filter);
@@ -153,20 +237,25 @@ export const PatientLogsSection: React.FC<PatientLogsSectionProps> = ({
     };
 
     const filteredEvents = useMemo(() => {
-        if (!searchQuery.trim()) return events;
+        let list = events;
+        if (activeFilter !== 'all') {
+            list = list.filter((ev) => isCategoryMatchingFilter(ev.category, activeFilter));
+        }
+        if (!searchQuery.trim()) return list;
         const q = searchQuery.toLowerCase();
-        return events.filter(
+        return list.filter(
             (ev) =>
                 ev.title.toLowerCase().includes(q) ||
                 ev.description.toLowerCase().includes(q) ||
                 ev.actor_name.toLowerCase().includes(q) ||
                 ev.category.toLowerCase().includes(q)
         );
-    }, [events, searchQuery]);
+    }, [events, activeFilter, searchQuery]);
 
     const renderDescription = (ev: PatientActivityTimelineEvent) => {
         const isClinical =
             ev.category === 'clinical' ||
+            ev.category === 'clinical_encounter' ||
             ev.category === 'soap_note' ||
             ev.category === 'treatment_ledger' ||
             ev.category === 'odontogram';
@@ -223,55 +312,126 @@ export const PatientLogsSection: React.FC<PatientLogsSectionProps> = ({
                 <div className="p-3.5 sm:p-5 border-t border-slate-200 space-y-4">
                     {/* Controls Row: Preference Segmented Control + Search Filter */}
                     <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-                        {/* Preference-style Segmented Filter Bar */}
-                        <div
-                            className="inline-flex p-1 bg-slate-100/90 rounded-xl gap-1 overflow-x-auto max-w-full dentra-scrollbar-hidden shrink-0"
-                            role="tablist"
-                            aria-label="Logs filter categories"
-                        >
-                            {FILTER_OPTIONS.map((f) => {
-                                const active = activeFilter === f.id;
-                                return (
-                                    <button
-                                        key={f.id}
-                                        type="button"
-                                        role="tab"
-                                        aria-selected={active}
-                                        onClick={() => handleFilterChange(f.id)}
-                                        data-testid={`${testIdPrefix}-filter-${f.id}`}
-                                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition whitespace-nowrap cursor-pointer ${
-                                            active
-                                                ? 'bg-[#122a50] text-white shadow-xs'
-                                                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
-                                        }`}
-                                    >
-                                        {f.label}
-                                    </button>
-                                );
-                            })}
+                        {/* Preference-style Segmented Filter Bar + More Button */}
+                        <div className="flex items-center gap-1.5 max-w-full">
+                            <div
+                                className="inline-flex p-1 bg-slate-100/90 rounded-xl gap-1 shrink-0"
+                                role="tablist"
+                                aria-label="Logs filter categories"
+                            >
+                                {FILTER_OPTIONS.map((f) => {
+                                    const active = activeFilter === f.id;
+                                    const isVisibleOnMobile = visibleMobileFilterKeys.has(f.id);
+                                    return (
+                                        <button
+                                            key={f.id}
+                                            type="button"
+                                            role="tab"
+                                            aria-selected={active}
+                                            onClick={() => handleFilterChange(f.id)}
+                                            data-testid={`${testIdPrefix}-filter-${f.id}`}
+                                            className={`
+                                                ${isVisibleOnMobile ? 'inline-flex' : 'hidden md:inline-flex'}
+                                                px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold transition whitespace-nowrap cursor-pointer
+                                                ${active
+                                                    ? 'bg-[#122a50] text-white shadow-xs'
+                                                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'}
+                                            `}
+                                        >
+                                            {f.label}
+                                        </button>
+                                    );
+                                })}
+                            </div>
+
+                            {/* Quick / Mobile More Menu Button (Mobile UI only, hidden on desktop md+) */}
+                            <button
+                                type="button"
+                                onClick={() => setIsFilterSheetOpen(true)}
+                                data-testid={`${testIdPrefix}-more-btn`}
+                                title="More log categories"
+                                aria-label="More log categories"
+                                className={`md:hidden inline-flex items-center justify-center h-8.5 px-2.5 rounded-xl border transition-colors shrink-0 cursor-pointer shadow-2xs gap-1.5 text-xs font-semibold ${
+                                    isMoreFilterActive
+                                        ? 'border-[#122a50] bg-[#122a50]/10 text-[#122a50]'
+                                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:text-slate-900'
+                                }`}
+                            >
+                                <i className="bi bi-list text-base" aria-hidden="true" />
+                                <span className="text-xs font-bold">More</span>
+                                {isMoreFilterActive && (
+                                    <span className="w-1.5 h-1.5 rounded-full bg-[#122a50] shrink-0" aria-hidden="true" />
+                                )}
+                            </button>
+
+                            {/* Mobile Category Filter BottomSheet */}
+                            <BottomSheet
+                                isOpen={isFilterSheetOpen}
+                                onClose={() => setIsFilterSheetOpen(false)}
+                                title="Filter Logs"
+                                subtitle="Select log category"
+                                testId={`${testIdPrefix}-sheet`}
+                            >
+                                <div className="space-y-1.5 p-1">
+                                    {FILTER_OPTIONS.map((f) => (
+                                        <button
+                                            key={`sheet-${f.id}`}
+                                            type="button"
+                                            onClick={() => {
+                                                handleFilterChange(f.id);
+                                                setIsFilterSheetOpen(false);
+                                            }}
+                                            data-testid={`${testIdPrefix}-sheet-filter-${f.id}`}
+                                            className={`w-full flex items-center justify-between p-3 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                                                activeFilter === f.id
+                                                    ? 'bg-[#122a50] text-white shadow-xs'
+                                                    : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-100'
+                                            }`}
+                                        >
+                                            <span className="text-sm">{f.label}</span>
+                                            {activeFilter === f.id && (
+                                                <i className="bi bi-check2 text-lg text-white ml-1" />
+                                            )}
+                                        </button>
+                                    ))}
+                                </div>
+                            </BottomSheet>
                         </div>
 
-                        {/* Search Filter */}
-                        <div className="relative w-full md:w-60 shrink-0">
-                            <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" aria-hidden="true" />
-                            <input
-                                type="text"
-                                value={searchQuery}
-                                onChange={(e) => setSearchQuery(e.target.value)}
-                                placeholder="Filter logs..."
-                                className="w-full pl-8 pr-8 py-1.5 text-xs rounded-xl border border-slate-200 bg-white focus:border-[#122a50] focus:ring-1 focus:ring-[#122a50] outline-none transition"
-                                data-testid={`${testIdPrefix}-search-input`}
-                            />
-                            {searchQuery && (
-                                <button
-                                    type="button"
-                                    onClick={() => setSearchQuery('')}
-                                    className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600 cursor-pointer"
-                                    aria-label="Clear filter"
-                                >
-                                    <X className="w-3.5 h-3.5" />
-                                </button>
-                            )}
+                        {/* Search Filter & Refresh */}
+                        <div className="flex items-center gap-2 w-full md:w-auto">
+                            <div className="relative w-full md:w-60 shrink-0">
+                                <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" aria-hidden="true" />
+                                <input
+                                    type="text"
+                                    value={searchQuery}
+                                    onChange={(e) => setSearchQuery(e.target.value)}
+                                    placeholder="Filter logs..."
+                                    className="w-full pl-8 pr-8 py-1.5 text-xs rounded-xl border border-slate-200 bg-white focus:border-[#122a50] focus:ring-1 focus:ring-[#122a50] outline-none transition"
+                                    data-testid={`${testIdPrefix}-search-input`}
+                                />
+                                {searchQuery && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setSearchQuery('')}
+                                        className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600 cursor-pointer"
+                                        aria-label="Clear filter"
+                                    >
+                                        <X className="w-3.5 h-3.5" />
+                                    </button>
+                                )}
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => fetchLogs(activeFilter)}
+                                disabled={isLoading}
+                                title="Refresh logs"
+                                aria-label="Refresh logs"
+                                className="p-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 hover:text-slate-900 transition-colors cursor-pointer shrink-0 disabled:opacity-50 shadow-2xs"
+                                data-testid={`${testIdPrefix}-refresh-btn`}
+                            >
+                                <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin text-blue-600' : ''}`} />
+                            </button>
                         </div>
                     </div>
 

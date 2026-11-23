@@ -43,7 +43,7 @@ describe('PatientSectionSelector (Phase 4 Mobile Redesign: 3-Button Strip & Cate
         },
     ];
 
-    it('renders the clean 3-button mobile strip showing Overview, History, and More button with count badge (NO section name)', () => {
+    it('renders the clean 3-button mobile strip showing Overview, Workspace, and More button with count badge (NO section name)', () => {
         const onSelect = vi.fn();
         render(
             <PatientSectionSelector
@@ -63,10 +63,11 @@ describe('PatientSectionSelector (Phase 4 Mobile Redesign: 3-Button Strip & Cate
         expect(overviewBtn).toHaveTextContent('Overview');
         expect(overviewBtn).toHaveAttribute('aria-selected', 'true');
 
-        // Button 2: History (inactive)
-        const historyBtn = screen.getByTestId('patient-tab-timeline');
-        expect(historyBtn).toHaveTextContent('History');
-        expect(historyBtn).toHaveAttribute('aria-selected', 'false');
+        // Button 2: Workspace (inactive)
+        const workspaceBtn = screen.getByTestId('patient-tab-ledger');
+        expect(workspaceBtn).toHaveTextContent('Workspace');
+        expect(workspaceBtn).toHaveTextContent('3');
+        expect(workspaceBtn).toHaveAttribute('aria-selected', 'false');
 
         // Button 3: More button with count badge (5 total - 2 visible = 3 hidden)
         const moreBtn = screen.getByTestId('patient-section-trigger');

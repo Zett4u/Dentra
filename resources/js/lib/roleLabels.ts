@@ -10,7 +10,7 @@ const ACRONYMS = new Set(['SMS', 'POS', 'PRC', 'ID', 'API', 'PHI', 'DCC', 'SSE',
 
 const STAFF_CATEGORY_LABELS: Record<string, string> = {
     clinic_owner: 'Owner',
-    org_owner: 'Org Owner',
+    org_owner: 'Owner',
     dental_assistant: 'Dental Assistant',
     receptionist: 'Reception',
     reception: 'Reception',
@@ -24,7 +24,7 @@ const STAFF_CATEGORY_LABELS: Record<string, string> = {
 };
 
 const ROLE_LABELS: Record<string, string> = {
-    org_owner: 'Org Owner',
+    org_owner: 'Owner',
     clinic_owner: 'Owner',
     owner: 'Owner',
     admin: 'Clinic Admin',

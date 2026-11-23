@@ -816,15 +816,35 @@ export default function RegistryShell({
 
     const activeProfileName = selectedLiveProfile?.full_name_formatted ?? selectedSyntheticPatient?.fullNameFormatted ?? 'Patient';
 
-    const directoryTabs: Array<{ id: AssignmentTab; label: string; count: number | undefined }> = useMemo(() => {
-        const list: Array<{ id: AssignmentTab; label: string; count: number | undefined }> = [
-            { id: 'all', label: 'All Patients', count: tabCounts?.all },
+    const directoryTabs: Array<{ id: AssignmentTab; label: React.ReactNode; count: number | undefined; ariaLabel?: string }> = useMemo(() => {
+        const list: Array<{ id: AssignmentTab; label: React.ReactNode; count: number | undefined; ariaLabel?: string }> = [
+            { id: 'all', label: 'All', count: tabCounts?.all, ariaLabel: 'All' },
         ];
         if (effectiveRole === 'doctor') {
-            list.push({ id: 'my_patients', label: 'My Patients', count: tabCounts?.my_patients });
+            list.push({ id: 'my_patients', label: 'My Patients', count: tabCounts?.my_patients, ariaLabel: 'My Patients' });
         }
-        list.push({ id: 'assigned', label: 'Assigned', count: tabCounts?.assigned });
-        list.push({ id: 'unassigned', label: 'Unassigned', count: tabCounts?.unassigned });
+        list.push({
+            id: 'assigned',
+            label: (
+                <>
+                    <span className="sm:hidden">Assign</span>
+                    <span className="hidden sm:inline">Assigned</span>
+                </>
+            ),
+            count: tabCounts?.assigned,
+            ariaLabel: 'Assigned',
+        });
+        list.push({
+            id: 'unassigned',
+            label: (
+                <>
+                    <span className="sm:hidden">Unassign</span>
+                    <span className="hidden sm:inline">Unassigned</span>
+                </>
+            ),
+            count: tabCounts?.unassigned,
+            ariaLabel: 'Unassigned',
+        });
         return list;
     }, [effectiveRole, tabCounts]);
 
@@ -834,6 +854,7 @@ export default function RegistryShell({
             key: tab.id,
             label: tab.label,
             count: tab.count,
+            ariaLabel: tab.ariaLabel,
             active: assignmentTab === tab.id,
             testId: `directory-tab-${tab.id}`,
             onClick: () => {
@@ -869,16 +890,16 @@ export default function RegistryShell({
     }, [isLiveMode, eligibleDoctors, doctorFilterId, assignmentTab]);
 
     const registryActionButtons = useMemo(() => (
-        <>
+        <div className="grid grid-cols-2 gap-2 w-full sm:flex sm:w-auto sm:items-center">
             {isLiveMode && (
                 <button
                     type="button"
                     data-testid="open-master-activity-feed-button"
                     onClick={() => setIsActivityModalOpen(true)}
-                    className="inline-flex min-h-[44px] sm:min-h-9 items-center gap-1.5 rounded-full border border-[#354a78] bg-white px-3.5 py-1.5 text-xs font-bold text-[#354a78] hover:bg-slate-50 transition shadow-2xs cursor-pointer whitespace-nowrap"
+                    className="inline-flex min-h-[44px] sm:min-h-9 items-center justify-center gap-1.5 rounded-full border border-[#354a78] bg-white px-3 py-1.5 text-xs font-bold text-[#354a78] hover:bg-slate-50 transition shadow-2xs cursor-pointer whitespace-nowrap w-full sm:w-auto"
                 >
-                    <i className="bi bi-clock-history" />
-                    <span>All Activity Logs</span>
+                    <i className="bi bi-clock-history shrink-0" />
+                    <span className="truncate">All Activity Logs</span>
                 </button>
             )}
 
@@ -892,13 +913,13 @@ export default function RegistryShell({
                     setRegistrationModalOpen(true);
                 }}
                 data-testid="add-patient-button"
-                className="inline-flex min-h-[44px] sm:min-h-9 items-center gap-1.5 rounded-full bg-[#354a78] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#122a50] transition shadow-xs disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
+                className={`inline-flex min-h-[44px] sm:min-h-9 items-center justify-center gap-1.5 rounded-full bg-[#354a78] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#122a50] transition shadow-xs disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap w-full sm:w-auto ${!isLiveMode ? 'col-span-2 sm:col-span-1' : ''}`}
             >
                 <span data-testid="btn-register-patient" className="sr-only">Register Patient</span>
-                <i className="bi bi-person-plus-fill" />
-                <span>Patient Registration</span>
+                <i className="bi bi-person-plus-fill shrink-0" />
+                <span className="truncate">Patient Registration</span>
             </button>
-        </>
+        </div>
     ), [isLiveMode, canCreatePatient, clearErrors]);
 
     const patientColumns: DataTableColumn<TablePatientRow>[] = [
@@ -1360,6 +1381,7 @@ export default function RegistryShell({
                                 filters={doctorToolbarFilters}
                                 filterBadges={directoryFilterBadges}
                                 actions={registryActionButtons}
+                                showMobileMore={false}
                                 hasActiveFilters={
                                     searchQuery !== '' || doctorFilterId !== '' || assignmentTab !== 'all'
                                 }
@@ -1503,6 +1525,7 @@ export default function RegistryShell({
                                         filters={doctorToolbarFilters}
                                         filterBadges={directoryFilterBadges}
                                         actions={registryActionButtons}
+                                        showMobileMore={false}
                                         hasActiveFilters={
                                             searchQuery !== '' || doctorFilterId !== '' || assignmentTab !== 'all'
                                         }

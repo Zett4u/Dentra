@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Link } from '@inertiajs/react';
 import type { EligibleDoctorOption, PatientProfileRecord, PatientRegistryPermissions } from '@/types/inertia';
 import { StatusBadge } from '@/Components/ui/StatusBadge';
+import { formatPatientDisplayName } from '@/lib/formatPatientName';
 
 export interface PersistentPatientHeaderProps {
     patient: PatientProfileRecord & {
@@ -43,41 +44,60 @@ export const PersistentPatientHeader: React.FC<PersistentPatientHeaderProps> = (
     const hasOpenVisit = Boolean(patient.has_open_visit || inChairEncounter || (patient.latest_visit_id && patient.encounters?.[0]?.status === 'in_progress'));
     const openVisitId = patient.active_visit_id || inChairEncounter?.id || (hasOpenVisit ? patient.latest_visit_id : null);
 
+    // Responsive name formatting (Last name, First Initial if long or truncate with ...)
+    const nameInfo = formatPatientDisplayName(
+        patient.full_name_formatted,
+        patient.first_name,
+        patient.last_name,
+        patient.suffix,
+        18
+    );
+
     return (
         <div className="bg-white border-b border-slate-200 shadow-xs mb-6 rounded-2xl overflow-hidden" data-testid="persistent-patient-header">
-            {/* Top Toolbar */}
-            <div className="flex items-center justify-between px-4 sm:px-5 py-2.5 bg-slate-50 border-b border-slate-100 text-xs">
-                <div className="flex items-center gap-2">
-                    <Link
-                        href="/app/patients"
-                        data-testid="btn-back-to-directory"
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-bold text-xs text-slate-700 hover:text-slate-900 hover:bg-slate-50 transition shadow-2xs"
-                    >
-                        <i className="bi bi-arrow-left text-xs" aria-hidden="true" />
-                        <span>Back</span>
-                    </Link>
-                </div>
-            </div>
-
             {/* Main Header Banner */}
             <div className="p-4 sm:p-6">
                 <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 sm:gap-6">
-                    {/* Patient Core Identity (Clean text-first, no initials avatar) */}
+                    {/* Patient Core Identity (Clean text-first, Back button adjacent to name) */}
                     <div className="flex-1 min-w-0 space-y-2">
-                        <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
-                            <h1 className="text-xl sm:text-2xl font-black text-[#122a50] tracking-tight leading-tight m-0">
-                                {patient.full_name_formatted}
-                            </h1>
-                            <StatusBadge
-                                status={patient.status === 'active' ? 'active' : patient.status === 'archived' ? 'archived' : 'pending'}
+                        <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-wrap sm:flex-nowrap">
+                            <Link
+                                href="/app/patients"
+                                data-testid="btn-back-to-directory"
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 font-bold text-xs text-slate-700 hover:text-slate-900 transition shadow-2xs shrink-0 cursor-pointer active:scale-95"
+                                title="Back to Patient Directory"
                             >
-                                {patient.status.toUpperCase()}
-                            </StatusBadge>
-                            {patient.is_pediatric && (
-                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-100 text-amber-800 border border-amber-200">
-                                    Pediatric
-                                </span>
-                            )}
+                                <i className="bi bi-arrow-left text-xs" aria-hidden="true" />
+                                <span>Back</span>
+                            </Link>
+
+                            <h1
+                                className="text-lg sm:text-2xl font-black text-[#122a50] tracking-tight leading-tight m-0 truncate min-w-0"
+                                title={nameInfo.full}
+                                data-testid="patient-profile-name"
+                            >
+                                {nameInfo.isLong ? (
+                                    <>
+                                        <span className="sm:hidden">{nameInfo.short}</span>
+                                        <span className="hidden sm:inline">{nameInfo.full}</span>
+                                    </>
+                                ) : (
+                                    nameInfo.full
+                                )}
+                            </h1>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                                <StatusBadge
+                                    status={patient.status === 'active' ? 'active' : patient.status === 'archived' ? 'archived' : 'pending'}
+                                >
+                                    {patient.status.toUpperCase()}
+                                </StatusBadge>
+                                {patient.is_pediatric && (
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-100 text-amber-800 border border-amber-200">
+                                        Pediatric
+                                    </span>
+                                )}
+                            </div>
                         </div>
 
                         {/* Demographics row */}

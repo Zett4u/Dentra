@@ -259,6 +259,7 @@ html {
 
 /* Hide native scrollbar chrome while preserving wheel/touch/keyboard scrolling */
 .dentra-scrollbar-hidden,
+.no-scrollbar,
 #clinic-sidebar-nav,
 #clinic-sidebar-nav *,
 nav[aria-label="Primary navigation"],
@@ -268,6 +269,7 @@ nav[aria-label="Primary navigation"] * {
 }
 
 .dentra-scrollbar-hidden::-webkit-scrollbar,
+.no-scrollbar::-webkit-scrollbar,
 #clinic-sidebar-nav::-webkit-scrollbar,
 #clinic-sidebar-nav *::-webkit-scrollbar,
 nav[aria-label="Primary navigation"]::-webkit-scrollbar,

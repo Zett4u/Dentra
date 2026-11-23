@@ -416,9 +416,9 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
     const canSeeAdmin = serverModules
         ? serverModules.admin
         : Boolean(isAdmin || userCaps['users.manage'] || userCaps['branches.manage'] || userCaps['settings.manage'] || userCaps['data.export']);
-    const canSeeAudit = serverModules
-        ? serverModules.audit
-        : Boolean(isAdmin || userCaps['settings.manage']);
+    const canSeeAudit = serverModules?.audit !== undefined
+        ? Boolean(serverModules.audit)
+        : Boolean(resolvedTenant);
     const isTenantWideAdminRole = ['org_owner', 'admin'].includes(effectiveRole);
     // Package + service fee catalog MANAGEMENT is a Clinic Administrator-only console. Patient-facing package
     // information (enrollment/balances) is governed separately by the `packages` module and is NOT affected.
@@ -490,6 +490,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
     ];
 
     const isAllInOneAdmin = Boolean(isAdmin && isSoloMode);
+    const isTeamBasedAdmin = Boolean(isAdmin && !isSoloMode);
 
     const patientAndBillingItems: SidebarNavItem[] = [
         ...(canSeePatients ? [{ id: 'patient-records', label: 'Patient Records', href: '/app/patients', icon: 'bi-person-vcard', active: activeSection === 'patients', implemented: true }] : []),
@@ -498,6 +499,19 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
     ];
 
     const adminItems: SidebarNavItem[] = [
+        ...(canSeeDashboard && isTeamBasedAdmin
+            ? [
+                {
+                    id: 'home',
+                    label: 'Home',
+                    href: '/app/home',
+                    icon: 'bi-house-door',
+                    active: activeSection === 'home',
+                    implemented: true,
+                    mobileOnly: true,
+                },
+            ]
+            : []),
         ...(canSeeAdmin
             ? [
                 ...(canSeeDashboard
@@ -652,7 +666,6 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
     // In Team-Based mode, administrators focus strictly on administration;
     // Clinical Operations and Records are omitted for administrators (role-based separation).
     // In Solo Practice / All-in-One mode, administrators handle clinical operations and administration.
-    const isTeamBasedAdmin = Boolean(isAdmin && !isSoloMode);
 
     const sections: SidebarNavSection[] = isPlatformOperator
         ? [
@@ -666,7 +679,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
         : [
             ...(clinicalItems.length > 0 ? [{ label: 'Clinical Operations', items: clinicalItems }] : []),
             ...(patientAndBillingItems.length > 0 ? [{ label: patientSectionLabel, items: patientAndBillingItems }] : []),
-            ...(adminItems.length > 0 ? [{ label: 'Administration', items: adminItems }] : []),
+            ...(adminItems.length > 0 ? [{ label: canSeeAdmin ? 'Administration' : 'Governance & Audit', items: adminItems }] : []),
         ];
 
     const capabilityPills = useMemo(() => {

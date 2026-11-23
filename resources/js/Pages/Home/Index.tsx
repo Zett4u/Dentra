@@ -1,10 +1,20 @@
 import { useEffect, useMemo, useState } from 'react';
+import axios from 'axios';
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import { AppShellLayout } from '@/Layouts/AppShellLayout';
 import { PageTransition, TapScale } from '@/Components/mobile/MotionPrimitives';
 import { formatRoleLabel } from '@/lib/roleLabels';
 import { resolveWorkspaceRoute } from '@/lib/mobileNav';
 import { SubscriptionBadge } from '@/Components/ui/SubscriptionBadge';
+import { HomeAppBar } from '@/Components/Home/HomeAppBar';
+import { DoctorHomeView } from '@/Components/Home/DoctorHomeView';
+import { ReceptionistHomeView } from '@/Components/Home/ReceptionistHomeView';
+import { AdminHomeView } from '@/Components/Home/AdminHomeView';
+import type {
+    DoctorExperienceData,
+    ReceptionistExperienceData,
+    AdminExperienceData,
+} from '@/Components/Home/types';
 import type { SharedInertiaProps } from '@/types/inertia';
 
 export interface GreetingContext {
@@ -66,6 +76,9 @@ export interface HomeData {
     upcomingAppointments: UpcomingAppointmentItem[];
     reminders: HomeReminderItem[];
     recentActivity: RecentActivityItem[];
+    doctorExperience?: DoctorExperienceData | null;
+    receptionistExperience?: ReceptionistExperienceData | null;
+    adminExperience?: AdminExperienceData | null;
 }
 
 export interface HomePageProps {
@@ -220,6 +233,41 @@ export default function HomeIndex({ homeData }: HomePageProps) {
     const reminders = homeData?.reminders ?? [];
     const recentActivity = homeData?.recentActivity ?? [];
 
+    const initialMode = homeData?.adminExperience?.activeMode ?? 'all_in_one';
+    const [adminMode, setAdminMode] = useState<'all_in_one' | 'team_based'>(initialMode);
+
+    useEffect(() => {
+        if (homeData?.adminExperience?.activeMode) {
+            setAdminMode(homeData.adminExperience.activeMode);
+        }
+    }, [homeData?.adminExperience?.activeMode]);
+
+    const handleModeChange = async (nextMode: 'all_in_one' | 'team_based') => {
+        setAdminMode(nextMode);
+        const targetOpsMode = nextMode === 'all_in_one' ? 'solo_practice' : 'team_based';
+        try {
+            await axios.post('/app/foundation/preferences', {
+                operations_mode: targetOpsMode,
+            });
+        } catch {
+            // Fallback for tests or disconnected mode
+        }
+        router.visit('/app/home', {
+            data: { admin_mode: nextMode },
+            preserveScroll: true,
+        });
+    };
+
+    const handleBranchChange = (nextBranchId: number) => {
+        router.post(
+            '/app/context/switch-branch',
+            { branch_id: nextBranchId },
+            {
+                preserveScroll: true,
+            }
+        );
+    };
+
     const timeGreeting = useMemo(() => {
         const hour = new Date().getHours();
         if (hour < 12) return 'Good morning';
@@ -234,6 +282,7 @@ export default function HomeIndex({ homeData }: HomePageProps) {
     const activeBranchName = greetingContext?.branchName || branch?.name || 'Main Branch';
 
     const role = rawRole.toLowerCase();
+    const isDentalAssistant = effectiveAccess?.staff_category === 'dental_assistant';
     const isAdmin = Boolean(effectiveAccess?.is_admin) || ['org_owner', 'admin', 'branch_admin'].includes(role);
     const serverModules = effectiveAccess?.modules;
 
@@ -338,59 +387,48 @@ export default function HomeIndex({ homeData }: HomePageProps) {
             <Head title="Home — DENTRA V2" />
 
             <PageTransition>
-                <div data-testid="mobile-home-page" className="space-y-5 sm:space-y-6 pb-10">
-                    {/* Clean Enterprise Greeting & Clinical Context Header */}
-                    <section
-                        aria-label="Clinic Overview"
-                        className="relative overflow-hidden rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xs"
-                    >
-                        <div className="relative z-10 space-y-3">
-                            {/* Date & Role Context Row */}
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                                <span className="text-[11px] font-semibold uppercase tracking-wider text-teal-700">
-                                    {dateDisplay}
-                                </span>
-                                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#122a50]/[0.07] border border-[#122a50]/15 text-[11px] font-semibold text-[#122a50]">
-                                    <i className="bi bi-shield-check text-[#0d9488] text-[10px]" aria-hidden="true" />
-                                    <span>{roleLabel}</span>
-                                </span>
-                            </div>
+                <div data-testid="mobile-home-page" className="space-y-5 sm:space-y-6 pb-12">
+                    {/* Compact Native App-Style Top Header Bar */}
+                    <HomeAppBar
+                        clinicName={activeClinicName}
+                        branchName={activeBranchName}
+                        roleLabel={roleLabel}
+                        userGreeting={`${timeGreeting}, ${userFirstName}`}
+                        dateLabel={dateDisplay}
+                    />
 
-                            {/* Greeting, Clinic/Branch Context & Primary Workspace CTA */}
-                            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                                <div className="min-w-0">
-                                    <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-[#122a50] leading-tight break-words">
-                                        {timeGreeting}, {userFirstName}
-                                    </h1>
-                                    <p className="text-xs sm:text-[13px] text-slate-600 mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                                        <i className="bi bi-buildings text-[#0d9488] text-xs shrink-0" aria-hidden="true" />
-                                        <span className="font-semibold text-slate-800">{activeClinicName}</span>
-                                        <span className="text-slate-300" aria-hidden="true">•</span>
-                                        <span className="text-slate-600">{activeBranchName}</span>
-                                    </p>
-                                </div>
-
-                                {isSafeClinicRoute(workspaceHref) && (
-                                    <TapScale className="w-full sm:w-auto shrink-0">
-                                        <Link
-                                            href={workspaceHref}
-                                            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#122a50] hover:bg-[#193868] active:bg-[#0e2238] text-white text-xs sm:text-sm font-semibold shadow-xs transition-colors min-h-[44px] w-full sm:w-auto text-center no-underline"
-                                        >
-                                            <span>Open {workspaceLabel}</span>
-                                            <i className="bi bi-arrow-right text-xs" aria-hidden="true" />
-                                        </Link>
-                                    </TapScale>
-                                )}
-                            </div>
-
-                            {/* Authorized Owner/Admin Subscription Summary (Mobile only; desktop shows compact pill in top header) */}
-                            {subscriptionSummary && (
-                                <div className="md:hidden pt-3 border-t border-slate-200/70">
-                                    <SubscriptionBadge subscription={subscriptionSummary} variant="card" />
-                                </div>
-                            )}
+                    {/* Authorized Owner/Admin Subscription Summary */}
+                    {subscriptionSummary && (
+                        <div className="md:hidden">
+                            <SubscriptionBadge subscription={subscriptionSummary} variant="card" />
                         </div>
-                    </section>
+                    )}
+
+                    {/* 1. Dedicated Doctor Home Experience */}
+                    {role === 'doctor' && homeData?.doctorExperience && (
+                        <DoctorHomeView
+                            data={homeData.doctorExperience}
+                            workspaceUrl={workspaceHref}
+                        />
+                    )}
+
+                    {/* 2. Dedicated Receptionist Home Experience */}
+                    {(role === 'staff' || isDentalAssistant) && homeData?.receptionistExperience && (
+                        <ReceptionistHomeView
+                            data={homeData.receptionistExperience}
+                            receptionUrl={workspaceHref}
+                        />
+                    )}
+
+                    {/* 3 & 4. Dedicated Administrator Home Experience (All-in-One and Team-Based Modes) */}
+                    {isAdmin && homeData?.adminExperience && (
+                        <AdminHomeView
+                            data={homeData.adminExperience}
+                            mode={adminMode}
+                            onModeChange={handleModeChange}
+                            onBranchChange={handleBranchChange}
+                        />
+                    )}
 
                     {/* Daily Overview Summary KPI Cards */}
                     <section aria-labelledby="home-summary-title" className="space-y-2.5">
@@ -703,7 +741,13 @@ export default function HomeIndex({ homeData }: HomePageProps) {
                                 <h2 id="home-activity-title" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                                     Recent Activity
                                 </h2>
-                                <span className="text-[11px] text-slate-400 font-medium">Audit &amp; Queue Trail</span>
+                                <Link
+                                    href="/app/audit-logs"
+                                    className="text-[11px] font-bold text-teal-700 hover:text-teal-900 transition no-underline flex items-center gap-1"
+                                >
+                                    <span>Full Audit Trail</span>
+                                    <span aria-hidden="true">&rarr;</span>
+                                </Link>
                             </div>
 
                             {recentActivity.length === 0 ? (

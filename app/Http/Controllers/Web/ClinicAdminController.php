@@ -44,6 +44,10 @@ class ClinicAdminController extends Controller
             return redirect()->route('app.platform.index');
         }
 
+        if (FrontendFoundationController::isMobileDevice($request)) {
+            return redirect()->route('app.home');
+        }
+
         $requestedTab = strtolower(trim((string) $request->query('tab', '')));
         if ($requestedTab !== '' && isset(self::LEGACY_TAB_REDIRECTS[$requestedTab])) {
             return redirect()->route(self::LEGACY_TAB_REDIRECTS[$requestedTab]);

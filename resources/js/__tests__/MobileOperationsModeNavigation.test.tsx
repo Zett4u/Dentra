@@ -96,7 +96,7 @@ describe('Mobile Operations Mode & Admin Overview Navigation Suite', () => {
 
             expect(tabs).toHaveLength(5);
             expect(tabs.map((t) => t.id)).toEqual(['home', 'workforce', 'reports', 'branch', 'more']);
-            expect(tabs[0]?.href).toBe('/app/admin');
+            expect(tabs[0]?.href).toBe('/app/home');
             expect(tabs[0]?.label).toBe('Home');
             expect(tabs[1]?.href).toBe('/app/admin/workforce');
             expect(tabs[1]?.label).toBe('Workforce');
@@ -154,8 +154,8 @@ describe('Mobile Operations Mode & Admin Overview Navigation Suite', () => {
 
             expect(tabs).toHaveLength(5);
             expect(tabs.map((t) => t.id)).toEqual(['home', 'calendar', 'workspace', 'patients', 'more']);
-            // Home opens Admin Overview
-            expect(tabs[0]?.href).toBe('/app/admin');
+            // Home opens Admin Mobile Home
+            expect(tabs[0]?.href).toBe('/app/home');
             expect(tabs[1]?.href).toBe('/app/calendar');
             // Workspace opens DCC for solo practitioner admin
             expect(tabs[2]?.href).toBe('/app/dcc');
@@ -215,7 +215,7 @@ describe('Mobile Operations Mode & Admin Overview Navigation Suite', () => {
             });
 
             expect(tabs).toHaveLength(5);
-            expect(tabs[0]?.href).toBe('/app/admin');
+            expect(tabs[0]?.href).toBe('/app/home');
             expect(tabs[2]?.href).toBe('/app/dcc');
         });
     });
@@ -378,6 +378,21 @@ describe('Mobile Operations Mode & Admin Overview Navigation Suite', () => {
             const allItems = sections.flatMap((s) => s.items);
             expect(allItems.find((i) => i.id === 'admin-doctors')).toBeUndefined();
             expect(allItems.find((i) => i.id === 'admin-schedules')).toBeUndefined();
+        });
+
+        it('Non-admin accounts (Doctor, Receptionist/Staff) receive Audit Logs in their More menu', () => {
+            const sections = resolveMoreMenuSections({
+                user: doctorUser,
+                tenant: tenantBase,
+                branch: branchBase,
+                role: 'doctor',
+                effectiveAccess: { is_admin: false, modules: { follow_up: true, billing: true, audit: true } } as any,
+            });
+
+            const allItems = sections.flatMap((s) => s.items);
+            expect(allItems.some((i) => i.id === 'audit-logs')).toBe(true);
+            const auditItem = allItems.find((i) => i.id === 'audit-logs');
+            expect(auditItem?.href).toBe('/app/audit-logs');
         });
     });
 });

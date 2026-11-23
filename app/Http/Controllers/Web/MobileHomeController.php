@@ -10,7 +10,11 @@ use App\Http\Controllers\Controller;
 use App\Models\Appointment;
 use App\Models\AppointmentStatusHistory;
 use App\Models\Branch;
+use App\Models\BranchMembership;
 use App\Models\ClinicalFollowUp;
+use App\Models\DentistProfile;
+use App\Models\Invoice;
+use App\Models\Patient;
 use App\Models\PatientVisit;
 use App\Models\PaymentTransaction;
 use App\Models\QueueTicket;
@@ -71,6 +75,7 @@ class MobileHomeController extends Controller
         $today = $nowLocal->toDateString();
         $todayStartUtc = $nowLocal->startOfDay()->utc();
         $todayEndUtc = $nowLocal->endOfDay()->utc();
+        $monthStartUtc = $nowLocal->startOfMonth()->utc();
 
         $isDentalAssistant = ($role === 'staff' && ($membership?->staff_category ?? '') === 'dental_assistant');
         $isAdmin = $tenantContext->isAdmin() || in_array($role, ['org_owner', 'admin', 'branch_admin'], true);
@@ -572,6 +577,331 @@ class MobileHomeController extends Controller
             })->values()->all();
         }
 
+        // ---------------------------------------------------------------------
+        // Role-Specific Native Experiences (Doctor, Receptionist, Admin)
+        // ---------------------------------------------------------------------
+        $doctorExperience = null;
+        if ($role === 'doctor' || ($isAdmin && $isVerifiedDoctor)) {
+            $activeVisits = PatientVisit::where('tenant_id', $tenantId)
+                ->where('branch_id', $branchId)
+                ->whereIn('status', ['open', 'checked_in', 'in_progress'])
+                ->where(function ($q) use ($user) {
+                    $q->where('treating_doctor_id', $user->id)
+                        ->orWhere('doctor_id', $user->id);
+                })
+                ->with(['patient:id,tenant_id,chart_number,first_name,middle_name,last_name,suffix,gender,dob,medical_alerts_ciphertext'])
+                ->orderByDesc('started_at')
+                ->limit(5)
+                ->get();
+
+            $activeEncounters = $activeVisits->map(function (PatientVisit $v) {
+                return [
+                    'id' => (int) $v->id,
+                    'patient_id' => (int) $v->patient_id,
+                    'patient_name' => $v->patient ? $v->patient->full_name : 'Patient',
+                    'chart_number' => (string) ($v->patient?->chart_number ?? ''),
+                    'status' => (string) $v->status,
+                    'visit_type' => (string) ($v->visit_type ?: 'General Consultation'),
+                    'chief_complaint' => (string) ($v->chief_complaint ?: 'Routine dental exam & assessment'),
+                    'started_at' => $v->started_at ? $v->started_at->toIso8601String() : null,
+                    'has_medical_alerts' => ! empty($v->patient?->medical_alerts_ciphertext),
+                    'workspace_url' => route('app.dcc.index'),
+                ];
+            })->values()->all();
+
+            $todayDocAppts = Appointment::where('tenant_id', $tenantId)
+                ->where('branch_id', $branchId)
+                ->where('appointment_day', $today)
+                ->where('dentist_user_id', $user->id)
+                ->whereNotIn('status', ['cancelled', 'no_show'])
+                ->with(['patient:id,tenant_id,chart_number,first_name,middle_name,last_name,suffix,medical_alerts_ciphertext'])
+                ->orderBy('scheduled_start_at')
+                ->limit(10)
+                ->get();
+
+            $doctorAppointments = $todayDocAppts->map(function (Appointment $appt) {
+                $timeLabel = $appt->scheduling_type === 'open_time'
+                    ? 'Open Time'
+                    : ($appt->scheduled_start_at ? $appt->scheduled_start_at->format('h:i A') : 'Flexible');
+
+                return [
+                    'id' => (int) $appt->id,
+                    'patient_id' => (int) $appt->patient_id,
+                    'patient_name' => $appt->patient ? $appt->patient->full_name : 'Patient',
+                    'chart_number' => (string) ($appt->patient?->chart_number ?? ''),
+                    'status' => (string) $appt->status,
+                    'time_label' => $timeLabel,
+                    'scheduling_type' => (string) $appt->scheduling_type,
+                    'has_medical_alerts' => ! empty($appt->patient?->medical_alerts_ciphertext),
+                    'workspace_url' => route('app.dcc.index'),
+                ];
+            })->values()->all();
+
+            $docFollowUps = ClinicalFollowUp::where('tenant_id', $tenantId)
+                ->where('branch_id', $branchId)
+                ->where('responsible_user_id', $user->id)
+                ->whereNotIn('status', ['completed', 'cancelled'])
+                ->with('patient:id,tenant_id,chart_number,first_name,last_name')
+                ->orderBy('recommended_due_date')
+                ->limit(5)
+                ->get()
+                ->map(function (ClinicalFollowUp $cfu) {
+                    return [
+                        'id' => (int) $cfu->id,
+                        'patient_id' => (int) $cfu->patient_id,
+                        'patient_name' => $cfu->patient ? $cfu->patient->full_name : 'Patient',
+                        'chart_number' => (string) ($cfu->patient?->chart_number ?? ''),
+                        'type' => (string) ($cfu->followup_type ?? 'routine'),
+                        'status' => (string) $cfu->status,
+                        'due_date' => (string) ($cfu->recommended_due_date ?? ''),
+                    ];
+                })->values()->all();
+
+            $alertsCount = $todayDocAppts->filter(fn ($a) => ! empty($a->patient?->medical_alerts_ciphertext))->count()
+                + $activeVisits->filter(fn ($v) => ! empty($v->patient?->medical_alerts_ciphertext))->count();
+
+            $doctorExperience = [
+                'clinicalActivity' => [
+                    'openEncounters' => $openVisitsCount ?? 0,
+                    'todayAppointments' => $myApptsCount ?? 0,
+                    'activeQueue' => $myQueueCount ?? 0,
+                    'pendingConfirmations' => $pendingConfirmCount ?? 0,
+                    'alertsCount' => $alertsCount,
+                ],
+                'activeEncounters' => $activeEncounters,
+                'todayAppointments' => $doctorAppointments,
+                'clinicalTasks' => [
+                    'openVisitsWithoutNotes' => $openVisitsCount ?? 0,
+                    'pendingConfirmations' => $pendingConfirmCount ?? 0,
+                    'isVerifiedDoctor' => $isVerifiedDoctor,
+                ],
+                'followUpResponsibilities' => $docFollowUps,
+            ];
+        }
+
+        $receptionistExperience = null;
+        if ($role === 'staff' || $isDentalAssistant || $isAdmin) {
+            $branchAppts = Appointment::where('tenant_id', $tenantId)
+                ->where('branch_id', $branchId)
+                ->where('appointment_day', $today)
+                ->get(['id', 'status', 'dentist_user_id']);
+
+            $todayTickets = QueueTicket::where('tenant_id', $tenantId)
+                ->where('branch_id', $branchId)
+                ->where('queue_date', $today)
+                ->with([
+                    'patient:id,tenant_id,chart_number,first_name,last_name',
+                    'dentist:id,first_name,last_name',
+                ])
+                ->orderByDesc('created_at')
+                ->limit(15)
+                ->get();
+
+            $waitingTickets = $todayTickets->where('status', 'waiting')->map(function (QueueTicket $t) use ($nowLocal) {
+                $checkIn = $t->check_in_time ?? $t->created_at;
+                $waitMinutes = $checkIn ? max(0, (int) $nowLocal->diffInMinutes($checkIn)) : 0;
+
+                return [
+                    'id' => (int) $t->id,
+                    'queue_code' => (string) ($t->queue_code ?: $t->queue_number),
+                    'patient_id' => (int) $t->patient_id,
+                    'patient_name' => $t->patient ? $t->patient->full_name : 'Patient',
+                    'chart_number' => (string) ($t->patient?->chart_number ?? ''),
+                    'wait_minutes' => $waitMinutes,
+                    'doctor_name' => $t->dentist ? User::formatDoctorName($t->dentist, 'First Available') : 'First Available Doctor',
+                    'is_walk_in' => (bool) $t->is_walk_in,
+                    'status' => (string) $t->status,
+                ];
+            })->values()->all();
+
+            $arrivalsList = $todayTickets->map(function (QueueTicket $t) use ($timezone) {
+                return [
+                    'id' => (int) $t->id,
+                    'queue_code' => (string) ($t->queue_code ?: $t->queue_number),
+                    'patient_id' => (int) $t->patient_id,
+                    'patient_name' => $t->patient ? $t->patient->full_name : 'Patient',
+                    'chart_number' => (string) ($t->patient?->chart_number ?? ''),
+                    'status' => (string) $t->status,
+                    'is_walk_in' => (bool) $t->is_walk_in,
+                    'check_in_time' => \App\Support\ClinicTimezone::formatInstant($t->check_in_time ?? $t->created_at, 'h:i A', $timezone) ?? 'Today',
+                    'doctor_name' => $t->dentist ? User::formatDoctorName($t->dentist, 'Unassigned') : 'Unassigned',
+                ];
+            })->values()->all();
+
+            $receptionistExperience = [
+                'appointmentOverview' => [
+                    'totalToday' => $branchAppts->count(),
+                    'confirmed' => $branchAppts->where('status', 'confirmed')->count(),
+                    'waiting' => $todayTickets->where('status', 'waiting')->count(),
+                    'inConsultation' => $todayTickets->where('status', 'current')->count(),
+                    'completed' => $branchAppts->where('status', 'completed')->count(),
+                    'walkIns' => $todayWalkInsCount ?? 0,
+                ],
+                'waitingPatients' => $waitingTickets,
+                'patientArrivals' => $arrivalsList,
+                'schedulingTasks' => [
+                    'pendingConfirmations' => $pendingConfirmCount ?? 0,
+                    'unassignedWalkIns' => $todayTickets->where('status', 'waiting')->whereNull('dentist_user_id')->count(),
+                ],
+                'quickLookupUrl' => route('app.patients.index'),
+                'receptionWorkspaceUrl' => route('app.staff.dashboard'),
+            ];
+        }
+
+        $adminExperience = null;
+        if ($isAdmin) {
+            $requestedMode = strtolower(trim((string) $request->query('admin_mode', '')));
+            if (! in_array($requestedMode, ['all_in_one', 'team_based'], true)) {
+                $requestedMode = ($tenantContext->getOperationsMode() === 'solo_practice' || $branch?->operations_mode === 'solo_practice')
+                    ? 'all_in_one'
+                    : 'team_based';
+            }
+
+            // All-in-One Data (Organization-wide across all branches)
+            $allBranches = Branch::where('tenant_id', $tenantId)->get(['id', 'name', 'operations_mode']);
+            $allApptsToday = Appointment::where('tenant_id', $tenantId)
+                ->where('appointment_day', $today)
+                ->get(['id', 'status', 'branch_id']);
+
+            $allPatientsCount = Patient::where('tenant_id', $tenantId)->count();
+            $newPatientsThisMonth = Patient::where('tenant_id', $tenantId)
+                ->where('created_at', '>=', $monthStartUtc)
+                ->count();
+            $allVisitsToday = PatientVisit::where('tenant_id', $tenantId)
+                ->whereBetween('started_at', [$todayStartUtc, $todayEndUtc])
+                ->count();
+
+            $allMemberships = TenantMembership::where('tenant_id', $tenantId)
+                ->where('status', 'active')
+                ->get(['id', 'user_id', 'role']);
+            $verifiedDentistsCount = DentistProfile::where('tenant_id', $tenantId)->whereNotNull('verified_at')->count();
+
+            $allTodayCollected = (float) PaymentTransaction::where('tenant_id', $tenantId)
+                ->where('action', 'payment')
+                ->whereBetween('recorded_at', [$todayStartUtc, $todayEndUtc])
+                ->whereHas('invoice', fn ($q) => $q->where('invoice_status', '!=', 'void'))
+                ->sum('amount');
+
+            $allPendingInvoices = Invoice::where('tenant_id', $tenantId)
+                ->whereIn('invoice_status', ['issued', 'partially_paid'])
+                ->count();
+
+            $pendingInvitations = WorkforceInvitation::where('tenant_id', $tenantId)
+                ->whereNull('accepted_at')
+                ->whereNull('revoked_at')
+                ->where('expires_at', '>', now())
+                ->count();
+
+            $allPendingConfirmations = Appointment::where('tenant_id', $tenantId)
+                ->where('appointment_day', '>=', $today)
+                ->whereIn('status', ['pending_confirmation', 'needs_reschedule'])
+                ->count();
+
+            $allOverdueFollowUps = ClinicalFollowUp::where('tenant_id', $tenantId)
+                ->where('recommended_due_date', '<=', $today)
+                ->whereNotIn('status', ['completed', 'cancelled'])
+                ->count();
+
+            // Team-Based Data (Active Branch Scoped)
+            $branchApptsToday = $allApptsToday->where('branch_id', $branchId);
+            $branchTicketsToday = QueueTicket::where('tenant_id', $tenantId)
+                ->where('branch_id', $branchId)
+                ->where('queue_date', $today)
+                ->get(['id', 'status', 'dentist_user_id']);
+
+            $branchStaffMemberships = BranchMembership::where('tenant_id', $tenantId)
+                ->where('branch_id', $branchId)
+                ->where('status', 'active')
+                ->get(['id', 'user_id', 'role']);
+
+            $branchDoctors = User::whereIn('id', $branchStaffMemberships->where('role', 'doctor')->pluck('user_id'))
+                ->get(['id', 'first_name', 'last_name']);
+
+            $doctorStatuses = [];
+            foreach ($branchDoctors as $doc) {
+                $docActiveTickets = $branchTicketsToday->where('dentist_user_id', $doc->id);
+                $isServing = $docActiveTickets->where('status', 'current')->isNotEmpty();
+                $waiting = $docActiveTickets->where('status', 'waiting')->count();
+                $doctorStatuses[] = [
+                    'id' => (int) $doc->id,
+                    'name' => User::formatDoctorName($doc, 'Dr. Clinician'),
+                    'status' => $isServing ? 'In Chair' : 'Available',
+                    'waiting_count' => $waiting,
+                ];
+            }
+
+            $adminExperience = [
+                'activeMode' => $requestedMode,
+                'availableModes' => ['all_in_one', 'team_based'],
+                'allInOne' => [
+                    'clinicName' => $tenantContext->getTenantName(),
+                    'totalBranches' => $allBranches->count(),
+                    'appointments' => [
+                        'totalToday' => $allApptsToday->count(),
+                        'confirmed' => $allApptsToday->where('status', 'confirmed')->count(),
+                        'inClinic' => $allApptsToday->whereIn('status', ['checked_in', 'seated'])->count(),
+                        'completed' => $allApptsToday->where('status', 'completed')->count(),
+                        'cancelled' => $allApptsToday->whereIn('status', ['cancelled', 'no_show'])->count(),
+                    ],
+                    'patientActivity' => [
+                        'totalActivePatients' => $allPatientsCount,
+                        'newThisMonth' => $newPatientsThisMonth,
+                        'visitsToday' => $allVisitsToday,
+                    ],
+                    'staffActivity' => [
+                        'totalWorkforce' => $allMemberships->count(),
+                        'verifiedDoctors' => $verifiedDentistsCount,
+                        'activeBranches' => $allBranches->count(),
+                    ],
+                    'financialOverview' => [
+                        'todayCollected' => round($allTodayCollected, 2),
+                        'formattedTodayCollected' => '₱'.number_format($allTodayCollected, 2),
+                        'pendingInvoices' => $allPendingInvoices,
+                        'currency' => 'PHP',
+                    ],
+                    'operationalTasks' => [
+                        'pendingInvitations' => $pendingInvitations,
+                        'pendingConfirmations' => $allPendingConfirmations,
+                        'overdueFollowUps' => $allOverdueFollowUps,
+                    ],
+                    'followUpWorkload' => [
+                        'overdueFollowUps' => $allOverdueFollowUps,
+                        'pendingConfirmations' => $allPendingConfirmations,
+                    ],
+                ],
+                'teamBased' => [
+                    'activeBranchId' => $branchId,
+                    'activeBranchName' => $branchContext?->getBranchName() ?? ($branch?->name ?? 'Main Branch'),
+                    'branchesList' => $allBranches->map(fn ($b) => ['id' => (int) $b->id, 'name' => (string) $b->name])->values()->all(),
+                    'teamAppointments' => [
+                        'todayTotal' => $branchApptsToday->count(),
+                        'confirmed' => $branchApptsToday->where('status', 'confirmed')->count(),
+                        'waiting' => $branchTicketsToday->where('status', 'waiting')->count(),
+                        'inConsultation' => $branchTicketsToday->where('status', 'current')->count(),
+                        'completed' => $branchApptsToday->where('status', 'completed')->count(),
+                    ],
+                    'staffWorkload' => [
+                        'branchStaffCount' => $branchStaffMemberships->count(),
+                        'activeDoctorsCount' => $branchDoctors->count(),
+                    ],
+                    'patientCoordination' => [
+                        'waitingQueueCount' => $branchTicketsToday->where('status', 'waiting')->count(),
+                        'inConsultationCount' => $branchTicketsToday->where('status', 'current')->count(),
+                        'todayWalkIns' => WalkInIntake::where('tenant_id', $tenantId)->where('branch_id', $branchId)->where('arrival_day', $today)->count(),
+                    ],
+                    'teamResponsibilities' => [
+                        'branchPendingConfirmations' => $branchApptsToday->whereIn('status', ['pending_confirmation', 'needs_reschedule'])->count(),
+                        'branchFollowUps' => ClinicalFollowUp::where('tenant_id', $tenantId)->where('branch_id', $branchId)->where('recommended_due_date', '<=', $today)->whereNotIn('status', ['completed', 'cancelled'])->count(),
+                    ],
+                    'operationalIndicators' => [
+                        'branchCollectedToday' => (float) ($todayCollected ?? 0.0),
+                        'formattedCollectedToday' => '₱'.number_format((float) ($todayCollected ?? 0.0), 2),
+                        'doctorStatuses' => $doctorStatuses,
+                    ],
+                ],
+            ];
+        }
+
         $homeData = [
             'greetingContext' => $greetingContext,
             'summaryCards' => $summaryCards,
@@ -579,6 +909,9 @@ class MobileHomeController extends Controller
             'upcomingAppointments' => $upcomingAppointments,
             'reminders' => $reminders,
             'recentActivity' => $recentActivity,
+            'doctorExperience' => $doctorExperience,
+            'receptionistExperience' => $receptionistExperience,
+            'adminExperience' => $adminExperience,
         ];
 
         return Inertia::render('Home/Index', [
@@ -687,16 +1020,14 @@ class MobileHomeController extends Controller
             ];
         }
 
-        if ($isAdmin || $can('reports.view')) {
-            $practiceItems[] = [
-                'id' => 'audit-logs',
-                'label' => 'Audit Logs',
-                'href' => route('app.audit-logs.index'),
-                'icon' => 'bi-shield-check',
-                'badge' => null,
-                'description' => 'Access logs and compliance trails',
-            ];
-        }
+        $practiceItems[] = [
+            'id' => 'audit-logs',
+            'label' => 'Audit Logs',
+            'href' => route('app.audit-logs.index'),
+            'icon' => 'bi-shield-check',
+            'badge' => null,
+            'description' => 'Access logs and compliance trails',
+        ];
 
         if (! empty($practiceItems)) {
             $sections[] = [

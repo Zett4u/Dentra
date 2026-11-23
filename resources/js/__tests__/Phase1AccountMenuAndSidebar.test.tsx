@@ -93,6 +93,7 @@ describe('Phase 1: Account Menu, Profile Management & Premium Sidebar Suite', ()
                 staff_category: null,
                 timezone: 'Asia/Manila',
                 currency: 'PHP',
+                operations_mode: 'solo_practice',
             },
             branch: {
                 id: 101,
@@ -164,7 +165,7 @@ describe('Phase 1: Account Menu, Profile Management & Premium Sidebar Suite', ()
             expect(nameEl).toHaveTextContent('Zendrick Gango');
 
             const roleBadge = screen.getByTestId('role-context-badge');
-            expect(roleBadge).toHaveTextContent('Org Owner');
+            expect(roleBadge).toHaveTextContent('Owner');
 
             const emailEl = screen.getByTestId('user-menu-email');
             expect(emailEl).toHaveTextContent('zendrick@example.com');

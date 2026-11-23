@@ -43,8 +43,15 @@ export function PatientSectionSelector<T extends string>({
 
     const sectionById = useMemo(() => new Map(sections.map((s) => [s.id, s])), [sections]);
 
-    // Pinned primary tabs: Overview + History by default, or caller-provided pinnedIds
-    const defaultPinned = pinnedIds && pinnedIds.length > 0 ? pinnedIds : (['overview', 'timeline'] as T[]);
+    // Pinned primary tabs: Overview + Workspace by default, or caller-provided pinnedIds
+    const defaultPinned =
+        pinnedIds && pinnedIds.length > 0
+            ? pinnedIds
+            : sectionById.has('ledger' as T)
+            ? (['overview', 'ledger'] as T[])
+            : sectionById.has('clinical' as T)
+            ? (['overview', 'clinical'] as T[])
+            : (['overview', 'timeline'] as T[]);
     const validPinned = defaultPinned.filter((id) => sectionById.has(id));
 
     // Visible tabs in top strip: if activeId is among pinned, show pinned; otherwise show [primaryPinned, activeId]

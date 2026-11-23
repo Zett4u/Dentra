@@ -200,7 +200,7 @@ describe('Stage 9 UI Shell Refinement, Role Labels, Notifications & Subscription
     // =========================================================================
     describe('roleLabels.ts human-readable label mapping', () => {
         it('maps all internal role slugs cleanly with zero raw snake_case output', () => {
-            expect(formatRoleLabel('org_owner')).toBe('Org Owner');
+            expect(formatRoleLabel('org_owner')).toBe('Owner');
             expect(formatRoleLabel('clinic_owner')).toBe('Owner');
             expect(formatRoleLabel('staff')).toBe('Reception');
             expect(formatRoleLabel('doctor')).toBe('Dentist');
@@ -462,7 +462,7 @@ describe('Stage 9 UI Shell Refinement, Role Labels, Notifications & Subscription
             fireEvent.click(screen.getByTestId('user-menu-button'));
             const menuPanel = screen.getByTestId('user-menu-panel');
             expect(menuPanel).not.toHaveAttribute('hidden');
-            expect(screen.getByTestId('role-context-badge')).toHaveTextContent('Org Owner');
+            expect(screen.getByTestId('role-context-badge')).toHaveTextContent('Owner');
             expect(screen.getByTestId('role-context-badge')).not.toHaveTextContent('org_owner');
             expect(screen.getByTestId('branch-context-badge')).toHaveTextContent(
                 'Branch: Makati Flagship'

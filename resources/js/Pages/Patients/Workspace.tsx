@@ -412,6 +412,7 @@ export default function Workspace({
                             sections={mobileSections}
                             activeId={activeTab}
                             onSelect={handleSwitchTab}
+                            pinnedIds={['overview', 'ledger']}
                             patientName={patient.full_name_formatted}
                             chartNumber={patient.chart_number}
                         />

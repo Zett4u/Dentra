@@ -119,4 +119,137 @@ describe('PatientLogsSection Component', () => {
             expect.any(Object)
         );
     });
+
+    it('handles standard Laravel AuditTrailController format { success: true, activity: [...] }', async () => {
+        vi.stubGlobal(
+            'fetch',
+            vi.fn().mockImplementation(() =>
+                Promise.resolve({
+                    ok: true,
+                    json: () =>
+                        Promise.resolve({
+                            success: true,
+                            patient_id: 1,
+                            chart_number: 'DEV-0001',
+                            total_events: 1,
+                            activity: [
+                                {
+                                    id: 999,
+                                    occurred_at: '2026-11-23T04:00:00.000Z',
+                                    title: 'Patient Profile Created',
+                                    description: 'Registered Juan Dela Cruz',
+                                    category: 'patient_lifecycle',
+                                    actor_name: 'Reception Staff',
+                                    ip_address: '127.0.0.1',
+                                    visit_id: null,
+                                },
+                            ],
+                        }),
+                })
+            )
+        );
+
+        render(<PatientLogsSection patientId={1} initialOpen={true} />);
+
+        await waitFor(() => {
+            expect(screen.getAllByText('Patient Profile Created').length).toBeGreaterThan(0);
+        });
+        expect(screen.getAllByText('Registered Juan Dela Cruz').length).toBeGreaterThan(0);
+    });
+
+    it('handles empty logs response gracefully without infinite refetching', async () => {
+        const fetchMock = vi.fn().mockImplementation(() =>
+            Promise.resolve({
+                ok: true,
+                json: () =>
+                    Promise.resolve({
+                        success: true,
+                        patient_id: 1,
+                        activity: [],
+                    }),
+            })
+        );
+        vi.stubGlobal('fetch', fetchMock);
+
+        render(<PatientLogsSection patientId={1} initialOpen={true} />);
+
+        await waitFor(() => {
+            expect(screen.getByText('No logs recorded')).toBeInTheDocument();
+        });
+
+        // Verify fetch was called exactly once on open, not in an infinite loop
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('displays error state and retries on demand', async () => {
+        let attempts = 0;
+        const fetchMock = vi.fn().mockImplementation(() => {
+            attempts++;
+            if (attempts === 1) {
+                return Promise.resolve({
+                    ok: false,
+                    status: 500,
+                });
+            }
+            return Promise.resolve({
+                ok: true,
+                json: () =>
+                    Promise.resolve({
+                        success: true,
+                        activity: [mockLogs[0]],
+                    }),
+            });
+        });
+        vi.stubGlobal('fetch', fetchMock);
+
+        render(<PatientLogsSection patientId={1} initialOpen={true} />);
+
+        await waitFor(() => {
+            expect(screen.getByText('Failed to load logs')).toBeInTheDocument();
+        });
+
+        const retryBtn = screen.getByText('Retry');
+        fireEvent.click(retryBtn);
+
+        await waitFor(() => {
+            expect(screen.getAllByText('Digital Index Card: Composite Restoration').length).toBeGreaterThan(0);
+        });
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('limits to 3 visible buttons on mobile with More button and BottomSheet', async () => {
+        render(<PatientLogsSection patientId={1} initialOpen={true} />);
+
+        await waitFor(() => {
+            expect(screen.getByTestId('patient-logs-more-btn')).toBeInTheDocument();
+        });
+
+        // 3 visible buttons on mobile
+        const allBtn = screen.getByTestId('patient-logs-filter-all');
+        const clinicalBtn = screen.getByTestId('patient-logs-filter-clinical');
+        const apptBtn = screen.getByTestId('patient-logs-filter-appointments');
+        expect(allBtn.className).not.toContain('hidden');
+        expect(clinicalBtn.className).not.toContain('hidden');
+        expect(apptBtn.className).not.toContain('hidden');
+
+        // 4th and 5th buttons hidden on mobile
+        const billingBtn = screen.getByTestId('patient-logs-filter-financial');
+        const transfersBtn = screen.getByTestId('patient-logs-filter-transfers');
+        expect(billingBtn.className).toContain('hidden md:inline-flex');
+        expect(transfersBtn.className).toContain('hidden md:inline-flex');
+
+        // Click More button to open bottom sheet
+        const moreBtn = screen.getByTestId('patient-logs-more-btn');
+        fireEvent.click(moreBtn);
+
+        expect(screen.getByTestId('patient-logs-sheet')).toBeInTheDocument();
+
+        // Select 'Billing' from bottom sheet
+        const sheetBillingBtn = screen.getByTestId('patient-logs-sheet-filter-financial');
+        fireEvent.click(sheetBillingBtn);
+
+        // Billing is now visible in the 3rd slot on mobile
+        expect(screen.getByTestId('patient-logs-filter-financial').className).not.toContain('hidden');
+        expect(screen.getByTestId('patient-logs-filter-appointments').className).toContain('hidden md:inline-flex');
+    });
 });
