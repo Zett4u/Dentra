@@ -390,7 +390,7 @@ export const AdminHomeView: React.FC<AdminHomeViewProps> = ({
 
                             {/* Branch Selector if multiple branches exist */}
                             {teamBased.branchesList.length > 1 && onBranchChange && (
-                                <div className="shrink-0">
+                                <div className="w-full sm:w-auto shrink-0">
                                     <label htmlFor="branch-scope-select" className="sr-only">
                                         Select Branch Scope
                                     </label>
@@ -399,7 +399,7 @@ export const AdminHomeView: React.FC<AdminHomeViewProps> = ({
                                         data-testid="admin-branch-scope-select"
                                         value={teamBased.activeBranchId}
                                         onChange={(e) => onBranchChange(Number(e.target.value))}
-                                        className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 bg-white shadow-xs focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 cursor-pointer min-h-[40px]"
+                                        className="w-full sm:w-auto px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs font-bold text-slate-800 bg-white shadow-xs focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 cursor-pointer min-h-[42px]"
                                     >
                                         {teamBased.branchesList.map((b) => (
                                             <option key={`branch-opt-${b.id}`} value={b.id}>

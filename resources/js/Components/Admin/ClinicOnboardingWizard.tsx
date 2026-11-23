@@ -83,29 +83,29 @@ export const ClinicOnboardingWizard: React.FC<ClinicOnboardingWizardProps> = ({
                                 {completed_count}/{total_steps} Completed ({completion_percent}%)
                             </span>
                         </div>
-                        <h2 className="text-base font-extrabold text-slate-900 mt-0.5">
+                        <h2 className="text-xl sm:text-2xl font-black tracking-tight text-[#122a50] mt-1.5">
                             {is_complete
-                                ? `Welcome to DENTRA — ${clinicName} is Ready!`
-                                : `Welcome to DENTRA — Set Up Your Clinic`}
+                                ? `${clinicName} is Ready!`
+                                : 'Set Up Your Clinic'}
                         </h2>
                     </div>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="w-full sm:w-auto flex items-center gap-2 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100">
                     <button
                         type="button"
                         onClick={() => setIsCollapsed((prev) => !prev)}
-                        className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition"
+                        className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200/90 bg-white hover:bg-slate-50 active:bg-slate-100 text-xs font-bold text-slate-700 shadow-2xs transition min-h-[42px] cursor-pointer"
                         data-testid="btn-toggle-wizard-collapse"
                     >
-                        <i className={`bi ${isCollapsed ? 'bi-chevron-down' : 'bi-chevron-up'} mr-1.5`} />
-                        <span>{isCollapsed ? 'Show Checklist' : 'Collapse'}</span>
+                        <i className={`bi ${isCollapsed ? 'bi-chevron-down' : 'bi-chevron-up'} text-xs`} aria-hidden="true" />
+                        <span>{isCollapsed ? 'Show Setup Checklist' : 'Collapse Checklist'}</span>
                     </button>
                     {onDismiss && (
                         <button
                             type="button"
                             onClick={onDismiss}
-                            className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-500 hover:text-slate-800 transition"
+                            className="shrink-0 px-3 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-500 hover:text-slate-800 transition min-h-[42px]"
                             data-testid="btn-dismiss-wizard"
                             aria-label="Dismiss setup wizard"
                         >

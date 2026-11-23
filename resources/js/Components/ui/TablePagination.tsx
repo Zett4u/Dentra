@@ -289,27 +289,39 @@ export function TablePagination<T = unknown>({
                 )}
             </div>
 
-            {/* Right: Stepper controls */}
-            <div className="flex items-center justify-between gap-1 sm:justify-end max-sm:pr-14">
+            {/* Right: Stepper controls (On mobile, Next is positioned next to Previous on the left to avoid FAB overlap) */}
+            <div className="flex items-center gap-1.5 justify-start sm:justify-end">
                 <button
                     type="button"
                     onClick={() => handlePageChange(resolvedCurrentPage - 1)}
                     disabled={isFirstPage || isLoading}
                     aria-label="Previous page"
                     data-testid={testId ? `${testId}-prev` : undefined}
-                    className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 shadow-2xs transition-colors hover:border-slate-300 hover:bg-slate-100 hover:text-[#122a50] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488] disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-white disabled:hover:text-slate-700"
+                    className="order-1 inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 shadow-2xs transition-colors hover:border-slate-300 hover:bg-slate-100 hover:text-[#122a50] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488] disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-white disabled:hover:text-slate-700"
                 >
                     <i className="bi bi-chevron-left text-[11px]" aria-hidden="true" />
                     <span>Previous</span>
                 </button>
 
+                <button
+                    type="button"
+                    onClick={() => handlePageChange(resolvedCurrentPage + 1)}
+                    disabled={isLastPage || isLoading}
+                    aria-label="Next page"
+                    data-testid={testId ? `${testId}-next` : undefined}
+                    className="order-2 sm:order-last inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 shadow-2xs transition-colors hover:border-slate-300 hover:bg-slate-100 hover:text-[#122a50] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488] disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-white disabled:hover:text-slate-700"
+                >
+                    <span>Next</span>
+                    <i className="bi bi-chevron-right text-[11px]" aria-hidden="true" />
+                </button>
+
                 {/* Mobile compact page indicator */}
-                <span className="px-2 text-xs font-medium text-slate-700 tabular-nums sm:hidden">
+                <span className="order-3 px-2 text-xs font-medium text-slate-700 tabular-nums sm:hidden">
                     Page {resolvedCurrentPage} of {resolvedTotalPages}
                 </span>
 
                 {/* Desktop numbered stepper */}
-                <div className="mx-1 hidden items-center gap-1 sm:flex">
+                <div className="order-4 sm:order-2 mx-1 hidden items-center gap-1 sm:flex">
                     {pages.map((entry, idx) => {
                         if (entry === 'ellipsis') {
                             return (
@@ -344,18 +356,6 @@ export function TablePagination<T = unknown>({
                         );
                     })}
                 </div>
-
-                <button
-                    type="button"
-                    onClick={() => handlePageChange(resolvedCurrentPage + 1)}
-                    disabled={isLastPage || isLoading}
-                    aria-label="Next page"
-                    data-testid={testId ? `${testId}-next` : undefined}
-                    className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 shadow-2xs transition-colors hover:border-slate-300 hover:bg-slate-100 hover:text-[#122a50] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488] disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-white disabled:hover:text-slate-700"
-                >
-                    <span>Next</span>
-                    <i className="bi bi-chevron-right text-[11px]" aria-hidden="true" />
-                </button>
             </div>
         </nav>
     );
