@@ -175,9 +175,22 @@ export interface AdminTeamBasedData {
     };
 }
 
+import type { OnboardingProgressData } from '@/Components/Admin/types';
+
+export interface AdminAlert {
+    id: string;
+    severity: 'critical' | 'warning' | 'info';
+    title: string;
+    description: string;
+    action_label?: string;
+    href?: string;
+}
+
 export interface AdminExperienceData {
     activeMode: 'all_in_one' | 'team_based';
     availableModes: Array<'all_in_one' | 'team_based'>;
+    onboarding?: OnboardingProgressData | null;
+    alerts?: AdminAlert[];
     allInOne: AdminAllInOneData;
     teamBased: AdminTeamBasedData;
 }

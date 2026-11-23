@@ -300,6 +300,16 @@ describe('DENTRA V2 Native Mobile Home Role-Based Experiences', () => {
             const teamTab = screen.getByTestId('admin-view-team-based-tab');
             fireEvent.click(teamTab);
             expect(onModeChange).toHaveBeenCalledWith('team_based');
+
+            // Clinic Administration Modules rendered (Admin Overview integration)
+            expect(screen.getByTestId('section-admin-modules')).toBeInTheDocument();
+            expect(screen.getByTestId('admin-module-workforce')).toHaveAttribute('href', '/app/admin/workforce');
+            expect(screen.getByTestId('admin-module-branches')).toHaveAttribute('href', '/app/admin/branches');
+            expect(screen.getByTestId('admin-module-packages')).toHaveAttribute('href', '/app/admin/packages-services');
+            expect(screen.getByTestId('admin-module-reports')).toHaveAttribute('href', '/app/admin/reports');
+            expect(screen.getByTestId('admin-module-exports')).toHaveAttribute('href', '/app/admin/exports');
+            expect(screen.getByTestId('admin-module-settings')).toHaveAttribute('href', '/app/admin/preferences');
+            expect(screen.getByTestId('admin-module-audit')).toHaveAttribute('href', '/app/audit-logs');
         });
 
         it('renders Team-Based experience with branch scope, team appointments and provider roster', () => {
@@ -307,7 +317,19 @@ describe('DENTRA V2 Native Mobile Home Role-Based Experiences', () => {
             const onBranchChange = vi.fn();
             render(
                 <AdminHomeView
-                    data={mockAdminData}
+                    data={{
+                        ...mockAdminData,
+                        alerts: [
+                            {
+                                id: 'unverified-doctors',
+                                severity: 'warning',
+                                title: '2 Doctor(s) Awaiting PRC Verification',
+                                description: 'Unverified clinicians cannot start encounters.',
+                                action_label: 'Review',
+                                href: '/app/admin/workforce?tab=doctors',
+                            },
+                        ],
+                    }}
                     mode="team_based"
                     onModeChange={onModeChange}
                     onBranchChange={onBranchChange}
@@ -315,6 +337,8 @@ describe('DENTRA V2 Native Mobile Home Role-Based Experiences', () => {
             );
 
             expect(screen.getByTestId('admin-team-based-experience')).toBeInTheDocument();
+            expect(screen.getByTestId('admin-alert-unverified-doctors')).toBeInTheDocument();
+            expect(screen.getByTestId('admin-alert-unverified-doctors')).toHaveTextContent('2 Doctor(s) Awaiting PRC Verification');
             expect(screen.getByTestId('section-team-based-scope')).toHaveTextContent('Scope: Makati Flagship Branch');
             expect(screen.getByTestId('team-appts-total')).toHaveTextContent('10');
             expect(screen.getByTestId('team-queue-waiting')).toHaveTextContent('2');

@@ -107,6 +107,30 @@ const VIEWPORTS = [
                 await page.screenshot({ path: teamBasedShot });
                 results.screenshots.push({ role: 'Admin Team-Based', viewport: '390x844', path: teamBasedShot });
 
+                // Admin Overview Integration Checks
+                console.log('\n--- Testing Admin Overview Integration in Mobile Home ---');
+                const adminModulesSection = await page.$('[data-testid="section-admin-modules"]');
+                recordCheck('Admin Overview: Clinic Administration Modules Section Rendered', Boolean(adminModulesSection));
+
+                const workforceModule = await page.$('[data-testid="admin-module-workforce"]');
+                recordCheck('Admin Overview: Workforce Module Quick Access Present', Boolean(workforceModule));
+
+                const branchesModule = await page.$('[data-testid="admin-module-branches"]');
+                recordCheck('Admin Overview: Branches Module Quick Access Present', Boolean(branchesModule));
+
+                const reportsModule = await page.$('[data-testid="admin-module-reports"]');
+                recordCheck('Admin Overview: Reports Module Quick Access Present', Boolean(reportsModule));
+
+                const auditModule = await page.$('[data-testid="admin-module-audit"]');
+                recordCheck('Admin Overview: Audit Trail Quick Access Present', Boolean(auditModule));
+
+                // Redundancy Elimination Check: No duplicate daily overview grid or generic quick actions
+                const redundantSummaryGrid = await page.$('[data-testid="home-summary-grid"]');
+                recordCheck('Admin Overview: Redundant Daily Overview KPI Grid Suppressed', redundantSummaryGrid === null);
+
+                const redundantQuickActions = await page.$('[data-testid="home-quick-actions"]');
+                recordCheck('Admin Overview: Redundant Generic Quick Actions Suppressed', redundantQuickActions === null);
+
                 // Check Admin Mobile Bottom Nav tab & /app/admin redirect
                 console.log('\n--- Testing Admin Mobile Navigation & Redirect ---');
                 await page.goto('http://127.0.0.1:8000/app/home', { waitUntil: 'domcontentloaded' });

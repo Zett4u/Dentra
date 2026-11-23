@@ -382,6 +382,12 @@ export default function HomeIndex({ homeData }: HomePageProps) {
             year: 'numeric',
         });
 
+    const hasDedicatedRoleExperience = Boolean(
+        (isAdmin && homeData?.adminExperience) ||
+        (role === 'doctor' && homeData?.doctorExperience) ||
+        ((role === 'staff' || isDentalAssistant) && homeData?.receptionistExperience)
+    );
+
     return (
         <AppShellLayout activeSection={'home' as any} title="Home">
             <Head title="Home — DENTRA V2" />
@@ -430,124 +436,128 @@ export default function HomeIndex({ homeData }: HomePageProps) {
                         />
                     )}
 
-                    {/* Daily Overview Summary KPI Cards */}
-                    <section aria-labelledby="home-summary-title" className="space-y-2.5">
-                        <div className="flex items-center justify-between px-0.5">
-                            <h2 id="home-summary-title" className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                                Daily Overview
-                            </h2>
-                            <span className="text-[11px] text-slate-500 font-medium">Live branch metrics</span>
-                        </div>
-
-                        <div
-                            data-testid="home-summary-grid"
-                            className={`grid ${
-                                summaryCards.length === 5
-                                    ? 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5'
-                                    : summaryCards.length === 3
-                                      ? 'grid-cols-1 sm:grid-cols-3'
-                                      : 'grid-cols-2 lg:grid-cols-4'
-                            } gap-3 sm:gap-4`}
-                        >
-                            {isNavigating ? (
-                                Array.from({ length: Math.max(summaryCards.length, 4) }).map((_, idx) => (
-                                    <div
-                                        key={`kpi-skeleton-${idx}`}
-                                        className="dentra-glass-surface rounded-2xl border border-slate-200/80 p-3.5 sm:p-4 min-h-[112px] sm:min-h-[120px] flex flex-col justify-between"
-                                        aria-hidden="true"
-                                    >
-                                        <div className="dentra-skeleton h-8 w-8 rounded-xl" />
-                                        <div className="space-y-2 mt-3">
-                                            <div className="dentra-skeleton h-6 w-20 rounded-md" />
-                                            <div className="dentra-skeleton h-3.5 w-28 rounded-md" />
-                                        </div>
-                                    </div>
-                                ))
-                            ) : summaryCards.length === 0 ? (
-                                <div className="col-span-2 lg:col-span-4 dentra-glass-surface p-6 rounded-2xl border border-slate-200/80 text-center text-slate-500 text-xs">
-                                    No operational metrics available for your current view.
+                    {/* Daily Overview Summary KPI Cards & Quick Actions (Fallback when no dedicated role experience) */}
+                    {!hasDedicatedRoleExperience && (
+                        <>
+                            <section aria-labelledby="home-summary-title" className="space-y-2.5">
+                                <div className="flex items-center justify-between px-0.5">
+                                    <h2 id="home-summary-title" className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                                        Daily Overview
+                                    </h2>
+                                    <span className="text-[11px] text-slate-500 font-medium">Live branch metrics</span>
                                 </div>
-                            ) : (
-                                summaryCards.map((card) => {
-                                    const colorStyle = getCardColorStyles(card.color);
-                                    const displayValue =
-                                        card.formattedValue !== undefined ? card.formattedValue : card.value;
-                                    const targetRoute = isSafeClinicRoute(card.route) ? card.route : workspaceHref;
 
-                                    return (
-                                        <TapScale key={card.id} className="h-full">
-                                            <Link
-                                                href={targetRoute}
-                                                data-testid={`home-kpi-${card.id}`}
-                                                className="dentra-glass-surface flex flex-col justify-between p-3.5 sm:p-4 rounded-2xl border border-slate-200/80 hover:border-teal-400/80 hover:shadow-sm transition-all h-full min-h-[112px] sm:min-h-[120px] no-underline group select-none"
+                                <div
+                                    data-testid="home-summary-grid"
+                                    className={`grid ${
+                                        summaryCards.length === 5
+                                            ? 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5'
+                                            : summaryCards.length === 3
+                                              ? 'grid-cols-1 sm:grid-cols-3'
+                                              : 'grid-cols-2 lg:grid-cols-4'
+                                    } gap-3 sm:gap-4`}
+                                >
+                                    {isNavigating ? (
+                                        Array.from({ length: Math.max(summaryCards.length, 4) }).map((_, idx) => (
+                                            <div
+                                                key={`kpi-skeleton-${idx}`}
+                                                className="dentra-glass-surface rounded-2xl border border-slate-200/80 p-3.5 sm:p-4 min-h-[112px] sm:min-h-[120px] flex flex-col justify-between"
+                                                aria-hidden="true"
                                             >
-                                                <div className="flex items-center justify-between gap-2">
-                                                    <div
-                                                        className={`w-8 h-8 sm:w-9 sm:h-9 rounded-xl ${colorStyle.bg} ${colorStyle.text} border ${colorStyle.border} flex items-center justify-center shrink-0`}
-                                                    >
-                                                        <i className={`bi ${card.icon} text-sm sm:text-base`} aria-hidden="true" />
-                                                    </div>
-                                                    <i
-                                                        className="bi bi-arrow-up-right text-xs text-slate-300 group-hover:text-[#0d9488] transition-colors shrink-0"
-                                                        aria-hidden="true"
-                                                    />
+                                                <div className="dentra-skeleton h-8 w-8 rounded-xl" />
+                                                <div className="space-y-2 mt-3">
+                                                    <div className="dentra-skeleton h-6 w-20 rounded-md" />
+                                                    <div className="dentra-skeleton h-3.5 w-28 rounded-md" />
                                                 </div>
-
-                                                <div className="mt-2.5 min-w-0">
-                                                    <div className="tabular-nums font-bold text-lg sm:text-xl lg:text-2xl text-[#122a50] tracking-tight leading-tight break-words">
-                                                        {displayValue}
-                                                    </div>
-                                                    <p className="text-[11px] sm:text-xs font-medium text-slate-600 mt-1 line-clamp-2 leading-snug group-hover:text-slate-900 transition-colors">
-                                                        {card.label}
-                                                    </p>
-                                                </div>
-                                            </Link>
-                                        </TapScale>
-                                    );
-                                })
-                            )}
-                        </div>
-                    </section>
-
-                    {/* Quick Actions Grid: Full Readable Labels (Zero Truncation Clipping) */}
-                    <section aria-labelledby="home-quick-actions-title" className="space-y-2.5">
-                        <div className="flex items-center justify-between px-0.5">
-                            <h2 id="home-quick-actions-title" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                                Quick Actions
-                            </h2>
-                            <span className="text-[11px] text-slate-400 font-medium">Authorized modules</span>
-                        </div>
-
-                        <div data-testid="home-quick-actions" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-3">
-                            {quickActions.map((action) => {
-                                const colorStyle = getCardColorStyles(action.color);
-                                return (
-                                    <TapScale key={action.id} className="h-full">
-                                        <Link
-                                            href={action.href}
-                                            data-testid={`home-quick-action-${action.id}`}
-                                            className="dentra-glass-surface flex flex-col justify-between gap-2.5 p-3 sm:p-3.5 rounded-2xl border border-slate-200/80 hover:border-teal-400/80 hover:shadow-xs active:bg-slate-50/90 transition-all min-h-[76px] sm:min-h-[82px] h-full no-underline text-slate-800 group"
-                                        >
-                                            <div className="flex items-center justify-between w-full gap-2">
-                                                <div
-                                                    className={`w-8 h-8 rounded-xl ${colorStyle.bg} ${colorStyle.text} border ${colorStyle.border} flex items-center justify-center shrink-0 transition-colors`}
-                                                >
-                                                    <i className={`bi ${action.icon} text-sm`} aria-hidden="true" />
-                                                </div>
-                                                <i
-                                                    className="bi bi-chevron-right text-[10px] text-slate-300 group-hover:text-[#0d9488] shrink-0 transition-colors"
-                                                    aria-hidden="true"
-                                                />
                                             </div>
-                                            <span className="text-xs sm:text-[13px] font-semibold text-slate-800 group-hover:text-[#0d9488] leading-tight break-words transition-colors">
-                                                {action.label}
-                                            </span>
-                                        </Link>
-                                    </TapScale>
-                                );
-                            })}
-                        </div>
-                    </section>
+                                        ))
+                                    ) : summaryCards.length === 0 ? (
+                                        <div className="col-span-2 lg:col-span-4 dentra-glass-surface p-6 rounded-2xl border border-slate-200/80 text-center text-slate-500 text-xs">
+                                            No operational metrics available for your current view.
+                                        </div>
+                                    ) : (
+                                        summaryCards.map((card) => {
+                                            const colorStyle = getCardColorStyles(card.color);
+                                            const displayValue =
+                                                card.formattedValue !== undefined ? card.formattedValue : card.value;
+                                            const targetRoute = isSafeClinicRoute(card.route) ? card.route : workspaceHref;
+
+                                            return (
+                                                <TapScale key={card.id} className="h-full">
+                                                    <Link
+                                                        href={targetRoute}
+                                                        data-testid={`home-kpi-${card.id}`}
+                                                        className="dentra-glass-surface flex flex-col justify-between p-3.5 sm:p-4 rounded-2xl border border-slate-200/80 hover:border-teal-400/80 hover:shadow-sm transition-all h-full min-h-[112px] sm:min-h-[120px] no-underline group select-none"
+                                                    >
+                                                        <div className="flex items-center justify-between gap-2">
+                                                            <div
+                                                                className={`w-8 h-8 sm:w-9 sm:h-9 rounded-xl ${colorStyle.bg} ${colorStyle.text} border ${colorStyle.border} flex items-center justify-center shrink-0`}
+                                                            >
+                                                                <i className={`bi ${card.icon} text-sm sm:text-base`} aria-hidden="true" />
+                                                            </div>
+                                                            <i
+                                                                className="bi bi-arrow-up-right text-xs text-slate-300 group-hover:text-[#0d9488] transition-colors shrink-0"
+                                                                aria-hidden="true"
+                                                            />
+                                                        </div>
+
+                                                        <div className="mt-2.5 min-w-0">
+                                                            <div className="tabular-nums font-bold text-lg sm:text-xl lg:text-2xl text-[#122a50] tracking-tight leading-tight break-words">
+                                                                {displayValue}
+                                                            </div>
+                                                            <p className="text-[11px] sm:text-xs font-medium text-slate-600 mt-1 line-clamp-2 leading-snug group-hover:text-slate-900 transition-colors">
+                                                                {card.label}
+                                                            </p>
+                                                        </div>
+                                                    </Link>
+                                                </TapScale>
+                                            );
+                                        })
+                                    )}
+                                </div>
+                            </section>
+
+                            {/* Quick Actions Grid: Full Readable Labels (Zero Truncation Clipping) */}
+                            <section aria-labelledby="home-quick-actions-title" className="space-y-2.5">
+                                <div className="flex items-center justify-between px-0.5">
+                                    <h2 id="home-quick-actions-title" className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                                        Quick Actions
+                                    </h2>
+                                    <span className="text-[11px] text-slate-400 font-medium">Authorized modules</span>
+                                </div>
+
+                                <div data-testid="home-quick-actions" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-3">
+                                    {quickActions.map((action) => {
+                                        const colorStyle = getCardColorStyles(action.color);
+                                        return (
+                                            <TapScale key={action.id} className="h-full">
+                                                <Link
+                                                    href={action.href}
+                                                    data-testid={`home-quick-action-${action.id}`}
+                                                    className="dentra-glass-surface flex flex-col justify-between gap-2.5 p-3 sm:p-3.5 rounded-2xl border border-slate-200/80 hover:border-teal-400/80 hover:shadow-xs active:bg-slate-50/90 transition-all min-h-[76px] sm:min-h-[82px] h-full no-underline text-slate-800 group"
+                                                >
+                                                    <div className="flex items-center justify-between w-full gap-2">
+                                                        <div
+                                                            className={`w-8 h-8 rounded-xl ${colorStyle.bg} ${colorStyle.text} border ${colorStyle.border} flex items-center justify-center shrink-0 transition-colors`}
+                                                        >
+                                                            <i className={`bi ${action.icon} text-sm`} aria-hidden="true" />
+                                                        </div>
+                                                        <i
+                                                            className="bi bi-chevron-right text-[10px] text-slate-300 group-hover:text-[#0d9488] shrink-0 transition-colors"
+                                                            aria-hidden="true"
+                                                        />
+                                                    </div>
+                                                    <span className="text-xs sm:text-[13px] font-semibold text-slate-800 group-hover:text-[#0d9488] leading-tight break-words transition-colors">
+                                                        {action.label}
+                                                    </span>
+                                                </Link>
+                                            </TapScale>
+                                        );
+                                    })}
+                                </div>
+                            </section>
+                        </>
+                    )}
 
                     {/* Actionable Reminders Section (Rendered only when real reminders exist) */}
                     {reminders.length > 0 && (

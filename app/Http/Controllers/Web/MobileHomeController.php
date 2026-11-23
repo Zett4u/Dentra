@@ -830,9 +830,43 @@ class MobileHomeController extends Controller
                 ];
             }
 
+            // Admin Overview Integration: Onboarding progress & Administrative Alerts
+            $workspaceService = app(\App\Domains\Admin\Services\ClinicAdminWorkspaceService::class);
+            $onboarding = null;
+            try {
+                $onboarding = $workspaceService->getOnboardingProgress($tenantId);
+            } catch (\Throwable) {
+                $onboarding = null;
+            }
+
+            $adminAlerts = [];
+            $unverifiedDocsCount = DentistProfile::where('tenant_id', $tenantId)->whereNull('verified_at')->count();
+            if ($unverifiedDocsCount > 0) {
+                $adminAlerts[] = [
+                    'id' => 'unverified-doctors',
+                    'severity' => 'warning',
+                    'title' => "{$unverifiedDocsCount} Doctor(s) Awaiting PRC Verification",
+                    'description' => 'Unverified clinicians cannot start encounters or sign notes until credentials review completes.',
+                    'action_label' => 'Review',
+                    'href' => '/app/admin/workforce?tab=doctors',
+                ];
+            }
+            if ($pendingInvitations > 0) {
+                $adminAlerts[] = [
+                    'id' => 'pending-invitations',
+                    'severity' => 'info',
+                    'title' => "{$pendingInvitations} Pending Workforce Invitation(s)",
+                    'description' => 'Candidates are awaiting acceptance into practice staff and clinician rosters.',
+                    'action_label' => 'Manage',
+                    'href' => '/app/admin/workforce?tab=invitations',
+                ];
+            }
+
             $adminExperience = [
                 'activeMode' => $requestedMode,
                 'availableModes' => ['all_in_one', 'team_based'],
+                'onboarding' => $onboarding,
+                'alerts' => $adminAlerts,
                 'allInOne' => [
                     'clinicName' => $tenantContext->getTenantName(),
                     'totalBranches' => $allBranches->count(),

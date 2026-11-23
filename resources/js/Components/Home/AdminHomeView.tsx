@@ -1,5 +1,6 @@
 import React from 'react';
 import { Link } from '@inertiajs/react';
+import { ClinicOnboardingWizard } from '@/Components/Admin/ClinicOnboardingWizard';
 import { HomeSection } from './HomeSection';
 import { HomeMetricCard } from './HomeMetricCard';
 import type { AdminExperienceData } from './types';
@@ -22,6 +23,73 @@ export const AdminHomeView: React.FC<AdminHomeViewProps> = ({
 
     return (
         <div data-testid="admin-home-view" className="space-y-6">
+            {/* 0. Clinic Setup & Readiness Onboarding (Admin Overview Integration) */}
+            {data?.onboarding && (
+                <div data-testid="admin-mobile-onboarding-section">
+                    <ClinicOnboardingWizard
+                        onboarding={data.onboarding}
+                        clinicName={allInOne?.clinicName ?? teamBased?.activeBranchName ?? 'Practice'}
+                    />
+                </div>
+            )}
+
+            {/* Administrative Alerts Banner if any */}
+            {data?.alerts && data.alerts.length > 0 && (
+                <div data-testid="admin-alerts-container" className="space-y-2">
+                    {data.alerts.map((alert) => (
+                        <div
+                            key={alert.id}
+                            data-testid={`admin-alert-${alert.id}`}
+                            className={`p-3.5 rounded-2xl border flex items-center justify-between gap-3 ${
+                                alert.severity === 'critical'
+                                    ? 'bg-rose-50/90 border-rose-200/90 text-rose-900'
+                                    : alert.severity === 'warning'
+                                      ? 'bg-amber-50/90 border-amber-200/90 text-amber-900'
+                                      : 'bg-blue-50/90 border-blue-200/90 text-blue-900'
+                            }`}
+                        >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                                <div
+                                    className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                                        alert.severity === 'critical'
+                                            ? 'bg-rose-100 text-rose-700'
+                                            : alert.severity === 'warning'
+                                              ? 'bg-amber-100 text-amber-700'
+                                              : 'bg-blue-100 text-blue-700'
+                                    }`}
+                                >
+                                    <i
+                                        className={`bi ${
+                                            alert.severity === 'critical'
+                                                ? 'bi-shield-exclamation'
+                                                : alert.severity === 'warning'
+                                                  ? 'bi-exclamation-triangle-fill'
+                                                  : 'bi-info-circle-fill'
+                                        } text-sm`}
+                                    />
+                                </div>
+                                <div className="min-w-0">
+                                    <h3 className="text-xs font-bold leading-tight truncate">
+                                        {alert.title}
+                                    </h3>
+                                    <p className="text-[11px] opacity-80 truncate mt-0.5">
+                                        {alert.description}
+                                    </p>
+                                </div>
+                            </div>
+                            {alert.href && alert.action_label && (
+                                <Link
+                                    href={alert.href}
+                                    className="px-2.5 py-1 rounded-lg bg-white/80 hover:bg-white text-xs font-bold shrink-0 transition-colors no-underline shadow-2xs text-slate-800"
+                                >
+                                    {alert.action_label}
+                                </Link>
+                            )}
+                        </div>
+                    ))}
+                </div>
+            )}
+
             {/* Mode Switcher Banner (Mobile & Desktop Accessible) */}
             <div className="flex flex-col gap-3 p-3.5 sm:p-4 rounded-2xl bg-white border border-slate-200/80 shadow-xs">
                 <div>
@@ -492,6 +560,99 @@ export const AdminHomeView: React.FC<AdminHomeViewProps> = ({
                     </div>
                 </div>
             )}
+
+            {/* Clinic Administration Modules (Admin Overview Integration) */}
+            <HomeSection
+                title="Clinic Administration Modules"
+                subtitle="Management consoles & governance"
+                testId="section-admin-modules"
+            >
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    <Link
+                        href="/app/admin/workforce"
+                        data-testid="admin-module-workforce"
+                        className="p-3.5 rounded-2xl bg-white border border-slate-200/80 shadow-xs hover:border-slate-300 hover:bg-slate-50 transition flex flex-col items-center text-center gap-1.5 no-underline group active:scale-95"
+                    >
+                        <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-700 flex items-center justify-center text-base shrink-0 group-hover:scale-105 transition-transform">
+                            <i className="bi bi-people" />
+                        </div>
+                        <span className="text-xs font-bold text-slate-800">Workforce</span>
+                        <span className="text-[10px] text-slate-500">Staff, Doctors &amp; Roles</span>
+                    </Link>
+
+                    <Link
+                        href="/app/admin/branches"
+                        data-testid="admin-module-branches"
+                        className="p-3.5 rounded-2xl bg-white border border-slate-200/80 shadow-xs hover:border-slate-300 hover:bg-slate-50 transition flex flex-col items-center text-center gap-1.5 no-underline group active:scale-95"
+                    >
+                        <div className="w-9 h-9 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center text-base shrink-0 group-hover:scale-105 transition-transform">
+                            <i className="bi bi-building" />
+                        </div>
+                        <span className="text-xs font-bold text-slate-800">Branches</span>
+                        <span className="text-[10px] text-slate-500">Locations &amp; Hours</span>
+                    </Link>
+
+                    <Link
+                        href="/app/admin/packages-services"
+                        data-testid="admin-module-packages"
+                        className="p-3.5 rounded-2xl bg-white border border-slate-200/80 shadow-xs hover:border-slate-300 hover:bg-slate-50 transition flex flex-col items-center text-center gap-1.5 no-underline group active:scale-95"
+                    >
+                        <div className="w-9 h-9 rounded-xl bg-teal-50 text-teal-700 flex items-center justify-center text-base shrink-0 group-hover:scale-105 transition-transform">
+                            <i className="bi bi-box-seam" />
+                        </div>
+                        <span className="text-xs font-bold text-slate-800">Packages &amp; Services</span>
+                        <span className="text-[10px] text-slate-500">Catalog &amp; Pricing</span>
+                    </Link>
+
+                    <Link
+                        href="/app/admin/reports"
+                        data-testid="admin-module-reports"
+                        className="p-3.5 rounded-2xl bg-white border border-slate-200/80 shadow-xs hover:border-slate-300 hover:bg-slate-50 transition flex flex-col items-center text-center gap-1.5 no-underline group active:scale-95"
+                    >
+                        <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center text-base shrink-0 group-hover:scale-105 transition-transform">
+                            <i className="bi bi-bar-chart-line" />
+                        </div>
+                        <span className="text-xs font-bold text-slate-800">Reports</span>
+                        <span className="text-[10px] text-slate-500">Metrics &amp; Analytics</span>
+                    </Link>
+
+                    <Link
+                        href="/app/admin/exports"
+                        data-testid="admin-module-exports"
+                        className="p-3.5 rounded-2xl bg-white border border-slate-200/80 shadow-xs hover:border-slate-300 hover:bg-slate-50 transition flex flex-col items-center text-center gap-1.5 no-underline group active:scale-95"
+                    >
+                        <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center text-base shrink-0 group-hover:scale-105 transition-transform">
+                            <i className="bi bi-download" />
+                        </div>
+                        <span className="text-xs font-bold text-slate-800">Data Exports</span>
+                        <span className="text-[10px] text-slate-500">Cryptographic ZIP</span>
+                    </Link>
+
+                    <Link
+                        href="/app/admin/preferences"
+                        data-testid="admin-module-settings"
+                        className="p-3.5 rounded-2xl bg-white border border-slate-200/80 shadow-xs hover:border-slate-300 hover:bg-slate-50 transition flex flex-col items-center text-center gap-1.5 no-underline group active:scale-95"
+                    >
+                        <div className="w-9 h-9 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center text-base shrink-0 group-hover:scale-105 transition-transform">
+                            <i className="bi bi-gear" />
+                        </div>
+                        <span className="text-xs font-bold text-slate-800">Clinic Settings</span>
+                        <span className="text-[10px] text-slate-500">Profile &amp; Ops Mode</span>
+                    </Link>
+
+                    <Link
+                        href="/app/audit-logs"
+                        data-testid="admin-module-audit"
+                        className="p-3.5 rounded-2xl bg-white border border-slate-200/80 shadow-xs hover:border-slate-300 hover:bg-slate-50 transition flex flex-col items-center text-center gap-1.5 no-underline group active:scale-95 col-span-2 sm:col-span-2"
+                    >
+                        <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center text-base shrink-0 group-hover:scale-105 transition-transform">
+                            <i className="bi bi-shield-check" />
+                        </div>
+                        <span className="text-xs font-bold text-slate-800">Audit Trail</span>
+                        <span className="text-[10px] text-slate-500">PHI-Scrubbed Security &amp; Activity Logs</span>
+                    </Link>
+                </div>
+            </HomeSection>
         </div>
     );
 };
