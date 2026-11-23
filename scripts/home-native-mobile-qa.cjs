@@ -78,9 +78,12 @@ const VIEWPORTS = [
             // Verify audit logs access for role
             console.log(`\n--- Testing ${roleName} Audit Logs Access ---`);
             await page.goto('http://127.0.0.1:8000/app/audit-logs', { waitUntil: 'domcontentloaded' });
-            await page.waitForTimeout(600);
-            const auditRoot = await page.$('[data-testid="audit-logs-root"]');
-            recordCheck(`${roleName} Can Access Full Audit Trail (/app/audit-logs)`, Boolean(auditRoot));
+            try {
+                const auditRoot = await page.waitForSelector('[data-testid="audit-logs-root"]', { timeout: 5000 });
+                recordCheck(`${roleName} Can Access Full Audit Trail (/app/audit-logs)`, Boolean(auditRoot));
+            } catch (e) {
+                recordCheck(`${roleName} Can Access Full Audit Trail (/app/audit-logs)`, false, e.message);
+            }
 
             // Special checks for Admin All-in-One vs Team-Based mode toggle
             if (roleKey === 'admin') {
