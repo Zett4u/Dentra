@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Head, router } from '@inertiajs/react';
 import { AppShellLayout } from '../../Components/ui/AppShellLayout';
-import { PageContainer, PageHeader } from '@/Components/framework';
+import { PageContainer } from '@/Components/framework';
 import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
 import { RowActionMenu, type RowAction } from '@/Components/ui/RowActionMenu';
 import { StatusBadge } from '@/Components/ui/StatusBadge';
@@ -1548,12 +1548,6 @@ export default function FollowUpCenterIndex({
       <Head title="Follow-Up Center" />
 
       <PageContainer testId="followup-center-root">
-        <PageHeader
-          title="Follow-Up Center"
-          eyebrow={`${tenant.name} · ${branch.name}`}
-          subtitle="Appointment Confirmations, Clinical Recalls, Payment Reminders & Email Delivery"
-          testId="followup-page-header"
-        />
         {toast && (
           <div
             data-testid="followup-toast"

@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import axios from 'axios';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
-import { PageContainer, PageHeader } from '@/Components/framework';
+import { PageContainer } from '@/Components/framework';
 import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
 import { RowActionMenu, type RowAction } from '@/Components/ui/RowActionMenu';
 import { StatusBadge } from '@/Components/ui/StatusBadge';
@@ -671,24 +671,6 @@ export default function BillingIndex({
       <Head title="Billing & Settlements · DENTRA V2" />
 
       <PageContainer testId="billing-hub-root">
-        <PageHeader
-          title="Billing & Invoicing"
-          eyebrow={`${tenant.name} · ${branch.name}`}
-          subtitle="Patient Invoices, POS Settlements, Installments & Official Receipts"
-          testId="billing-page-header"
-          actions={
-            canUsePackagesModule ? (
-              <Link
-                href="/app/admin/packages-services"
-                data-testid="billing-header-packages-link"
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-[44px] rounded-xl bg-[#122a50] hover:bg-[#1e3f73] text-white text-xs font-bold shadow-xs transition whitespace-nowrap cursor-pointer no-underline"
-              >
-                <i className="bi bi-box-seam text-xs" aria-hidden="true" />
-                <span>{resolvedReadOnly ? 'View Packages' : 'Manage Packages'}</span>
-              </Link>
-            ) : undefined
-          }
-        />
         {toast && (
           <div
             data-testid="billing-toast"
