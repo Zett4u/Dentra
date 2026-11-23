@@ -152,7 +152,7 @@ export const DoctorHomeView: React.FC<DoctorHomeViewProps> = ({
                                     </p>
                                 </div>
 
-                                <TapScale className="shrink-0 self-start sm:self-auto">
+                                <TapScale className="w-full sm:w-auto shrink-0 sm:self-auto">
                                     <Link
                                         href={enc.workspace_url}
                                         className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#122a50] hover:bg-[#1a3a6c] text-white text-xs font-semibold shadow-xs transition-colors min-h-[44px] no-underline w-full sm:w-auto"
