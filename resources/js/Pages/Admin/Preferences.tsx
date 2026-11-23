@@ -203,7 +203,7 @@ export default function AdminPreferences({
 
                 <div className="space-y-6">
                     {/* CLINIC BRANDING LOGO */}
-                    <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-2xs space-y-4">
+                    <div className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-6 shadow-2xs space-y-4">
                         <div>
                             <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
                                 <i className="bi bi-image text-teal-600" />
@@ -269,7 +269,7 @@ export default function AdminPreferences({
                     </div>
 
                     {/* PRACTICE PROFILE & OPERATIONS MODE */}
-                    <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-2xs space-y-4">
+                    <div className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-6 shadow-2xs space-y-4">
                         <form onSubmit={handleSaveClinicalPreferences} className="space-y-6">
                             <div className="space-y-3 pb-4 border-b border-slate-100" data-testid="clinic-profile-card">
                                 <div>
@@ -391,7 +391,7 @@ export default function AdminPreferences({
                     </div>
 
                     {/* CLINIC DATA PORTABILITY & ARCHIVE EXPORTS */}
-                    <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs space-y-4">
+                    <div className="rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-6 shadow-2xs space-y-4">
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
                             <div className="flex items-center gap-2.5">
                                 <div className="h-9 w-9 rounded-xl bg-teal-50 text-teal-700 flex items-center justify-center shrink-0">

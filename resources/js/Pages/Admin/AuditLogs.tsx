@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Head, Link, router } from '@inertiajs/react';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
-import { PageContainer } from '@/Components/framework';
+import { PageContainer, MobileRecordCard } from '@/Components/framework';
 import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
 import { Modal } from '@/Components/ui/Modal';
 import { RowActionsCell } from '@/Components/ui/RowActionMenu';
@@ -343,29 +343,21 @@ export default function AuditLogs({
             onSecondaryAction: hasActiveFilters ? resetFilters : undefined,
           }}
           mobileCard={(ev) => (
-            <div className="space-y-2.5 text-xs">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="font-mono font-bold text-slate-900 truncate">{ev.action}</div>
-                  <div className="text-[11px] text-slate-500 font-sans tabular-nums">
-                    {ev.occurred_at ? formatClinicDateTime(ev.occurred_at, { branch, tenant }) : '—'}
-                  </div>
-                </div>
+            <MobileRecordCard
+              testId={`audit-card-${ev.id}`}
+              title={ev.action}
+              subtitle={ev.occurred_at ? formatClinicDateTime(ev.occurred_at, { branch, tenant }) : '—'}
+              badge={
                 <StatusBadge tone={MODULE_TONE_MAP[ev.module] ?? 'neutral'} size="sm">
                   {ev.module}
                 </StatusBadge>
-              </div>
-
-              <div className="text-slate-700 font-medium leading-relaxed bg-slate-50 p-2.5 rounded-xl">
-                {ev.summary}
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                <div className="text-[11px] text-slate-500 font-mono">
-                  By: <span className="font-semibold text-slate-800">{ev.actor_name}</span> •{' '}
-                  {ev.resource_type}
-                  {ev.resource_id ? ` #${ev.resource_id}` : ''}
-                </div>
+              }
+              fields={[
+                { label: 'Actor', value: ev.actor_name },
+                { label: 'Resource', value: `${ev.resource_type}${ev.resource_id ? ` #${ev.resource_id}` : ''}` },
+                { label: 'Summary', value: ev.summary },
+              ]}
+              actions={
                 <button
                   type="button"
                   onClick={() => setSelectedEvent(ev)}
@@ -373,8 +365,8 @@ export default function AuditLogs({
                 >
                   Inspect JSON
                 </button>
-              </div>
-            </div>
+              }
+            />
           )}
         />
       </PageContainer>

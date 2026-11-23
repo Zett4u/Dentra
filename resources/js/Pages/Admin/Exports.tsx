@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Head, Link, router } from '@inertiajs/react';
 import axios from 'axios';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
-import { PageContainer } from '@/Components/framework';
+import { PageContainer, MobileRecordCard } from '@/Components/framework';
 import { AdminModuleNav } from '@/Components/Admin/AdminModuleNav';
 import type { AdminBaseProps, FoundationBranch, FoundationExport } from '@/Components/Admin/types';
 import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
@@ -309,6 +309,33 @@ export default function AdminExports({
                     density="compact"
                     testId="exports-table"
                     className="rounded-2xl"
+                    mobileCard={(exp) => (
+                        <MobileRecordCard
+                            testId={`export-mobile-card-${exp.id}`}
+                            title={`Archive Export #${exp.id}`}
+                            subtitle={exp.scope === 'branch' ? `Branch: ${exp.branch_name || '#' + exp.branch_id}` : 'Complete Clinic Business'}
+                            badge={<StatusBadge status={exp.status} dot size="sm" />}
+                            fields={[
+                                { label: 'Checksum', value: exp.checksum ? `${exp.checksum.substring(0, 12)}...` : 'Verified' },
+                                { label: 'Size', value: exp.file_size_bytes ? `${(exp.file_size_bytes / 1024).toFixed(1)} KB` : '—' },
+                                { label: 'Completed', value: exp.completed_at ? new Date(exp.completed_at).toLocaleString() : 'Processing' },
+                            ]}
+                            actions={
+                                exp.download_url ? (
+                                    <a
+                                        href={exp.download_url}
+                                        data-testid={`btn-download-export-${exp.id}`}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="inline-flex min-h-[44px] sm:min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-[#122a50] shadow-2xs hover:bg-slate-50 no-underline cursor-pointer w-full sm:w-auto"
+                                    >
+                                        <i className="bi bi-download text-xs" aria-hidden="true" />
+                                        <span>Download ZIP</span>
+                                    </a>
+                                ) : undefined
+                            }
+                        />
+                    )}
                     clientPagination={{
                         initialPageSize: 10,
                         pageSizeOptions: [10, 25, 50, 100],

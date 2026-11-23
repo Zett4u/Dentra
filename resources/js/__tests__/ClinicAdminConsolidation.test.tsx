@@ -261,7 +261,7 @@ describe('DENTRA V2 — Clinic Admin Consolidation, Role-Based Navigation, Docto
         expect(screen.getByTestId('service-catalog-panel')).toBeInTheDocument();
         // Redundant catalog header is completely removed
         expect(screen.queryByText('Powers Digital Index Card Quick Add and the Procedure Catalog.')).not.toBeInTheDocument();
-        expect(screen.getByText('Oral Prophylaxis')).toBeInTheDocument();
+        expect(screen.getAllByText('Oral Prophylaxis')[0]).toBeInTheDocument();
 
         // Add service form is now integrated directly in the procedure-templates-toolbar next to search
         expect(screen.getByTestId('procedure-templates-toolbar')).toContainElement(screen.getByTestId('btn-save-procedure-template'));

@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Head, Link, router } from '@inertiajs/react';
 import axios from 'axios';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
-import { PageContainer } from '@/Components/framework';
+import { PageContainer, MobileRecordCard } from '@/Components/framework';
 import { AdminModuleNav } from '@/Components/Admin/AdminModuleNav';
 import { BranchFormModal } from '@/Components/Admin/BranchFormModal';
 import type { AdminBaseProps, FoundationBranch } from '@/Components/Admin/types';
@@ -335,81 +335,68 @@ export default function AdminBranches({
                         ) : undefined
                     }
                     mobileCard={(b) => (
-                        <div data-testid={`branch-card-${b.id}`} className="space-y-3">
-                            <div className="flex items-start justify-between gap-2">
-                                <div>
-                                    <div className="flex items-center gap-1.5 text-sm font-bold text-slate-900">
-                                        <i className="bi bi-building text-xs text-slate-400" aria-hidden="true" />
-                                        <span>{b.name}</span>
-                                    </div>
+                        <MobileRecordCard
+                            testId={`branch-card-${b.id}`}
+                            title={
+                                <div className="flex items-center gap-1.5">
+                                    <i className="bi bi-building text-xs text-slate-400" aria-hidden="true" />
+                                    <span>{b.name}</span>
                                 </div>
+                            }
+                            badge={
                                 <StatusBadge
                                     tone={b.status === 'active' ? 'success' : 'neutral'}
                                     status={b.status}
                                     dot
                                     size="sm"
                                 />
-                            </div>
-
-                            <div className="space-y-1 rounded-xl border border-slate-100 bg-slate-50 p-2.5 text-xs text-slate-600">
-                                <div>Address: {b.address || '—'}</div>
-                                {b.phone && <div className="text-slate-500 tabular-nums">Phone: {b.phone}</div>}
-                                {b.reply_to_email && (
-                                    <div className="font-mono text-[11px] text-slate-400">
-                                        Email: {b.reply_to_email}
-                                    </div>
-                                )}
-                                <div className="flex items-center gap-1.5 pt-1 font-medium text-slate-800 whitespace-nowrap">
-                                    <i className="bi bi-clock text-[11px] text-slate-500" aria-hidden="true" />
-                                    <span>{b.operating_hours || 'Mon–Sat • 9:00 AM – 6:00 PM'}</span>
+                            }
+                            fields={[
+                                { label: 'Address', value: b.address || '—' },
+                                { label: 'Phone', value: b.phone || '—' },
+                                { label: 'Hours', value: b.operating_hours || 'Mon–Sat • 9:00 AM – 6:00 PM' },
+                                {
+                                    label: 'Workforce',
+                                    value: `${b.memberships_count} total (${b.doctors_count ?? 0} docs • ${b.staff_count ?? 0} staff)`,
+                                },
+                            ]}
+                            actions={
+                                <div className="flex items-center gap-2 w-full">
+                                    {canEditBranches && (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setEditingBranch(b);
+                                                setShowAddModal(false);
+                                            }}
+                                            className="flex min-h-[44px] flex-1 cursor-pointer items-center justify-center rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-bold text-slate-700 shadow-2xs transition hover:bg-slate-50"
+                                        >
+                                            Edit &amp; Hours
+                                        </button>
+                                    )}
+                                    {canToggleBranches && (
+                                        <button
+                                            type="button"
+                                            disabled={isTogglingBranch}
+                                            onClick={() => {
+                                                if (b.status === 'active') {
+                                                    setConfirmDeactivateBranch(b);
+                                                    return;
+                                                }
+                                                void handleToggleBranchStatus(b);
+                                            }}
+                                            className={`flex min-h-[44px] flex-1 cursor-pointer items-center justify-center rounded-xl px-3.5 py-2.5 text-xs font-bold transition disabled:opacity-50 ${
+                                                b.status === 'active'
+                                                    ? 'border border-rose-200 bg-white text-rose-700 hover:bg-rose-50'
+                                                    : 'border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                                            }`}
+                                        >
+                                            {b.status === 'active' ? 'Deactivate' : 'Activate'}
+                                        </button>
+                                    )}
                                 </div>
-                            </div>
-
-                            <div className="py-1 text-xs tabular-nums">
-                                <div className="rounded-xl border border-slate-100 bg-slate-50 p-2 text-center">
-                                    <div className="text-[10px] font-bold uppercase text-slate-500">Workforce</div>
-                                    <div className="mt-0.5 font-bold text-slate-900">{b.memberships_count} total</div>
-                                    <div className="text-[10px] text-slate-500">
-                                        {b.doctors_count ?? 0} docs • {b.staff_count ?? 0} staff
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div className="flex items-center gap-2 pt-1">
-                                {canEditBranches && (
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setEditingBranch(b);
-                                            setShowAddModal(false);
-                                        }}
-                                        className="flex min-h-[44px] flex-1 cursor-pointer items-center justify-center rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-bold text-slate-700 shadow-2xs transition hover:bg-slate-50"
-                                    >
-                                        Edit &amp; Hours
-                                    </button>
-                                )}
-                                {canToggleBranches && (
-                                    <button
-                                        type="button"
-                                        disabled={isTogglingBranch}
-                                        onClick={() => {
-                                            if (b.status === 'active') {
-                                                setConfirmDeactivateBranch(b);
-                                                return;
-                                            }
-                                            void handleToggleBranchStatus(b);
-                                        }}
-                                        className={`flex min-h-[44px] flex-1 cursor-pointer items-center justify-center rounded-xl px-3.5 py-2.5 text-xs font-bold transition disabled:opacity-50 ${
-                                            b.status === 'active'
-                                                ? 'border border-rose-200 bg-white text-rose-700 hover:bg-rose-50'
-                                                : 'border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                                        }`}
-                                    >
-                                        {b.status === 'active' ? 'Deactivate' : 'Activate'}
-                                    </button>
-                                )}
-                            </div>
-                        </div>
+                            }
+                        />
                     )}
                     emptyState={{
                         title: 'No operational branches',

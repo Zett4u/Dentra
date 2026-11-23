@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Head, router } from '@inertiajs/react';
 import { AppShellLayout } from '../../Components/ui/AppShellLayout';
-import { PageContainer } from '@/Components/framework';
+import { PageContainer, MobileRecordCard } from '@/Components/framework';
 import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
 import { RowActionMenu, type RowAction } from '@/Components/ui/RowActionMenu';
 import { StatusBadge } from '@/Components/ui/StatusBadge';
@@ -1568,60 +1568,71 @@ export default function FollowUpCenterIndex({
         )}
 
         {/* Top Module Switcher & Primary CTA */}
-        <div className="bg-white rounded-2xl border border-slate-200 p-3 sm:p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
-          {/* Compact 3-tab Segmented Rail (wraps cleanly instead of clipping on desktop or narrow viewports) */}
-          <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-100 border border-slate-200/80 max-w-full">
-            <button
-              type="button"
-              data-testid="mode-legacy-tabs"
-              onClick={() => setSectionMode('legacy_tabs')}
-              className={`px-3 py-2 min-h-[40px] sm:min-h-[40px] rounded-lg text-xs font-bold transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
-                sectionMode === 'legacy_tabs'
-                  ? 'bg-[#122a50] text-white shadow-xs'
-                  : 'text-slate-700 hover:text-slate-900 hover:bg-white/60'
-              }`}
-            >
-              <CalendarCheck className="w-3.5 h-3.5 shrink-0" />
-              <span>Appointment Follow-Ups ({tabCounts.all})</span>
-            </button>
+        <div className="bg-white rounded-2xl border border-slate-200/90 p-3 sm:p-4 shadow-2xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          {/* Touch-Scrollable Mode Switcher (Never clipped on 360-430px screens) */}
+          <div className="w-full sm:w-auto overflow-x-auto no-scrollbar scroll-smooth -mx-1 px-1 sm:mx-0 sm:px-0">
+            <div className="flex items-center gap-1.5 p-1 rounded-xl bg-slate-100 border border-slate-200/80 w-max sm:w-auto">
+              <button
+                type="button"
+                data-testid="mode-legacy-tabs"
+                onClick={() => setSectionMode('legacy_tabs')}
+                className={`px-3 py-2 min-h-[40px] rounded-lg text-xs font-bold transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+                  sectionMode === 'legacy_tabs'
+                    ? 'bg-[#122a50] text-white shadow-xs'
+                    : 'text-slate-700 hover:text-slate-900 hover:bg-white/60'
+                }`}
+              >
+                <CalendarCheck className="w-3.5 h-3.5 shrink-0" />
+                <span>Follow-Ups ({tabCounts.all})</span>
+              </button>
 
-            <button
-              type="button"
-              data-testid="mode-clinical-recalls"
-              onClick={() => setSectionMode('clinical_recalls')}
-              className={`px-3 py-2 min-h-[40px] sm:min-h-[40px] rounded-lg text-xs font-bold transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
-                sectionMode === 'clinical_recalls'
-                  ? 'bg-[#122a50] text-white shadow-xs'
-                  : 'text-slate-700 hover:text-slate-900 hover:bg-white/60'
-              }`}
-            >
-              <Stethoscope className="w-3.5 h-3.5 shrink-0" />
-              <span>Clinical Recalls ({clinicalCounts.all})</span>
-              {(clinicalCounts.due_today + clinicalCounts.overdue) > 0 && (
-                <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-amber-400 text-slate-950 font-bold">
-                  {clinicalCounts.due_today + clinicalCounts.overdue} Due
-                </span>
-              )}
-            </button>
+              <button
+                type="button"
+                data-testid="mode-clinical-recalls"
+                onClick={() => setSectionMode('clinical_recalls')}
+                className={`px-3 py-2 min-h-[40px] rounded-lg text-xs font-bold transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+                  sectionMode === 'clinical_recalls'
+                    ? 'bg-[#122a50] text-white shadow-xs'
+                    : 'text-slate-700 hover:text-slate-900 hover:bg-white/60'
+                }`}
+              >
+                <Stethoscope className="w-3.5 h-3.5 shrink-0" />
+                <span>Recalls ({clinicalCounts.all})</span>
+                {(clinicalCounts.due_today + clinicalCounts.overdue) > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-amber-400 text-slate-950 font-bold">
+                    {clinicalCounts.due_today + clinicalCounts.overdue} Due
+                  </span>
+                )}
+              </button>
 
-            <button
-              type="button"
-              data-testid="mode-email-log"
-              onClick={() => setSectionMode('email_log')}
-              className={`px-3 py-2 min-h-[40px] sm:min-h-[40px] rounded-lg text-xs font-bold transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
-                sectionMode === 'email_log'
-                  ? 'bg-[#122a50] text-white shadow-xs'
-                  : 'text-slate-700 hover:text-slate-900 hover:bg-white/60'
-              }`}
-            >
-              <Mail className="w-3.5 h-3.5 shrink-0" />
-              <span>Email Delivery Log ({emailDeliveries.length})</span>
-            </button>
+              <button
+                type="button"
+                data-testid="mode-email-log"
+                onClick={() => setSectionMode('email_log')}
+                className={`px-3 py-2 min-h-[40px] rounded-lg text-xs font-bold transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+                  sectionMode === 'email_log'
+                    ? 'bg-[#122a50] text-white shadow-xs'
+                    : 'text-slate-700 hover:text-slate-900 hover:bg-white/60'
+                }`}
+              >
+                <Mail className="w-3.5 h-3.5 shrink-0" />
+                <span>Email Log ({emailDeliveries.length})</span>
+              </button>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto shrink-0">
+          <div className="flex items-center gap-2 w-full sm:w-auto shrink-0">
             {!isReadOnly && (
               <>
+                <button
+                  type="button"
+                  data-testid="btn-open-create-followup"
+                  onClick={() => setShowCreateModal(true)}
+                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 min-h-[44px] rounded-xl bg-[#0d9488] hover:bg-[#0f766e] active:bg-[#115e59] text-white text-xs font-bold shadow-xs transition whitespace-nowrap cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5 shrink-0" />
+                  <span>New Clinical Recall</span>
+                </button>
                 <button
                   type="button"
                   data-testid="btn-bulk-resend-confirmations"
@@ -1634,19 +1645,10 @@ export default function FollowUpCenterIndex({
                     (activeTab === 'all' && tabCounts.pending_confirmation === 0 && selectedIds.length === 0)
                   }
                   onClick={handleBulkAction}
-                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-[44px] sm:min-h-[40px] rounded-xl bg-[#122a50] hover:bg-[#1e3f73] disabled:opacity-50 text-white text-xs font-bold shadow-xs transition whitespace-nowrap cursor-pointer"
+                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 min-h-[44px] rounded-xl bg-[#122a50] hover:bg-[#1e3f73] active:bg-[#0e2238] disabled:opacity-50 text-white text-xs font-bold shadow-xs transition whitespace-nowrap cursor-pointer"
                 >
                   <Send className="w-3.5 h-3.5 shrink-0" />
                   <span>{getBulkButtonLabel()}</span>
-                </button>
-                <button
-                  type="button"
-                  data-testid="btn-open-create-followup"
-                  onClick={() => setShowCreateModal(true)}
-                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-[44px] sm:min-h-[40px] rounded-xl bg-[#0d9488] hover:bg-[#0f766e] text-white text-xs font-bold shadow-xs transition whitespace-nowrap cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5 shrink-0" />
-                  <span>New Clinical Recall</span>
                 </button>
               </>
             )}
@@ -1670,7 +1672,7 @@ export default function FollowUpCenterIndex({
         {/* SECTION A: LEGACY 6-TAB APPOINTMENT CONFIRMATION & PATIENT FOLLOW-UP QUEUE */}
         {sectionMode === 'legacy_tabs' && (
           <div className="space-y-4">
-            <div className="flex items-center gap-2 overflow-x-auto pb-2 shrink-0 max-w-full" data-testid="legacy-followup-tabs">
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar scroll-smooth pb-1 shrink-0 w-full max-w-full -mx-1 px-1 sm:mx-0 sm:px-0" data-testid="legacy-followup-tabs">
               {legacyTabs.map((t) => {
                 const Icon = t.icon;
                 const active = activeTab === t.id;
@@ -1683,16 +1685,16 @@ export default function FollowUpCenterIndex({
                       setActiveTab(t.id);
                       applyFilters(t.id, clinicalFilter, dentistFilter, search, emailStatusFilter);
                     }}
-                    className={`inline-flex items-center gap-2 px-3.5 py-2 min-h-[44px] shrink-0 whitespace-nowrap rounded-xl text-xs font-bold border transition cursor-pointer ${
+                    className={`inline-flex items-center gap-2 px-3.5 py-2 min-h-[42px] sm:min-h-[38px] shrink-0 whitespace-nowrap rounded-xl text-xs font-bold border transition cursor-pointer select-none ${
                       active
-                        ? 'bg-[#122a50] text-white border-[#122a50]'
-                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                        ? 'bg-[#122a50] text-white border-[#122a50] shadow-xs'
+                        : 'bg-white text-slate-700 border-slate-200/90 hover:bg-slate-50 active:bg-slate-100'
                     }`}
                   >
                     <Icon className="w-3.5 h-3.5" />
                     <span>{t.label}</span>
                     <span
-                      className={`px-1.5 py-0.5 rounded-full text-[11px] font-sans tabular-nums ${
+                      className={`px-1.5 py-0.5 rounded-full text-[10px] font-sans font-bold tabular-nums ${
                         active ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-700'
                       }`}
                     >
@@ -1991,13 +1993,13 @@ export default function FollowUpCenterIndex({
         {/* SECTION B: CLINICAL FOLLOW-UPS & RECALLS */}
         {sectionMode === 'clinical_recalls' && (
           <div className="space-y-4" data-testid="clinical-recalls-section">
-            <div className="flex flex-wrap gap-2">
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar scroll-smooth pb-1 shrink-0 w-full max-w-full -mx-1 px-1 sm:mx-0 sm:px-0">
               {[
-                { id: 'all', label: 'All Recalls & Follow-Ups', count: clinicalCounts.all },
+                { id: 'all', label: 'All Recalls', count: clinicalCounts.all },
                 { id: 'due_today', label: 'Due Today', count: clinicalCounts.due_today },
                 { id: 'overdue', label: 'Overdue', count: clinicalCounts.overdue },
                 { id: 'upcoming', label: 'Upcoming', count: clinicalCounts.upcoming },
-                { id: 'closed', label: 'Completed / Closed', count: clinicalCounts.closed },
+                { id: 'closed', label: 'Completed', count: clinicalCounts.closed },
               ].map((tab) => (
                 <button
                   key={tab.id}
@@ -2007,10 +2009,10 @@ export default function FollowUpCenterIndex({
                     setClinicalFilter(tab.id);
                     applyFilters(activeTab, tab.id, dentistFilter, search, emailStatusFilter);
                   }}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                  className={`px-3.5 py-2 min-h-[42px] sm:min-h-[38px] rounded-xl text-xs font-bold border transition cursor-pointer shrink-0 whitespace-nowrap select-none ${
                     clinicalFilter === tab.id
-                      ? 'bg-[#122a50] text-white border-[#122a50]'
-                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                      ? 'bg-[#122a50] text-white border-[#122a50] shadow-xs'
+                      : 'bg-white text-slate-700 border-slate-200/90 hover:bg-slate-50 active:bg-slate-100'
                   }`}
                 >
                   {tab.label} ({tab.count})
@@ -2025,6 +2027,58 @@ export default function FollowUpCenterIndex({
               getRowKey={(cf) => String(cf.id)}
               density="compact"
               testId="clinical-followup-table"
+              mobileCard={(cf) => (
+                <MobileRecordCard
+                  testId={`m-clinical-recall-${cf.id}`}
+                  title={cf.patient_name}
+                  subtitle={`#${cf.patient_chart_number} • ${cf.responsible_user_name || 'Primary Clinician'}`}
+                  badge={
+                    <StatusBadge
+                      size="sm"
+                      tone={
+                        cf.status === 'completed'
+                          ? 'success'
+                          : cf.urgency === 'due_today'
+                            ? 'warning'
+                            : cf.urgency === 'overdue'
+                              ? 'danger'
+                              : 'neutral'
+                      }
+                    >
+                      {cf.status}
+                    </StatusBadge>
+                  }
+                  fields={[
+                    { label: 'Type', value: cf.followup_type.replace(/_/g, ' ') },
+                    { label: 'Due Date', value: cf.recommended_due_date },
+                    { label: 'Interval', value: cf.interval_label ?? 'Standard' },
+                    { label: 'Notes', value: cf.notes ?? '—' },
+                  ]}
+                  actions={
+                    !isReadOnly ? (
+                      <div className="flex items-center gap-1.5">
+                        {cf.status !== 'completed' && (
+                          <button
+                            type="button"
+                            onClick={() => handleUpdateClinicalStatus(cf, 'completed')}
+                            className="px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white min-h-[38px] cursor-pointer"
+                          >
+                            Complete
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleSendFollowUpReminder(cf)}
+                          disabled={busyId === `cf-remind-${cf.id}`}
+                          className="px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 min-h-[38px] cursor-pointer"
+                        >
+                          Remind
+                        </button>
+                      </div>
+                    ) : undefined
+                  }
+                />
+              )}
               clientPagination={{
                 initialPageSize: 25,
                 pageSizeOptions: DEFAULT_PAGE_SIZE_OPTIONS,
@@ -2051,6 +2105,32 @@ export default function FollowUpCenterIndex({
               getRowKey={(nd) => String(nd.id)}
               density="compact"
               testId="email-delivery-table"
+              mobileCard={(nd) => (
+                <MobileRecordCard
+                  testId={`m-email-delivery-${nd.id}`}
+                  title={nd.subject_summary || 'Transactional Email'}
+                  subtitle={`To: ${nd.recipient_reference} • Event: ${nd.event_type}`}
+                  badge={
+                    <StatusBadge
+                      size="sm"
+                      tone={
+                        nd.status === 'delivered' || nd.status === 'sent'
+                          ? 'success'
+                          : nd.status === 'failed' || nd.status === 'bounced'
+                            ? 'danger'
+                            : 'warning'
+                      }
+                    >
+                      {nd.status}
+                    </StatusBadge>
+                  }
+                  fields={[
+                    { label: 'Event Type', value: nd.event_type || 'Notification' },
+                    { label: 'Outcome', value: nd.delivery_outcome || 'Sent' },
+                    { label: 'Updated', value: nd.updated_at || '—' },
+                  ]}
+                />
+              )}
               clientPagination={{
                 initialPageSize: 25,
                 pageSizeOptions: DEFAULT_PAGE_SIZE_OPTIONS,

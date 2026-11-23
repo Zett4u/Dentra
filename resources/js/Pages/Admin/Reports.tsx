@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Head, Link, router } from '@inertiajs/react';
 import axios from 'axios';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
-import { PageContainer } from '@/Components/framework';
+import { PageContainer, MobileRecordCard } from '@/Components/framework';
 import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
 import { RowActionsCell } from '@/Components/ui/RowActionMenu';
 import { StatusBadge } from '@/Components/ui/StatusBadge';
@@ -468,6 +468,20 @@ export default function AdminReports({
                             density="compact"
                             testId="reports-branch-table"
                             className="rounded-2xl print:overflow-visible print:shadow-none"
+                            mobileCard={(row) => (
+                                <MobileRecordCard
+                                    testId={`branch-breakdown-card-${row.branch_id}`}
+                                    title={row.branch_name}
+                                    subtitle={`${row.active_workforce} Workforce • ${row.today_appointments} Appts Today`}
+                                    amount={row.month_collected !== null ? formatMoney(row.month_collected, currency) : 'Pro only'}
+                                    amountLabel="MTD Collected"
+                                    fields={[
+                                        { label: 'Open Recalls', value: row.pending_follow_ups },
+                                        { label: 'Active Queue', value: row.active_queue ?? 'Pro only' },
+                                        { label: 'Open Balance', value: row.outstanding_balance !== null ? formatMoney(row.outstanding_balance, currency) : 'Pro only' },
+                                    ]}
+                                />
+                            )}
                             clientPagination={{
                                 initialPageSize: 100,
                                 pageSizeOptions: [10, 25, 50, 100],
@@ -515,6 +529,33 @@ export default function AdminReports({
                                     density="compact"
                                     testId="exports-table"
                                     className="rounded-2xl"
+                                    mobileCard={(exp) => (
+                                        <MobileRecordCard
+                                            testId={`export-mobile-card-${exp.id}`}
+                                            title={`Archive #${exp.id}`}
+                                            subtitle={`${exp.branch_name || 'Clinic Data'} • ${exp.created_at || 'Recent'}`}
+                                            badge={
+                                                <StatusBadge size="sm" tone={exp.status === 'completed' ? 'success' : exp.status === 'failed' ? 'danger' : 'info'}>
+                                                    {exp.status.toUpperCase()}
+                                                </StatusBadge>
+                                            }
+                                            fields={[
+                                                { label: 'Checksum', value: exp.checksum ? exp.checksum.substring(0, 10) + '...' : 'Verified' },
+                                                { label: 'Size', value: exp.file_size_bytes ? `${(exp.file_size_bytes / 1024).toFixed(1)} KB` : 'ZIP bundle' },
+                                            ]}
+                                            actions={
+                                                exp.download_url ? (
+                                                    <a
+                                                        href={exp.download_url}
+                                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-[#122a50] text-white min-h-[38px] no-underline"
+                                                    >
+                                                        <i className="bi bi-download text-xs" />
+                                                        <span>Download</span>
+                                                    </a>
+                                                ) : undefined
+                                            }
+                                        />
+                                    )}
                                     clientPagination={{
                                         initialPageSize: 10,
                                         pageSizeOptions: [10, 25, 50, 100],

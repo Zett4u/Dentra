@@ -2,7 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { Head, Link, router } from '@inertiajs/react';
 import axios from 'axios';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
-import { PageContainer } from '@/Components/framework';
+import { PageContainer, MobileRecordCard } from '@/Components/framework';
 import { ConfirmDialog } from '@/Components/ui/ConfirmDialog';
 import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
 import { Modal } from '@/Components/ui/Modal';
@@ -915,92 +915,94 @@ export default function AdminWorkforce({
                     </nav>
 
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between pt-2">
-                        {/* Consolidated Tabs */}
-                        <div className="flex items-center gap-1 overflow-x-auto min-w-0">
-                            <button
-                                type="button"
-                                onClick={() => setActiveTab('directory')}
-                                data-testid="tab-staff-directory"
-                                className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-xl transition cursor-pointer whitespace-nowrap ${activeTab === 'directory'
-                                    ? 'bg-[#122a50] text-white shadow-xs'
-                                    : 'text-slate-600 hover:bg-slate-100'
-                                    }`}
-                            >
-                                <Users className="h-3.5 w-3.5" />
-                                <span>Staff</span>
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => setActiveTab('doctors')}
-                                data-testid="tab-doctor-profiles"
-                                className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-xl transition cursor-pointer whitespace-nowrap ${activeTab === 'doctors'
-                                    ? 'bg-[#122a50] text-white shadow-xs'
-                                    : 'text-slate-600 hover:bg-slate-100'
-                                    }`}
-                            >
-                                <Award className="h-3.5 w-3.5" />
-                                <span>Verification</span>
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => setActiveTab('schedules')}
-                                data-testid="tab-workforce-schedules"
-                                className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-xl transition cursor-pointer whitespace-nowrap ${activeTab === 'schedules'
-                                    ? 'bg-[#122a50] text-white shadow-xs'
-                                    : 'text-slate-600 hover:bg-slate-100'
-                                    }`}
-                            >
-                                <CalendarRange className="h-3.5 w-3.5" />
-                                <span>Schedule</span>
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => setActiveTab('invitations')}
-                                data-testid="tab-invitations-queue"
-                                className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-xl transition cursor-pointer whitespace-nowrap ${activeTab === 'invitations'
-                                    ? 'bg-[#122a50] text-white shadow-xs'
-                                    : 'text-slate-600 hover:bg-slate-100'
-                                    }`}
-                            >
-                                <Mail className="h-3.5 w-3.5" />
-                                <span>Invitation</span>
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => setActiveTab('matrix')}
-                                data-testid="tab-branch-matrix"
-                                className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-xl transition cursor-pointer whitespace-nowrap ${activeTab === 'matrix'
-                                    ? 'bg-[#122a50] text-white shadow-xs'
-                                    : 'text-slate-600 hover:bg-slate-100'
-                                    }`}
-                            >
-                                <UserCheck className="h-3.5 w-3.5" />
-                                <span>Matrix</span>
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => setActiveTab('roles')}
-                                data-testid="tab-roles-matrix"
-                                className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-xl transition cursor-pointer whitespace-nowrap ${activeTab === 'roles'
-                                    ? 'bg-[#122a50] text-white shadow-xs'
-                                    : 'text-slate-600 hover:bg-slate-100'
-                                    }`}
-                            >
-                                <ShieldAlert className="h-3.5 w-3.5" />
-                                <span>Role</span>
-                            </button>
+                        {/* Consolidated Touch-Scrollable Tabs */}
+                        <div className="w-full sm:w-auto overflow-x-auto no-scrollbar scroll-smooth -mx-1 px-1 sm:mx-0 sm:px-0">
+                            <div className="flex items-center gap-1.5 p-1 bg-slate-100/90 border border-slate-200/80 rounded-xl w-max sm:w-auto">
+                                <button
+                                    type="button"
+                                    onClick={() => setActiveTab('directory')}
+                                    data-testid="tab-staff-directory"
+                                    className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap select-none ${activeTab === 'directory'
+                                        ? 'bg-[#122a50] text-white shadow-xs'
+                                        : 'text-slate-600 hover:bg-white/60'
+                                        }`}
+                                >
+                                    <Users className="h-3.5 w-3.5" />
+                                    <span>Staff</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setActiveTab('doctors')}
+                                    data-testid="tab-doctor-profiles"
+                                    className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap select-none ${activeTab === 'doctors'
+                                        ? 'bg-[#122a50] text-white shadow-xs'
+                                        : 'text-slate-600 hover:bg-white/60'
+                                        }`}
+                                >
+                                    <Award className="h-3.5 w-3.5" />
+                                    <span>Verification</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setActiveTab('schedules')}
+                                    data-testid="tab-workforce-schedules"
+                                    className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap select-none ${activeTab === 'schedules'
+                                        ? 'bg-[#122a50] text-white shadow-xs'
+                                        : 'text-slate-600 hover:bg-white/60'
+                                        }`}
+                                >
+                                    <CalendarRange className="h-3.5 w-3.5" />
+                                    <span>Schedule</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setActiveTab('invitations')}
+                                    data-testid="tab-invitations-queue"
+                                    className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap select-none ${activeTab === 'invitations'
+                                        ? 'bg-[#122a50] text-white shadow-xs'
+                                        : 'text-slate-600 hover:bg-white/60'
+                                        }`}
+                                >
+                                    <Mail className="h-3.5 w-3.5" />
+                                    <span>Invitations</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setActiveTab('matrix')}
+                                    data-testid="tab-branch-matrix"
+                                    className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap select-none ${activeTab === 'matrix'
+                                        ? 'bg-[#122a50] text-white shadow-xs'
+                                        : 'text-slate-600 hover:bg-white/60'
+                                        }`}
+                                >
+                                    <UserCheck className="h-3.5 w-3.5" />
+                                    <span>Branch Matrix</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setActiveTab('roles')}
+                                    data-testid="tab-roles-matrix"
+                                    className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap select-none ${activeTab === 'roles'
+                                        ? 'bg-[#122a50] text-white shadow-xs'
+                                        : 'text-slate-600 hover:bg-white/60'
+                                        }`}
+                                >
+                                    <ShieldAlert className="h-3.5 w-3.5" />
+                                    <span>Roles</span>
+                                </button>
+                            </div>
                         </div>
 
                         {canInviteStaff && (
-                            <div className="flex items-center gap-2 shrink-0">
+                            <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
                                 <button
                                     type="button"
                                     onClick={() => setShowInviteModal(true)}
                                     data-testid="btn-hero-invite-staff"
-                                    className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[44px] md:min-h-9 bg-[#122a50] hover:bg-[#1a3a6c] text-white font-bold text-xs rounded-xl shadow-xs transition cursor-pointer"
+                                    className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[44px] bg-[#122a50] hover:bg-[#1a3a6c] active:bg-[#0e2238] text-white font-bold text-xs rounded-xl shadow-xs transition cursor-pointer"
                                 >
                                     <Send className="h-3.5 w-3.5" />
-                                    <span>Invite</span>
+                                    <span>Invite Staff</span>
                                 </button>
                             </div>
                         )}
@@ -1089,6 +1091,67 @@ export default function AdminWorkforce({
                             columns={memberColumns}
                             data={paginatedMembers}
                             getRowKey={(m) => String(m.user_id)}
+                            mobileCard={(m) => {
+                                const branchIds = m.assigned_branch_ids ?? [];
+                                const assignedNames = branchIds.map((id) => branchNameById.get(id)).filter(Boolean);
+                                const branchLabel = assignedNames.length > 0 ? assignedNames.join(', ') : 'All Branches (Global)';
+
+                                return (
+                                    <MobileRecordCard
+                                        testId={`workforce-mobile-card-${m.user_id}`}
+                                        title={
+                                            <div className="flex items-center gap-1.5">
+                                                <span>{m.name}</span>
+                                                {m.tenant_role === 'org_owner' && (
+                                                    <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                                                        Owner
+                                                    </span>
+                                                )}
+                                            </div>
+                                        }
+                                        subtitle={
+                                            <div className="font-mono text-slate-500">
+                                                {m.workforce_code ? `#${m.workforce_code} • ` : ''}{m.email}
+                                            </div>
+                                        }
+                                        badge={
+                                            <StatusBadge
+                                                size="sm"
+                                                tone={m.status === 'active' ? 'success' : m.status === 'invited' ? 'info' : 'neutral'}
+                                            >
+                                                {m.status.toUpperCase()}
+                                            </StatusBadge>
+                                        }
+                                        fields={[
+                                            { label: 'Role', value: formatRoleLabel(m.tenant_role) },
+                                            { label: 'Category', value: m.staff_category ? m.staff_category.replace('_', ' ') : 'Staff' },
+                                            { label: 'Branches', value: branchLabel, className: 'col-span-2' },
+                                        ]}
+                                        actions={
+                                            <div className="flex items-center gap-2">
+                                                <button
+                                                    type="button"
+                                                    data-testid={`btn-view-member-${m.user_id}`}
+                                                    onClick={() => setSelectedMember(m)}
+                                                    className="px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 min-h-[38px] cursor-pointer"
+                                                >
+                                                    View Profile
+                                                </button>
+                                                {!isReadOnly && (
+                                                    <button
+                                                        type="button"
+                                                        data-testid={`btn-edit-member-${m.user_id}`}
+                                                        onClick={() => setSelectedMember(m)}
+                                                        className="px-3 py-1.5 rounded-lg text-xs font-bold bg-[#122a50] hover:bg-[#1a3a6c] text-white min-h-[38px] cursor-pointer"
+                                                    >
+                                                        Edit
+                                                    </button>
+                                                )}
+                                            </div>
+                                        }
+                                    />
+                                );
+                            }}
                             emptyState={{
                                 title: 'No workforce members found',
                                 description: 'Try adjusting your search or filter criteria.',
@@ -1147,6 +1210,43 @@ export default function AdminWorkforce({
                             columns={doctorColumns}
                             data={filteredDentists}
                             getRowKey={(d) => String(d.id)}
+                            mobileCard={(d) => (
+                                <MobileRecordCard
+                                    testId={`doctor-mobile-card-${d.id}`}
+                                    title={`Dr. ${d.name}`}
+                                    subtitle={`PRC License: ${d.license_number ?? 'Pending'}`}
+                                    badge={
+                                        <StatusBadge
+                                            size="sm"
+                                            tone={
+                                                d.verification_status === 'verified'
+                                                    ? 'success'
+                                                    : d.verification_status === 'unverified' || d.verification_status === 'invited'
+                                                      ? 'warning'
+                                                      : 'danger'
+                                            }
+                                        >
+                                            {d.verification_status.toUpperCase()}
+                                        </StatusBadge>
+                                    }
+                                    fields={[
+                                        { label: 'Specialization', value: d.specialization ?? 'General Dentistry' },
+                                        { label: 'Chair', value: d.chair_assignment ?? 'General' },
+                                        { label: 'Status', value: d.is_verified ? 'PRC Verified' : 'Unverified' },
+                                    ]}
+                                    actions={
+                                        !isReadOnly ? (
+                                            <button
+                                                type="button"
+                                                onClick={() => setEditingDentist(d)}
+                                                className="px-3 py-1.5 rounded-lg text-xs font-bold bg-[#122a50] text-white min-h-[38px] cursor-pointer"
+                                            >
+                                                Review Standing
+                                            </button>
+                                        ) : undefined
+                                    }
+                                />
+                            )}
                             emptyState={{
                                 title: 'No doctors found',
                                 description: 'Try adjusting your search or filter criteria.',
@@ -1226,6 +1326,33 @@ export default function AdminWorkforce({
                             columns={scheduleColumns}
                             data={filteredScheduleSubjects}
                             getRowKey={(m) => String(m.user_id)}
+                            mobileCard={(m) => (
+                                <MobileRecordCard
+                                    testId={`schedule-mobile-card-${m.user_id}`}
+                                    title={m.name}
+                                    subtitle={`${formatRoleLabel(m.tenant_role)} • ${m.email}`}
+                                    badge={
+                                        <StatusBadge size="sm" tone={m.status === 'active' ? 'success' : 'neutral'}>
+                                            {m.status.toUpperCase()}
+                                        </StatusBadge>
+                                    }
+                                    fields={[
+                                        { label: 'Category', value: m.staff_category ? m.staff_category.replace('_', ' ') : 'Staff' },
+                                        { label: 'Assigned Branches', value: `${(m.assigned_branch_ids ?? []).length} facilities` },
+                                    ]}
+                                    actions={
+                                        !isReadOnly ? (
+                                            <button
+                                                type="button"
+                                                onClick={() => setSchedulingSubject(m)}
+                                                className="px-3 py-1.5 rounded-lg text-xs font-bold bg-[#122a50] text-white min-h-[38px] cursor-pointer"
+                                            >
+                                                Manage Schedule
+                                            </button>
+                                        ) : undefined
+                                    }
+                                />
+                            )}
                             emptyState={{
                                 title: 'No employee schedules found',
                                 description: 'Try adjusting your search or filter criteria.',
@@ -1352,6 +1479,44 @@ export default function AdminWorkforce({
                             ]}
                             data={filteredInvitations}
                             getRowKey={(inv) => String(inv.id)}
+                            mobileCard={(inv) => (
+                                <MobileRecordCard
+                                    testId={`invitation-mobile-card-${inv.id}`}
+                                    title={inv.first_name || inv.last_name ? `${inv.first_name ?? ''} ${inv.last_name ?? ''}`.trim() : inv.email}
+                                    subtitle={inv.email}
+                                    badge={
+                                        <StatusBadge tone={resolveInvitationStatusTone(inv.status)} size="sm">
+                                            {inv.status.toUpperCase()}
+                                        </StatusBadge>
+                                    }
+                                    fields={[
+                                        { label: 'Role', value: formatRoleLabel(inv.role) },
+                                        { label: 'Expires', value: inv.expires_at ?? '7 days' },
+                                    ]}
+                                    actions={
+                                        inv.status === 'pending' && !isReadOnly ? (
+                                            <div className="flex items-center gap-1.5">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleResendInvitation(inv.id)}
+                                                    disabled={busyInvId === inv.id}
+                                                    className="px-3 py-1.5 text-xs font-bold rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 min-h-[38px]"
+                                                >
+                                                    Resend
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setConfirmRevokeInv(inv)}
+                                                    disabled={busyInvId === inv.id}
+                                                    className="px-3 py-1.5 text-xs font-bold rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 min-h-[38px]"
+                                                >
+                                                    Revoke
+                                                </button>
+                                            </div>
+                                        ) : undefined
+                                    }
+                                />
+                            )}
                             emptyState={{
                                 title: 'No invitations found',
                                 description: 'Try adjusting your search or filter criteria.',

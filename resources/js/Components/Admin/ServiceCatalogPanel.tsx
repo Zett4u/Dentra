@@ -9,6 +9,7 @@ import { RowActionMenu, type RowAction } from '@/Components/ui/RowActionMenu';
 import { StatusBadge } from '@/Components/ui/StatusBadge';
 import { TableToolbar } from '@/Components/ui/TableToolbar';
 import { extractAxiosError } from '@/lib/httpErrors';
+import { MobileRecordCard } from '@/Components/framework';
 
 export interface ServiceCatalogPanelProps {
     procedureTemplates: FoundationProcedureTemplate[];
@@ -279,6 +280,40 @@ export function ServiceCatalogPanel({
                 density="compact"
                 testId="procedure-templates-table"
                 className="rounded-2xl"
+                mobileCard={(pt) => (
+                    <MobileRecordCard
+                        testId={`service-mobile-card-${pt.id}`}
+                        title={pt.finding_text}
+                        subtitle={<code className="font-mono text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded text-[11px] font-semibold">{pt.trigger_keyword}</code>}
+                        badge={
+                            <StatusBadge tone={pt.is_active ? 'success' : 'neutral'} size="sm">
+                                {pt.is_active ? 'ACTIVE' : 'INACTIVE'}
+                            </StatusBadge>
+                        }
+                        amount={`₱${Number(pt.default_fee).toLocaleString('en-PH', { minimumFractionDigits: 2 })}`}
+                        amountLabel="Standard Fee"
+                        actions={
+                            canManage ? (
+                                <div className="flex items-center gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => openEdit(pt)}
+                                        className="px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 min-h-[38px] cursor-pointer"
+                                    >
+                                        Edit
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => void toggleActive(pt)}
+                                        className="px-3 py-1.5 rounded-lg text-xs font-bold bg-[#122a50] hover:bg-[#1a3a6c] text-white min-h-[38px] cursor-pointer"
+                                    >
+                                        {pt.is_active ? 'Deactivate' : 'Activate'}
+                                    </button>
+                                </div>
+                            ) : undefined
+                        }
+                    />
+                )}
                 clientPagination={{ initialPageSize: 10, pageSizeOptions: [10, 25, 50, 100], itemLabel: 'procedures' }}
                 toolbar={
                     <TableToolbar

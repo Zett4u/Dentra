@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import axios from 'axios';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
-import { PageContainer } from '@/Components/framework';
+import { PageContainer, MobileFilterSheet, MobileTabNavigation } from '@/Components/framework';
 import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
 import { RowActionMenu, type RowAction } from '@/Components/ui/RowActionMenu';
 import { StatusBadge } from '@/Components/ui/StatusBadge';
@@ -186,6 +186,8 @@ export default function BillingIndex({
 
   const [busyId, setBusyId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [showMobileFilters, setShowMobileFilters] = useState(false);
+  const activeMobileFilterCount = (sourceFilter !== 'all' ? 1 : 0) + (fromDate || toDate ? 1 : 0);
 
   // Client-side pagination state for Invoices ([10, 25, 50, 100])
   const [invoicePage, setInvoicePage] = useState<number>(1);
@@ -806,10 +808,162 @@ export default function BillingIndex({
             }
           />
         ) : (
-          <div className="w-full max-w-full min-w-0 bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs">
-            {billingToolbar}
+          <div className="w-full max-w-full min-w-0 space-y-4">
+            {/* Mobile Controls Hierarchy (< 768px) */}
+            <div className="bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-2xs space-y-3">
+              {/* Search Field with Instant Clear */}
+              <div className="relative">
+                <i className="bi bi-search absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm" aria-hidden="true" />
+                <input
+                  type="text"
+                  data-testid="billing-search-input"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      applyFilters(statusFilter, sourceFilter, search, fromDate, toDate);
+                    }
+                  }}
+                  placeholder="Search invoice #, patient, doctor..."
+                  className="w-full min-h-[44px] pl-10 pr-9 py-2.5 rounded-xl border border-slate-200/90 text-xs sm:text-sm font-medium focus:ring-2 focus:ring-[#122a50] focus:outline-none bg-slate-50/50"
+                />
+                {search && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearch('');
+                      applyFilters(statusFilter, sourceFilter, '', fromDate, toDate);
+                    }}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer"
+                    aria-label="Clear search"
+                  >
+                    <i className="bi bi-x-lg text-xs" />
+                  </button>
+                )}
+              </div>
+
+              {/* Status Tabs: Smooth Horizontal Touch-Scrollable Strip */}
+              <MobileTabNavigation
+                tabs={billingStatusBadges.map((b) => ({
+                  id: b.key,
+                  label: String(b.label),
+                  count: b.count,
+                  testId: b.testId,
+                }))}
+                activeTab={statusFilter}
+                onChange={(key) => {
+                  setStatusFilter(key);
+                  applyFilters(key, sourceFilter, search, fromDate, toDate);
+                }}
+                testId="billing-mobile-status-tabs"
+              />
+
+              {/* Action Buttons: Filters Bottom Sheet Trigger + Export CSV */}
+              <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
+                <button
+                  type="button"
+                  data-testid="btn-open-mobile-filters"
+                  onClick={() => setShowMobileFilters(true)}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[42px] rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold shadow-2xs hover:bg-slate-50 active:bg-slate-100 cursor-pointer"
+                >
+                  <i className="bi bi-sliders text-xs text-[#122a50]" aria-hidden="true" />
+                  <span>Filters</span>
+                  {activeMobileFilterCount > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-teal-100 text-teal-800">
+                      {activeMobileFilterCount}
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="btn-export-billing-csv"
+                  onClick={handleExportCsv}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[42px] rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold shadow-2xs hover:bg-slate-50 active:bg-slate-100 cursor-pointer"
+                >
+                  <i className="bi bi-download text-xs text-slate-500" aria-hidden="true" />
+                  <span>Export CSV</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Mobile Filter Sheet Drawer */}
+            <MobileFilterSheet
+              title="Filter Invoices"
+              subtitle="Filter by transaction source and issuance date range"
+              activeFilterCount={activeMobileFilterCount}
+              isOpen={showMobileFilters}
+              onClose={() => setShowMobileFilters(false)}
+              onReset={() => {
+                setSourceFilter('all');
+                setFromDate('');
+                setToDate('');
+                applyFilters(statusFilter, 'all', search, '', '');
+              }}
+              onApply={() => {
+                applyFilters(statusFilter, sourceFilter, search, fromDate, toDate);
+              }}
+            >
+              {/* Billing Source Segmented Control */}
+              <div className="space-y-2">
+                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
+                  Billing Source
+                </label>
+                <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-100 rounded-xl">
+                  {[
+                    { id: 'all', label: 'All Sources', testId: 'filter-source-all' },
+                    { id: 'clinical', label: 'Clinical', testId: 'filter-source-clinical' },
+                    { id: 'package', label: 'Package', testId: 'filter-source-package' },
+                  ].map((src) => (
+                    <button
+                      key={src.id}
+                      type="button"
+                      data-testid={src.testId}
+                      onClick={() => setSourceFilter(src.id)}
+                      className={`py-2 px-1 text-xs font-bold rounded-lg text-center transition cursor-pointer ${
+                        sourceFilter === src.id
+                          ? 'bg-[#122a50] text-white shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {src.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Date Range Inputs */}
+              <div className="space-y-2 pt-2 border-t border-slate-100">
+                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
+                  Issuance Date Range
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <span className="text-[10px] font-semibold text-slate-400">From Date</span>
+                    <input
+                      type="date"
+                      data-testid="input-from-date"
+                      value={fromDate}
+                      onChange={(e) => setFromDate(e.target.value)}
+                      className="w-full mt-1 min-h-[44px] px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-700"
+                    />
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-semibold text-slate-400">To Date</span>
+                    <input
+                      type="date"
+                      data-testid="input-to-date"
+                      value={toDate}
+                      onChange={(e) => setToDate(e.target.value)}
+                      className="w-full mt-1 min-h-[44px] px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-700"
+                    />
+                  </div>
+                </div>
+              </div>
+            </MobileFilterSheet>
+
             {/* Stacked Mobile Invoice Cards (< 768px, Fixes QC-RESP-02) */}
-            <div className="divide-y divide-slate-100" data-testid="billing-mobile-invoices-list">
+            <div className="divide-y divide-slate-100 bg-white rounded-2xl border border-slate-200/90 overflow-hidden shadow-2xs" data-testid="billing-mobile-invoices-list">
               {paginatedInvoices.length === 0 ? (
                 <div className="py-12 text-center text-slate-400 text-xs">
                   No invoices match the current filter.
