@@ -6,7 +6,7 @@ import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
 import { RowActionMenu, type RowAction } from '@/Components/ui/RowActionMenu';
 import { StatusBadge } from '@/Components/ui/StatusBadge';
 import { DEFAULT_PAGE_SIZE_OPTIONS, TablePagination } from '@/Components/ui/TablePagination';
-import { TableToolbar, type TableToolbarSelectFilter } from '@/Components/ui/TableToolbar';
+import { TableToolbar, type TableToolbarSelectFilter, type TableToolbarFilterBadge } from '@/Components/ui/TableToolbar';
 import { extractAxiosError, safeJson } from '@/lib/httpErrors';
 import { getCsrfToken } from '@/lib/csrf';
 import { formatPeso } from '@/lib/formatPeso';
@@ -202,7 +202,10 @@ export default function FollowUpCenterIndex({
         if (activeTab === 'with_balance') {
           return row.outstanding_balance > 0 || row.id < 0;
         }
-        // Default (pending_confirmation or all): pending confirmations
+        if (activeTab === 'all') {
+          return true;
+        }
+        // Default (pending_confirmation): pending confirmations
         return row.id > 0 && row.status === 'pending_confirmation';
       })
       .map((row) => row.id);
@@ -939,11 +942,11 @@ export default function FollowUpCenterIndex({
   const followUpSelectFilters: TableToolbarSelectFilter[] = [
       {
         key: 'dentist',
-        label: 'Filter by Doctor',
+        label: 'Doctor',
         value: String(dentistFilter),
         testId: 'followup-dentist-filter',
         options: [
-          { value: '0', label: 'All Doctors (Branch-Wide)' },
+          { value: '0', label: 'All Doctors' },
           ...dentists.map((d) => ({ value: String(d.id), label: d.name })),
         ],
         onChange: (val) => {
@@ -956,11 +959,11 @@ export default function FollowUpCenterIndex({
         ? [
             {
               key: 'date',
-              label: 'Date Filter',
+              label: 'Date',
               value: dateFilter,
               testId: 'followup-date-filter',
               options: [
-                { value: 'all', label: 'All Pending / All Dates' },
+                { value: 'all', label: 'All Dates' },
                 { value: 'today', label: 'Today' },
                 { value: 'upcoming', label: 'Upcoming' },
                 { value: 'past_due', label: 'Past Due' },
@@ -973,6 +976,75 @@ export default function FollowUpCenterIndex({
           ]
         : []),
   ];
+
+  const followUpFilterBadges: TableToolbarFilterBadge[] = useMemo(() => [
+    {
+      key: 'all',
+      label: 'All',
+      count: tabCounts.all,
+      active: activeTab === 'all',
+      testId: 'followup-tab-all',
+      onClick: () => {
+        setActiveTab('all');
+        applyFilters('all', clinicalFilter, dentistFilter, search, emailStatusFilter, dateFilter);
+      },
+    },
+    {
+      key: 'pending_confirmation',
+      label: 'Pending',
+      count: tabCounts.pending_confirmation,
+      active: activeTab === 'pending_confirmation',
+      testId: 'followup-tab-pending_confirmation',
+      onClick: () => {
+        setActiveTab('pending_confirmation');
+        applyFilters('pending_confirmation', clinicalFilter, dentistFilter, search, emailStatusFilter, dateFilter);
+      },
+    },
+    {
+      key: 'confirmed',
+      label: 'Confirmed',
+      count: tabCounts.confirmed,
+      active: activeTab === 'confirmed',
+      testId: 'followup-tab-confirmed',
+      onClick: () => {
+        setActiveTab('confirmed');
+        applyFilters('confirmed', clinicalFilter, dentistFilter, search, emailStatusFilter, dateFilter);
+      },
+    },
+    {
+      key: 'inactive',
+      label: 'Inactive / Missed',
+      count: tabCounts.inactive,
+      active: activeTab === 'inactive',
+      testId: 'followup-tab-inactive',
+      onClick: () => {
+        setActiveTab('inactive');
+        applyFilters('inactive', clinicalFilter, dentistFilter, search, emailStatusFilter, dateFilter);
+      },
+    },
+    {
+      key: 'with_balance',
+      label: 'With Balance',
+      count: tabCounts.with_balance,
+      active: activeTab === 'with_balance',
+      testId: 'followup-tab-with_balance',
+      onClick: () => {
+        setActiveTab('with_balance');
+        applyFilters('with_balance', clinicalFilter, dentistFilter, search, emailStatusFilter, dateFilter);
+      },
+    },
+    {
+      key: 'ready_to_schedule',
+      label: 'Ready to Schedule',
+      count: tabCounts.ready_to_schedule,
+      active: activeTab === 'ready_to_schedule',
+      testId: 'followup-tab-ready_to_schedule',
+      onClick: () => {
+        setActiveTab('ready_to_schedule');
+        applyFilters('ready_to_schedule', clinicalFilter, dentistFilter, search, emailStatusFilter, dateFilter);
+      },
+    },
+  ], [tabCounts, activeTab, clinicalFilter, dentistFilter, search, emailStatusFilter, dateFilter]);
 
   const appointmentFollowUpColumns: DataTableColumn<AppointmentFollowUpRow>[] = [
       {
@@ -1530,14 +1602,6 @@ export default function FollowUpCenterIndex({
       },
   ];
 
-  const legacyTabs = [
-    { id: 'all', label: 'All', count: tabCounts.all, icon: CalendarCheck },
-    { id: 'pending_confirmation', label: 'Pending', count: tabCounts.pending_confirmation, icon: Clock },
-    { id: 'confirmed', label: 'Confirmed', count: tabCounts.confirmed, icon: CheckCircle2 },
-    { id: 'inactive', label: 'Inactive / Missed', count: tabCounts.inactive, icon: AlertTriangle },
-    { id: 'with_balance', label: 'With Balance', count: tabCounts.with_balance, icon: Wallet },
-    { id: 'ready_to_schedule', label: 'Ready to Schedule', count: tabCounts.ready_to_schedule, icon: CalendarPlus },
-  ];
 
   return (
     <AppShellLayout
@@ -1655,7 +1719,7 @@ export default function FollowUpCenterIndex({
           </div>
         </div>
 
-        {/* Filter Bar */}
+        {/* Filter Bar with Integrated Preference Badges (DCC Workspace Reference Pattern) */}
         <TableToolbar
           search={{
             value: search,
@@ -1667,12 +1731,17 @@ export default function FollowUpCenterIndex({
             testId: 'followup-search-input',
           }}
           filters={followUpSelectFilters}
-          hasActiveFilters={Boolean(search || dentistFilter > 0 || (dateFilter && dateFilter !== 'all'))}
+          filterBadges={sectionMode === 'legacy_tabs' ? followUpFilterBadges : []}
+          mobileMaxBadges={2}
+          filterSheetTitle="Status Preferences"
+          filterSheetSubtitle="Select queue or follow-up status"
+          hasActiveFilters={Boolean(search || dentistFilter > 0 || (dateFilter && dateFilter !== 'all') || activeTab !== 'all')}
           onResetFilters={() => {
             setSearch('');
             setDentistFilter(0);
             setDateFilter('all');
-            applyFilters(activeTab, clinicalFilter, 0, '', emailStatusFilter, 'all');
+            setActiveTab('all');
+            applyFilters('all', clinicalFilter, 0, '', emailStatusFilter, 'all');
           }}
           resetLabel="Reset filters"
         />
@@ -1680,38 +1749,7 @@ export default function FollowUpCenterIndex({
         {/* SECTION A: LEGACY 6-TAB APPOINTMENT CONFIRMATION & PATIENT FOLLOW-UP QUEUE */}
         {sectionMode === 'legacy_tabs' && (
           <div className="space-y-4">
-            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar scroll-smooth pb-1 shrink-0 w-full max-w-full -mx-1 px-1 sm:mx-0 sm:px-0" data-testid="legacy-followup-tabs">
-              {legacyTabs.map((t) => {
-                const Icon = t.icon;
-                const active = activeTab === t.id;
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    data-testid={`followup-tab-${t.id}`}
-                    onClick={() => {
-                      setActiveTab(t.id);
-                      applyFilters(t.id, clinicalFilter, dentistFilter, search, emailStatusFilter);
-                    }}
-                    className={`inline-flex items-center gap-2 px-3.5 py-2 min-h-[42px] sm:min-h-[38px] shrink-0 whitespace-nowrap rounded-xl text-xs font-bold border transition cursor-pointer select-none ${
-                      active
-                        ? 'bg-[#122a50] text-white border-[#122a50] shadow-xs'
-                        : 'bg-white text-slate-700 border-slate-200/90 hover:bg-slate-50 active:bg-slate-100'
-                    }`}
-                  >
-                    <Icon className="w-3.5 h-3.5" />
-                    <span>{t.label}</span>
-                    <span
-                      className={`px-1.5 py-0.5 rounded-full text-[10px] font-sans font-bold tabular-nums ${
-                        active ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-700'
-                      }`}
-                    >
-                      {t.count}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+            <div data-testid="legacy-followup-tabs" className="hidden" aria-hidden="true" />
 
             {!isMobile ? (
               <DataTable
@@ -1746,7 +1784,40 @@ export default function FollowUpCenterIndex({
                 }
               />
             ) : (
-              <div className="w-full max-w-full min-w-0 space-y-4">
+              <div className="w-full max-w-full min-w-0 space-y-3">
+                {/* Mobile Select All & Selection Status Bar */}
+                {appointmentFollowUps.length > 0 && !isReadOnly && (
+                  <div
+                    data-testid="mobile-select-all-bar"
+                    className="flex items-center justify-between p-3 bg-white rounded-2xl border border-slate-200/90 shadow-2xs"
+                  >
+                    <label className="flex items-center gap-2.5 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        data-testid="followup-select-all-mobile"
+                        aria-label="Select all follow-up rows"
+                        checked={allSelectableSelected}
+                        disabled={selectableAppointmentIds.length === 0}
+                        onChange={toggleSelectAll}
+                        className="w-4.5 h-4.5 rounded border-slate-300 text-[#0d9488] focus:ring-[#0d9488] cursor-pointer disabled:opacity-40"
+                      />
+                      <span className="text-xs font-bold text-slate-800">
+                        {allSelectableSelected ? 'Deselect All' : 'Select All'}
+                        {selectableAppointmentIds.length > 0 && (
+                          <span className="text-slate-400 font-semibold ml-1 tabular-nums">
+                            ({selectableAppointmentIds.length})
+                          </span>
+                        )}
+                      </span>
+                    </label>
+                    {selectedIds.length > 0 && (
+                      <span className="text-xs font-bold text-[#0d9488] tabular-nums">
+                        {selectedIds.length} of {selectableAppointmentIds.length} selected
+                      </span>
+                    )}
+                  </div>
+                )}
+
                 {/* Mobile Cards List */}
                 {paginatedAppointmentFollowUps.length === 0 ? (
                   <div className="bg-white rounded-2xl border border-slate-200/90 py-12 px-4 text-center text-slate-500 text-sm shadow-2xs">
@@ -1773,16 +1844,26 @@ export default function FollowUpCenterIndex({
                           <div className="flex items-start justify-between gap-2.5">
                             <div className="flex items-start gap-2.5 min-w-0 flex-1">
                               {isRowSelectable && (
-                                <label className="flex items-center justify-center p-1 -m-1 cursor-pointer select-none shrink-0 min-h-[36px] min-w-[36px]">
+                                <button
+                                  type="button"
+                                  onClick={() => toggleSelectRow(row.id)}
+                                  data-testid={`btn-select-card-${row.id}`}
+                                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-bold transition cursor-pointer select-none shrink-0 ${
+                                    isSelected
+                                      ? 'bg-teal-50 border-teal-500 text-teal-800 ring-1 ring-teal-500/30'
+                                      : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                                  }`}
+                                >
                                   <input
                                     type="checkbox"
                                     data-testid={`followup-select-row-${row.id}`}
                                     aria-label={`Select ${row.patient_name}`}
                                     checked={isSelected}
                                     onChange={() => toggleSelectRow(row.id)}
-                                    className="w-5 h-5 rounded border-slate-300 text-[#122a50] focus:ring-[#122a50] cursor-pointer"
+                                    className="w-4 h-4 rounded border-slate-300 text-[#0d9488] focus:ring-[#0d9488] pointer-events-none"
                                   />
-                                </label>
+                                  <span>{isSelected ? 'Selected' : 'Select'}</span>
+                                </button>
                               )}
                               <div className="min-w-0 flex-1">
                                 <div className="font-bold text-slate-900 text-sm leading-snug break-words">
@@ -2657,75 +2738,16 @@ export default function FollowUpCenterIndex({
           actions={
             !isReadOnly ? (
               <div className="flex items-center gap-2">
-                {/* 1 Item Selected: Contextual Single-Item Action */}
-                {selectedIds.length === 1 && (() => {
-                  const singleRow = appointmentFollowUps.find((r) => r.id === selectedIds[0]);
-                  if (!singleRow) return null;
-                  if (singleRow.status === 'pending_confirmation' || activeTab === 'pending_confirmation') {
-                    return (
-                      <button
-                        type="button"
-                        data-testid="btn-contextual-confirm-single"
-                        disabled={busyId === `confirm-${singleRow.id}`}
-                        onClick={() => handleConfirmAppointment(singleRow)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition shadow-xs cursor-pointer select-none"
-                      >
-                        <Check className="w-3.5 h-3.5" />
-                        <span>Confirm</span>
-                      </button>
-                    );
-                  }
-                  if (singleRow.status === 'confirmed' || activeTab === 'confirmed') {
-                    return (
-                      <button
-                        type="button"
-                        data-testid="btn-contextual-remind-single"
-                        disabled={busyId === `remind-${singleRow.id}`}
-                        onClick={() => handleSendAppointmentReminder(singleRow)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold transition shadow-xs cursor-pointer select-none"
-                      >
-                        <Send className="w-3.5 h-3.5" />
-                        <span>Remind</span>
-                      </button>
-                    );
-                  }
-                  if (activeTab === 'with_balance') {
-                    return (
-                      <button
-                        type="button"
-                        data-testid="btn-contextual-balance-single"
-                        disabled={busyId === `balance-${singleRow.id}`}
-                        onClick={() => handleSendPaymentReminder(singleRow)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition shadow-xs cursor-pointer select-none"
-                      >
-                        <Wallet className="w-3.5 h-3.5" />
-                        <span>Send Balance</span>
-                      </button>
-                    );
-                  }
-                  return null;
-                })()}
-
-                {/* Multiple Items Selected: Primary Bulk Action Trigger */}
-                {selectedIds.length > 1 && (
-                  <button
-                    type="button"
-                    data-testid="btn-bulk-action-floating"
-                    disabled={
-                      Boolean(busyId?.startsWith('bulk-')) ||
-                      (activeTab === 'pending_confirmation' && tabCounts.pending_confirmation === 0 && selectedIds.length === 0) ||
-                      (activeTab === 'confirmed' && tabCounts.confirmed === 0 && selectedIds.length === 0) ||
-                      (activeTab === 'inactive' && tabCounts.inactive === 0 && selectedIds.length === 0) ||
-                      (activeTab === 'with_balance' && tabCounts.with_balance === 0 && selectedIds.length === 0) ||
-                      (activeTab === 'all' && tabCounts.pending_confirmation === 0 && selectedIds.length === 0)
-                    }
-                    onClick={handleBulkAction}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 min-h-[38px] rounded-xl bg-[#0d9488] hover:bg-[#0f766e] active:bg-[#115e59] disabled:opacity-50 text-white text-xs font-bold transition shadow-xs cursor-pointer whitespace-nowrap select-none"
-                  >
-                    <Send className="w-3.5 h-3.5" />
-                    <span>{getBulkButtonLabel()}</span>
-                  </button>
-                )}
+                <button
+                  type="button"
+                  data-testid="btn-bulk-action-floating"
+                  disabled={Boolean(busyId?.startsWith('bulk-'))}
+                  onClick={handleBulkAction}
+                  className="inline-flex items-center gap-2 px-4 py-2 min-h-[40px] rounded-xl bg-[#0d9488] hover:bg-[#0f766e] active:bg-[#115e59] disabled:opacity-50 text-white text-xs font-bold transition shadow-xs cursor-pointer whitespace-nowrap select-none"
+                >
+                  <Mail className="w-3.5 h-3.5" />
+                  <span>Send Email</span>
+                </button>
               </div>
             ) : undefined
           }
