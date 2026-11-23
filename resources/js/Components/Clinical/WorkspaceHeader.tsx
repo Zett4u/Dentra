@@ -1,5 +1,6 @@
 import React from 'react';
 import { Link } from '@inertiajs/react';
+import { ArrowLeft } from 'lucide-react';
 import { formatPeso } from '@/lib/formatPeso';
 
 export interface EncounterPatient {
@@ -89,12 +90,13 @@ export const WorkspaceHeader: React.FC<WorkspaceHeaderProps> = ({
                     <div className="flex items-start sm:items-center gap-3">
                         <Link
                             href="/app/dcc"
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors border border-slate-200"
+                            data-testid="btn-back-to-dcc"
+                            aria-label="Back to Doctor Command Center"
+                            className="inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-[38px] px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 active:bg-slate-100 rounded-lg transition-colors border border-slate-200 shadow-2xs shrink-0 cursor-pointer"
+                            title="Back to Doctor Command Center"
                         >
-                            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" />
-                            </svg>
-                            <span>DCC</span>
+                            <ArrowLeft className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+                            <span>Back</span>
                         </Link>
 
                         <div>

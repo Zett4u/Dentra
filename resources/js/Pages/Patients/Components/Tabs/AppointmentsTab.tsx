@@ -319,13 +319,13 @@ export const AppointmentsTab: React.FC<AppointmentsTabProps> = ({
             )}
 
             {/* Filter Bar & Top Actions */}
-            <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-2xl bg-white border border-slate-200 shadow-2xs">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 p-3.5 sm:p-4 rounded-2xl bg-white border border-slate-200 shadow-2xs">
                 {/* Segmented Filter Pills */}
-                <div className="flex items-center gap-1.5 p-1 rounded-xl bg-slate-100 border border-slate-200 text-xs">
+                <div className="flex flex-wrap sm:flex-nowrap items-center gap-1 p-1 rounded-xl bg-slate-100 border border-slate-200 text-xs w-full sm:w-auto">
                     {(
                         [
                             { id: 'upcoming', label: 'Upcoming' },
-                            { id: 'past', label: 'Past / Completed' },
+                            { id: 'past', label: 'Past' },
                             { id: 'cancelled', label: 'Cancelled' },
                             { id: 'all', label: `All (${appointments.length})` },
                         ] as Array<{ id: AppointmentFilter; label: string }>
@@ -334,7 +334,7 @@ export const AppointmentsTab: React.FC<AppointmentsTabProps> = ({
                             key={filter.id}
                             type="button"
                             onClick={() => setActiveFilter(filter.id)}
-                            className={`px-3 py-1 rounded-lg font-bold transition cursor-pointer ${
+                            className={`flex-1 sm:flex-none text-center px-3 py-1.5 rounded-lg font-bold text-xs transition cursor-pointer min-h-[36px] flex items-center justify-center ${
                                 activeFilter === filter.id
                                     ? 'bg-white text-[#122a50] shadow-xs'
                                     : 'text-slate-600 hover:text-slate-900'
@@ -347,12 +347,12 @@ export const AppointmentsTab: React.FC<AppointmentsTabProps> = ({
 
                 {/* Book Appointment CTA */}
                 {!isReadOnly && (
-                    <div className="flex items-center gap-2">
+                    <div className="w-full sm:w-auto flex items-center gap-2">
                         <button
                             type="button"
                             onClick={onBookAppointment}
                             data-testid="appointments-tab-book-btn"
-                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#354a78] text-white font-bold text-xs hover:bg-[#122a50] shadow-xs transition cursor-pointer"
+                            className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 min-h-[38px] px-4 py-2 rounded-xl bg-[#354a78] hover:bg-[#122a50] active:bg-[#0a1a36] text-white font-semibold text-xs shadow-2xs transition cursor-pointer"
                         >
                             <i className="bi bi-calendar-plus" />
                             <span>Book New Appointment</span>
@@ -361,19 +361,148 @@ export const AppointmentsTab: React.FC<AppointmentsTabProps> = ({
                 )}
             </div>
 
-            {/* Appointments DataTable */}
+            {/* Appointments Section Container */}
             <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
-                <DataTable
-                    caption="Patient Appointments"
-                    density="compact"
-                    data={filteredAppointments}
-                    getRowKey={(appt) => String(appt.id)}
-                    columns={columns}
-                    emptyState={{
-                        title: `No ${activeFilter} appointments found`,
-                        description: `There are no ${activeFilter} appointments recorded for this patient.`,
-                    }}
-                />
+                {/* Desktop view: 100% preserved DataTable */}
+                <div className="hidden md:block">
+                    <DataTable
+                        caption="Patient Appointments"
+                        density="compact"
+                        data={filteredAppointments}
+                        getRowKey={(appt) => String(appt.id)}
+                        columns={columns}
+                        emptyState={{
+                            title: `No ${activeFilter} appointments found`,
+                            description: `There are no ${activeFilter} appointments recorded for this patient.`,
+                        }}
+                    />
+                </div>
+
+                {/* Mobile view: responsive, compact appointment cards */}
+                <div className="md:hidden divide-y divide-slate-100" data-testid="cw-appointments-mobile-records">
+                    {filteredAppointments.length === 0 ? (
+                        <div className="p-6 text-center text-slate-400 text-xs" data-testid="cw-appointments-empty-state">
+                            <i className="bi bi-calendar2-x text-2xl text-slate-300 block mb-1" />
+                            <p className="font-semibold text-slate-600 mb-0.5">No {activeFilter} appointments found</p>
+                            <p className="text-[11px] text-slate-400">There are no {activeFilter} appointments recorded for this patient.</p>
+                        </div>
+                    ) : (
+                        filteredAppointments.map((appt) => {
+                            const todayStr = new Date().toISOString().slice(0, 10);
+                            const isToday = appt.appointment_day === todayStr;
+                            const canCheckIn = isToday && (appt.status === 'scheduled' || appt.status === 'confirmed');
+                            const canConfirm = appt.status === 'scheduled';
+                            const canCancel = appt.status === 'scheduled' || appt.status === 'confirmed';
+
+                            return (
+                                <div
+                                    key={appt.id}
+                                    className="p-3.5 space-y-2.5"
+                                    data-testid={`cw-appointment-record-${appt.id}`}
+                                >
+                                    {/* Header line: Date, Time & Status */}
+                                    <div className="flex items-start justify-between gap-2">
+                                        <div>
+                                            <div className="flex items-center gap-1.5">
+                                                <i className="bi bi-calendar3 text-xs text-slate-400" />
+                                                <span className="font-bold text-xs text-slate-900 font-mono">
+                                                    {appt.appointment_day}
+                                                </span>
+                                                <span className="text-slate-300">•</span>
+                                                <span className="text-xs font-semibold text-slate-600 font-mono">
+                                                    {appt.time_label}
+                                                </span>
+                                            </div>
+                                            <div className="flex items-center gap-1.5 mt-1 text-xs text-slate-700">
+                                                <i className="bi bi-person-fill text-slate-400 text-xs" />
+                                                <span className="font-semibold">{appt.dentist_name}</span>
+                                                {appt.branch_name && (
+                                                    <>
+                                                        <span className="text-slate-300">•</span>
+                                                        <span className="text-slate-500 text-[11px]">{appt.branch_name}</span>
+                                                    </>
+                                                )}
+                                            </div>
+                                        </div>
+
+                                        <div className="flex flex-col items-end gap-1 shrink-0">
+                                            <StatusBadge
+                                                status={
+                                                    appt.status === 'confirmed'
+                                                        ? 'active'
+                                                        : appt.status === 'scheduled'
+                                                        ? 'pending'
+                                                        : appt.status === 'completed'
+                                                        ? 'active'
+                                                        : 'archived'
+                                                }
+                                            >
+                                                {appt.status.toUpperCase()}
+                                            </StatusBadge>
+                                            {appt.scheduling_type && (
+                                                <span className="text-[10px] uppercase font-bold text-slate-400">
+                                                    {appt.scheduling_type === 'walk_in' ? 'Walk-in' : 'Fixed'}
+                                                </span>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    {/* Mobile Actions Row */}
+                                    <div className="flex items-center justify-end gap-2 pt-1 border-t border-slate-100">
+                                        <button
+                                            type="button"
+                                            onClick={() => setSelectedQuickViewAppt(mapToCalendarEvent(appt))}
+                                            data-testid={`btn-view-appointment-mobile-${appt.id}`}
+                                            className="inline-flex items-center justify-center min-h-[38px] px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 active:bg-slate-300 text-slate-700 text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
+                                        >
+                                            View
+                                        </button>
+
+                                        {!isReadOnly && (
+                                            <>
+                                                {canConfirm && (
+                                                    <button
+                                                        type="button"
+                                                        disabled={isActionLoading}
+                                                        onClick={() => handleConfirmAppointment(appt.id)}
+                                                        data-testid={`btn-confirm-appointment-mobile-${appt.id}`}
+                                                        className="inline-flex items-center justify-center min-h-[38px] px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
+                                                    >
+                                                        Confirm
+                                                    </button>
+                                                )}
+
+                                                {canCheckIn && (
+                                                    <button
+                                                        type="button"
+                                                        disabled={isActionLoading}
+                                                        onClick={() => handleCheckInAppointment(appt.id)}
+                                                        data-testid={`btn-checkin-appointment-mobile-${appt.id}`}
+                                                        className="inline-flex items-center justify-center min-h-[38px] px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
+                                                    >
+                                                        Check In
+                                                    </button>
+                                                )}
+
+                                                {canCancel && (
+                                                    <button
+                                                        type="button"
+                                                        disabled={isActionLoading}
+                                                        onClick={() => setCancellingAppt(appt)}
+                                                        data-testid={`btn-cancel-appointment-mobile-${appt.id}`}
+                                                        className="inline-flex items-center justify-center min-h-[38px] px-3.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 active:bg-rose-200 text-rose-700 border border-rose-200 text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
+                                                    >
+                                                        Cancel
+                                                    </button>
+                                                )}
+                                            </>
+                                        )}
+                                    </div>
+                                </div>
+                            );
+                        })
+                    )}
+                </div>
             </div>
 
             {/* Quick View Slide-Over */}

@@ -208,6 +208,7 @@ class InitializeClinicalEncounterAction
                 'branch',
                 'clinicalNote.amendments',
                 'treatmentLedgers',
+                'attachments',
             ])
             ->orderByDesc('started_at')
             ->orderByDesc('id')
@@ -244,6 +245,17 @@ class InitializeClinicalEncounterAction
                         'status' => $row->status ?? 'in_progress',
                         'final_price' => round(max(0, (float) $row->fee - (float) $row->discount_amount), 2),
                         'paid_amount' => round((float) $row->paid_amount, 2),
+                    ])->values()->all(),
+                    'attachments' => $pastVisit->attachments->map(fn ($att) => [
+                        'id' => (int) $att->id,
+                        'visit_id' => (int) $pastVisit->id,
+                        'attachment_type' => $att->attachment_type,
+                        'caption' => $att->caption,
+                        'file_name' => $att->file_name,
+                        'file_size' => (int) $att->file_size,
+                        'mime_type' => $att->mime_type,
+                        'view_url' => route('app.clinical.attachments.show', ['visit' => $pastVisit->id, 'attachment' => $att->id]),
+                        'uploaded_at' => \App\Support\ClinicTimezone::toIso8601($att->created_at),
                     ])->values()->all(),
                 ];
             })
@@ -307,13 +319,15 @@ class InitializeClinicalEncounterAction
             ->get()
             ->map(fn ($att) => [
                 'id' => (int) $att->id,
-                'visit_id' => (int) $att->visit_id,
+                'visit_id' => $att->visit_id ? (int) $att->visit_id : null,
                 'attachment_type' => $att->attachment_type,
                 'caption' => $att->caption,
                 'file_name' => $att->file_name,
                 'file_size' => (int) $att->file_size,
                 'mime_type' => $att->mime_type,
-                'view_url' => route('app.clinical.attachments.show', ['visit' => $att->visit_id, 'attachment' => $att->id]),
+                'view_url' => $att->visit_id
+                    ? route('app.clinical.attachments.show', ['visit' => $att->visit_id, 'attachment' => $att->id])
+                    : route('app.patients.documents.show', ['patient' => $visit->patient_id, 'document' => $att->id]),
                 'uploaded_at' => \App\Support\ClinicTimezone::toIso8601($att->created_at),
             ])
             ->values()

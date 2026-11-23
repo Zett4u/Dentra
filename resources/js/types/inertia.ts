@@ -338,6 +338,16 @@ export interface PatientProfileEncounter {
     total_paid: number;
     balance_due: number;
     workspace_url: string;
+    clinical_note?: {
+        is_locked?: boolean;
+        locked_at?: string | null;
+        version?: number;
+        subjective?: string;
+        objective?: string;
+        assessment?: string;
+        plan?: string;
+    } | null;
+    attachments?: PatientProfileDocumentRow[];
 }
 
 export interface PatientProfileToothSummary {
@@ -520,6 +530,10 @@ export interface PatientProfileRecord {
     billing_balance_due?: number;
     package_remaining_balance?: number;
     total_outstanding?: number;
+    ledger_balance?: number;
+    subscription_balance?: number;
+    balance_breakdown?: 'both' | 'ledger_only' | 'subscription_only' | 'none';
+    balance_breakdown_label?: string;
     allergies_summary: string | null;
     medical_alerts_summary: string | null;
     medical_alerts_updated_at?: string | null;

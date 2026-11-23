@@ -342,4 +342,58 @@ describe('Follow-Up Center Phase 4 Parity & Frontend Tests', () => {
 
     expect(screen.getByTestId('btn-invite-appt-103')).toBeInTheDocument();
   });
+
+  it('renders dynamic balance badges for Ledger Only, Subscription Only, and Both liabilities', () => {
+    const variedBalanceRows = [
+      {
+        ...baseFollowUps[1]!,
+        id: -55,
+        outstanding_balance: 4500,
+        invoice_balance: 4500,
+        package_balance: 0,
+      },
+      {
+        ...baseFollowUps[0]!,
+        id: 102,
+        patient_id: 2,
+        patient_name: 'Sub Patient',
+        outstanding_balance: 3000,
+        invoice_balance: 0,
+        package_balance: 3000,
+      },
+      {
+        ...baseFollowUps[0]!,
+        id: 104,
+        patient_id: 4,
+        patient_name: 'Both Patient',
+        outstanding_balance: 7500,
+        invoice_balance: 5000,
+        package_balance: 2500,
+      },
+    ];
+
+    render(
+      <FollowUpCenterIndex
+        {...defaultProps}
+        activeTab="with_balance"
+        appointmentFollowUps={variedBalanceRows}
+      />
+    );
+
+    // 1. Ledger Only badge
+    const ledgerOnlyBadge = screen.getByTestId('followup-ledger-balance--55');
+    expect(ledgerOnlyBadge).toHaveTextContent(/Ledger Only/);
+    expect(ledgerOnlyBadge).toHaveTextContent(/4,500/);
+
+    // 2. Subscription Only badge
+    const subOnlyBadge = screen.getByTestId('followup-package-balance-102');
+    expect(subOnlyBadge).toHaveTextContent(/Subscription Only/);
+    expect(subOnlyBadge).toHaveTextContent(/3,000/);
+
+    // 3. Both liabilities
+    const bothLedger = screen.getByTestId('followup-ledger-balance-104');
+    const bothPkg = screen.getByTestId('followup-package-balance-104');
+    expect(bothLedger).toHaveTextContent(/Ledger:.*5,000/);
+    expect(bothPkg).toHaveTextContent(/Subscription:.*2,500/);
+  });
 });

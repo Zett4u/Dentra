@@ -11,6 +11,7 @@ export interface LedgerTabProps {
     onRefreshPatient?: () => void;
     ledgerRef?: React.Ref<TreatmentLedgerHandle>;
     notesDocsRef?: React.Ref<NotesAndDocsHandle>;
+    onOpenHistory?: () => void;
 }
 
 export const LedgerTab: React.FC<LedgerTabProps> = ({
@@ -19,6 +20,7 @@ export const LedgerTab: React.FC<LedgerTabProps> = ({
     onRefreshPatient,
     ledgerRef,
     notesDocsRef,
+    onOpenHistory,
 }) => {
     // Prepare canonical ledger rows
     const allRows: TreatmentLedgerRow[] = useMemo(() => {
@@ -134,6 +136,7 @@ export const LedgerTab: React.FC<LedgerTabProps> = ({
                     historyEncounters={patient.encounters || []}
                     historyDocuments={patient.documents || []}
                     isReadOnly={isReadOnly}
+                    onOpenHistory={onOpenHistory}
                     onNotesSaved={() => {
                         onRefreshPatient?.();
                     }}

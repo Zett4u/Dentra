@@ -38,11 +38,6 @@ export const PersistentPatientHeader: React.FC<PersistentPatientHeaderProps> = (
         setTimeout(() => setCopiedChart(false), 2000);
     };
 
-    // Calculate initials for avatar
-    const initials = (
-        (patient.first_name?.[0] || '') + (patient.last_name?.[0] || '')
-    ).toUpperCase() || 'PT';
-
     // In-chair / active encounter detection
     const inChairEncounter = patient.encounters?.find((e) => e.status === 'in_progress');
     const hasOpenVisit = Boolean(patient.has_open_visit || inChairEncounter || (patient.latest_visit_id && patient.encounters?.[0]?.status === 'in_progress'));
@@ -50,151 +45,124 @@ export const PersistentPatientHeader: React.FC<PersistentPatientHeaderProps> = (
 
     return (
         <div className="bg-white border-b border-slate-200 shadow-xs mb-6 rounded-2xl overflow-hidden" data-testid="persistent-patient-header">
-            {/* Top Toolbar / Breadcrumbs */}
-            <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 bg-slate-50 border-b border-slate-100 text-xs text-slate-500">
+            {/* Top Toolbar */}
+            <div className="flex items-center justify-between px-4 sm:px-5 py-2.5 bg-slate-50 border-b border-slate-100 text-xs">
                 <div className="flex items-center gap-2">
                     <Link
                         href="/app/patients"
                         data-testid="btn-back-to-directory"
-                        className="inline-flex items-center gap-1.5 font-bold text-[#354a78] hover:text-[#122a50] transition"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-bold text-xs text-slate-700 hover:text-slate-900 hover:bg-slate-50 transition shadow-2xs"
                     >
-                        <i className="bi bi-arrow-left" aria-hidden="true" />
-                        <span>Patients Directory</span>
+                        <i className="bi bi-arrow-left text-xs" aria-hidden="true" />
+                        <span>Back</span>
                     </Link>
-                    <span className="text-slate-300">/</span>
-                    <span className="font-semibold text-slate-700 truncate max-w-[200px] sm:max-w-xs">
-                        {patient.full_name_formatted}
-                    </span>
-                    <span className="text-slate-300">/</span>
-                    <code className="px-1.5 py-0.5 rounded bg-slate-200/70 text-slate-800 font-mono text-[11px]">
-                        {patient.chart_number}
-                    </code>
-                </div>
-
-                <div className="flex items-center gap-3">
-                    {patient.primary_branch && (
-                        <div className="flex items-center gap-1.5 text-slate-600 font-medium">
-                            <i className="bi bi-geo-alt-fill text-[#2897b3]" aria-hidden="true" />
-                            <span>{patient.primary_branch.name}</span>
-                        </div>
-                    )}
-                    {hasOpenVisit && openVisitId && (
-                        <a
-                            href={`/app/clinical/encounters/${openVisitId}`}
-                            data-testid="profile-open-dcc-btn"
-                            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-600 text-white font-bold text-xs hover:bg-emerald-700 shadow-sm animate-pulse transition"
-                        >
-                            <i className="bi bi-lightning-charge-fill" aria-hidden="true" />
-                            <span>In Chair &middot; Open DCC</span>
-                        </a>
-                    )}
                 </div>
             </div>
 
             {/* Main Header Banner */}
-            <div className="p-5 sm:p-6">
-                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-                    {/* Patient Core Identity */}
-                    <div className="flex items-start sm:items-center gap-4">
-                        <div className="relative shrink-0">
-                            <div className="w-16 h-16 sm:w-18 sm:h-18 rounded-2xl bg-gradient-to-br from-[#122a50] to-[#354a78] text-white flex items-center justify-center font-bold text-xl sm:text-2xl shadow-md border-2 border-white">
-                                {initials}
-                            </div>
+            <div className="p-4 sm:p-6">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 sm:gap-6">
+                    {/* Patient Core Identity (Clean text-first, no initials avatar) */}
+                    <div className="flex-1 min-w-0 space-y-2">
+                        <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
+                            <h1 className="text-xl sm:text-2xl font-black text-[#122a50] tracking-tight leading-tight m-0">
+                                {patient.full_name_formatted}
+                            </h1>
+                            <StatusBadge
+                                status={patient.status === 'active' ? 'active' : patient.status === 'archived' ? 'archived' : 'pending'}
+                            >
+                                {patient.status.toUpperCase()}
+                            </StatusBadge>
                             {patient.is_pediatric && (
-                                <span
-                                    title="Pediatric Patient (< 18 yrs)"
-                                    className="absolute -top-1.5 -right-1.5 w-6 h-6 rounded-full bg-amber-400 text-amber-950 flex items-center justify-center text-xs font-bold border-2 border-white shadow-xs"
-                                >
-                                    <i className="bi bi-stars" aria-hidden="true" />
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-100 text-amber-800 border border-amber-200">
+                                    Pediatric
                                 </span>
                             )}
                         </div>
 
-                        <div className="space-y-1.5">
-                            <div className="flex flex-wrap items-center gap-2.5">
-                                <h1 className="text-xl sm:text-2xl font-bold text-[#122a50] tracking-tight leading-tight m-0">
-                                    {patient.full_name_formatted}
-                                </h1>
-                                <StatusBadge
-                                    status={patient.status === 'active' ? 'active' : patient.status === 'archived' ? 'archived' : 'pending'}
-                                >
-                                    {patient.status.toUpperCase()}
-                                </StatusBadge>
-                                {patient.is_pediatric && (
-                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-100 text-amber-800 border border-amber-200">
-                                        Pediatric
-                                    </span>
+                        {/* Demographics row */}
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600 font-medium">
+                            <span className="capitalize">{patient.gender}</span>
+                            <span className="text-slate-300">&bull;</span>
+                            <span>
+                                {patient.age_years !== null && patient.age_years !== undefined
+                                    ? `${patient.age_years} yrs`
+                                    : '—'}{' '}
+                                <span className="text-slate-400 font-normal">
+                                    (DOB: {patient.date_of_birth})
+                                </span>
+                            </span>
+                            <span className="text-slate-300">&bull;</span>
+                            <span className="inline-flex items-center gap-1">
+                                {patient.phone ? (
+                                    <a
+                                        href={`tel:${patient.phone}`}
+                                        data-testid="profile-decrypted-phone"
+                                        className="hover:text-[#354a78] hover:underline font-mono"
+                                    >
+                                        {patient.phone}
+                                    </a>
+                                ) : (
+                                    '—'
                                 )}
-                            </div>
-
-                            {/* Demographics row */}
-                            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 font-medium">
-                                <span className="capitalize">{patient.gender}</span>
-                                <span className="text-slate-300">&bull;</span>
-                                <span>
-                                    {patient.age_years !== null && patient.age_years !== undefined
-                                        ? `${patient.age_years} yrs`
-                                        : '—'}{' '}
-                                    <span className="text-slate-400 font-normal">
-                                        (DOB: {patient.date_of_birth})
-                                    </span>
-                                </span>
-                                <span className="text-slate-300">&bull;</span>
-                                <span className="inline-flex items-center gap-1">
-                                    <i className="bi bi-telephone-fill text-slate-400 text-[11px]" />
-                                    {patient.phone ? (
-                                        <a
-                                            href={`tel:${patient.phone}`}
-                                            data-testid="profile-decrypted-phone"
-                                            className="hover:text-[#354a78] hover:underline"
-                                        >
-                                            {patient.phone}
-                                        </a>
-                                    ) : (
-                                        '—'
-                                    )}
-                                </span>
-                                <span className="text-slate-300">&bull;</span>
-                                <span className="inline-flex items-center gap-1">
-                                    <i className="bi bi-envelope-fill text-slate-400 text-[11px]" />
-                                    {patient.email ? (
-                                        <a
-                                            href={`mailto:${patient.email}`}
-                                            data-testid="profile-decrypted-email"
-                                            className="hover:text-[#354a78] hover:underline truncate max-w-[200px]"
-                                        >
-                                            {patient.email}
-                                        </a>
-                                    ) : (
-                                        '—'
-                                    )}
-                                </span>
-                            </div>
-
-                            {/* Chart number & system ID */}
-                            <div className="flex items-center gap-2 pt-0.5">
-                                <button
-                                    type="button"
-                                    onClick={handleCopyChartNumber}
-                                    title="Click to copy chart number"
-                                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 font-mono text-[11px] font-semibold transition cursor-pointer border border-slate-200"
-                                >
-                                    <i className={copiedChart ? 'bi bi-check-lg text-emerald-600' : 'bi bi-clipboard'} />
-                                    <span>{patient.chart_number}</span>
-                                    {copiedChart && <span className="text-[10px] text-emerald-700 ml-1">Copied!</span>}
-                                </button>
-                                <span className="text-[11px] text-slate-400 font-mono">
-                                    ID: #{patient.id}
-                                </span>
-                                {patient.assigned_doctor?.name && (
-                                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-md">
-                                        <i className="bi bi-person-badge text-sky-600" />
-                                        <span>Dr. {patient.assigned_doctor.name}</span>
-                                    </span>
+                            </span>
+                            <span className="text-slate-300">&bull;</span>
+                            <span className="inline-flex items-center gap-1">
+                                {patient.email ? (
+                                    <a
+                                        href={`mailto:${patient.email}`}
+                                        data-testid="profile-decrypted-email"
+                                        className="hover:text-[#354a78] hover:underline truncate max-w-[200px]"
+                                    >
+                                        {patient.email}
+                                    </a>
+                                ) : (
+                                    '—'
                                 )}
-                            </div>
+                            </span>
+                        </div>
+
+                        {/* Chart number & system ID & Assigned Doctor */}
+                        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                            <button
+                                type="button"
+                                onClick={handleCopyChartNumber}
+                                title="Click to copy chart number"
+                                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 font-mono text-[11px] font-semibold transition cursor-pointer border border-slate-200"
+                            >
+                                <i className={copiedChart ? 'bi bi-check-lg text-emerald-600' : 'bi bi-clipboard'} />
+                                <span>{patient.chart_number}</span>
+                                {copiedChart && <span className="text-[10px] text-emerald-700 ml-1">Copied!</span>}
+                            </button>
+                            <span className="text-[11px] text-slate-400 font-mono">
+                                ID: #{patient.id}
+                            </span>
+                            {patient.primary_branch && (
+                                <span className="inline-flex items-center gap-1 text-xs text-slate-500 font-medium">
+                                    <span>Branch: {patient.primary_branch.name}</span>
+                                </span>
+                            )}
+                            {patient.assigned_doctor?.name && (
+                                <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-md">
+                                    <i className="bi bi-person-badge text-sky-600" />
+                                    <span>Dr. {patient.assigned_doctor.name}</span>
+                                </span>
+                            )}
                         </div>
                     </div>
+
+                    {/* DCC Primary Action Button (Prominent deliberate touch target, no decorative icon) */}
+                    {hasOpenVisit && openVisitId && (
+                        <div className="shrink-0 w-full lg:w-auto">
+                            <a
+                                href={`/app/clinical/encounters/${openVisitId}`}
+                                data-testid="profile-open-dcc-btn"
+                                className="w-full lg:w-auto inline-flex items-center justify-center min-h-[44px] px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs transition active:scale-95 cursor-pointer"
+                            >
+                                <span>In Chair &middot; Open DCC</span>
+                            </a>
+                        </div>
+                    )}
                 </div>
 
                 {/* Medical & Allergy Alerts Banner (RA 10173 SPI Gated) */}

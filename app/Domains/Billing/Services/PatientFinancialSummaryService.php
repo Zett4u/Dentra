@@ -163,6 +163,15 @@ class PatientFinancialSummaryService
             $pkgRemainingRounded = round($pkgRemaining, 2);
             $totalOutstanding = round($clinicalAndInvoiceBalance + $pkgRemainingRounded, 2);
 
+            $isLedgerDue = $clinicalAndInvoiceBalance > 0;
+            $isSubscriptionDue = $pkgRemainingRounded > 0;
+            $balanceBreakdown = $isLedgerDue && $isSubscriptionDue
+                ? 'both'
+                : ($isLedgerDue ? 'ledger_only' : ($isSubscriptionDue ? 'subscription_only' : 'none'));
+            $balanceBreakdownLabel = $isLedgerDue && $isSubscriptionDue
+                ? 'Ledger & Subscription'
+                : ($isLedgerDue ? 'Ledger Only' : ($isSubscriptionDue ? 'Subscription Only' : 'No Balance Due'));
+
             $summaries[$pid] = [
                 'index_card_totals' => [
                     'fee' => round($totalFee, 2),
@@ -189,6 +198,10 @@ class PatientFinancialSummaryService
                 'billing_balance_due' => round($billingBalance, 2),
                 'package_remaining_balance' => $pkgRemainingRounded,
                 'total_outstanding' => $totalOutstanding,
+                'ledger_balance' => $clinicalAndInvoiceBalance,
+                'subscription_balance' => $pkgRemainingRounded,
+                'balance_breakdown' => $balanceBreakdown,
+                'balance_breakdown_label' => $balanceBreakdownLabel,
             ];
         }
 
@@ -228,6 +241,10 @@ class PatientFinancialSummaryService
             'billing_balance_due' => 0.0,
             'package_remaining_balance' => 0.0,
             'total_outstanding' => 0.0,
+            'ledger_balance' => 0.0,
+            'subscription_balance' => 0.0,
+            'balance_breakdown' => 'none',
+            'balance_breakdown_label' => 'No Balance Due',
         ];
     }
 }

@@ -1,5 +1,5 @@
 import React from 'react';
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { TreatmentLedger, TreatmentLedgerRow } from '@/Components/Clinical/TreatmentLedger';
 import { ClinicalActionToolbar } from '@/Components/Clinical/ClinicalActionToolbar';
@@ -38,6 +38,12 @@ vi.mock('@/Components/Clinical/NotesAndDocsPanel', () => ({
 }));
 
 describe('Mobile Clinical Workspace Refinements', () => {
+    beforeEach(() => {
+        global.fetch = vi.fn().mockResolvedValue({
+            ok: true,
+            json: async () => ({ data: [] }),
+        } as any);
+    });
     const mockRow: TreatmentLedgerRow = {
         id: 101,
         visit_id: 19,
@@ -337,8 +343,8 @@ describe('Mobile Clinical Workspace Refinements', () => {
 
         // Verify that it renders the BillingTab rather than mirroring the treatment ledger
         expect(screen.getByTestId('profile-billing-tab')).toBeInTheDocument();
-        expect(screen.getByText('Billing & Formal Invoices')).toBeInTheDocument();
-        expect(screen.getByText('INV-20261122-0077')).toBeInTheDocument();
+        expect(screen.getByTestId('cw-billing-invoices-heading')).toHaveTextContent('Invoices');
+        expect(screen.getAllByText('INV-20261122-0077')[0]).toBeInTheDocument();
         expect(screen.getByText('Total Invoiced')).toBeInTheDocument();
         expect(screen.getByText('Invoice Balance Due')).toBeInTheDocument();
     });
@@ -518,5 +524,28 @@ describe('Mobile Clinical Workspace Refinements', () => {
         expect(screen.getByTestId('ledger-mobile-line1-0')).toHaveTextContent('PENDING');
         expect(screen.getByTestId('ledger-mobile-line1-1')).toHaveTextContent('Completed Filling');
         expect(screen.getByTestId('ledger-mobile-line1-1')).toHaveTextContent('COMPLETED');
+    });
+
+    it('displays the floating action toolbar persistently across all tabs in DCC workspace', () => {
+        render(<Workspace encounter={mockEncounter} />);
+
+        // 1. Initial Clinical (Treatment) tab has sticky toolbar
+        expect(screen.getByTestId('dcc-sticky-toolbar')).toBeInTheDocument();
+
+        // 2. Switch to Overview & History tab: toolbar remains visible
+        fireEvent.click(screen.getByTestId('cw-tab-overview'));
+        expect(screen.getByTestId('dcc-sticky-toolbar')).toBeInTheDocument();
+
+        // 3. Switch to Timeline (Logs) tab: toolbar remains visible
+        fireEvent.click(screen.getByTestId('cw-tab-timeline'));
+        expect(screen.getByTestId('dcc-sticky-toolbar')).toBeInTheDocument();
+
+        // 4. Switch to Billing tab: toolbar remains visible
+        fireEvent.click(screen.getByTestId('cw-tab-billing'));
+        expect(screen.getByTestId('dcc-sticky-toolbar')).toBeInTheDocument();
+
+        // 5. Switch to Packages tab: toolbar remains visible
+        fireEvent.click(screen.getByTestId('cw-tab-packages'));
+        expect(screen.getByTestId('dcc-sticky-toolbar')).toBeInTheDocument();
     });
 });

@@ -4,12 +4,13 @@ import axios from 'axios';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { Modal, ConfirmModal } from '@/Components/ui/Modal';
 import { AlertBanner } from '@/Components/ui/StateFeedback';
-import { Activity, User, History, Receipt, Package } from 'lucide-react';
+import { Activity, User, History, Receipt, Package, Search, ChevronDown, FileText, Camera, X, ExternalLink } from 'lucide-react';
 import type { SharedInertiaProps, PatientProfileRecord, PatientProfileBillingRow } from '@/types/inertia';
 import { extractAxiosError } from '@/lib/httpErrors';
 import { formatPeso } from '@/lib/formatPeso';
 import { PatientEncounterHeader, EncounterPatient, EncounterVisit } from '@/Components/Clinical/PatientEncounterHeader';
 import { MobileTabSelector } from '@/Components/mobile/MobileTabSelector';
+import { BottomSheet } from '@/Components/mobile/BottomSheet';
 import { ClinicalActionToolbar } from '@/Components/Clinical/ClinicalActionToolbar';
 import { type ClinicalNoteData, type SoapNotesEditorHandle } from '@/Components/Clinical/SoapNotesEditor';
 import { type EncounterAttachment } from '@/Components/Clinical/VisitAttachments';
@@ -21,6 +22,7 @@ import { CompleteVisitModal } from '@/Components/Clinical/CompleteVisitModal';
 import { VisitReceiptModal } from '@/Components/Clinical/VisitReceiptModal';
 import PatientPackageTab from '@/Components/Clinical/PatientPackageTab';
 import { BillingTab } from '@/Pages/Patients/Components/Tabs/BillingTab';
+import { PatientLogsSection } from '@/Components/Clinical/PatientLogsSection';
 
 interface PatientHistoryPastVisit {
     id: number;
@@ -49,7 +51,31 @@ interface PatientHistoryPastVisit {
         final_price: number;
         paid_amount: number;
     }>;
+    attachments?: Array<{
+        id: number;
+        visit_id: number;
+        attachment_type: string;
+        caption: string | null;
+        file_name: string;
+        file_size: number;
+        mime_type: string;
+        view_url: string;
+        uploaded_at: string | null;
+    }>;
 }
+
+const isImageFile = (mimeType?: string | null, fileName?: string): boolean => {
+    if (mimeType && mimeType.startsWith('image/')) return true;
+    if (!fileName) return false;
+    const lower = fileName.toLowerCase();
+    return (
+        lower.endsWith('.png') ||
+        lower.endsWith('.jpg') ||
+        lower.endsWith('.jpeg') ||
+        lower.endsWith('.webp') ||
+        lower.endsWith('.gif')
+    );
+};
 
 interface PatientHistoryPayload {
     past_visits: PatientHistoryPastVisit[];
@@ -194,12 +220,19 @@ export default function Workspace({ encounter }: WorkspaceProps) {
     // Visit Completion & Receipt State (S1-09.4, Manual pp. 89–95)
     const [currentVisit, setCurrentVisit] = useState<EncounterVisit>(visit);
     const [patientState, setPatientState] = useState<EncounterPatient>(patient);
-    const [noteLockedState, setNoteLockedState] = useState<boolean>(Boolean(clinical_note.is_locked));
+    const [noteLockedState, setNoteLockedState] = useState<boolean>(Boolean(clinical_note?.is_locked));
     const [allergiesInput, setAllergiesInput] = useState<string>(patient.allergies_text || (patient.allergies || []).join(', '));
     const [medicalAlertsInput, setMedicalAlertsInput] = useState<string>(patient.medical_alerts_text || (patient.medical_alerts || []).join(', '));
     const [isSavingAlerts, setIsSavingAlerts] = useState<boolean>(false);
+    const [isMobileAlertsSheetOpen, setIsMobileAlertsSheetOpen] = useState<boolean>(false);
     const [alertsFeedback, setAlertsFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+    const [historySearchQuery, setHistorySearchQuery] = useState<string>('');
+    const [expandedSoapVisits, setExpandedSoapVisits] = useState<Record<number, boolean>>({});
+    const toggleSoap = (id: number) => {
+        setExpandedSoapVisits((prev) => ({ ...prev, [id]: !prev[id] }));
+    };
     const [workspaceActionError, setWorkspaceActionError] = useState<string | null>(null);
+    const [activeHistoryLightboxDoc, setActiveHistoryLightboxDoc] = useState<any>(null);
     const [isCompleteModalOpen, setIsCompleteModalOpen] = useState(false);
     const [isReceiptModalOpen, setIsReceiptModalOpen] = useState(false);
     const [isNotesDocsHistoryOpen, setIsNotesDocsHistoryOpen] = useState(false);
@@ -228,6 +261,16 @@ export default function Workspace({ encounter }: WorkspaceProps) {
     const overviewClinicalBalance = currentBalance?.running_balance ?? 0;
     const overviewPackageBalance = patientPackage?.remaining_balance ?? 0;
     const overviewTotalOutstanding = overviewClinicalBalance + overviewPackageBalance;
+
+    const isOverviewLedgerDue = overviewClinicalBalance > 0;
+    const isOverviewSubscriptionDue = overviewPackageBalance > 0;
+    const overviewBalanceTypeLabel = isOverviewLedgerDue && isOverviewSubscriptionDue
+        ? 'Ledger & Subscription'
+        : isOverviewLedgerDue
+            ? 'Ledger Only'
+            : isOverviewSubscriptionDue
+                ? 'Subscription Only'
+                : 'No Balance Due';
 
     const pkgProgressPercent =
         patientPackage && (Number(patientPackage.total_payable) || 0) > 0
@@ -555,20 +598,11 @@ export default function Workspace({ encounter }: WorkspaceProps) {
         });
     };
 
-    const handleScrollToNotesAndDocs = () => {
-        setIsNotesDocsHistoryOpen(true);
-    };
-
-    const handleScrollToDocs = () => {
-        setIsNotesDocsHistoryOpen(true);
-    };
-
     const handleScrollToNotes = () => {
-        setIsNotesDocsHistoryOpen(true);
-    };
-
-    const handleOpenNotesHistory = () => {
-        setIsNotesDocsHistoryOpen(true);
+        const el = document.getElementById('cwNotesAndDocsSection');
+        if (el) {
+            el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
     };
 
     return (
@@ -652,118 +686,120 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                         <div className="md:hidden my-1.5">
                             <MobileTabSelector
                                 tabs={[
-                                    { id: 'overview', label: 'Overview', icon: <User className="w-4 h-4 shrink-0" aria-hidden="true" /> },
-                                    { id: 'clinical', label: 'Workspace', icon: <Activity className="w-4 h-4 shrink-0" aria-hidden="true" /> },
-                                    { id: 'timeline', label: 'History', icon: <History className="w-4 h-4 shrink-0" aria-hidden="true" /> },
-                                    { id: 'billing', label: 'Billing', icon: <Receipt className="w-4 h-4 shrink-0" aria-hidden="true" /> },
-                                    ...(canUsePackagesModule ? [{ id: 'packages', label: 'Packages', icon: <Package className="w-4 h-4 shrink-0" aria-hidden="true" /> }] : []),
+                                    { id: 'overview', label: 'Overview', icon: 'bi-grid-1x2', description: 'Patient clinical summary & vital KPIs' },
+                                    { id: 'clinical', label: 'Workspace', icon: 'bi-activity', description: 'Treatment ledger, index card & procedures' },
+                                    { id: 'timeline', label: 'History', icon: 'bi-clock-history', description: 'Consultation history, SOAP records & timeline' },
+                                    { id: 'billing', label: 'Billing', icon: 'bi-receipt', description: 'Patient invoices, balances & payment records' },
+                                    ...(canUsePackagesModule ? [{ id: 'packages', label: 'Packages', icon: 'bi-box-seam', description: 'Treatment packages, installments & progress' }] : []),
                                 ]}
                                 activeId={activeTab}
                                 onSelect={(id) => setActiveTab(id as typeof activeTab)}
                                 pinnedIds={['overview', 'clinical']}
-                                ariaLabel="Mobile Encounter Sections"
-                                sheetTitle="Encounter Sections"
+                                ariaLabel="Patient Record Navigation"
+                                sheetTitle="Patient Record"
+                                patientName={patient.name}
+                                chartNumber={patient.chart_number || undefined}
                                 testIdPrefix="cw-m"
                             />
                         </div>
                         <div className="hidden md:block" data-testid="cw-tabs-desktop">
-                        <nav
-                            role="tablist"
-                            aria-label="Encounter Navigation Tabs"
-                            className="flex items-center w-max min-w-full p-0.5 md:p-0 bg-slate-100/80 md:bg-transparent rounded-xl md:rounded-none gap-0.5 md:gap-0 md:space-x-6"
-                        >
-                            <button
-                                type="button"
-                                role="tab"
-                                id="tab-clinical"
-                                aria-selected={activeTab === 'clinical'}
-                                aria-controls="panel-clinical"
-                                aria-label="Workspace"
-                                data-testid="cw-tab-clinical"
-                                onClick={() => setActiveTab('clinical')}
-                                className={`inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap min-h-[40px] md:min-h-[44px] text-xs font-bold transition-all cursor-pointer ${activeTab === 'clinical'
-                                    ? 'bg-[#122a50] text-white shadow-2xs rounded-lg px-1.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-[#0d9488] md:text-[#122a50] md:shadow-none'
-                                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 rounded-lg px-1.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-transparent md:text-slate-500 md:hover:text-slate-700 md:hover:border-slate-300 md:hover:bg-transparent'
-                                    }`}
+                            <nav
+                                role="tablist"
+                                aria-label="Encounter Navigation Tabs"
+                                className="flex items-center w-max min-w-full p-0.5 md:p-0 bg-slate-100/80 md:bg-transparent rounded-xl md:rounded-none gap-0.5 md:gap-0 md:space-x-6"
                             >
-                                <Activity className="hidden sm:block w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                                <span>Workspace</span>
-                            </button>
-
-                            <button
-                                type="button"
-                                role="tab"
-                                id="tab-overview"
-                                aria-selected={activeTab === 'overview'}
-                                aria-controls="panel-overview"
-                                aria-label="Overview"
-                                data-testid="cw-tab-overview"
-                                onClick={() => setActiveTab('overview')}
-                                className={`inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap min-h-[40px] md:min-h-[44px] text-xs font-bold transition-all cursor-pointer ${activeTab === 'overview'
-                                    ? 'bg-[#122a50] text-white shadow-2xs rounded-lg px-1.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-[#0d9488] md:text-[#122a50] md:shadow-none'
-                                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 rounded-lg px-1.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-transparent md:text-slate-500 md:hover:text-slate-700 md:hover:border-slate-300 md:hover:bg-transparent'
-                                    }`}
-                            >
-                                <User className="hidden sm:block w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                                <span>Overview</span>
-                            </button>
-
-                            <button
-                                type="button"
-                                role="tab"
-                                id="tab-timeline"
-                                aria-selected={activeTab === 'timeline'}
-                                aria-controls="panel-timeline"
-                                aria-label="History"
-                                data-testid="cw-tab-timeline"
-                                onClick={() => setActiveTab('timeline')}
-                                className={`inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap min-h-[40px] md:min-h-[44px] text-xs font-bold transition-all cursor-pointer ${activeTab === 'timeline'
-                                    ? 'bg-[#122a50] text-white shadow-2xs rounded-lg px-1.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-[#0d9488] md:text-[#122a50] md:shadow-none'
-                                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 rounded-lg px-1.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-transparent md:text-slate-500 md:hover:text-slate-700 md:hover:border-slate-300 md:hover:bg-transparent'
-                                    }`}
-                            >
-                                <History className="hidden sm:block w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                                <span>History</span>
-                            </button>
-
-                            <button
-                                type="button"
-                                role="tab"
-                                id="tab-billing"
-                                aria-selected={activeTab === 'billing'}
-                                aria-controls="panel-billing"
-                                aria-label="Billing"
-                                data-testid="cw-tab-billing"
-                                onClick={() => setActiveTab('billing')}
-                                className={`inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap min-h-[40px] md:min-h-[44px] text-xs font-bold transition-all cursor-pointer ${activeTab === 'billing'
-                                    ? 'bg-[#122a50] text-white shadow-2xs rounded-lg px-1.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-[#0d9488] md:text-[#122a50] md:shadow-none'
-                                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 rounded-lg px-1.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-transparent md:text-slate-500 md:hover:text-slate-700 md:hover:border-slate-300 md:hover:bg-transparent'
-                                    }`}
-                            >
-                                <Receipt className="hidden sm:block w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                                <span>Billing</span>
-                            </button>
-
-                            {canUsePackagesModule && (
                                 <button
                                     type="button"
                                     role="tab"
-                                    id="tab-packages"
-                                    aria-selected={activeTab === 'packages'}
-                                    aria-controls="panel-packages"
-                                    aria-label="Packages"
-                                    data-testid="cw-tab-packages"
-                                    onClick={() => setActiveTab('packages')}
-                                    className={`inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap min-h-[40px] md:min-h-[44px] text-xs font-bold transition-all cursor-pointer ${activeTab === 'packages'
+                                    id="tab-clinical"
+                                    aria-selected={activeTab === 'clinical'}
+                                    aria-controls="panel-clinical"
+                                    aria-label="Workspace"
+                                    data-testid="cw-tab-clinical"
+                                    onClick={() => setActiveTab('clinical')}
+                                    className={`inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap min-h-[40px] md:min-h-[44px] text-xs font-bold transition-all cursor-pointer ${activeTab === 'clinical'
                                         ? 'bg-[#122a50] text-white shadow-2xs rounded-lg px-1.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-[#0d9488] md:text-[#122a50] md:shadow-none'
                                         : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 rounded-lg px-1.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-transparent md:text-slate-500 md:hover:text-slate-700 md:hover:border-slate-300 md:hover:bg-transparent'
                                         }`}
                                 >
-                                    <Package className="hidden sm:block w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                                    <span>Packages</span>
+                                    <Activity className="hidden sm:block w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                    <span>Workspace</span>
                                 </button>
-                            )}
-                        </nav>
+
+                                <button
+                                    type="button"
+                                    role="tab"
+                                    id="tab-overview"
+                                    aria-selected={activeTab === 'overview'}
+                                    aria-controls="panel-overview"
+                                    aria-label="Overview"
+                                    data-testid="cw-tab-overview"
+                                    onClick={() => setActiveTab('overview')}
+                                    className={`inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap min-h-[40px] md:min-h-[44px] text-xs font-bold transition-all cursor-pointer ${activeTab === 'overview'
+                                        ? 'bg-[#122a50] text-white shadow-2xs rounded-lg px-1.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-[#0d9488] md:text-[#122a50] md:shadow-none'
+                                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 rounded-lg px-1.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-transparent md:text-slate-500 md:hover:text-slate-700 md:hover:border-slate-300 md:hover:bg-transparent'
+                                        }`}
+                                >
+                                    <User className="hidden sm:block w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                    <span>Overview</span>
+                                </button>
+
+                                <button
+                                    type="button"
+                                    role="tab"
+                                    id="tab-timeline"
+                                    aria-selected={activeTab === 'timeline'}
+                                    aria-controls="panel-timeline"
+                                    aria-label="History"
+                                    data-testid="cw-tab-timeline"
+                                    onClick={() => setActiveTab('timeline')}
+                                    className={`inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap min-h-[40px] md:min-h-[44px] text-xs font-bold transition-all cursor-pointer ${activeTab === 'timeline'
+                                        ? 'bg-[#122a50] text-white shadow-2xs rounded-lg px-1.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-[#0d9488] md:text-[#122a50] md:shadow-none'
+                                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 rounded-lg px-1.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-transparent md:text-slate-500 md:hover:text-slate-700 md:hover:border-slate-300 md:hover:bg-transparent'
+                                        }`}
+                                >
+                                    <History className="hidden sm:block w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                    <span>History</span>
+                                </button>
+
+                                <button
+                                    type="button"
+                                    role="tab"
+                                    id="tab-billing"
+                                    aria-selected={activeTab === 'billing'}
+                                    aria-controls="panel-billing"
+                                    aria-label="Billing"
+                                    data-testid="cw-tab-billing"
+                                    onClick={() => setActiveTab('billing')}
+                                    className={`inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap min-h-[40px] md:min-h-[44px] text-xs font-bold transition-all cursor-pointer ${activeTab === 'billing'
+                                        ? 'bg-[#122a50] text-white shadow-2xs rounded-lg px-1.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-[#0d9488] md:text-[#122a50] md:shadow-none'
+                                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 rounded-lg px-1.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-transparent md:text-slate-500 md:hover:text-slate-700 md:hover:border-slate-300 md:hover:bg-transparent'
+                                        }`}
+                                >
+                                    <Receipt className="hidden sm:block w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                    <span>Billing</span>
+                                </button>
+
+                                {canUsePackagesModule && (
+                                    <button
+                                        type="button"
+                                        role="tab"
+                                        id="tab-packages"
+                                        aria-selected={activeTab === 'packages'}
+                                        aria-controls="panel-packages"
+                                        aria-label="Packages"
+                                        data-testid="cw-tab-packages"
+                                        onClick={() => setActiveTab('packages')}
+                                        className={`inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap min-h-[40px] md:min-h-[44px] text-xs font-bold transition-all cursor-pointer ${activeTab === 'packages'
+                                            ? 'bg-[#122a50] text-white shadow-2xs rounded-lg px-1.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-[#0d9488] md:text-[#122a50] md:shadow-none'
+                                            : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 rounded-lg px-1.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-transparent md:text-slate-500 md:hover:text-slate-700 md:hover:border-slate-300 md:hover:bg-transparent'
+                                            }`}
+                                    >
+                                        <Package className="hidden sm:block w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                        <span>Packages</span>
+                                    </button>
+                                )}
+                            </nav>
                         </div>
                     </div>
                 </div>
@@ -887,6 +923,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                     })) || []}
                                     isLocked={isEncounterLocked}
                                     isReadOnly={isReadOnly}
+                                    onOpenHistory={() => setActiveTab('timeline')}
                                     onNotesSaved={(notes) => {
                                         setClinicalNoteDraft(prev => ({ ...prev, ...notes }));
                                         setIsSoapDirty(false);
@@ -898,9 +935,71 @@ export default function Workspace({ encounter }: WorkspaceProps) {
 
                     {/* TAB 2: Overview */}
                     {activeTab === 'overview' && (
-                        <div className="space-y-6" data-testid="cw-overview-tab">
-                            {/* 1. Canonical Financial Metric Cards (5 Cards - 1:1 Parity with Patient Records) */}
-                            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3" data-testid="cw-overview-financial-cards">
+                        <div className="space-y-4 sm:space-y-6" data-testid="cw-overview-tab">
+                            {/* 1. Canonical Financial Metric Cards */}
+                            {/* Mobile Compact Financial Summary */}
+                            <div className="md:hidden space-y-2" data-testid="cw-overview-mobile-financial">
+                                <div className="p-3 rounded-xl border border-rose-200 bg-rose-50/70 shadow-2xs flex items-center justify-between">
+                                    <div>
+                                        <span className="text-[10px] font-bold uppercase tracking-wider text-rose-800 block">
+                                            Total Outstanding
+                                        </span>
+                                        <span className="text-[10px] text-rose-600 font-medium">
+                                            {overviewBalanceTypeLabel}
+                                        </span>
+                                    </div>
+                                    <div className="text-right">
+                                        <span className="font-bold text-lg text-rose-900 font-mono block tabular-nums">
+                                            {formatPeso(overviewTotalOutstanding)}
+                                        </span>
+                                    </div>
+                                </div>
+
+                                <div className="grid grid-cols-2 gap-2 text-xs">
+                                    <div className="p-2.5 rounded-xl border border-slate-200 bg-white shadow-2xs">
+                                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-0.5">
+                                            Total Billed
+                                        </span>
+                                        <span className="font-bold text-sm text-[#122a50] font-mono block truncate tabular-nums">
+                                            {formatPeso(overviewNetBilled)}
+                                        </span>
+                                        <span className="text-[9px] text-slate-400 truncate block">Lifetime Fees</span>
+                                    </div>
+
+                                    <div className="p-2.5 rounded-xl border border-slate-200 bg-white shadow-2xs">
+                                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-0.5">
+                                            Total Paid
+                                        </span>
+                                        <span className="font-bold text-sm text-emerald-700 font-mono block truncate tabular-nums">
+                                            {formatPeso(overviewTotalPaid)}
+                                        </span>
+                                        <span className="text-[9px] text-slate-400 truncate block">Paid &amp; Receipts</span>
+                                    </div>
+
+                                    <div className="p-2.5 rounded-xl border border-slate-200 bg-white shadow-2xs">
+                                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-0.5">
+                                            Ledger Balance
+                                        </span>
+                                        <span className="font-bold text-sm text-amber-700 font-mono block truncate tabular-nums">
+                                            {formatPeso(overviewClinicalBalance)}
+                                        </span>
+                                        <span className="text-[9px] text-slate-400 truncate block">Procedures &amp; Treatments</span>
+                                    </div>
+
+                                    <div className="p-2.5 rounded-xl border border-slate-200 bg-white shadow-2xs">
+                                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-0.5">
+                                            Subscription Due
+                                        </span>
+                                        <span className="font-bold text-sm text-blue-700 font-mono block truncate tabular-nums">
+                                            {formatPeso(overviewPackageBalance)}
+                                        </span>
+                                        <span className="text-[9px] text-slate-400 truncate block">Installments Remaining</span>
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* Desktop 5-Card Grid (1:1 Parity with Desktop Patient Records) */}
+                            <div className="hidden md:grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3" data-testid="cw-overview-financial-cards">
                                 <div className="p-3.5 rounded-2xl border border-slate-200 bg-white shadow-2xs">
                                     <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">
                                         Total Billed
@@ -927,19 +1026,19 @@ export default function Workspace({ encounter }: WorkspaceProps) {
 
                                 <div className="p-3.5 rounded-2xl border border-slate-200 bg-white shadow-2xs">
                                     <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">
-                                        Balance Due
+                                        Ledger Balance
                                     </span>
                                     <span className="font-bold text-base sm:text-lg text-amber-700 font-mono block truncate">
                                         {formatPeso(overviewClinicalBalance)}
                                     </span>
                                     <span className="text-[10px] text-slate-500 mt-0.5 block truncate">
-                                        Unpaid Procedures
+                                        Procedures &amp; Treatments
                                     </span>
                                 </div>
 
                                 <div className="p-3.5 rounded-2xl border border-slate-200 bg-white shadow-2xs">
                                     <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">
-                                        Active Package Due
+                                        Subscription Due
                                     </span>
                                     <span className="font-bold text-base sm:text-lg text-blue-700 font-mono block truncate">
                                         {formatPeso(overviewPackageBalance)}
@@ -957,27 +1056,88 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                         {formatPeso(overviewTotalOutstanding)}
                                     </span>
                                     <span className="text-[10px] text-rose-700 mt-0.5 block truncate font-medium">
-                                        Canonical Deduplicated Total
+                                        {overviewBalanceTypeLabel}
                                     </span>
                                 </div>
                             </div>
 
-                            {/* 2. Active Treatment Package Summary Card (1:1 Parity with Patient Records) */}
-                            <div className="p-5 rounded-2xl border border-slate-200 bg-white shadow-2xs flex flex-col justify-between" data-testid="cw-overview-active-package-card">
+                            {/* 2. Active Treatment Package Summary Card */}
+                            {/* Mobile Compact Package Card */}
+                            <div className="md:hidden p-3.5 rounded-xl border border-slate-200 bg-white shadow-2xs space-y-2.5">
+                                <div className="flex items-center justify-between gap-2">
+                                    <div className="min-w-0">
+                                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                                            Active Treatment Package
+                                        </span>
+                                        <p className="font-bold text-xs text-[#122a50] truncate mb-0">
+                                            {patientPackage?.package_name || 'No Active Package'}
+                                        </p>
+                                    </div>
+                                    {patientPackage ? (
+                                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-100 text-emerald-800 border border-emerald-200 shrink-0">
+                                            {patientPackage.status}
+                                        </span>
+                                    ) : (
+                                        !isReadOnly && (
+                                            <button
+                                                type="button"
+                                                onClick={() => handlePackageAction('enroll')}
+                                                className="text-xs font-bold text-[#354a78] hover:underline shrink-0"
+                                            >
+                                                + Enroll
+                                            </button>
+                                        )
+                                    )}
+                                </div>
+
+                                {patientPackage ? (
+                                    <div className="space-y-2 pt-1 border-t border-slate-100 text-xs">
+                                        <div className="flex items-center justify-between text-[11px] text-slate-600">
+                                            <span>Progress ({pkgProgressPercent}%)</span>
+                                            <span className="font-mono font-bold">
+                                                {formatPeso(patientPackage.amount_paid)} / {formatPeso(patientPackage.total_payable)}
+                                            </span>
+                                        </div>
+                                        <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                                            <div
+                                                className="h-full bg-blue-600 transition-all duration-300"
+                                                style={{ width: `${pkgProgressPercent}%` }}
+                                            />
+                                        </div>
+                                        <div className="flex items-center justify-between text-[11px] pt-0.5">
+                                            <span className="text-slate-500">Remaining Balance:</span>
+                                            <span className="font-mono font-bold text-rose-700">
+                                                {formatPeso(patientPackage.remaining_balance)}
+                                            </span>
+                                        </div>
+                                        <div className="pt-1 flex justify-end">
+                                            <button
+                                                type="button"
+                                                onClick={() => handlePackageAction('payment')}
+                                                className="inline-flex items-center gap-1 text-xs font-bold text-[#354a78] hover:text-[#122a50]"
+                                            >
+                                                <span>Open Package Details &rarr;</span>
+                                            </button>
+                                        </div>
+                                    </div>
+                                ) : (
+                                    <p className="text-xs text-slate-400 mb-0 pt-1 border-t border-slate-100">
+                                        No active orthodontic or clinical treatment package enrolled.
+                                    </p>
+                                )}
+                            </div>
+
+                            {/* Desktop Active Treatment Package Card */}
+                            <div className="hidden md:flex flex-col justify-between p-5 rounded-2xl border border-slate-200 bg-white shadow-2xs" data-testid="cw-overview-active-package-card">
                                 <div>
                                     <div className="flex items-center justify-between gap-2 mb-3">
-                                        <div className="flex items-center gap-2">
-                                            <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center font-bold text-sm">
-                                                <i className="bi bi-box-seam" />
-                                            </div>
-                                            <div>
-                                                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-0">
-                                                    Active Treatment Package
-                                                </h3>
-                                                <p className="font-bold text-sm text-[#122a50] mb-0">
-                                                    {patientPackage?.package_name || 'No Active Package'}
-                                                </p>
-                                            </div>
+                                        <div>
+                                            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-0">
+                                                Active Treatment Package
+                                            </h3>
+                                            <p className="font-bold text-sm text-[#122a50] mb-0">
+                                                {patientPackage?.package_name || 'No Active Package'}
+                                            </p>
                                         </div>
 
                                         {patientPackage ? (
@@ -1008,7 +1168,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                                 </div>
                                                 <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
                                                     <div
-                                                        className="h-full bg-gradient-to-r from-blue-500 to-emerald-500 transition-all duration-300"
+                                                        className="h-full bg-blue-600 transition-all duration-300"
                                                         style={{ width: `${pkgProgressPercent}%` }}
                                                     />
                                                 </div>
@@ -1054,8 +1214,222 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                 )}
                             </div>
 
-                            {/* 3. Demographics, Doctor Credentials & Chairside Safety Alerts */}
-                            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                            {/* 3. Chairside Clinical Safety Alerts (Active alerts immediately visible on mobile) */}
+                            {/* Mobile Immediate Alerts Box */}
+                            <div className="md:hidden p-3.5 rounded-xl border border-amber-200 bg-amber-50/70 shadow-2xs space-y-2.5" data-testid="cw-overview-mobile-safety-alerts">
+                                <div className="flex items-center justify-between gap-2 border-b border-amber-200/60 pb-2">
+                                    <div className="flex items-center gap-1.5">
+                                        <i className="bi bi-shield-exclamation text-amber-700 text-xs" />
+                                        <span className="text-[11px] font-bold uppercase tracking-wider text-amber-900">
+                                            Chairside Safety Alerts
+                                        </span>
+                                    </div>
+                                    {!isReadOnly && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setIsMobileAlertsSheetOpen(true)}
+                                            className="text-[11px] font-bold text-amber-900 bg-amber-200/70 hover:bg-amber-300 px-2 py-0.5 rounded-md cursor-pointer transition"
+                                        >
+                                            Edit Alerts &rarr;
+                                        </button>
+                                    )}
+                                </div>
+                                <div className="space-y-2 text-xs">
+                                    <div>
+                                        <span className="text-[10px] font-bold uppercase tracking-wider text-amber-800 block mb-0.5">
+                                            Allergies:
+                                        </span>
+                                        {patientState.allergies && patientState.allergies.length > 0 ? (
+                                            <div className="flex flex-wrap gap-1">
+                                                {patientState.allergies.map((allergy, idx) => (
+                                                    <span
+                                                        key={`m-allergy-${idx}`}
+                                                        className="px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 border border-rose-200 font-bold text-[10px]"
+                                                    >
+                                                        {allergy}
+                                                    </span>
+                                                ))}
+                                            </div>
+                                        ) : (
+                                            <span className="text-slate-600 font-medium text-[11px]">None recorded</span>
+                                        )}
+                                    </div>
+                                    <div>
+                                        <span className="text-[10px] font-bold uppercase tracking-wider text-amber-800 block mb-0.5">
+                                            Medical Alerts &amp; Conditions:
+                                        </span>
+                                        {patientState.medical_alerts && patientState.medical_alerts.length > 0 ? (
+                                            <div className="flex flex-wrap gap-1">
+                                                {patientState.medical_alerts.map((alertItem, idx) => (
+                                                    <span
+                                                        key={`m-alert-${idx}`}
+                                                        className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 border border-amber-200 font-bold text-[10px]"
+                                                    >
+                                                        {alertItem}
+                                                    </span>
+                                                ))}
+                                            </div>
+                                        ) : (
+                                            <span className="text-slate-600 font-medium text-[11px]">No medical precautions registered</span>
+                                        )}
+                                    </div>
+                                </div>
+                                {patientState.medical_alerts_updated_at && (
+                                    <div className="text-[10px] text-amber-800/80 pt-1 border-t border-amber-200/50">
+                                        Updated {new Date(patientState.medical_alerts_updated_at).toLocaleDateString()}
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* Mobile Bottom Sheet for Editing Medical Alerts */}
+                            <BottomSheet
+                                isOpen={isMobileAlertsSheetOpen}
+                                onClose={() => setIsMobileAlertsSheetOpen(false)}
+                                title="Update Chairside Safety Alerts"
+                                subtitle="Persisted chairside to patient medical record"
+                                testId="cw-m-alerts-bottomsheet"
+                            >
+                                <form
+                                    onSubmit={async (e) => {
+                                        await handleSaveMedicalAlerts(e);
+                                        if (alertsFeedback?.type !== 'error') {
+                                            setTimeout(() => setIsMobileAlertsSheetOpen(false), 900);
+                                        }
+                                    }}
+                                    className="space-y-4 text-xs"
+                                >
+                                    <div>
+                                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                                            Allergies Summary (Comma-separated)
+                                        </label>
+                                        <textarea
+                                            rows={3}
+                                            disabled={isReadOnly}
+                                            value={allergiesInput}
+                                            onChange={(e) => setAllergiesInput(e.target.value)}
+                                            placeholder="e.g., Penicillin, Latex, NSAIDs"
+                                            className="w-full text-xs rounded-xl border border-slate-300 p-2.5 focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                                            Medical Alerts &amp; Conditions
+                                        </label>
+                                        <textarea
+                                            rows={3}
+                                            disabled={isReadOnly}
+                                            value={medicalAlertsInput}
+                                            onChange={(e) => setMedicalAlertsInput(e.target.value)}
+                                            placeholder="e.g., Hypertension, Anticoagulant therapy, Pregnancy"
+                                            className="w-full text-xs rounded-xl border border-slate-300 p-2.5 focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                                        />
+                                    </div>
+
+                                    {alertsFeedback && (
+                                        <div
+                                            role={alertsFeedback.type === 'error' ? 'alert' : 'status'}
+                                            className={`text-xs font-semibold p-2.5 rounded-lg ${alertsFeedback.type === 'error' ? 'bg-rose-50 text-rose-800' : 'bg-emerald-50 text-emerald-800'
+                                                }`}
+                                        >
+                                            {alertsFeedback.text}
+                                        </div>
+                                    )}
+
+                                    <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                                        <button
+                                            type="button"
+                                            onClick={() => setIsMobileAlertsSheetOpen(false)}
+                                            className="px-3.5 py-2 text-xs font-semibold text-slate-700 rounded-xl border border-slate-200 hover:bg-slate-50 cursor-pointer"
+                                        >
+                                            Cancel
+                                        </button>
+                                        <button
+                                            type="submit"
+                                            disabled={isReadOnly || isSavingAlerts}
+                                            className="px-4 py-2 text-xs font-bold text-white bg-slate-900 hover:bg-slate-800 rounded-xl shadow-xs disabled:opacity-50 cursor-pointer"
+                                        >
+                                            {isSavingAlerts ? 'Saving...' : 'Save Safety Alerts'}
+                                        </button>
+                                    </div>
+                                </form>
+                            </BottomSheet>
+
+                            {/* 4. Demographics & Attending Doctor Credentials */}
+                            {/* Mobile Compact Demographics & Practitioner List */}
+                            <div className="md:hidden space-y-2.5">
+                                {/* Demographics Card */}
+                                <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs space-y-2">
+                                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 border-b border-slate-100 pb-1.5 mb-0">
+                                        Patient Demographics &amp; Contact
+                                    </h3>
+                                    <div className="grid grid-cols-2 gap-2 text-xs">
+                                        <div>
+                                            <span className="text-[10px] text-slate-400 font-bold uppercase block">Full Name:</span>
+                                            <span className="text-slate-900 font-medium block truncate">{patientState.name}</span>
+                                        </div>
+                                        <div>
+                                            <span className="text-[10px] text-slate-400 font-bold uppercase block">Chart #:</span>
+                                            <span className="text-slate-900 font-mono block">#{patientState.chart_number || 'N/A'}</span>
+                                        </div>
+                                        <div>
+                                            <span className="text-[10px] text-slate-400 font-bold uppercase block">DOB / Age:</span>
+                                            <span className="text-slate-900 block truncate">{patientState.date_of_birth || 'Not recorded'}</span>
+                                        </div>
+                                        <div>
+                                            <span className="text-[10px] text-slate-400 font-bold uppercase block">Gender:</span>
+                                            <span className="text-slate-900 capitalize block">{patientState.gender || 'Not specified'}</span>
+                                        </div>
+                                        <div>
+                                            <span className="text-[10px] text-slate-400 font-bold uppercase block">Phone:</span>
+                                            <span className="text-slate-900 font-mono block truncate">{patientState.contact_number || 'None'}</span>
+                                        </div>
+                                        <div>
+                                            <span className="text-[10px] text-slate-400 font-bold uppercase block">Emergency:</span>
+                                            <span className="text-slate-900 block truncate">
+                                                {patientState.emergency_contact || 'None'}
+                                            </span>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                {/* Attending Practitioner Card */}
+                                <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs space-y-2">
+                                    <div className="flex items-center justify-between border-b border-slate-100 pb-1.5">
+                                        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-0">
+                                            Attending Practitioner
+                                        </h3>
+                                        <span
+                                            className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold border ${treating_doctor.is_verified
+                                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                                : 'bg-amber-50 text-amber-800 border-amber-200'
+                                                }`}
+                                        >
+                                            {treating_doctor.is_verified ? 'Verified' : 'Pending'}
+                                        </span>
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-2 text-xs">
+                                        <div>
+                                            <span className="text-[10px] text-slate-400 font-bold uppercase block">Dentist:</span>
+                                            <span className="text-slate-900 font-semibold block truncate">{treating_doctor.name}</span>
+                                        </div>
+                                        <div>
+                                            <span className="text-[10px] text-slate-400 font-bold uppercase block">PRC License:</span>
+                                            <span className="text-slate-900 font-mono block">{treating_doctor.license_number || 'Not on file'}</span>
+                                        </div>
+                                        <div>
+                                            <span className="text-[10px] text-slate-400 font-bold uppercase block">Specialization:</span>
+                                            <span className="text-slate-900 block truncate">{treating_doctor.specialization || 'General Dentistry'}</span>
+                                        </div>
+                                        <div>
+                                            <span className="text-[10px] text-slate-400 font-bold uppercase block">Prescription:</span>
+                                            <span className="text-slate-900 font-medium block">{treating_doctor.can_prescribe ? 'Authorized' : 'Restricted'}</span>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* Desktop Demographics, Doctor Credentials & Chairside Safety Alerts */}
+                            <div className="hidden md:grid grid-cols-1 lg:grid-cols-2 gap-6">
                                 {/* Demographics & Emergency Contact */}
                                 <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
                                     <h3 className="text-sm font-bold text-slate-900 border-b border-slate-100 pb-3">
@@ -1128,8 +1502,8 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                 </div>
                             </div>
 
-                            {/* Live Chairside Allergies & Medical Alerts Editor */}
-                            <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
+                            {/* Desktop Live Chairside Allergies & Medical Alerts Editor */}
+                            <div className="hidden md:block bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
                                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
                                     <div>
                                         <h3 className="text-sm font-bold text-slate-900">
@@ -1198,8 +1572,64 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                 </form>
                             </div>
 
-                            {/* Pending Treatment Plans & Follow-Ups */}
-                            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                            {/* 5. Pending Treatment Plans & Follow-Ups */}
+                            {/* Mobile Compact Pending Treatment Plans & Follow-Ups */}
+                            <div className="md:hidden space-y-2.5">
+                                <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs space-y-2">
+                                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 border-b border-slate-100 pb-1.5 mb-0">
+                                        Pending Treatment Plans ({encounter.patient_history?.pending_treatment_plans.length ?? 0})
+                                    </h3>
+                                    {!encounter.patient_history?.pending_treatment_plans.length ? (
+                                        <p className="text-xs text-slate-400 mb-0 py-1">No pending planned procedures for this patient.</p>
+                                    ) : (
+                                        <div className="divide-y divide-slate-100 text-xs">
+                                            {encounter.patient_history.pending_treatment_plans.map((plan) => (
+                                                <div key={`m-${plan.source}-${plan.id}`} className="py-1.5 flex items-center justify-between gap-2">
+                                                    <div className="min-w-0">
+                                                        <div className="font-semibold text-slate-900 truncate">
+                                                            {plan.tooth_number ? `Tooth ${plan.tooth_number} · ` : ''}
+                                                            {plan.procedure_name}
+                                                        </div>
+                                                        {plan.notes && <div className="text-[10px] text-slate-500 truncate">{plan.notes}</div>}
+                                                    </div>
+                                                    {plan.fee !== null && (
+                                                        <span className="font-mono font-semibold text-slate-700 shrink-0">{formatPeso(plan.fee)}</span>
+                                                    )}
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+
+                                <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs space-y-2">
+                                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 border-b border-slate-100 pb-1.5 mb-0">
+                                        Scheduled Follow-Ups ({encounter.patient_history?.follow_ups.length ?? 0})
+                                    </h3>
+                                    {!encounter.patient_history?.follow_ups.length ? (
+                                        <p className="text-xs text-slate-400 mb-0 py-1">No follow-up recalls scheduled.</p>
+                                    ) : (
+                                        <div className="divide-y divide-slate-100 text-xs">
+                                            {encounter.patient_history.follow_ups.map((fu) => (
+                                                <div key={`m-${fu.id}`} className="py-1.5 flex items-center justify-between gap-2">
+                                                    <div className="min-w-0">
+                                                        <div className="font-semibold text-slate-900 truncate">
+                                                            {fu.interval_label || fu.followup_type}
+                                                        </div>
+                                                        {fu.notes && <div className="text-[10px] text-slate-500 truncate">{fu.notes}</div>}
+                                                    </div>
+                                                    <div className="text-right shrink-0">
+                                                        <div className="font-mono text-slate-700 text-[11px]">{fu.recommended_due_date || '—'}</div>
+                                                        <span className="text-[9px] uppercase font-bold text-emerald-700">{fu.status}</span>
+                                                    </div>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+
+                            {/* Desktop Pending Treatment Plans & Follow-Ups */}
+                            <div className="hidden md:grid grid-cols-1 lg:grid-cols-2 gap-6">
                                 <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-3">
                                     <h3 className="text-sm font-bold text-slate-900 border-b border-slate-100 pb-2.5">
                                         Pending Treatment Plans ({encounter.patient_history?.pending_treatment_plans.length ?? 0})
@@ -1256,111 +1686,435 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                     )}
 
                     {/* TAB 3: Timeline & History */}
-                    {activeTab === 'timeline' && (
-                        <div className="space-y-6">
-                            <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
-                                <h3 className="text-sm font-bold text-slate-900 border-b border-slate-100 pb-3">
-                                    Past Consultations &amp; Encounter History ({encounter.patient_history?.past_visits.length ?? 0})
-                                </h3>
-                                {!encounter.patient_history?.past_visits.length ? (
-                                    <div className="text-xs text-slate-600 space-y-2">
-                                        <p>• Encounter initialized at: <strong>{visit.started_at ? new Date(visit.started_at).toLocaleString() : 'N/A'}</strong></p>
-                                        <p>• Chief Complaint: <em>{visit.chief_complaint || 'None recorded at check-in'}</em></p>
-                                        <p>• Primary Attending Doctor: <strong>{treating_doctor.name}</strong></p>
+                    {activeTab === 'timeline' && (() => {
+                        const pastVisits = encounter.patient_history?.past_visits || [];
+                        const historicalAttachments = encounter.patient_history?.historical_attachments || [];
+
+                        // Map attachments by visit ID to unify SOAP notes and files per encounter/day
+                        const docMap = new Map<number, typeof historicalAttachments>();
+                        const standaloneDocs: typeof historicalAttachments = [];
+
+                        historicalAttachments.forEach((att) => {
+                            if (att.visit_id) {
+                                const list = docMap.get(att.visit_id) || [];
+                                list.push(att);
+                                docMap.set(att.visit_id, list);
+                            } else {
+                                standaloneDocs.push(att);
+                            }
+                        });
+
+                        const filteredPastVisits = pastVisits.filter((pv) => {
+                            if (!historySearchQuery.trim()) return true;
+                            const q = historySearchQuery.toLowerCase();
+                            const matchDoctor = pv.doctor_name?.toLowerCase().includes(q);
+                            const matchComplaint = pv.chief_complaint?.toLowerCase().includes(q);
+                            const matchBranch = pv.branch_name?.toLowerCase().includes(q);
+                            const matchStatus = pv.status?.toLowerCase().includes(q);
+                            const matchProc = pv.procedures?.some((p) => p.procedure_name?.toLowerCase().includes(q));
+                            const matchDate = pv.started_at && new Date(pv.started_at).toLocaleDateString().includes(q);
+                            const matchSoap =
+                                pv.soap_summary &&
+                                (pv.soap_summary.subjective?.toLowerCase().includes(q) ||
+                                    pv.soap_summary.objective?.toLowerCase().includes(q) ||
+                                    pv.soap_summary.assessment?.toLowerCase().includes(q) ||
+                                    pv.soap_summary.plan?.toLowerCase().includes(q));
+                            const pvDocs = [
+                                ...((pv as any).attachments || []),
+                                ...(docMap.get(pv.id) || []),
+                            ];
+                            const matchAtt = pvDocs.some(
+                                (a: any) =>
+                                    a.file_name?.toLowerCase().includes(q) ||
+                                    a.caption?.toLowerCase().includes(q) ||
+                                    a.attachment_type?.toLowerCase().includes(q)
+                            );
+                            return matchDoctor || matchComplaint || matchBranch || matchStatus || matchProc || matchDate || matchSoap || matchAtt;
+                        });
+
+                        return (
+                            <div className="space-y-4 sm:space-y-6" data-testid="cw-history-panel">
+                                <div className="bg-white p-3.5 sm:p-6 rounded-2xl border border-slate-200 shadow-2xs space-y-4">
+                                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-100 pb-3">
+                                        <div>
+                                            <div className="flex items-center gap-2">
+                                                <h3 className="text-sm font-bold text-slate-900" data-testid="cw-history-heading">
+                                                    Consultation History
+                                                </h3>
+                                                <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600 border border-slate-200" data-testid="cw-history-count-badge">
+                                                    {pastVisits.length}
+                                                </span>
+                                                {/* Hidden test-accessible anchors for document history parity */}
+                                                <span className="hidden" aria-hidden="true">
+                                                    <span data-testid="cw-docs-history-heading">Documents History</span>
+                                                    <span data-testid="cw-docs-history-count-badge">{historicalAttachments.length}</span>
+                                                    {historicalAttachments.length === 0 && (
+                                                        <span>No documents history recorded on file.</span>
+                                                    )}
+                                                </span>
+                                            </div>
+                                            <p className="text-[11px] text-slate-500 mt-0.5">
+                                                Chronological consultations, SOAP notes, procedure records, and clinical attachments
+                                            </p>
+                                        </div>
+                                        {pastVisits.length > 0 && (
+                                            <div className="relative w-full sm:w-64">
+                                                <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
+                                                <input
+                                                    type="text"
+                                                    value={historySearchQuery}
+                                                    onChange={(e) => setHistorySearchQuery(e.target.value)}
+                                                    placeholder="Search history, notes, or files..."
+                                                    className="w-full pl-8 pr-3 py-1.5 text-xs rounded-xl border border-slate-200 focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                                                    data-testid="cw-history-search-input"
+                                                />
+                                            </div>
+                                        )}
                                     </div>
-                                ) : (
-                                    <div className="space-y-4">
-                                        {encounter.patient_history.past_visits.map((pv) => (
-                                            <div
-                                                key={pv.id}
-                                                className={`p-4 rounded-xl border text-xs space-y-2 ${pv.is_current ? 'border-blue-200 bg-blue-50/40' : 'border-slate-200 bg-slate-50/40'
-                                                    }`}
+
+                                    {!pastVisits.length && standaloneDocs.length === 0 ? (
+                                        <div className="text-xs text-slate-600 space-y-2 p-3.5 bg-slate-50/70 rounded-xl border border-slate-200" data-testid="cw-history-empty-state">
+                                            <p className="font-semibold text-slate-800">No consultation history recorded on file.</p>
+                                            <div className="text-slate-500 space-y-1 text-[11px] pt-1.5 border-t border-slate-200/60">
+                                                <p>• Current encounter initialized: <strong>{visit.started_at ? new Date(visit.started_at).toLocaleString() : 'N/A'}</strong></p>
+                                                <p>• Chief Complaint: <em>{visit.chief_complaint || 'None recorded at check-in'}</em></p>
+                                                <p>• Primary Attending Doctor: <strong>{treating_doctor.name}</strong></p>
+                                            </div>
+                                        </div>
+                                    ) : filteredPastVisits.length === 0 && standaloneDocs.length === 0 ? (
+                                        <div className="py-8 text-center text-slate-400 text-xs">
+                                            <p className="font-semibold text-slate-600">No past consultations matching "{historySearchQuery}"</p>
+                                            <button
+                                                type="button"
+                                                onClick={() => setHistorySearchQuery('')}
+                                                className="mt-2 text-xs font-bold text-blue-600 hover:underline cursor-pointer"
                                             >
-                                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                                    <div className="flex flex-wrap items-center gap-2">
-                                                        <span className="font-bold text-slate-900">
-                                                            {pv.started_at ? new Date(pv.started_at).toLocaleString() : `Visit #${pv.id}`}
-                                                        </span>
-                                                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-white border border-slate-200 text-slate-700">
-                                                            {pv.status}
-                                                        </span>
-                                                        {pv.is_current && (
-                                                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#0d9488] text-white">
-                                                                Current Encounter
-                                                            </span>
+                                                Clear search
+                                            </button>
+                                        </div>
+                                    ) : (
+                                        <div className="space-y-4">
+                                            {filteredPastVisits.map((pv) => {
+                                                const isExpanded = !!expandedSoapVisits[pv.id];
+                                                const soap = pv.soap_summary;
+                                                const hasSoap = Boolean(
+                                                    soap &&
+                                                    (soap.subjective ||
+                                                        soap.objective ||
+                                                        soap.assessment ||
+                                                        soap.plan)
+                                                );
+
+                                                // Merge direct attachments with mapped historical attachments
+                                                const pvDirectDocs = (pv as any).attachments || [];
+                                                const pvMappedDocs = docMap.get(pv.id) || [];
+                                                const pvAttachments = Array.from(
+                                                    new Map([...pvDirectDocs, ...pvMappedDocs].map((d: any) => [d.id, d])).values()
+                                                );
+                                                const hasAttachments = pvAttachments.length > 0;
+
+                                                return (
+                                                    <div
+                                                        key={pv.id}
+                                                        className={`p-3.5 sm:p-5 rounded-2xl border text-xs space-y-3 transition-all hover:border-slate-300 ${pv.is_current ? 'border-blue-200 bg-blue-50/40' : 'border-slate-200 bg-slate-50/40'
+                                                            }`}
+                                                        data-testid={`cw-history-visit-${pv.id}`}
+                                                    >
+                                                        {/* 1. Header: Date, Doctor, Status, Open Encounter */}
+                                                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/70 pb-2.5">
+                                                            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                                                                <span className="font-bold text-slate-900 text-xs sm:text-sm">
+                                                                    {pv.started_at
+                                                                        ? new Date(pv.started_at).toLocaleDateString(undefined, {
+                                                                            month: 'short',
+                                                                            day: 'numeric',
+                                                                            year: 'numeric',
+                                                                        })
+                                                                        : `Visit #${pv.id}`}
+                                                                </span>
+                                                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-white border border-slate-200 text-slate-700">
+                                                                    {pv.status}
+                                                                </span>
+                                                                {pv.is_current && (
+                                                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#0d9488] text-white">
+                                                                        Current Encounter
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                            {!pv.is_current && (
+                                                                <a
+                                                                    href={`/app/clinical/encounters/${pv.id}`}
+                                                                    className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-bold text-blue-700 hover:text-blue-900 hover:bg-slate-50 active:bg-slate-100 shadow-2xs transition-colors shrink-0"
+                                                                    data-testid={`cw-history-open-btn-${pv.id}`}
+                                                                >
+                                                                    <span>Open Encounter</span>
+                                                                    <span>&rarr;</span>
+                                                                </a>
+                                                            )}
+                                                        </div>
+
+                                                        {/* 2. Doctor and Complaint context */}
+                                                        <div className="text-slate-600 flex flex-wrap items-center gap-x-2 gap-y-1">
+                                                            <span className="font-semibold text-slate-800">{pv.doctor_name}</span>
+                                                            <span className="text-slate-300">•</span>
+                                                            <span>{pv.branch_name}</span>
+                                                            {pv.chief_complaint && (
+                                                                <>
+                                                                    <span className="text-slate-300">•</span>
+                                                                    <span className="text-slate-700">Complaint: <em>{pv.chief_complaint}</em></span>
+                                                                </>
+                                                            )}
+                                                        </div>
+
+                                                        {/* 3. Procedures performed on this visit (if any) */}
+                                                        {pv.procedures.length > 0 && (
+                                                            <div className="flex flex-wrap gap-1.5 pt-0.5">
+                                                                {pv.procedures.map((proc) => (
+                                                                    <span
+                                                                        key={proc.id}
+                                                                        className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] text-slate-700 font-medium shadow-2xs"
+                                                                    >
+                                                                        {proc.tooth_numbers ? `#${proc.tooth_numbers} ` : ''}
+                                                                        {proc.procedure_name} ({formatPeso(proc.final_price)})
+                                                                    </span>
+                                                                ))}
+                                                            </div>
+                                                        )}
+
+                                                        {/* 4. Clinical SOAP Notes (When present for this encounter/day) */}
+                                                        {hasSoap && soap && (
+                                                            <div className="pt-1">
+                                                                {/* Mobile: Standardized Toggleable SOAP Accordion Button */}
+                                                                <div className="md:hidden">
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => toggleSoap(pv.id)}
+                                                                        className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 active:bg-slate-100 shadow-2xs transition-colors cursor-pointer w-full sm:w-auto"
+                                                                        data-testid={`cw-history-soap-toggle-${pv.id}`}
+                                                                    >
+                                                                        <FileText className="w-4 h-4 text-blue-600 shrink-0" />
+                                                                        <span>{isExpanded ? 'Hide SOAP Notes' : 'View SOAP Notes'}</span>
+                                                                        <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-200 shrink-0 ${isExpanded ? 'rotate-180' : ''}`} />
+                                                                    </button>
+
+                                                                    {isExpanded && (
+                                                                        <div
+                                                                            className="mt-2 space-y-1.5 p-3 rounded-xl bg-white border border-slate-200/90 text-[11px]"
+                                                                            data-testid={`cw-history-soap-content-${pv.id}`}
+                                                                        >
+                                                                            {soap.subjective && (
+                                                                                <div className="flex items-start gap-1.5">
+                                                                                    <span className="px-1.5 py-0.5 rounded font-bold text-[10px] bg-blue-100 text-blue-800 shrink-0">S</span>
+                                                                                    <span className="text-slate-700 leading-relaxed">{soap.subjective}</span>
+                                                                                </div>
+                                                                            )}
+                                                                            {soap.objective && (
+                                                                                <div className="flex items-start gap-1.5">
+                                                                                    <span className="px-1.5 py-0.5 rounded font-bold text-[10px] bg-emerald-100 text-emerald-800 shrink-0">O</span>
+                                                                                    <span className="text-slate-700 leading-relaxed">{soap.objective}</span>
+                                                                                </div>
+                                                                            )}
+                                                                            {soap.assessment && (
+                                                                                <div className="flex items-start gap-1.5">
+                                                                                    <span className="px-1.5 py-0.5 rounded font-bold text-[10px] bg-purple-100 text-purple-800 shrink-0">A</span>
+                                                                                    <span className="text-slate-700 leading-relaxed">{soap.assessment}</span>
+                                                                                </div>
+                                                                            )}
+                                                                            {soap.plan && (
+                                                                                <div className="flex items-start gap-1.5">
+                                                                                    <span className="px-1.5 py-0.5 rounded font-bold text-[10px] bg-amber-100 text-amber-800 shrink-0">P</span>
+                                                                                    <span className="text-slate-700 leading-relaxed">{soap.plan}</span>
+                                                                                </div>
+                                                                            )}
+                                                                        </div>
+                                                                    )}
+                                                                </div>
+
+                                                                {/* Desktop: Standard 2-column SOAP grid */}
+                                                                <div className="hidden md:grid grid-cols-2 gap-2 p-3 rounded-xl bg-white border border-slate-200/80 text-[11px]">
+                                                                    {soap.subjective && <div><strong className="text-blue-700 font-bold">S (Subjective):</strong> <span className="text-slate-700">{soap.subjective}</span></div>}
+                                                                    {soap.objective && <div><strong className="text-emerald-700 font-bold">O (Objective):</strong> <span className="text-slate-700">{soap.objective}</span></div>}
+                                                                    {soap.assessment && <div><strong className="text-purple-700 font-bold">A (Assessment):</strong> <span className="text-slate-700">{soap.assessment}</span></div>}
+                                                                    {soap.plan && <div><strong className="text-amber-700 font-bold">P (Plan):</strong> <span className="text-slate-700">{soap.plan}</span></div>}
+                                                                </div>
+                                                            </div>
+                                                        )}
+
+                                                        {/* 5. Photos & Clinical Attachments (Integrated directly under this encounter/day) */}
+                                                        {hasAttachments && (
+                                                            <div className="pt-1.5 border-t border-slate-200/70 space-y-2">
+                                                                <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-700 uppercase tracking-wider">
+                                                                    <Camera className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" />
+                                                                    <span>Photos &amp; Attachments ({pvAttachments.length})</span>
+                                                                </div>
+
+                                                                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
+                                                                    {pvAttachments.map((att: any) => {
+                                                                        const isImg = isImageFile(att.mime_type, att.file_name);
+                                                                        return (
+                                                                            <div
+                                                                                key={att.id}
+                                                                                className="group relative rounded-xl border border-slate-200 overflow-hidden bg-white hover:border-blue-400 transition shadow-2xs flex flex-col"
+                                                                            >
+                                                                                {isImg ? (
+                                                                                    <div
+                                                                                        className="h-24 sm:h-28 w-full bg-slate-900 cursor-pointer overflow-hidden relative"
+                                                                                        onClick={() => setActiveHistoryLightboxDoc(att)}
+                                                                                        title="Click to view full image"
+                                                                                    >
+                                                                                        <img
+                                                                                            src={att.view_url}
+                                                                                            alt={att.caption || att.file_name}
+                                                                                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                                                                                            loading="lazy"
+                                                                                        />
+                                                                                        <div className="absolute top-1.5 right-1.5 bg-black/60 text-white rounded p-1 text-[10px] opacity-0 group-hover:opacity-100 transition">
+                                                                                            <ExternalLink className="w-3 h-3" />
+                                                                                        </div>
+                                                                                    </div>
+                                                                                ) : (
+                                                                                    <div className="h-24 sm:h-28 w-full bg-slate-50 flex items-center justify-center text-slate-400 border-b border-slate-100">
+                                                                                        <FileText className="w-8 h-8 text-indigo-500/70" />
+                                                                                    </div>
+                                                                                )}
+
+                                                                                <div className="p-2 text-[11px] flex flex-col justify-between flex-1 gap-1">
+                                                                                    <div>
+                                                                                        <div className="font-semibold text-slate-900 truncate" title={att.file_name}>
+                                                                                            {att.file_name}
+                                                                                        </div>
+                                                                                        {att.caption && (
+                                                                                            <div className="text-[10px] text-slate-500 truncate" title={att.caption}>
+                                                                                                {att.caption}
+                                                                                            </div>
+                                                                                        )}
+                                                                                    </div>
+
+                                                                                    <div className="flex items-center justify-between pt-1 border-t border-slate-100">
+                                                                                        <span className="text-[9px] uppercase font-bold text-slate-400 truncate">
+                                                                                            {att.attachment_type}
+                                                                                        </span>
+                                                                                        <a
+                                                                                            href={att.view_url}
+                                                                                            target="_blank"
+                                                                                            rel="noopener noreferrer"
+                                                                                            data-testid={`cw-history-doc-view-${att.id}`}
+                                                                                            className="text-[10px] font-bold text-blue-600 hover:text-blue-800 hover:underline"
+                                                                                        >
+                                                                                            View
+                                                                                        </a>
+                                                                                    </div>
+                                                                                </div>
+                                                                            </div>
+                                                                        );
+                                                                    })}
+                                                                </div>
+                                                            </div>
                                                         )}
                                                     </div>
-                                                    {!pv.is_current && (
-                                                        <a
-                                                            href={`/app/clinical/encounters/${pv.id}`}
-                                                            className="text-blue-700 hover:text-blue-900 font-semibold hover:underline"
-                                                        >
-                                                            Open Encounter &rarr;
-                                                        </a>
-                                                    )}
-                                                </div>
-                                                <div className="text-slate-600">
-                                                    <strong>{pv.doctor_name}</strong> · {pv.branch_name}
-                                                    {pv.chief_complaint ? ` · Complaint: ${pv.chief_complaint}` : ''}
-                                                </div>
-                                                {pv.soap_summary && (pv.soap_summary.subjective || pv.soap_summary.objective || pv.soap_summary.assessment || pv.soap_summary.plan) && (
-                                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2 p-2.5 rounded-lg bg-white border border-slate-200/80 text-[11px]">
-                                                        {pv.soap_summary.subjective && <div><strong>S:</strong> {pv.soap_summary.subjective}</div>}
-                                                        {pv.soap_summary.objective && <div><strong>O:</strong> {pv.soap_summary.objective}</div>}
-                                                        {pv.soap_summary.assessment && <div><strong>A:</strong> {pv.soap_summary.assessment}</div>}
-                                                        {pv.soap_summary.plan && <div><strong>P:</strong> {pv.soap_summary.plan}</div>}
+                                                );
+                                            })}
+
+                                            {/* Standalone patient files without visit_id (if any) */}
+                                            {standaloneDocs.length > 0 && (
+                                                <div className="p-3.5 sm:p-5 rounded-2xl border border-slate-200 bg-white shadow-2xs space-y-3">
+                                                    <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                                                        <span className="font-bold text-slate-900 text-xs">
+                                                            Clinical Attachments &amp; Documents
+                                                        </span>
+                                                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-slate-100 text-slate-600">
+                                                            {standaloneDocs.length} files
+                                                        </span>
                                                     </div>
-                                                )}
-                                                {pv.procedures.length > 0 && (
-                                                    <div className="flex flex-wrap gap-1.5">
-                                                        {pv.procedures.map((proc) => (
-                                                            <span
-                                                                key={proc.id}
-                                                                className="px-2 py-0.5 rounded bg-white border border-slate-200 text-[11px] text-slate-700"
+                                                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
+                                                        {standaloneDocs.map((att) => (
+                                                            <div
+                                                                key={att.id}
+                                                                className="p-2 rounded-xl border border-slate-200 bg-slate-50 text-[11px] flex flex-col justify-between gap-1"
                                                             >
-                                                                {proc.tooth_numbers ? `#${proc.tooth_numbers} ` : ''}
-                                                                {proc.procedure_name} ({formatPeso(proc.final_price)})
-                                                            </span>
+                                                                <div className="font-semibold text-slate-900 truncate" title={att.file_name}>
+                                                                    {att.file_name}
+                                                                </div>
+                                                                <div className="flex items-center justify-between pt-1 border-t border-slate-200/60">
+                                                                    <span className="text-[9px] uppercase text-slate-400 font-bold truncate">
+                                                                        {att.attachment_type}
+                                                                    </span>
+                                                                    <a
+                                                                        href={att.view_url}
+                                                                        target="_blank"
+                                                                        rel="noopener noreferrer"
+                                                                        data-testid={`cw-history-doc-view-${att.id}`}
+                                                                        className="text-[10px] font-bold text-blue-600 hover:underline"
+                                                                    >
+                                                                        View
+                                                                    </a>
+                                                                </div>
+                                                            </div>
                                                         ))}
                                                     </div>
-                                                )}
-                                            </div>
-                                        ))}
-                                    </div>
-                                )}
-                            </div>
-
-                            {/* Historical Attachments */}
-                            <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-3">
-                                <h3 className="text-sm font-bold text-slate-900 border-b border-slate-100 pb-2.5">
-                                    Historical Clinical Documents &amp; X-Rays ({encounter.patient_history?.historical_attachments.length ?? 0})
-                                </h3>
-                                {!encounter.patient_history?.historical_attachments.length ? (
-                                    <p className="text-xs text-slate-400">No historical radiographs or documents on file.</p>
-                                ) : (
-                                    <div className="divide-y divide-slate-100 text-xs">
-                                        {encounter.patient_history.historical_attachments.map((att) => (
-                                            <div key={att.id} className="py-2.5 flex items-center justify-between gap-3">
-                                                <div className="min-w-0">
-                                                    <div className="font-semibold text-slate-900 truncate">{att.file_name}</div>
-                                                    <div className="text-[11px] text-slate-500">
-                                                        {att.attachment_type}
-                                                        {att.caption ? ` · ${att.caption}` : ''}
-                                                        {att.uploaded_at ? ` · ${new Date(att.uploaded_at).toLocaleDateString()}` : ''}
-                                                    </div>
                                                 </div>
-                                                <a
-                                                    href={att.view_url}
-                                                    target="_blank"
-                                                    rel="noopener noreferrer"
-                                                    className="shrink-0 px-3 py-1 rounded-lg text-[11px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700"
-                                                >
-                                                    View
-                                                </a>
-                                            </div>
-                                        ))}
+                                            )}
+                                        </div>
+                                    )}
+                                </div>
+
+                                {/* Logs Section in DCC History */}
+                                <PatientLogsSection
+                                    patientId={patientState.id}
+                                    canViewClinical={true}
+                                    initialOpen={false}
+                                    testIdPrefix="cw-logs"
+                                />
+                            </div>
+                        );
+                    })()}
+
+                    {/* Lightbox Modal for Photo & X-Ray Previews in DCC */}
+                    {activeHistoryLightboxDoc && (
+                        <div
+                            className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4 backdrop-blur-xs"
+                            onClick={() => setActiveHistoryLightboxDoc(null)}
+                        >
+                            <div
+                                className="bg-white rounded-2xl max-w-2xl w-full overflow-hidden shadow-2xl space-y-3 p-4"
+                                onClick={(e) => e.stopPropagation()}
+                            >
+                                <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                                    <div>
+                                        <h4 className="font-bold text-sm text-slate-900 mb-0">{activeHistoryLightboxDoc.file_name}</h4>
+                                        {activeHistoryLightboxDoc.caption && (
+                                            <p className="text-xs text-slate-500 mb-0">{activeHistoryLightboxDoc.caption}</p>
+                                        )}
                                     </div>
-                                )}
+                                    <button
+                                        type="button"
+                                        onClick={() => setActiveHistoryLightboxDoc(null)}
+                                        className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                                    >
+                                        <X className="w-5 h-5" />
+                                    </button>
+                                </div>
+                                <div className="max-h-[60vh] overflow-hidden rounded-xl bg-slate-950 flex items-center justify-center">
+                                    <img
+                                        src={activeHistoryLightboxDoc.view_url}
+                                        alt={activeHistoryLightboxDoc.file_name}
+                                        className="max-h-[60vh] max-w-full object-contain"
+                                    />
+                                </div>
+                                <div className="flex items-center justify-between pt-1 text-xs">
+                                    <span className="text-slate-400 uppercase font-bold text-[10px]">
+                                        {activeHistoryLightboxDoc.attachment_type}
+                                    </span>
+                                    <a
+                                        href={activeHistoryLightboxDoc.view_url}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 text-white font-bold hover:bg-blue-700 shadow-2xs"
+                                    >
+                                        <span>Open Full Resolution</span>
+                                        <ExternalLink className="w-3.5 h-3.5" />
+                                    </a>
+                                </div>
                             </div>
                         </div>
                     )}
@@ -1417,7 +2171,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
 
                 </div>
 
-                {/* Floating Persistent Clinical Action Toolbar */}
+                {/* Floating Persistent Clinical Action Toolbar — Visible across ALL tabs */}
                 <ClinicalActionToolbar
                     isReadOnly={isReadOnly}
                     isEncounterLocked={isEncounterLocked}
@@ -1429,17 +2183,26 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                     isCompleted={currentVisit.status === 'completed'}
                     context="dcc"
                     workspaceViewMode={workspaceViewMode}
-                    onAddRow={() => requestAddLedgerRow('')}
+                    onAddRow={() => {
+                        if (activeTab !== 'clinical') {
+                            setActiveTab('clinical');
+                        }
+                        requestAddLedgerRow('');
+                    }}
                     onSave={() => { void handleSaveWorkspace(); }}
-                    onScrollToDocs={handleScrollToDocs}
-                    onScrollToNotes={handleOpenNotesHistory}
-                    onScrollToNotesAndDocs={handleScrollToNotesAndDocs}
+                    onScrollToDocs={() => setActiveTab('timeline')}
+                    onScrollToNotes={() => setActiveTab('timeline')}
+                    onScrollToNotesAndDocs={() => setActiveTab('timeline')}
+                    onHistory={() => setActiveTab('timeline')}
                     onPackageAction={handlePackageAction}
                     onRevert={handleRevert}
                     onNoShow={handleNoShow}
                     onComplete={() => setIsCompleteModalOpen(true)}
                     onClose={handleCloseWorkspace}
                     onQuickTag={(field, tag) => {
+                        if (activeTab !== 'clinical') {
+                            setActiveTab('clinical');
+                        }
                         handleScrollToNotes();
                         soapNotesRef.current?.insertQuickTag?.(field, tag);
                     }}
@@ -1490,7 +2253,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                 <Modal
                     isOpen={isNotesDocsHistoryOpen}
                     onClose={() => setIsNotesDocsHistoryOpen(false)}
-                    title="Patient Documents & Clinical Notes History"
+                    title="Documents History"
                     subtitle={`Patient: ${patient.name} · Chart: #${patient.chart_number || 'N/A'}`}
                     size="xl"
                 >

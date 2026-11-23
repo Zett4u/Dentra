@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { MobileTabSelector } from '@/Components/mobile/MobileTabSelector';
+import { PatientSectionSelector, type PatientSectionItem } from '@/Components/mobile/PatientSectionSelector';
 import { Head, router, usePage } from '@inertiajs/react';
 import type {
     EligibleDoctorOption,
@@ -19,6 +19,7 @@ import { BillingTab } from '@/Pages/Patients/Components/Tabs/BillingTab';
 import { TimelineTab } from '@/Pages/Patients/Components/Tabs/TimelineTab';
 import { ClinicalNotesAndDocsHistory } from '@/Components/Clinical/ClinicalNotesAndDocsHistory';
 import { CreateAppointmentModal } from '@/Pages/Appointments/CreateAppointmentModal';
+import { ClinicalActionToolbar } from '@/Components/Clinical/ClinicalActionToolbar';
 import type { TreatmentLedgerHandle } from '@/Components/Clinical/TreatmentLedger';
 import type { NotesAndDocsHandle } from '@/Components/Clinical/NotesAndDocsPanel';
 import { getCsrfToken } from '@/lib/csrf';
@@ -151,6 +152,7 @@ export default function Workspace({
     const [allergiesInput, setAllergiesInput] = useState('');
     const [medicalAlertsInput, setMedicalAlertsInput] = useState('');
     const [isSavingAlerts, setIsSavingAlerts] = useState(false);
+    const [isSavingToolbar, setIsSavingToolbar] = useState(false);
     const [alertsError, setAlertsError] = useState<string | null>(null);
 
     // Notification toast
@@ -285,14 +287,54 @@ export default function Workspace({
         }
     };
 
-    // Tab configurations
+    // Tab configurations (5 canonical clinical sections: Overview, Workspace, Packages, Invoices, History)
     const tabs: Array<{ id: WorkspaceTabId; label: string; icon: string; count?: number }> = [
         { id: 'overview', label: 'Overview', icon: 'bi-grid-1x2' },
-        { id: 'appointments', label: 'Appointments', icon: 'bi-calendar-week', count: patient.appointments?.length },
-        { id: 'package', label: 'Packages', icon: 'bi-box-seam' },
         { id: 'ledger', label: 'Workspace', icon: 'bi-activity', count: patient.index_card?.length },
-        { id: 'billing', label: 'Billing', icon: 'bi-receipt', count: patient.billing?.length },
+        { id: 'package', label: 'Packages', icon: 'bi-box-seam' },
+        { id: 'billing', label: 'Invoices', icon: 'bi-receipt', count: patient.billing?.length },
         { id: 'timeline', label: 'History', icon: 'bi-clock-history' },
+    ];
+
+    // Mobile Section Configurations grouped by category (5 canonical clinical sections)
+    const mobileSections: Array<PatientSectionItem<WorkspaceTabId>> = [
+        {
+            id: 'overview',
+            label: 'Overview',
+            category: 'Patient',
+            description: 'Patient clinical summary & vital KPIs',
+            icon: 'bi-grid-1x2',
+        },
+        {
+            id: 'ledger',
+            label: 'Workspace',
+            category: 'Clinical',
+            description: 'Treatment ledger, index card & procedures',
+            icon: 'bi-activity',
+            count: patient.index_card?.length,
+        },
+        {
+            id: 'timeline',
+            label: 'History',
+            category: 'Clinical',
+            description: 'Consultation history, SOAP records & timeline',
+            icon: 'bi-clock-history',
+        },
+        {
+            id: 'billing',
+            label: 'Invoices',
+            category: 'Financial',
+            description: 'Patient invoices, balances & payment records',
+            icon: 'bi-receipt',
+            count: patient.billing?.length,
+        },
+        {
+            id: 'package',
+            label: 'Packages',
+            category: 'Financial',
+            description: 'Treatment packages, installments & progress',
+            icon: 'bi-box-seam',
+        },
     ];
 
     return (
@@ -300,7 +342,7 @@ export default function Workspace({
             <Head title={`${patient.full_name_formatted} (${patient.chart_number}) · Patient Workspace`} />
 
             <div className="min-h-screen bg-slate-50/50 pb-20">
-                <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6">
+                <div id="main-patient-workspace" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6">
                     {/* Global Success Notification */}
                     {globalNotice && (
                         <div className="mb-4 p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex items-center justify-between shadow-2xs">
@@ -364,16 +406,14 @@ export default function Workspace({
                         </nav>
                     </div>
 
-                    {/* Navigation Bar — Mobile: Overview + Workspace pinned, active tab always visible, rest in More sheet */}
+                    {/* Navigation Bar — Mobile: Compact section selector with native BottomSheet categorized navigation */}
                     <div className="md:hidden mb-4">
-                        <MobileTabSelector
-                            tabs={tabs.map((t) => ({ id: t.id, label: t.label, count: t.count, icon: <i className={`bi ${t.icon} text-base`} aria-hidden="true" /> }))}
+                        <PatientSectionSelector
+                            sections={mobileSections}
                             activeId={activeTab}
                             onSelect={handleSwitchTab}
-                            pinnedIds={['overview', 'ledger']}
-                            ariaLabel="Mobile Patient Sections"
-                            sheetTitle="Patient Record Sections"
-                            testIdPrefix="patient-m"
+                            patientName={patient.full_name_formatted}
+                            chartNumber={patient.chart_number}
                         />
                     </div>
 
@@ -412,6 +452,7 @@ export default function Workspace({
                                 ledgerRef={ledgerRef}
                                 notesDocsRef={notesDocsRef}
                                 onRefreshPatient={handleRefreshPatient}
+                                onOpenHistory={() => handleSwitchTab('timeline')}
                             />
                         )}
 
@@ -639,11 +680,11 @@ export default function Workspace({
                 </form>
             </Modal>
 
-            {/* Notes & Docs Modal (Access to Documents & Clinical Notes History) */}
+            {/* Notes & Docs Modal (Access to Documents History) */}
             <Modal
                 isOpen={isNotesDocsModalOpen}
                 onClose={() => setIsNotesDocsModalOpen(false)}
-                title="Patient Documents & Clinical Notes History"
+                title="Documents History"
                 subtitle={`Patient: ${patient.full_name_formatted} · Chart: #${patient.chart_number}`}
                 size="xl"
             >
@@ -657,210 +698,67 @@ export default function Workspace({
                 />
             </Modal>
 
-            {/* Floating Action Toolbar Dock (Matching Legacy Clinic Image 4) */}
-            <aside
+            {/* Floating Persistent Action Toolbar (Active across ALL tabs in Patient Records) */}
+            <ClinicalActionToolbar
                 id="patientWorkspaceStickyToolbar"
-                data-testid="patient-workspace-sticky-toolbar"
-                aria-label="Patient Workspace Actions"
-                style={{
-                    left: 'var(--app-sidebar-width, 0px)',
-                    right: '0px',
+                testId="patient-workspace-sticky-toolbar"
+                isReadOnly={isReadOnly}
+                isSaving={isSavingToolbar}
+                activePackage={patient.active_package}
+                canUsePackages={true}
+                hasAssignedDoctor={Boolean(patient.assigned_doctor)}
+                context="patient_record"
+                onAppointment={() => setIsCreateApptModalOpen(true)}
+                onEdit={() => setIsEditDrawerOpen(true)}
+                onAddRow={() => {
+                    if (activeTab !== 'ledger') {
+                        handleSwitchTab('ledger');
+                    }
+                    setTimeout(() => {
+                        ledgerRef.current?.addRowWithTooth('');
+                    }, 100);
                 }}
-                className="fixed bottom-3 sm:bottom-4 z-40 transition-[left] duration-200 flex items-center justify-center px-2 sm:px-4 pointer-events-none"
-            >
-                <div className="pointer-events-auto bg-white/95 backdrop-blur-md rounded-full border border-slate-200/90 shadow-xl p-1.5 px-3 sm:px-4 flex items-center justify-start sm:justify-center gap-1.5 sm:gap-2 max-w-full overflow-x-auto dentra-scrollbar-hidden mx-auto">
-                    {/* 1. + Appointment */}
-                    <button
-                        type="button"
-                        id="dockAppointmentBtn"
-                        data-testid="dock-btn-appointment"
-                        disabled={isReadOnly}
-                        onClick={() => setIsCreateApptModalOpen(true)}
-                        className="inline-flex h-8.5 items-center justify-center gap-1.5 px-3 sm:px-3.5 rounded-full border border-sky-400 bg-white hover:bg-sky-50 text-sky-600 text-xs font-semibold shadow-2xs shrink-0 transition-colors cursor-pointer disabled:opacity-40"
-                        title="Book new appointment"
-                    >
-                        <i className="bi bi-calendar-plus text-xs" aria-hidden="true" />
-                        <span>Appointment</span>
-                    </button>
-
-                    {/* 2. Package Action: Add Package if no active package, Enter Payment if active package exists */}
-                    {!patient.active_package ? (
-                        <button
-                            type="button"
-                            id="dockAddPackageBtn"
-                            data-testid="dock-btn-add-package"
-                            disabled={isReadOnly}
-                            onClick={() => handleSwitchTab('package')}
-                            className="inline-flex h-8.5 items-center justify-center gap-1.5 px-3 sm:px-3.5 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs shrink-0 transition-colors cursor-pointer disabled:opacity-40"
-                            title="Add clinic treatment package"
-                        >
-                            <i className="bi bi-box-seam text-xs" aria-hidden="true" />
-                            <span>Add Package</span>
-                        </button>
-                    ) : (
-                        <button
-                            type="button"
-                            id="dockEnterPaymentBtn"
-                            data-testid="dock-btn-enter-payment"
-                            disabled={isReadOnly}
-                            onClick={() => handleSwitchTab('package')}
-                            className="inline-flex h-8.5 items-center justify-center gap-1.5 px-3 sm:px-3.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs shrink-0 transition-colors cursor-pointer disabled:opacity-40"
-                            title="Enter payment for treatment package installment"
-                        >
-                            <i className="bi bi-cash-stack text-xs" aria-hidden="true" />
-                            <span>Enter Payment</span>
-                        </button>
-                    )}
-
-                    {/* 3. Edit */}
-                    <button
-                        type="button"
-                        id="dockEditBtn"
-                        data-testid="dock-btn-edit"
-                        disabled={isReadOnly}
-                        onClick={() => setIsEditDrawerOpen(true)}
-                        className="inline-flex h-8.5 items-center justify-center gap-1 px-2.5 sm:px-3 rounded-full border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 text-xs font-semibold shrink-0 transition-colors shadow-2xs cursor-pointer disabled:opacity-40"
-                        title="Edit patient demographic and contact details"
-                    >
-                        <i className="bi bi-pencil text-xs" aria-hidden="true" />
-                        <span>Edit</span>
-                    </button>
-
-                    {/* Separator */}
-                    <div className="h-4.5 w-px bg-slate-300 mx-0.5 hidden md:block shrink-0" aria-hidden="true" />
-
-                    {/* 4. Transfer */}
-                    <button
-                        type="button"
-                        id="dockTransferBtn"
-                        data-testid="dock-btn-transfer"
-                        disabled={isReadOnly || !patient.assigned_doctor}
-                        onClick={() => handleOpenDoctorAction('transfer')}
-                        className="inline-flex h-8.5 items-center justify-center gap-1 px-2.5 sm:px-3 rounded-full border border-amber-400 bg-white text-amber-700 hover:bg-amber-50 text-xs font-semibold shrink-0 transition-colors shadow-2xs cursor-pointer disabled:opacity-40"
-                        title={patient.assigned_doctor ? `Transfer patient from ${patient.assigned_doctor.name} to another doctor` : "No assigned doctor to transfer"}
-                    >
-                        <i className="bi bi-arrow-left-right text-xs" aria-hidden="true" />
-                        <span>Transfer</span>
-                    </button>
-
-                    {/* 5. Assign / Release */}
-                    {patient.assigned_doctor ? (
-                        <button
-                            type="button"
-                            id="dockReleaseBtn"
-                            data-testid="dock-btn-release"
-                            disabled={isReadOnly}
-                            onClick={() => handleOpenDoctorAction('release')}
-                            className="inline-flex h-8.5 items-center justify-center gap-1 px-2.5 sm:px-3 rounded-full border border-rose-400 bg-white text-rose-600 hover:bg-rose-50 text-xs font-semibold shrink-0 transition-colors shadow-2xs cursor-pointer disabled:opacity-40"
-                            title={`Release patient from assigned doctor (${patient.assigned_doctor.name})`}
-                        >
-                            <i className="bi bi-person-x text-xs" aria-hidden="true" />
-                            <span>Release</span>
-                        </button>
-                    ) : (
-                        <button
-                            type="button"
-                            id="dockReleaseBtn"
-                            data-testid="dock-btn-release"
-                            disabled={isReadOnly}
-                            onClick={() => handleOpenDoctorAction('assign')}
-                            className="inline-flex h-8.5 items-center justify-center gap-1 px-2.5 sm:px-3 rounded-full border border-emerald-500 bg-white text-emerald-700 hover:bg-emerald-50 text-xs font-semibold shrink-0 transition-colors shadow-2xs cursor-pointer disabled:opacity-40"
-                            title="Assign a doctor to this patient"
-                        >
-                            <i className="bi bi-person-plus text-xs" aria-hidden="true" />
-                            <span>Assign</span>
-                        </button>
-                    )}
-
-                    {/* 6. Notes & Docs */}
-                    <button
-                        type="button"
-                        id="dockNotesDocsBtn"
-                        data-testid="dock-btn-notes-docs"
-                        onClick={() => {
-                            setIsNotesDocsModalOpen(true);
-                        }}
-                        className="inline-flex h-8.5 items-center justify-center gap-1 px-2.5 sm:px-3 rounded-full border border-cyan-500 bg-white text-cyan-700 hover:bg-cyan-50 text-xs font-semibold shrink-0 transition-colors shadow-2xs cursor-pointer"
-                        title="Open Clinical Notes & Documents History"
-                    >
-                        <i className="bi bi-journal-text text-xs" aria-hidden="true" />
-                        <span>Notes & Docs</span>
-                    </button>
-
-                    {/* 7. + Add Row */}
-                    <button
-                        type="button"
-                        id="dockAddRowBtn"
-                        data-testid="dock-btn-add-row"
-                        disabled={isReadOnly}
-                        onClick={() => {
-                            if (activeTab !== 'ledger') {
-                                handleSwitchTab('ledger');
-                            }
-                            setTimeout(() => {
-                                ledgerRef.current?.addRowWithTooth('');
-                            }, 80);
-                        }}
-                        className="inline-flex h-8.5 items-center justify-center gap-1 px-3 sm:px-3.5 rounded-full border border-blue-500 bg-white text-blue-600 hover:bg-blue-50 text-xs font-semibold shrink-0 transition-colors shadow-2xs cursor-pointer disabled:opacity-40"
-                        title="Add procedure row to treatment ledger"
-                    >
-                        <i className="bi bi-plus-lg text-xs font-bold" aria-hidden="true" />
-                        <span>Add Row</span>
-                    </button>
-
-                    {/* 8. Save */}
-                    <button
-                        type="button"
-                        id="dockSaveBtn"
-                        data-testid="dock-btn-save"
-                        disabled={isReadOnly}
-                        onClick={async () => {
-                            let ledgerOk = true;
-                            if (ledgerRef.current) {
-                                ledgerOk = await ledgerRef.current.saveLedger();
-                            }
-                            let notesOk = true;
-                            if (notesDocsRef.current) {
-                                notesOk = await notesDocsRef.current.saveNotes();
-                            }
-                            if (ledgerOk && notesOk) {
-                                setGlobalNotice('Treatment ledger and clinical notes saved successfully.');
-                                void handleRefreshPatient();
-                            } else {
-                                setGlobalNotice('Saved with notices. Please check entries and retry if needed.');
-                            }
-                        }}
-                        className="inline-flex h-8.5 items-center justify-center gap-1 px-3.5 sm:px-4 rounded-full bg-amber-400 hover:bg-amber-500 text-amber-950 text-xs font-bold shadow-xs shrink-0 transition-colors cursor-pointer disabled:opacity-40"
-                        title="Save treatment ledger and clinical notes"
-                    >
-                        <i className="bi bi-floppy text-xs mr-1" aria-hidden="true" />
-                        <span>Save</span>
-                    </button>
-
-                    {/* 9. Finalize Transaction */}
-                    <button
-                        type="button"
-                        id="dockFinalizeBtn"
-                        data-testid="dock-btn-finalize"
-                        disabled={isReadOnly}
-                        onClick={async () => {
-                            if (ledgerRef.current) {
-                                await ledgerRef.current.saveLedger();
-                            }
-                            if (notesDocsRef.current) {
-                                await notesDocsRef.current.saveNotes();
-                            }
-                            setGlobalNotice('Clinical transaction finalized and saved to patient record.');
+                onSave={async () => {
+                    setIsSavingToolbar(true);
+                    try {
+                        let ledgerOk = true;
+                        if (ledgerRef.current) {
+                            ledgerOk = await ledgerRef.current.saveLedger();
+                        }
+                        let notesOk = true;
+                        if (notesDocsRef.current) {
+                            notesOk = await notesDocsRef.current.saveNotes();
+                        }
+                        if (ledgerOk && notesOk) {
+                            setGlobalNotice('Treatment ledger and clinical notes saved successfully.');
                             void handleRefreshPatient();
-                        }}
-                        className="inline-flex h-8.5 items-center justify-center gap-1 px-3.5 sm:px-4 rounded-full bg-[#1e293b] hover:bg-slate-900 text-white text-xs font-bold shadow-xs shrink-0 transition-colors cursor-pointer disabled:opacity-40"
-                        title="Finalize transaction and post to records"
-                    >
-                        <i className="bi bi-check2-circle text-xs mr-1" aria-hidden="true" />
-                        <span>Finalize Transaction</span>
-                    </button>
-                </div>
-            </aside>
+                        } else {
+                            setGlobalNotice('Saved with notices. Please check entries and retry if needed.');
+                        }
+                    } finally {
+                        setIsSavingToolbar(false);
+                    }
+                }}
+                onHistory={() => handleSwitchTab('timeline')}
+                onPackageAction={() => handleSwitchTab('package')}
+                onRevert={() => handleOpenDoctorAction('transfer')}
+                onNoShow={() => handleOpenDoctorAction(patient.assigned_doctor ? 'release' : 'assign')}
+                onComplete={async () => {
+                    setIsSavingToolbar(true);
+                    try {
+                        if (ledgerRef.current) {
+                            await ledgerRef.current.saveLedger();
+                        }
+                        if (notesDocsRef.current) {
+                            await notesDocsRef.current.saveNotes();
+                        }
+                        setGlobalNotice('Clinical transaction finalized and saved to patient record.');
+                        void handleRefreshPatient();
+                    } finally {
+                        setIsSavingToolbar(false);
+                    }
+                }}
+            />
         </AppShellLayout>
     );
 }

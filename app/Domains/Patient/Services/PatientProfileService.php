@@ -155,7 +155,7 @@ class PatientProfileService
 
         $rawVisits = PatientVisit::where('tenant_id', $tenantId)
             ->where('patient_id', $patientId)
-            ->with(['treatingDoctor', 'scheduledDoctor', 'clinicalNote'])
+            ->with(['treatingDoctor', 'scheduledDoctor', 'clinicalNote', 'attachments'])
             ->orderByDesc('id')
             ->limit(25)
             ->get();
@@ -188,6 +188,20 @@ class PatientProfileService
                     'assessment' => $visit->clinicalNote->assessment,
                     'plan' => $visit->clinicalNote->plan,
                 ] : null,
+                'attachments' => $visit->attachments->map(fn (VisitAttachment $att) => [
+                    'id' => (int) $att->id,
+                    'visit_id' => (int) $visit->id,
+                    'attachment_type' => (string) ($att->attachment_type ?? 'document'),
+                    'caption' => $att->caption,
+                    'description' => $att->description,
+                    'file_name' => (string) $att->file_name,
+                    'file_size' => (int) ($att->file_size ?? 0),
+                    'mime_type' => (string) ($att->mime_type ?? 'application/octet-stream'),
+                    'uploader_name' => $att->uploader?->name ?? 'Clinician',
+                    'uploaded_at' => $att->created_at?->toIso8601String(),
+                    'view_url' => '/app/patients/'.$patientId.'/documents/'.$att->id,
+                    'download_url' => '/app/patients/'.$patientId.'/documents/'.$att->id,
+                ])->values()->all(),
             ];
         })
         ->values()
@@ -498,6 +512,10 @@ class PatientProfileService
             'billing_balance_due' => $financialSummary['billing_balance_due'],
             'package_remaining_balance' => $financialSummary['package_remaining_balance'],
             'total_outstanding' => $financialSummary['total_outstanding'],
+            'ledger_balance' => $financialSummary['ledger_balance'] ?? $financialSummary['treatment_balance_due'],
+            'subscription_balance' => $financialSummary['subscription_balance'] ?? $financialSummary['package_remaining_balance'],
+            'balance_breakdown' => $financialSummary['balance_breakdown'] ?? 'none',
+            'balance_breakdown_label' => $financialSummary['balance_breakdown_label'] ?? 'No Balance Due',
             'allergies_summary' => $allergiesSummary,
             'medical_alerts_summary' => $medicalAlertsSummary,
             'medical_alerts_updated_at' => $canViewAlerts ? $patient->medical_alerts_updated_at?->toIso8601String() : null,

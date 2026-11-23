@@ -22,6 +22,18 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
     const packageBalance = patient.package_remaining_balance ?? (patient.active_package?.remaining_balance ?? 0);
     const totalOutstanding = patient.total_outstanding ?? (clinicalBalance + packageBalance);
 
+    const isLedgerDue = clinicalBalance > 0;
+    const isSubscriptionDue = packageBalance > 0;
+    const balanceTypeLabel = patient.balance_breakdown_label ?? (
+        isLedgerDue && isSubscriptionDue
+            ? 'Ledger & Subscription'
+            : isLedgerDue
+            ? 'Ledger Only'
+            : isSubscriptionDue
+            ? 'Subscription Only'
+            : 'No Balance Due'
+    );
+
     // Active package details
     const activePkg = patient.active_package;
     const pkgProgressPercent =
@@ -35,9 +47,71 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
     );
 
     return (
-        <div className="space-y-6" data-testid="profile-overview-tab">
-            {/* 1. Canonical Financial Metric Cards (5 Cards) */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+        <div className="space-y-4 sm:space-y-6" data-testid="profile-overview-tab">
+            {/* 1. Canonical Financial Metric Cards */}
+            {/* Mobile Compact Financial Summary */}
+            <div className="md:hidden space-y-2" data-testid="profile-overview-mobile-financial">
+                <div className="p-3 rounded-xl border border-rose-200 bg-rose-50/70 shadow-2xs flex items-center justify-between">
+                    <div>
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-rose-800 block">
+                            Total Outstanding
+                        </span>
+                        <span className="text-[10px] text-rose-600 font-medium">
+                            {balanceTypeLabel}
+                        </span>
+                    </div>
+                    <div className="text-right">
+                        <span className="font-bold text-lg text-rose-900 font-mono block tabular-nums">
+                            {formatPeso(totalOutstanding)}
+                        </span>
+                    </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                    <div className="p-2.5 rounded-xl border border-slate-200 bg-white shadow-2xs">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-0.5">
+                            Total Billed
+                        </span>
+                        <span className="font-bold text-sm text-[#122a50] font-mono block truncate tabular-nums">
+                            {formatPeso(netBilled)}
+                        </span>
+                        <span className="text-[9px] text-slate-400 truncate block">Lifetime Fees</span>
+                    </div>
+
+                    <div className="p-2.5 rounded-xl border border-slate-200 bg-white shadow-2xs">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-0.5">
+                            Total Paid
+                        </span>
+                        <span className="font-bold text-sm text-emerald-700 font-mono block truncate tabular-nums">
+                            {formatPeso(totalCollected)}
+                        </span>
+                        <span className="text-[9px] text-slate-400 truncate block">Paid &amp; Receipts</span>
+                    </div>
+
+                    <div className="p-2.5 rounded-xl border border-slate-200 bg-white shadow-2xs">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-0.5">
+                            Ledger Balance
+                        </span>
+                        <span className="font-bold text-sm text-amber-700 font-mono block truncate tabular-nums">
+                            {formatPeso(clinicalBalance)}
+                        </span>
+                        <span className="text-[9px] text-slate-400 truncate block">Procedures &amp; Treatments</span>
+                    </div>
+
+                    <div className="p-2.5 rounded-xl border border-slate-200 bg-white shadow-2xs">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-0.5">
+                            Subscription Due
+                        </span>
+                        <span className="font-bold text-sm text-blue-700 font-mono block truncate tabular-nums">
+                            {formatPeso(packageBalance)}
+                        </span>
+                        <span className="text-[9px] text-slate-400 truncate block">Installments Remaining</span>
+                    </div>
+                </div>
+            </div>
+
+            {/* Desktop 5-Card Grid */}
+            <div className="hidden md:grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
                 <div className="p-3.5 rounded-2xl border border-slate-200 bg-white shadow-2xs">
                     <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">
                         Total Billed
@@ -58,25 +132,25 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                         {formatPeso(totalCollected)}
                     </span>
                     <span className="text-[10px] text-slate-500 mt-0.5 block truncate">
-                        Payments & Receipts
+                        Payments &amp; Receipts
                     </span>
                 </div>
 
                 <div className="p-3.5 rounded-2xl border border-slate-200 bg-white shadow-2xs">
                     <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">
-                        Balance Due
+                        Ledger Balance
                     </span>
                     <span className="font-bold text-base sm:text-lg text-amber-700 font-mono block truncate">
                         {formatPeso(clinicalBalance)}
                     </span>
                     <span className="text-[10px] text-slate-500 mt-0.5 block truncate">
-                        Unpaid Procedures
+                        Procedures &amp; Treatments
                     </span>
                 </div>
 
                 <div className="p-3.5 rounded-2xl border border-slate-200 bg-white shadow-2xs">
                     <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">
-                        Active Package Due
+                        Subscription Due
                     </span>
                     <span className="font-bold text-base sm:text-lg text-blue-700 font-mono block truncate">
                         {formatPeso(packageBalance)}
@@ -94,29 +168,149 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                         {formatPeso(totalOutstanding)}
                     </span>
                     <span className="text-[10px] text-rose-700 mt-0.5 block truncate font-medium">
-                        Canonical Deduplicated Total
+                        {balanceTypeLabel}
                     </span>
                 </div>
             </div>
 
-            {/* 2. Middle Row: Active Treatment Package & Next Upcoming Appointment */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {/* 2. Active Treatment Package & Next Upcoming Appointment */}
+            {/* Mobile Compact Package & Next Appointment Cards */}
+            <div className="md:hidden space-y-2.5">
+                {/* Mobile Active Package Card */}
+                <div className="p-3.5 rounded-xl border border-slate-200 bg-white shadow-2xs space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                                Active Treatment Package
+                            </span>
+                            <p className="font-bold text-xs text-[#122a50] truncate mb-0">
+                                {activePkg?.package_name || 'No Active Package'}
+                            </p>
+                        </div>
+                        {activePkg ? (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-100 text-emerald-800 border border-emerald-200 shrink-0">
+                                {activePkg.status}
+                            </span>
+                        ) : (
+                            !isReadOnly && (
+                                <button
+                                    type="button"
+                                    onClick={() => onNavigateTab('package')}
+                                    className="text-xs font-bold text-[#354a78] hover:underline shrink-0"
+                                >
+                                    + Enroll
+                                </button>
+                            )
+                        )}
+                    </div>
+
+                    {activePkg ? (
+                        <div className="space-y-2 pt-1 border-t border-slate-100 text-xs">
+                            <div className="flex items-center justify-between text-[11px] text-slate-600">
+                                <span>Progress ({pkgProgressPercent}%)</span>
+                                <span className="font-mono font-bold">
+                                    {formatPeso(activePkg.amount_paid)} / {formatPeso(activePkg.total_payable)}
+                                </span>
+                            </div>
+                            <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                                <div
+                                    className="h-full bg-blue-600 transition-all duration-300"
+                                    style={{ width: `${pkgProgressPercent}%` }}
+                                />
+                            </div>
+                            <div className="flex items-center justify-between text-[11px] pt-0.5">
+                                <span className="text-slate-500">Remaining Balance:</span>
+                                <span className="font-mono font-bold text-rose-700">
+                                    {formatPeso(activePkg.remaining_balance)}
+                                </span>
+                            </div>
+                            <div className="pt-1 flex justify-end">
+                                <button
+                                    type="button"
+                                    onClick={() => onNavigateTab('package')}
+                                    className="inline-flex items-center gap-1 text-xs font-bold text-[#354a78] hover:text-[#122a50]"
+                                >
+                                    <span>Open Package Details &rarr;</span>
+                                </button>
+                            </div>
+                        </div>
+                    ) : (
+                        <p className="text-xs text-slate-400 mb-0 pt-1 border-t border-slate-100">
+                            Patient does not have an active orthodontic or clinical treatment package.
+                        </p>
+                    )}
+                </div>
+
+                {/* Mobile Next Appointment Card */}
+                <div className="p-3.5 rounded-xl border border-slate-200 bg-white shadow-2xs space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                                Next Appointment
+                            </span>
+                            <p className="font-bold text-xs text-[#122a50] truncate mb-0">
+                                {upcomingAppointment
+                                    ? `${upcomingAppointment.appointment_day} · ${upcomingAppointment.time_label}`
+                                    : 'No Upcoming Appointment'}
+                            </p>
+                        </div>
+                        {upcomingAppointment && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-sky-100 text-sky-800 border border-sky-200 shrink-0">
+                                {upcomingAppointment.status}
+                            </span>
+                        )}
+                    </div>
+
+                    {upcomingAppointment ? (
+                        <div className="pt-1.5 border-t border-slate-100 text-xs space-y-1">
+                            <div className="flex items-center justify-between text-[11px]">
+                                <span className="text-slate-500">Dentist:</span>
+                                <span className="font-semibold text-slate-800">{upcomingAppointment.dentist_name}</span>
+                            </div>
+                            <div className="flex items-center justify-between text-[11px]">
+                                <span className="text-slate-500">Branch:</span>
+                                <span className="text-slate-700">{upcomingAppointment.branch_name}</span>
+                            </div>
+                            <div className="pt-1 flex justify-end">
+                                <button
+                                    type="button"
+                                    onClick={() => onNavigateTab('appointments')}
+                                    className="inline-flex items-center gap-1 text-xs font-bold text-[#354a78] hover:text-[#122a50]"
+                                >
+                                    <span>View All Appointments ({patient.appointments?.length ?? 0}) &rarr;</span>
+                                </button>
+                            </div>
+                        </div>
+                    ) : (
+                        <div className="pt-1.5 border-t border-slate-100 text-xs flex items-center justify-between">
+                            <span className="text-slate-400">No appointments scheduled</span>
+                            {!isReadOnly && onBookAppointment && (
+                                <button
+                                    type="button"
+                                    onClick={onBookAppointment}
+                                    className="text-xs font-bold text-[#354a78] hover:underline"
+                                >
+                                    + Book Now
+                                </button>
+                            )}
+                        </div>
+                    )}
+                </div>
+            </div>
+
+            {/* Desktop Middle Row: Active Treatment Package & Next Upcoming Appointment */}
+            <div className="hidden md:grid grid-cols-1 lg:grid-cols-2 gap-6">
                 {/* Active Package Card */}
                 <div className="p-5 rounded-2xl border border-slate-200 bg-white shadow-2xs flex flex-col justify-between">
                     <div>
                         <div className="flex items-center justify-between gap-2 mb-3">
-                            <div className="flex items-center gap-2">
-                                <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center font-bold text-sm">
-                                    <i className="bi bi-box-seam" />
-                                </div>
-                                <div>
-                                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-0">
-                                        Active Treatment Package
-                                    </h3>
-                                    <p className="font-bold text-sm text-[#122a50] mb-0">
-                                        {activePkg?.package_name || 'No Active Package'}
-                                    </p>
-                                </div>
+                            <div>
+                                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-0">
+                                    Active Treatment Package
+                                </h3>
+                                <p className="font-bold text-sm text-[#122a50] mb-0">
+                                    {activePkg?.package_name || 'No Active Package'}
+                                </p>
                             </div>
 
                             {activePkg ? (
@@ -147,7 +341,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                                     </div>
                                     <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
                                         <div
-                                            className="h-full bg-gradient-to-r from-blue-500 to-emerald-500 transition-all duration-300"
+                                            className="h-full bg-blue-600 transition-all duration-300"
                                             style={{ width: `${pkgProgressPercent}%` }}
                                         />
                                     </div>
@@ -195,20 +389,15 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                 <div className="p-5 rounded-2xl border border-slate-200 bg-white shadow-2xs flex flex-col justify-between">
                     <div>
                         <div className="flex items-center justify-between gap-2 mb-3">
-                            <div className="flex items-center gap-2">
-                                <div className="w-8 h-8 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center font-bold text-sm">
-                                    <i className="bi bi-calendar-event" />
-                                </div>
-                                <div>
-                                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-0">
-                                        Next Appointment
-                                    </h3>
-                                    <p className="font-bold text-sm text-[#122a50] mb-0">
-                                        {upcomingAppointment
-                                            ? `${upcomingAppointment.appointment_day} &middot; ${upcomingAppointment.time_label}`
-                                            : 'No Upcoming Appointment'}
-                                    </p>
-                                </div>
+                            <div>
+                                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-0">
+                                    Next Appointment
+                                </h3>
+                                <p className="font-bold text-sm text-[#122a50] mb-0">
+                                    {upcomingAppointment
+                                        ? `${upcomingAppointment.appointment_day} &middot; ${upcomingAppointment.time_label}`
+                                        : 'No Upcoming Appointment'}
+                                </p>
                             </div>
 
                             {upcomingAppointment && (
@@ -271,8 +460,98 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                 </div>
             </div>
 
-            {/* 3. Bottom Row: Contact & Demographics Card + Recent Encounters */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {/* 3. Demographics Summary & Recent Clinical Encounters */}
+            {/* Mobile Compact Demographics & Recent Encounters */}
+            <div className="md:hidden space-y-2.5">
+                {/* Mobile Demographics Card */}
+                <div className="p-3.5 rounded-xl border border-slate-200 bg-white shadow-2xs space-y-2">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 border-b border-slate-100 pb-1.5 mb-0 flex items-center justify-between">
+                        <span>Contact &amp; Demographics</span>
+                        <button
+                            type="button"
+                            onClick={() => onNavigateTab('timeline')}
+                            className="text-[11px] font-bold text-[#354a78] hover:underline"
+                        >
+                            Timeline &rarr;
+                        </button>
+                    </h3>
+
+                    <div className="grid grid-cols-2 gap-2 text-xs">
+                        <div>
+                            <span className="text-[10px] text-slate-400 font-bold uppercase block">Phone:</span>
+                            <span className="font-semibold text-slate-800 block truncate">{patient.phone || '—'}</span>
+                        </div>
+                        <div>
+                            <span className="text-[10px] text-slate-400 font-bold uppercase block">Email:</span>
+                            <span className="font-semibold text-slate-800 block truncate">{patient.email || '—'}</span>
+                        </div>
+                        <div className="col-span-2">
+                            <span className="text-[10px] text-slate-400 font-bold uppercase block">Address:</span>
+                            <span className="text-slate-800 block truncate">{patient.address || 'No residential address on file'}</span>
+                        </div>
+                        <div className="col-span-2">
+                            <span className="text-[10px] text-slate-400 font-bold uppercase block">Emergency Contact:</span>
+                            <span className="text-slate-800 block truncate">
+                                {patient.emergency_contact_name
+                                    ? `${patient.emergency_contact_name} · ${patient.emergency_contact_phone || 'No phone'}`
+                                    : 'No emergency contact registered'}
+                            </span>
+                        </div>
+                    </div>
+                </div>
+
+                {/* Mobile Recent Encounters Card */}
+                <div className="p-3.5 rounded-xl border border-slate-200 bg-white shadow-2xs space-y-2">
+                    <div className="flex items-center justify-between border-b border-slate-100 pb-1.5">
+                        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-0">
+                            Recent Encounters
+                        </h3>
+                        <button
+                            type="button"
+                            onClick={() => onNavigateTab('ledger')}
+                            className="text-[11px] font-bold text-[#354a78] hover:underline"
+                        >
+                            Index Card &rarr;
+                        </button>
+                    </div>
+
+                    {patient.encounters && patient.encounters.length > 0 ? (
+                        <div className="space-y-1.5">
+                            {patient.encounters.slice(0, 3).map((enc) => (
+                                <div
+                                    key={`m-enc-${enc.id}`}
+                                    className="p-2.5 rounded-lg border border-slate-100 bg-slate-50 flex items-center justify-between gap-2 text-xs"
+                                >
+                                    <div className="min-w-0">
+                                        <p className="font-bold text-[#122a50] mb-0 truncate">
+                                            #{enc.id} · {enc.visit_date}
+                                        </p>
+                                        <p className="text-slate-500 text-[11px] mb-0 truncate">
+                                            {enc.dentist_name} · <span className="uppercase font-semibold">{enc.status}</span>
+                                        </p>
+                                    </div>
+                                    <div className="text-right shrink-0">
+                                        <span className="font-mono font-bold text-slate-800 block text-xs">
+                                            {formatPeso(enc.total_billed)}
+                                        </span>
+                                        <a
+                                            href={enc.workspace_url}
+                                            className="text-[10px] font-bold text-[#354a78] hover:underline"
+                                        >
+                                            Open &rarr;
+                                        </a>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    ) : (
+                        <p className="text-xs text-slate-400 mb-0 py-1">No clinical encounters recorded.</p>
+                    )}
+                </div>
+            </div>
+
+            {/* Desktop Bottom Row: Contact & Demographics Card + Recent Encounters */}
+            <div className="hidden md:grid grid-cols-1 lg:grid-cols-2 gap-6">
                 {/* Contact & Demographics Summary */}
                 <div className="p-5 rounded-2xl border border-slate-200 bg-white shadow-2xs space-y-4">
                     <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-2 border-b border-slate-100 pb-2">

@@ -132,11 +132,12 @@ export const PatientEncounterHeader: React.FC<PatientEncounterHeaderProps> = ({
                         <Link
                             href="/app/dcc"
                             data-testid="btn-back-to-dcc"
-                            className="inline-flex items-center justify-center w-8 h-8 sm:w-auto sm:h-auto sm:px-2.5 sm:py-1.5 text-xs font-semibold text-slate-700 bg-slate-50 hover:bg-slate-100 rounded-lg transition-colors border border-slate-200 shrink-0 mt-0.5"
-                            title="Return to Doctor Command Center"
+                            aria-label="Back to Doctor Command Center"
+                            className="inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-[38px] px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 active:bg-slate-100 rounded-lg transition-colors border border-slate-200 shadow-2xs shrink-0 cursor-pointer"
+                            title="Back to Doctor Command Center"
                         >
-                            <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span className="hidden sm:inline">DCC</span>
+                            <ArrowLeft className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+                            <span>Back</span>
                         </Link>
 
                         <div className="min-w-0 flex-1 space-y-1">
@@ -227,25 +228,12 @@ export const PatientEncounterHeader: React.FC<PatientEncounterHeaderProps> = ({
                                 </div>
                             </div>
 
-                            {/* On Mobile (< lg): Add Package rendered below demographics as a standard clickable button */}
-                            {canUsePackages && !activePackage && onPackageAction && (
-                                <div className="lg:hidden mt-2 pt-2 border-t border-slate-100/90 flex items-center">
-                                    <button
-                                        type="button"
-                                        data-testid="cw-header-btn-add-package-mobile"
-                                        onClick={() => onPackageAction('enroll')}
-                                        className="inline-flex items-center justify-center gap-2 px-4 py-2 min-h-[38px] rounded-xl bg-indigo-50 hover:bg-indigo-100 active:bg-indigo-200 text-indigo-700 border border-indigo-200 text-xs font-bold transition-colors cursor-pointer shadow-2xs w-full sm:w-auto"
-                                    >
-                                        <Package className="w-4 h-4 text-indigo-600" aria-hidden="true" />
-                                        <span>Add Package Now</span>
-                                    </button>
-                                </div>
-                            )}
+
                         </div>
                     </div>
 
                     {/* Right: Treatment Package Summary & Quick Actions */}
-                    <div className="flex flex-wrap items-center gap-2 sm:gap-3 shrink-0 lg:mt-0">
+                    <div className="flex flex-wrap items-center gap-2 sm:gap-3 shrink-0 lg:mt-0 w-full lg:w-auto">
                         {/* Compact Package Summary Card (Section 3 Parity) */}
                         {canUsePackages && activePackage && (
                             <div
@@ -286,15 +274,15 @@ export const PatientEncounterHeader: React.FC<PatientEncounterHeaderProps> = ({
                             </div>
                         )}
 
-                        {/* If No Active Package (Desktop version) */}
+                        {/* If No Active Package — full-width on mobile, auto on desktop */}
                         {canUsePackages && !activePackage && onPackageAction && (
                             <button
                                 type="button"
                                 data-testid="cw-header-btn-add-package"
                                 onClick={() => onPackageAction('enroll')}
-                                className="hidden lg:inline-flex items-center gap-2 px-3.5 py-2 min-h-[36px] rounded-xl bg-indigo-50 hover:bg-indigo-100 active:bg-indigo-200 text-indigo-700 border border-indigo-200 text-xs font-bold transition-colors cursor-pointer shadow-2xs"
+                                className="inline-flex items-center justify-center gap-2.5 px-4 py-3 min-h-[48px] lg:min-h-[36px] lg:px-3.5 lg:py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 active:bg-indigo-200 text-indigo-700 border border-indigo-200 text-sm lg:text-xs font-bold transition-colors cursor-pointer shadow-2xs w-full lg:w-auto"
                             >
-                                <Package className="w-4 h-4 text-indigo-600" aria-hidden="true" />
+                                <Package className="w-5 h-5 lg:w-4 lg:h-4 text-indigo-600 shrink-0" aria-hidden="true" />
                                 <span>Add Package Now</span>
                             </button>
                         )}

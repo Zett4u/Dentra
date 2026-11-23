@@ -47,6 +47,7 @@ export interface NotesAndDocsPanelProps {
     isReadOnly?: boolean;
     onNotesSaved?: (notes: { subjective: string; objective: string; assessment: string; plan: string }) => void;
     onAttachmentsChanged?: (attachments: ClinicalAttachmentItem[]) => void;
+    onOpenHistory?: () => void;
 }
 
 function initializeNotesText(note?: ClinicalNoteInput | null): string {
@@ -101,6 +102,7 @@ export const NotesAndDocsPanel = forwardRef<NotesAndDocsHandle, NotesAndDocsPane
     isReadOnly = false,
     onNotesSaved,
     onAttachmentsChanged,
+    onOpenHistory,
 }, ref) => {
     // ----------------------------------------------------
     // HISTORY MODAL STATE
@@ -180,9 +182,13 @@ export const NotesAndDocsPanel = forwardRef<NotesAndDocsHandle, NotesAndDocsPane
             return await persistNotesPayload(latestNotesTextRef.current);
         },
         openHistoryModal: () => {
-            setIsHistoryModalOpen(true);
+            if (onOpenHistory) {
+                onOpenHistory();
+            } else {
+                setIsHistoryModalOpen(true);
+            }
         },
-    }), [persistNotesPayload]);
+    }), [persistNotesPayload, onOpenHistory]);
 
     const handleNotesChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
         const val = e.target.value;
@@ -518,7 +524,11 @@ export const NotesAndDocsPanel = forwardRef<NotesAndDocsHandle, NotesAndDocsPane
                             type="button"
                             onClick={(e) => {
                                 e.stopPropagation();
-                                setIsHistoryModalOpen(true);
+                                if (onOpenHistory) {
+                                    onOpenHistory();
+                                } else {
+                                    setIsHistoryModalOpen(true);
+                                }
                             }}
                             className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg shadow-2xs transition cursor-pointer"
                             title="View Past Notes & Documents History"
@@ -659,7 +669,7 @@ export const NotesAndDocsPanel = forwardRef<NotesAndDocsHandle, NotesAndDocsPane
             <Modal
                 isOpen={isHistoryModalOpen}
                 onClose={() => setIsHistoryModalOpen(false)}
-                title="Patient Documents & Clinical Notes History"
+                title="Documents History"
                 subtitle={patientName ? `Patient: ${patientName}` : undefined}
                 size="xl"
             >

@@ -180,9 +180,9 @@ describe('Milestone S1-11.2: Clinic Packages & Installments Parity (Feature G3)'
 
         // Balance & Financial details
         expect(screen.getAllByText('₱35,000.00').length).toBeGreaterThanOrEqual(1);
-        expect(screen.getByText('₱45,000.00')).toBeInTheDocument();
-        expect(screen.getByText(/Downpayment/i)).toBeInTheDocument();
-        expect(screen.getByText('INV-20261102-0001')).toBeInTheDocument();
+        expect(screen.getAllByText('₱45,000.00').length).toBeGreaterThanOrEqual(1);
+        expect(screen.getAllByText(/Downpayment/i).length).toBeGreaterThanOrEqual(1);
+        expect(screen.getAllByText('INV-20261102-0001').length).toBeGreaterThanOrEqual(1);
         expect(screen.getByTestId('btn-enter-package-payment')).toHaveTextContent('Record Payment');
         expect(screen.getByTestId('btn-top-enroll-package')).toHaveTextContent('Change Package');
         // Top banner Treatment Packages & Amortization card must be removed

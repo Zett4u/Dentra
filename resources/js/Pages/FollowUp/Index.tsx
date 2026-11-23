@@ -51,6 +51,9 @@ interface AppointmentFollowUpRow {
   outstanding_balance: number;
   invoice_balance?: number;
   package_balance?: number;
+  ledger_balance?: number;
+  balance_type?: string;
+  balance_type_label?: string;
   is_missed_or_inactive: boolean;
   ready_to_schedule: boolean;
   email_status: string;
@@ -1084,36 +1087,57 @@ export default function FollowUpCenterIndex({
         headerClassName: 'text-right',
         cellClassName: 'text-right',
         sortValue: (row) => row.outstanding_balance,
-        render: (row) =>
-          row.outstanding_balance > 0 ? (
+        render: (row) => {
+          const totalBal = Number(row.outstanding_balance ?? 0);
+          if (totalBal <= 0) {
+            return <span className="text-xs text-slate-400 font-sans tabular-nums">{formatPeso(0)}</span>;
+          }
+
+          const ledgerBal = Number(row.ledger_balance ?? row.invoice_balance ?? 0);
+          const pkgBal = Number(row.package_balance ?? 0);
+          const isLedger = ledgerBal > 0;
+          const isPkg = pkgBal > 0;
+
+          return (
             <div className="space-y-1 text-right">
               <span className="font-bold text-rose-600 font-sans tabular-nums block whitespace-nowrap">
-                {formatPeso(row.outstanding_balance)}
+                {formatPeso(totalBal)}
               </span>
-              {((row.invoice_balance ?? 0) > 0 || (row.package_balance ?? 0) > 0) && (
-                <div className="flex flex-wrap justify-end gap-1">
-                  {(row.invoice_balance ?? 0) > 0 && (
+              <div className="flex flex-wrap justify-end gap-1">
+                {isLedger && isPkg ? (
+                  <>
                     <span
                       data-testid={`followup-ledger-balance-${row.id}`}
                       className="inline-flex items-center px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200 text-[10px] font-bold font-sans tabular-nums text-rose-700 whitespace-nowrap"
                     >
-                      Ledger: {formatPeso(row.invoice_balance)}
+                      Ledger: {formatPeso(ledgerBal)}
                     </span>
-                  )}
-                  {(row.package_balance ?? 0) > 0 && (
                     <span
                       data-testid={`followup-package-balance-${row.id}`}
                       className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-[10px] font-bold font-sans tabular-nums text-amber-800 whitespace-nowrap"
                     >
-                      Package: {formatPeso(row.package_balance)}
+                      Subscription: {formatPeso(pkgBal)}
                     </span>
-                  )}
-                </div>
-              )}
+                  </>
+                ) : isLedger ? (
+                  <span
+                    data-testid={`followup-ledger-balance-${row.id}`}
+                    className="inline-flex items-center px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200 text-[10px] font-bold font-sans tabular-nums text-rose-700 whitespace-nowrap"
+                  >
+                    Ledger Only ({formatPeso(ledgerBal)})
+                  </span>
+                ) : isPkg ? (
+                  <span
+                    data-testid={`followup-package-balance-${row.id}`}
+                    className="inline-flex items-center px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-[10px] font-bold font-sans tabular-nums text-blue-800 whitespace-nowrap"
+                  >
+                    Subscription Only ({formatPeso(pkgBal)})
+                  </span>
+                ) : null}
+              </div>
             </div>
-          ) : (
-            <span className="text-xs text-slate-400 font-sans tabular-nums">{formatPeso(0)}</span>
-          ),
+          );
+        },
       },
       {
         key: 'email',
@@ -1771,14 +1795,42 @@ export default function FollowUpCenterIndex({
                               <span>{row.dentist_name}</span>
                             </div>
                             {row.notes && <div className="text-slate-500 italic mt-0.5">{row.notes}</div>}
-                            {row.outstanding_balance > 0 && (
-                              <div className="pt-1 border-t border-slate-200 flex items-center justify-between">
-                                <span className="text-slate-500 font-medium">Balance Due:</span>
-                                <span className="font-bold text-rose-600 font-sans tabular-nums">
-                                  {formatPeso(row.outstanding_balance)}
-                                </span>
-                              </div>
-                            )}
+                            {row.outstanding_balance > 0 && (() => {
+                              const ledgerBal = Number(row.ledger_balance ?? row.invoice_balance ?? 0);
+                              const pkgBal = Number(row.package_balance ?? 0);
+                              const isLedger = ledgerBal > 0;
+                              const isPkg = pkgBal > 0;
+                              const badgeLabel = isLedger && isPkg
+                                ? 'Ledger & Subscription'
+                                : isLedger
+                                ? 'Ledger Only'
+                                : isPkg
+                                ? 'Subscription Only'
+                                : 'No Balance';
+
+                              return (
+                                <div className="pt-1 border-t border-slate-200 space-y-1">
+                                  <div className="flex items-center justify-between">
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="text-slate-500 font-medium">Balance Due:</span>
+                                      <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200">
+                                        {badgeLabel}
+                                      </span>
+                                    </div>
+                                    <span className="font-bold text-rose-600 font-sans tabular-nums">
+                                      {formatPeso(row.outstanding_balance)}
+                                    </span>
+                                  </div>
+                                  {isLedger && isPkg && (
+                                    <div className="flex items-center justify-end gap-1.5 text-[10px] font-mono text-slate-500">
+                                      <span>Ledger: {formatPeso(ledgerBal)}</span>
+                                      <span>•</span>
+                                      <span>Sub: {formatPeso(pkgBal)}</span>
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })()}
                             <div className="pt-1 flex items-center justify-between">
                               <span className="text-slate-500">Email:</span>
                               {renderEmailStatusBadge(row.email_status)}

@@ -329,6 +329,11 @@ export function PatientPackageTab({
         );
     }
 
+    const activeTotalPayable = activePackage ? Number(activePackage.total_payable) || 0 : 0;
+    const activeAmountPaid = activePackage ? Number(activePackage.amount_paid) || 0 : 0;
+    const activeRemainingBalance = activePackage ? Number(activePackage.remaining_balance) || 0 : 0;
+    const activeProgressPercent = activeTotalPayable > 0 ? Math.min(100, Math.round((activeAmountPaid / activeTotalPayable) * 100)) : 0;
+
     return (
         <div className="space-y-6">
             {/* Load Error State OR Active Package Display */}
@@ -352,21 +357,28 @@ export function PatientPackageTab({
                     </button>
                 </div>
             ) : activePackage ? (
-                <div className="bg-gradient-to-br from-white to-amber-50/30 rounded-2xl border-2 border-amber-200/80 p-6 shadow-sm">
-                    <div className="flex flex-col md:flex-row md:items-center justify-between pb-4 border-b border-amber-200/60 gap-4">
+                <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 shadow-2xs space-y-4" data-testid="cw-package-card">
+                    {/* Header: Title, Status Badges, and Action Controls */}
+                    <div className="flex flex-col md:flex-row md:items-center justify-between pb-4 border-b border-slate-100 gap-3">
                         <div>
-                            <div className="flex items-center gap-2">
-                                <span className="bg-amber-100 text-amber-900 font-bold px-2.5 py-0.5 rounded-full text-[11px] border border-amber-200">
+                            <div className="flex flex-wrap items-center gap-2">
+                                <span className="bg-indigo-50 text-indigo-700 font-bold px-2.5 py-0.5 rounded-full text-[11px] border border-indigo-200/60">
                                     {activePackage.package?.payment_type || 'Installment'}
                                 </span>
-                                <span className="text-emerald-700 bg-emerald-100 font-bold px-2 py-0.5 rounded text-[10px] uppercase">
+                                <span className={`font-bold px-2 py-0.5 rounded text-[10px] uppercase ${
+                                    activePackage.status === 'ACTIVE'
+                                        ? 'text-emerald-700 bg-emerald-50 border border-emerald-200/60'
+                                        : activePackage.status === 'COMPLETED'
+                                        ? 'text-blue-700 bg-blue-50 border border-blue-200/60'
+                                        : 'text-slate-600 bg-slate-100 border border-slate-200'
+                                }`}>
                                     {activePackage.status}
                                 </span>
                             </div>
-                            <h4 className="text-lg font-bold text-slate-900 mt-1">
+                            <h4 className="text-base sm:text-lg font-bold text-slate-900 mt-1">
                                 {activePackage.package?.package_name || 'Enrolled Clinic Package'}
                             </h4>
-                            <div className="text-xs text-slate-500 mt-0.5">
+                            <div className="text-[11px] sm:text-xs text-slate-500 mt-0.5">
                                 Enrolled on {new Date(activePackage.enrolled_at).toLocaleDateString()} by{' '}
                                 {activePackage.enrolled_by
                                     ? `${activePackage.enrolled_by.first_name} ${activePackage.enrolled_by.last_name}`
@@ -374,8 +386,9 @@ export function PatientPackageTab({
                             </div>
                         </div>
 
-                        <div className="flex flex-col sm:flex-row items-start sm:items-end md:items-center gap-4">
-                            <div className="text-left sm:text-right">
+                        {/* Top Balance & Actions */}
+                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+                            <div className="hidden md:block text-right">
                                 <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Remaining Balance</div>
                                 <div className="text-2xl font-black font-mono text-red-600 mt-0.5">
                                     {formatPeso(activePackage.remaining_balance)}
@@ -383,7 +396,7 @@ export function PatientPackageTab({
                             </div>
 
                             {!isReadOnly && (
-                                <div className="flex items-center gap-2 mt-1 sm:mt-0">
+                                <div className="flex items-center gap-2" data-testid="package-action-buttons">
                                     {activePackage.status === 'ACTIVE' && (
                                         <button
                                             type="button"
@@ -393,12 +406,9 @@ export function PatientPackageTab({
                                                 setPayAmount('');
                                                 setIsPaymentModalOpen(true);
                                             }}
-                                            className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-xs transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+                                            className="flex-1 sm:flex-none inline-flex items-center justify-center min-h-[38px] px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
                                         >
-                                            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" />
-                                            </svg>
-                                            <span>Record Payment</span>
+                                            Record Payment
                                         </button>
                                     )}
 
@@ -410,40 +420,86 @@ export function PatientPackageTab({
                                             setReplacementReason('');
                                             setIsEnrollModalOpen(true);
                                         }}
-                                        className="px-3 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 font-semibold text-xs rounded-xl shadow-2xs transition-colors inline-flex items-center gap-1 cursor-pointer"
+                                        className="flex-1 sm:flex-none inline-flex items-center justify-center min-h-[38px] px-3.5 py-1.5 rounded-xl bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-medium shadow-2xs transition-colors cursor-pointer"
                                         title="Change / Replace current package"
                                     >
-                                        <span>Change Package</span>
+                                        Change Package
                                     </button>
                                 </div>
                             )}
                         </div>
                     </div>
 
-                    {/* Metrics Row */}
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-4 text-xs">
-                        <div className="bg-white p-3 rounded-xl border border-slate-200">
+                    {/* Mobile Progress & Financial Summary (md:hidden) */}
+                    <div className="md:hidden bg-slate-50/80 p-3.5 rounded-2xl border border-slate-100 space-y-3" data-testid="cw-package-mobile-summary">
+                        <div className="flex items-center justify-between">
+                            <div>
+                                <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider block">Remaining Balance</span>
+                                <div className={`text-xl font-bold font-mono tracking-tight mt-0.5 ${activeRemainingBalance > 0.001 ? 'text-red-600' : 'text-slate-700'}`}>
+                                    {formatPeso(activePackage.remaining_balance)}
+                                </div>
+                            </div>
+                            <div className="text-right">
+                                <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider block">Utilization</span>
+                                <div className="text-xs font-bold font-mono text-emerald-700 mt-0.5">
+                                    {activeProgressPercent}% Paid
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Visual Progress Bar */}
+                        <div className="w-full bg-slate-200/80 rounded-full h-2 overflow-hidden" data-testid="cw-package-progress-bar">
+                            <div
+                                className="bg-emerald-600 h-2 rounded-full transition-all duration-300"
+                                style={{ width: `${activeProgressPercent}%` }}
+                                role="progressbar"
+                                aria-valuenow={activeProgressPercent}
+                                aria-valuemin={0}
+                                aria-valuemax={100}
+                            />
+                        </div>
+
+                        {/* 3-Column Key Metrics */}
+                        <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-200/60 text-center font-mono">
+                            <div className="p-1.5 rounded-lg bg-white border border-slate-100">
+                                <span className="text-[9px] uppercase font-bold text-slate-400 block truncate">Contract</span>
+                                <span className="text-xs font-bold text-slate-800 block mt-0.5 truncate">{formatPeso(activePackage.contract_amount)}</span>
+                            </div>
+                            <div className="p-1.5 rounded-lg bg-emerald-50/60 border border-emerald-100/80">
+                                <span className="text-[9px] uppercase font-bold text-emerald-700 block truncate">Total Paid</span>
+                                <span className="text-xs font-bold text-emerald-800 block mt-0.5 truncate">{formatPeso(activePackage.amount_paid)}</span>
+                            </div>
+                            <div className="p-1.5 rounded-lg bg-white border border-slate-100">
+                                <span className="text-[9px] uppercase font-bold text-slate-400 block truncate">Payable</span>
+                                <span className="text-xs font-bold text-slate-900 block mt-0.5 truncate">{formatPeso(activePackage.total_payable)}</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Desktop Metrics Row (100% preserved on md:grid) */}
+                    <div className="hidden md:grid md:grid-cols-4 gap-4 pt-2 text-xs" data-testid="cw-package-desktop-metrics">
+                        <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
                             <span className="text-slate-400 text-[10px] font-bold uppercase">Contract Amount</span>
                             <div className="font-mono font-bold text-slate-800 text-sm mt-0.5">
                                 {formatPeso(activePackage.contract_amount)}
                             </div>
                         </div>
 
-                        <div className="bg-white p-3 rounded-xl border border-slate-200">
+                        <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
                             <span className="text-slate-400 text-[10px] font-bold uppercase">Package Discount</span>
                             <div className="font-mono font-bold text-emerald-700 text-sm mt-0.5">
                                 {Number(activePackage.discount_percent) > 0 ? `${Number(activePackage.discount_percent)}% (${formatPeso(activePackage.discount_amount)})` : 'None'}
                             </div>
                         </div>
 
-                        <div className="bg-white p-3 rounded-xl border border-slate-200">
+                        <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
                             <span className="text-slate-400 text-[10px] font-bold uppercase">Total Payable</span>
                             <div className="font-mono font-bold text-slate-900 text-sm mt-0.5">
                                 {formatPeso(activePackage.total_payable)}
                             </div>
                         </div>
 
-                        <div className="bg-white p-3 rounded-xl border border-slate-200">
+                        <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
                             <span className="text-slate-400 text-[10px] font-bold uppercase">Total Paid to Date</span>
                             <div className="font-mono font-bold text-emerald-700 text-sm mt-0.5">
                                 {formatPeso(activePackage.amount_paid)}
@@ -451,16 +507,27 @@ export function PatientPackageTab({
                         </div>
                     </div>
 
+                    {/* Contract Notes / Schedule */}
+                    {activePackage.notes && (
+                        <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 text-xs" data-testid="package-contract-notes">
+                            <span className="text-[10px] font-bold uppercase text-slate-400 block tracking-wider">Contract Notes &amp; Schedule</span>
+                            <p className="mt-0.5 text-slate-700 whitespace-pre-line leading-relaxed">{activePackage.notes}</p>
+                        </div>
+                    )}
+
                     {/* Payment History Sub-Section */}
                     <div className="mt-6">
-                        <h5 className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-3 flex items-center justify-between">
-                            <span>Package Payment History</span>
-                            <span className="text-slate-400 font-normal">
+                        <div className="flex items-center justify-between mb-3">
+                            <h5 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                                Package Payment History
+                            </h5>
+                            <span className="text-slate-400 text-xs font-normal">
                                 {activePackage.payments?.length || 0} transaction(s) recorded
                             </span>
-                        </h5>
+                        </div>
 
-                        <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+                        {/* Desktop view: 100% preserved table */}
+                        <div className="hidden md:block bg-white rounded-xl border border-slate-200 overflow-hidden" data-testid="cw-package-desktop-table">
                             <table className="w-full text-left text-xs text-slate-700">
                                 <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold uppercase tracking-wider text-[10px]">
                                     <tr>
@@ -477,7 +544,7 @@ export function PatientPackageTab({
                                     {!activePackage.payments || activePackage.payments.length === 0 ? (
                                         <tr>
                                             <td colSpan={7} className="py-6 text-center text-slate-400">
-                                                No installment payments recorded yet. Click "Enter Package Payment" to post downpayment.
+                                                No installment payments recorded yet. Click "Record Payment" to post downpayment.
                                             </td>
                                         </tr>
                                     ) : (
@@ -514,11 +581,66 @@ export function PatientPackageTab({
                                 </tbody>
                             </table>
                         </div>
+
+                        {/* Mobile view: responsive, compact installment records */}
+                        <div className="md:hidden divide-y divide-slate-100 bg-white rounded-xl border border-slate-200 overflow-hidden" data-testid="cw-package-mobile-payments">
+                            {!activePackage.payments || activePackage.payments.length === 0 ? (
+                                <div className="p-6 text-center text-slate-400 text-xs" data-testid="cw-package-empty-payments">
+                                    <p className="font-semibold text-slate-600 mb-0.5">No installment payments recorded yet</p>
+                                    <p className="text-[11px] text-slate-400">Click "Record Payment" to post downpayment or monthly installment.</p>
+                                </div>
+                            ) : (
+                                activePackage.payments.map((pay) => (
+                                    <div
+                                        key={pay.id}
+                                        className="p-3.5 space-y-2"
+                                        data-testid={`cw-package-payment-card-${pay.id}`}
+                                    >
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span className="font-bold text-xs text-slate-900 truncate">
+                                                {pay.remarks}
+                                            </span>
+                                            <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 text-[10px] font-bold rounded-full uppercase shrink-0">
+                                                {pay.status}
+                                            </span>
+                                        </div>
+
+                                        <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                                            <div className="flex items-center gap-1.5">
+                                                <span>{pay.payment_date}</span>
+                                                <span>•</span>
+                                                <span className="capitalize bg-slate-100 px-1.5 py-0.5 rounded text-[10px] font-medium text-slate-700">
+                                                    {pay.payment_method}
+                                                </span>
+                                            </div>
+                                            {pay.invoice?.invoice_number ? (
+                                                <span className="font-mono font-bold text-blue-600 text-[10px]">
+                                                    Inv #{pay.invoice.invoice_number}
+                                                </span>
+                                            ) : (
+                                                <span className="text-slate-400 text-[10px]">—</span>
+                                            )}
+                                        </div>
+
+                                        <div className="grid grid-cols-2 gap-2 p-2 rounded-xl bg-slate-50/80 border border-slate-100 text-center font-mono">
+                                            <div>
+                                                <span className="text-[9px] uppercase font-bold text-emerald-700 block truncate">Amount Paid</span>
+                                                <span className="text-xs font-bold text-emerald-700 block mt-0.5 truncate">{formatPeso(pay.amount_paid)}</span>
+                                            </div>
+                                            <div>
+                                                <span className="text-[9px] uppercase font-bold text-slate-400 block truncate">New Balance</span>
+                                                <span className="text-xs font-bold text-slate-700 block mt-0.5 truncate">{formatPeso(pay.new_balance)}</span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                ))
+                            )}
+                        </div>
                     </div>
                 </div>
             ) : (
-                <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center shadow-xs">
-                    <h4 className="text-base font-bold text-slate-800">No Active Treatment Package</h4>
+                <div className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-12 text-center shadow-2xs" data-testid="package-empty-state">
+                    <h4 className="text-base font-bold text-slate-900">No Active Treatment Package</h4>
                     <p className="text-xs text-slate-500 max-w-md mx-auto mt-1 mb-5">
                         This patient is not currently enrolled in any clinic treatment package or amortization schedule.
                     </p>
@@ -530,7 +652,7 @@ export function PatientPackageTab({
                                 setEnrollError(null);
                                 setIsEnrollModalOpen(true);
                             }}
-                            className="inline-flex items-center justify-center px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl shadow-xs transition-all cursor-pointer"
+                            className="w-full sm:w-auto inline-flex items-center justify-center min-h-[44px] px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white font-bold text-xs rounded-xl shadow-xs transition-colors cursor-pointer"
                         >
                             <span>Add Package Now</span>
                         </button>
@@ -547,21 +669,22 @@ export function PatientPackageTab({
 
             {/* Past / Completed Packages History */}
             {packageHistory.length > 0 && (
-                <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
+                <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-2xs" data-testid="package-history-section">
                     <h5 className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-3">
                         Historical / Completed Packages ({packageHistory.length})
                     </h5>
                     <div className="space-y-2">
                         {packageHistory.map((pkg) => (
-                            <div key={pkg.id} className="p-3 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between text-xs">
+                            <div key={pkg.id} className="p-3 bg-slate-50 rounded-xl border border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs">
                                 <div>
-                                    <span className="font-bold text-slate-800">{pkg.package?.package_name || 'Treatment Package'}</span>
-                                    <span className="text-slate-400 text-[11px] ml-2">Enrolled: {new Date(pkg.enrolled_at).toLocaleDateString()}</span>
+                                    <span className="font-bold text-slate-800 block sm:inline">{pkg.package?.package_name || 'Treatment Package'}</span>
+                                    <span className="text-slate-400 text-[11px] sm:ml-2 block sm:inline">Enrolled: {new Date(pkg.enrolled_at).toLocaleDateString()}</span>
                                 </div>
-                                <div className="flex items-center gap-3">
+                                <div className="flex items-center justify-between sm:justify-end gap-3 pt-1 sm:pt-0 border-t sm:border-t-0 border-slate-200/60">
                                     <span className="font-mono text-slate-600">Total: {formatPeso(pkg.total_payable)}</span>
-                                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${pkg.status === 'COMPLETED' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'
-                                        }`}>
+                                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                        pkg.status === 'COMPLETED' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'
+                                    }`}>
                                         {pkg.status}
                                     </span>
                                 </div>
@@ -703,8 +826,8 @@ export function PatientPackageTab({
                 >
                     <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto">
                         <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-4">
-                            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                                <span className="text-emerald-600">₱</span> Record Package Installment
+                            <h3 className="text-base font-bold text-slate-900">
+                                Record Package Installment
                             </h3>
                             <button
                                 type="button"

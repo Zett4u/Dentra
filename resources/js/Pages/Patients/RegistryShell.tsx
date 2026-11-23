@@ -1043,13 +1043,13 @@ export default function RegistryShell({
                                 e.stopPropagation();
                                 void handleOpenProfile(pt);
                             }}
-                            className="rounded-lg font-medium shadow-2xs inline-flex items-center justify-center gap-1 text-xs px-2.5 py-1.5 border border-slate-300 text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition cursor-pointer whitespace-nowrap"
+                            className="rounded-lg font-bold shadow-2xs inline-flex items-center justify-center gap-1.5 text-xs px-3 py-1.5 bg-[#122a50] text-white hover:bg-[#1a386b] transition cursor-pointer whitespace-nowrap"
                         >
                             <i className="bi bi-person-lines-fill" aria-hidden="true" />
                             <span>Open Record</span>
                         </button>
 
-                        {/* 2. Appt. */}
+                        {/* 2. Appointment */}
                         <button
                             type="button"
                             disabled={!isLiveMode || isReadOnly}
@@ -1066,14 +1066,14 @@ export default function RegistryShell({
                                 window.location.href = `/app/calendar?patient_id=${pt.id}`;
                             }}
                             className={[
-                                'rounded-lg font-medium shadow-2xs inline-flex items-center justify-center gap-1 text-xs px-2.5 py-1.5 border border-[#354a78] text-[#354a78] whitespace-nowrap',
+                                'rounded-lg font-medium shadow-2xs inline-flex items-center justify-center gap-1 text-xs px-2.5 py-1.5 border border-slate-300 text-slate-700 whitespace-nowrap',
                                 isLiveMode && !isReadOnly
-                                    ? 'hover:bg-[#354a78]/10 transition cursor-pointer'
+                                    ? 'hover:bg-slate-50 transition cursor-pointer'
                                     : 'opacity-55 cursor-not-allowed',
                             ].join(' ')}
                         >
                             <i className="bi bi-calendar-plus" aria-hidden="true" />
-                            <span>Appt.</span>
+                            <span>Appointment</span>
                         </button>
 
                         {/* 3. Transfer */}
@@ -1872,7 +1872,7 @@ export default function RegistryShell({
                                     className="rounded-full border border-slate-300 bg-white px-3 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition inline-flex items-center gap-1 cursor-pointer"
                                 >
                                     <i className="bi bi-arrow-left" />
-                                    <span>Back to Patient Directory</span>
+                                    <span>Back</span>
                                 </button>
                                 {selectedLiveProfile && !isReadOnly && (
                                     <>
@@ -2076,16 +2076,10 @@ export default function RegistryShell({
 
                                     {/* Patient Hero Box */}
                                     <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 bg-slate-50 rounded-xl border border-slate-200">
-                                        <div className="flex items-center gap-3.5 min-w-0">
-                                            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#122a50] text-white font-bold text-lg shadow-xs">
-                                                {selectedLiveProfile?.full_name_formatted?.charAt(0) ??
-                                                    selectedSyntheticPatient?.fullNameFormatted?.charAt(0) ??
-                                                    'P'}
-                                            </div>
-                                            <div className="min-w-0">
-                                                <h4 className="text-base font-extrabold text-[#122a50] truncate mb-0.5">
-                                                    {selectedLiveProfile?.full_name_formatted ?? selectedSyntheticPatient?.fullNameFormatted}
-                                                </h4>
+                                        <div className="min-w-0">
+                                            <h4 className="text-base font-extrabold text-[#122a50] truncate mb-0.5">
+                                                {selectedLiveProfile?.full_name_formatted ?? selectedSyntheticPatient?.fullNameFormatted}
+                                            </h4>
                                                 <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
                                                     <span className="capitalize">
                                                         <i className="bi bi-gender-ambiguous me-1" />
@@ -2106,7 +2100,6 @@ export default function RegistryShell({
                                                     )}
                                                 </div>
                                             </div>
-                                        </div>
 
                                         {selectedLiveProfile && (
                                             <div className="flex items-center gap-2 flex-wrap">

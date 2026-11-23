@@ -1489,7 +1489,7 @@ export default function DoctorCommandCenter({
                                                     {appt.queue_status === 'current' && (appt.visit_id || currentPatient?.visit_id) ? (
                                                         <Link
                                                             href={`/app/clinical/encounters/${appt.visit_id || currentPatient?.visit_id}`}
-                                                            className="w-full sm:w-auto min-h-[44px] px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-xs transition-colors flex items-center justify-center cursor-pointer"
+                                                            className="w-full sm:w-auto min-h-[38px] px-4 py-2 bg-[#122a50] hover:bg-[#1b3d6f] active:bg-[#0c1d38] text-white font-bold rounded-xl text-xs shadow-2xs transition-colors flex items-center justify-center cursor-pointer"
                                                         >
                                                             Workspace
                                                         </Link>
@@ -1498,7 +1498,7 @@ export default function DoctorCommandCenter({
                                                             type="button"
                                                             disabled={isActionLoading}
                                                             onClick={() => handleCallTicket(appt.queue_id!)}
-                                                            className="w-full sm:w-auto min-h-[44px] px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-xs transition-colors flex items-center justify-center cursor-pointer"
+                                                            className="w-full sm:w-auto min-h-[38px] px-4 py-2 bg-[#122a50] hover:bg-[#1b3d6f] active:bg-[#0c1d38] text-white font-bold rounded-xl text-xs shadow-2xs transition-colors flex items-center justify-center cursor-pointer"
                                                         >
                                                             Call
                                                         </button>
@@ -1507,14 +1507,14 @@ export default function DoctorCommandCenter({
                                                             type="button"
                                                             disabled={isActionLoading}
                                                             onClick={() => handleDoctorCheckInScheduled(appt)}
-                                                            className="w-full sm:w-auto min-h-[44px] px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs shadow-xs transition-all flex items-center justify-center hover:shadow-sm cursor-pointer"
+                                                            className="w-full sm:w-auto min-h-[38px] px-4 py-2 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white font-bold rounded-xl text-xs shadow-2xs transition-all flex items-center justify-center hover:shadow-xs cursor-pointer"
                                                         >
                                                             Check In
                                                         </button>
                                                     ) : appt.status === 'completed' || appt.queue_status === 'done' ? (
                                                         <Link
                                                             href={`/app/patients?patient_id=${appt.patient_id}`}
-                                                            className="w-full sm:w-auto min-h-[44px] px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition-colors flex items-center justify-center cursor-pointer"
+                                                            className="w-full sm:w-auto min-h-[38px] px-4 py-2 bg-slate-100 hover:bg-slate-200 active:bg-slate-300 text-slate-700 font-bold rounded-xl text-xs transition-colors flex items-center justify-center cursor-pointer"
                                                         >
                                                             View Record
                                                         </Link>
@@ -1522,14 +1522,14 @@ export default function DoctorCommandCenter({
                                                         <button
                                                             type="button"
                                                             onClick={() => openRescheduleModal(appt)}
-                                                            className="w-full sm:w-auto min-h-[44px] px-4 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold rounded-xl text-xs transition-colors flex items-center justify-center cursor-pointer"
+                                                            className="w-full sm:w-auto min-h-[38px] px-4 py-2 bg-amber-50 hover:bg-amber-100 active:bg-amber-200 text-amber-800 border border-amber-200 font-bold rounded-xl text-xs transition-colors flex items-center justify-center cursor-pointer"
                                                         >
                                                             Reschedule
                                                         </button>
                                                     ) : (
                                                         <Link
                                                             href={`/app/patients?patient_id=${appt.patient_id}`}
-                                                            className="w-full sm:w-auto min-h-[44px] px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition-colors flex items-center justify-center cursor-pointer"
+                                                            className="w-full sm:w-auto min-h-[38px] px-4 py-2 bg-slate-100 hover:bg-slate-200 active:bg-slate-300 text-slate-700 font-bold rounded-xl text-xs transition-colors flex items-center justify-center cursor-pointer"
                                                         >
                                                             View Record
                                                         </Link>

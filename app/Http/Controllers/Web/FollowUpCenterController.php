@@ -24,6 +24,7 @@ use App\Models\PatientPackage;
 use App\Models\PatientVisit;
 use App\Models\TenantMembership;
 use App\Models\User;
+use App\Models\VisitTreatmentLedger;
 use App\Services\Audit\SecurityAuditService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -181,13 +182,7 @@ class FollowUpCenterController extends Controller
                 });
         };
 
-        $invoiceBalances = Invoice::where('invoices.tenant_id', $tenantId)
-            ->where(fn ($q) => $applyBranchOrNullPatientScope($q, 'invoices'))
-            ->where('invoices.invoice_status', 'finalized')
-            ->where('invoices.balance_due', '>', 0)
-            ->groupBy('invoices.patient_id')
-            ->selectRaw('invoices.patient_id, SUM(invoices.balance_due) as total_due')
-            ->pluck('total_due', 'patient_id');
+        $ledgerBalances = $this->resolveTenantLedgerBalances($tenantId, $branchId);
 
         $packageBalances = PatientPackage::where('patient_packages.tenant_id', $tenantId)
             ->where(fn ($q) => $applyBranchOrNullPatientScope($q, 'patient_packages'))
@@ -223,7 +218,7 @@ class FollowUpCenterController extends Controller
             $latestDeliveriesByAppt,
             $latestInvitationsByPatient,
             $patientsWithUpcomingAppts,
-            $invoiceBalances,
+            $ledgerBalances,
             $packageBalances,
             $today,
             &$patientsById
@@ -235,9 +230,14 @@ class FollowUpCenterController extends Controller
             $dentist = $appt->dentist;
             $delivery = $latestDeliveriesByAppt->get($appt->id);
 
-            $invDue = round((float) ($invoiceBalances[$appt->patient_id] ?? 0.0), 2);
+            $ledgerDue = round((float) ($ledgerBalances[$appt->patient_id] ?? 0.0), 2);
             $pkgDue = round((float) ($packageBalances[$appt->patient_id] ?? 0.0), 2);
-            $outstandingBalance = round($invDue + $pkgDue, 2);
+            $outstandingBalance = round($ledgerDue + $pkgDue, 2);
+
+            $isLedger = $ledgerDue > 0;
+            $isPkg = $pkgDue > 0;
+            $balanceType = $isLedger && $isPkg ? 'both' : ($isLedger ? 'ledger_only' : ($isPkg ? 'subscription_only' : 'none'));
+            $balanceTypeLabel = $isLedger && $isPkg ? 'Ledger & Subscription' : ($isLedger ? 'Ledger Only' : ($isPkg ? 'Subscription Only' : 'No Balance Due'));
 
             $apptDay = $appt->appointment_day?->format('Y-m-d') ?? substr((string) $appt->scheduled_start_at, 0, 10);
             $isMissedOrInactive = in_array($appt->status, ['no_show', 'cancelled', 'needs_reschedule'], true)
@@ -272,9 +272,12 @@ class FollowUpCenterController extends Controller
                 'status' => $appt->status,
                 'revision' => (int) $appt->revision,
                 'notes' => $appt->notes,
-                'invoice_balance' => $invDue,
+                'invoice_balance' => $ledgerDue,
+                'ledger_balance' => $ledgerDue,
                 'package_balance' => $pkgDue,
                 'outstanding_balance' => $outstandingBalance,
+                'balance_type' => $balanceType,
+                'balance_type_label' => $balanceTypeLabel,
                 'is_missed_or_inactive' => $isMissedOrInactive,
                 'ready_to_schedule' => $isReadyToSchedule,
                 'availability_invitation_id' => $invite ? (int) $invite->id : null,
@@ -291,7 +294,7 @@ class FollowUpCenterController extends Controller
         });
 
         // Also include patients with outstanding balances who do not have a recent appointment row in this branch
-        $debtorPatientIds = $invoiceBalances->keys()
+        $debtorPatientIds = collect(array_keys($ledgerBalances))
             ->merge($packageBalances->keys())
             ->map(fn ($id) => (int) $id)
             ->unique()
@@ -336,14 +339,19 @@ class FollowUpCenterController extends Controller
             }
 
             foreach ($debtorPatientsQuery->limit(250)->get() as $debtor) {
-                $invDue = round((float) ($invoiceBalances[$debtor->id] ?? 0.0), 2);
+                $ledgerDue = round((float) ($ledgerBalances[$debtor->id] ?? 0.0), 2);
                 $pkgDue = round((float) ($packageBalances[$debtor->id] ?? 0.0), 2);
-                $outstandingBalance = round($invDue + $pkgDue, 2);
+                $outstandingBalance = round($ledgerDue + $pkgDue, 2);
                 if ($outstandingBalance <= 0) {
                     continue;
                 }
                 $patientsById[(int) $debtor->id] = $debtor;
                 $assignedDoc = $debtor->activeDoctorAssignment?->doctor;
+
+                $isLedger = $ledgerDue > 0;
+                $isPkg = $pkgDue > 0;
+                $balanceType = $isLedger && $isPkg ? 'both' : ($isLedger ? 'ledger_only' : ($isPkg ? 'subscription_only' : 'none'));
+                $balanceTypeLabel = $isLedger && $isPkg ? 'Ledger & Subscription' : ($isLedger ? 'Ledger Only' : ($isPkg ? 'Subscription Only' : 'No Balance Due'));
 
                 $invite = $latestInvitationsByPatient->get($debtor->id);
                 $hasSubmittedInvite = $invite
@@ -368,9 +376,12 @@ class FollowUpCenterController extends Controller
                     'status' => 'completed',
                     'revision' => 1,
                     'notes' => 'Outstanding clinic balance follow-up',
-                    'invoice_balance' => $invDue,
+                    'invoice_balance' => $ledgerDue,
+                    'ledger_balance' => $ledgerDue,
                     'package_balance' => $pkgDue,
                     'outstanding_balance' => $outstandingBalance,
+                    'balance_type' => $balanceType,
+                    'balance_type_label' => $balanceTypeLabel,
                     'is_missed_or_inactive' => false,
                     'ready_to_schedule' => $isReadyToSchedule,
                     'availability_invitation_id' => $invite ? (int) $invite->id : null,
@@ -417,9 +428,14 @@ class FollowUpCenterController extends Controller
 
             $patientsById[(int) $p->id] = $p;
             $assignedDoc = $p->activeDoctorAssignment?->doctor;
-            $invDue = round((float) ($invoiceBalances[$p->id] ?? 0.0), 2);
+            $ledgerDue = round((float) ($ledgerBalances[$p->id] ?? 0.0), 2);
             $pkgDue = round((float) ($packageBalances[$p->id] ?? 0.0), 2);
-            $outstandingBalance = round($invDue + $pkgDue, 2);
+            $outstandingBalance = round($ledgerDue + $pkgDue, 2);
+
+            $isLedger = $ledgerDue > 0;
+            $isPkg = $pkgDue > 0;
+            $balanceType = $isLedger && $isPkg ? 'both' : ($isLedger ? 'ledger_only' : ($isPkg ? 'subscription_only' : 'none'));
+            $balanceTypeLabel = $isLedger && $isPkg ? 'Ledger & Subscription' : ($isLedger ? 'Ledger Only' : ($isPkg ? 'Subscription Only' : 'No Balance Due'));
 
             $appointmentRows->push([
                 'id' => -((int) $p->id),
@@ -436,9 +452,12 @@ class FollowUpCenterController extends Controller
                 'status' => 'ready_to_schedule',
                 'revision' => 1,
                 'notes' => $readyInv->patient_notes ?? 'Patient submitted availability preferences.',
-                'invoice_balance' => $invDue,
+                'invoice_balance' => $ledgerDue,
+                'ledger_balance' => $ledgerDue,
                 'package_balance' => $pkgDue,
                 'outstanding_balance' => $outstandingBalance,
+                'balance_type' => $balanceType,
+                'balance_type_label' => $balanceTypeLabel,
                 'is_missed_or_inactive' => false,
                 'ready_to_schedule' => true,
                 'availability_invitation_id' => (int) $readyInv->id,
@@ -1760,13 +1779,8 @@ class FollowUpCenterController extends Controller
         }
 
         // Compute balances for this patient in this branch
-        $invoiceBalance = (float) Invoice::where('tenant_id', $tenantId)
-            ->where(function ($q) use ($branchId) {
-                $q->where('branch_id', $branchId)->orWhereNull('branch_id');
-            })
-            ->where('patient_id', $patientId)
-            ->where('invoice_status', 'finalized')
-            ->sum('balance_due');
+        $ledgerBalances = $this->resolveTenantLedgerBalances($tenantId, $branchId, [$patientId]);
+        $ledgerBalance = (float) ($ledgerBalances[$patientId] ?? 0.0);
 
         $packageBalance = (float) PatientPackage::where('tenant_id', $tenantId)
             ->where(function ($q) use ($branchId) {
@@ -1776,7 +1790,7 @@ class FollowUpCenterController extends Controller
             ->where('status', 'ACTIVE')
             ->sum('remaining_balance');
 
-        $totalBalance = round($invoiceBalance + $packageBalance, 2);
+        $totalBalance = round($ledgerBalance + $packageBalance, 2);
         if ($totalBalance <= 0) {
             return response()->json([
                 'message' => 'Patient has no outstanding balance.',
@@ -1787,7 +1801,7 @@ class FollowUpCenterController extends Controller
         $delivery = $this->emailService->dispatchPaymentReminderEmail(
             $patient,
             $totalBalance,
-            $invoiceBalance,
+            $ledgerBalance,
             $packageBalance,
             $user->id,
             $branchId
@@ -2310,15 +2324,7 @@ class FollowUpCenterController extends Controller
             ->where('verification_status', 'verified')
             ->value('can_supervise');
 
-        $invoiceBalances = Invoice::where('invoices.tenant_id', $tenantId)
-            ->where(function ($q) use ($branchId) {
-                $q->where('invoices.branch_id', $branchId)->orWhereNull('invoices.branch_id');
-            })
-            ->where('invoices.invoice_status', 'finalized')
-            ->where('invoices.balance_due', '>', 0)
-            ->groupBy('invoices.patient_id')
-            ->selectRaw('invoices.patient_id, SUM(invoices.balance_due) as total_due')
-            ->pluck('total_due', 'patient_id');
+        $ledgerBalances = $this->resolveTenantLedgerBalances($tenantId, $branchId);
 
         $packageBalances = PatientPackage::where('patient_packages.tenant_id', $tenantId)
             ->where(function ($q) use ($branchId) {
@@ -2330,7 +2336,7 @@ class FollowUpCenterController extends Controller
             ->selectRaw('patient_packages.patient_id, SUM(patient_packages.remaining_balance) as total_pkg_due')
             ->pluck('total_pkg_due', 'patient_id');
 
-        $allDebtorPatientIds = $invoiceBalances->keys()
+        $allDebtorPatientIds = collect(array_keys($ledgerBalances))
             ->merge($packageBalances->keys())
             ->map(fn ($id) => (int) $id)
             ->unique()
@@ -2412,9 +2418,9 @@ class FollowUpCenterController extends Controller
                 continue;
             }
 
-            $invDue = (float) ($invoiceBalances[$patient->id] ?? 0.0);
+            $ledgerDue = (float) ($ledgerBalances[$patient->id] ?? 0.0);
             $pkgDue = (float) ($packageBalances[$patient->id] ?? 0.0);
-            $totalBalance = round($invDue + $pkgDue, 2);
+            $totalBalance = round($ledgerDue + $pkgDue, 2);
 
             if ($totalBalance <= 0) {
                 $skipped++;
@@ -2430,7 +2436,7 @@ class FollowUpCenterController extends Controller
                 $this->emailService->dispatchPaymentReminderEmail(
                     $patient,
                     $totalBalance,
-                    $invDue,
+                    $ledgerDue,
                     $pkgDue,
                     $user->id,
                     $branchId
@@ -2610,6 +2616,112 @@ class FollowUpCenterController extends Controller
         }
 
         return in_array($tenantRole, ['org_owner', 'admin'], true) ? $tenantRole : $effectiveRole;
+    }
+
+    /**
+     * Compute deduplicated clinical and invoice ledger liability for patients in tenant/branch.
+     * Standalone invoices + max(ledger_row_balance, invoice_balance) per visit.
+     *
+     * @param  int  $tenantId
+     * @param  int  $branchId
+     * @param  array<int>|null  $patientIds
+     * @return array<int, float>
+     */
+    private function resolveTenantLedgerBalances(int $tenantId, int $branchId, ?array $patientIds = null): array
+    {
+        $applyBranchOrNullPatientScope = static function ($query, string $table) use ($tenantId, $branchId): void {
+            $query->where("{$table}.branch_id", $branchId)
+                ->orWhere(function ($nullQ) use ($tenantId, $branchId, $table) {
+                    $nullQ->whereNull("{$table}.branch_id")
+                        ->where(function ($assignQ) use ($tenantId, $branchId, $table) {
+                            $assignQ->whereExists(function ($sub) use ($tenantId, $branchId, $table) {
+                                $sub->selectRaw('1')
+                                    ->from('patient_branch_assignments as pba')
+                                    ->whereColumn('pba.patient_id', "{$table}.patient_id")
+                                    ->where('pba.tenant_id', $tenantId)
+                                    ->where('pba.branch_id', $branchId);
+                            })->orWhereNotExists(function ($sub) use ($tenantId, $table) {
+                                $sub->selectRaw('1')
+                                    ->from('patient_branch_assignments as pba_any')
+                                    ->whereColumn('pba_any.patient_id', "{$table}.patient_id")
+                                    ->where('pba_any.tenant_id', $tenantId);
+                            });
+                        });
+                });
+        };
+
+        $ledgerQ = VisitTreatmentLedger::where('visit_treatment_ledgers.tenant_id', $tenantId)
+            ->where(fn ($q) => $applyBranchOrNullPatientScope($q, 'visit_treatment_ledgers'))
+            ->where('visit_treatment_ledgers.is_deleted', false);
+        if ($patientIds !== null) {
+            $ledgerQ->whereIn('visit_treatment_ledgers.patient_id', $patientIds);
+        }
+        $ledgerRows = $ledgerQ->get([
+            'visit_treatment_ledgers.patient_id',
+            'visit_treatment_ledgers.visit_id',
+            'visit_treatment_ledgers.fee',
+            'visit_treatment_ledgers.discount_amount',
+            'visit_treatment_ledgers.paid_amount',
+        ]);
+
+        $invoiceQ = Invoice::where('invoices.tenant_id', $tenantId)
+            ->where(fn ($q) => $applyBranchOrNullPatientScope($q, 'invoices'))
+            ->where('invoices.invoice_status', 'finalized')
+            ->where('invoices.balance_due', '>', 0);
+        if ($patientIds !== null) {
+            $invoiceQ->whereIn('invoices.patient_id', $patientIds);
+        }
+        $invoiceRows = $invoiceQ->get([
+            'invoices.patient_id',
+            'invoices.visit_id',
+            'invoices.balance_due',
+        ]);
+
+        $ledgerByPatientVisit = [];
+        foreach ($ledgerRows as $lr) {
+            $pid = (int) $lr->patient_id;
+            $vid = (int) ($lr->visit_id ?? 0);
+            $bal = max(0.0, (float) $lr->fee - (float) $lr->discount_amount - (float) $lr->paid_amount);
+            $ledgerByPatientVisit[$pid][$vid] = ($ledgerByPatientVisit[$pid][$vid] ?? 0.0) + $bal;
+        }
+
+        $invoiceByPatientVisit = [];
+        $standaloneInvoiceByPatient = [];
+        foreach ($invoiceRows as $inv) {
+            $pid = (int) $inv->patient_id;
+            $bal = (float) $inv->balance_due;
+            if ($inv->visit_id) {
+                $vid = (int) $inv->visit_id;
+                $invoiceByPatientVisit[$pid][$vid] = ($invoiceByPatientVisit[$pid][$vid] ?? 0.0) + $bal;
+            } else {
+                $standaloneInvoiceByPatient[$pid] = ($standaloneInvoiceByPatient[$pid] ?? 0.0) + $bal;
+            }
+        }
+
+        $allPids = array_unique(array_merge(
+            array_keys($ledgerByPatientVisit),
+            array_keys($invoiceByPatientVisit),
+            array_keys($standaloneInvoiceByPatient)
+        ));
+
+        $balances = [];
+        foreach ($allPids as $pid) {
+            $allVids = array_unique(array_merge(
+                array_keys($ledgerByPatientVisit[$pid] ?? []),
+                array_keys($invoiceByPatientVisit[$pid] ?? [])
+            ));
+            $total = (float) ($standaloneInvoiceByPatient[$pid] ?? 0.0);
+            foreach ($allVids as $vId) {
+                $lVal = (float) ($ledgerByPatientVisit[$pid][$vId] ?? 0.0);
+                $iVal = (float) ($invoiceByPatientVisit[$pid][$vId] ?? 0.0);
+                $total += max($lVal, $iVal);
+            }
+            if ($total > 0) {
+                $balances[$pid] = round($total, 2);
+            }
+        }
+
+        return $balances;
     }
 }
 

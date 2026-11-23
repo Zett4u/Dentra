@@ -268,7 +268,7 @@ export function TableToolbar({
 
             {/* Filter badges row */}
             {filterBadges.length > 0 && (
-                <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto overflow-y-hidden py-1 dentra-scrollbar-hidden overscroll-x-contain">
+                <div className="flex items-center gap-1.5 py-1 overflow-x-auto no-scrollbar sm:flex-wrap max-w-full">
                     {filterBadges.map((badge) => {
                         const tone = badge.tone ?? 'neutral';
                         return (
@@ -281,7 +281,7 @@ export function TableToolbar({
                                 aria-label={badge.ariaLabel ?? badge.label}
                                 aria-pressed={badge.active}
                                 className={`
-                                    inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold
+                                    inline-flex items-center gap-1.5 rounded-full border px-2.5 sm:px-3 py-1 text-xs font-semibold
                                     transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0
                                     disabled:cursor-not-allowed disabled:opacity-50
                                     ${badge.active ? BADGE_ACTIVE_CLASSES[tone] : BADGE_INACTIVE_CLASSES}

@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { BottomSheet } from '@/Components/mobile/BottomSheet';
 
 export interface ClinicalActionToolbarProps {
+    id?: string;
+    testId?: string;
     isReadOnly?: boolean;
     isEncounterLocked?: boolean;
     isSaving?: boolean;
@@ -15,15 +17,18 @@ export interface ClinicalActionToolbarProps {
     } | null;
     canUsePackages?: boolean;
     hasQueueTicket?: boolean;
+    hasAssignedDoctor?: boolean;
     isCompleted?: boolean;
     context?: 'dcc' | 'patient_record';
     workspaceViewMode?: 'both' | 'odontogram' | 'index_card' | 'split' | 'digital_index_card';
     onAppointment?: () => void;
+    onEdit?: () => void;
     onAddRow: () => void;
     onSave: () => void;
     onScrollToDocs?: () => void;
     onScrollToNotes?: () => void;
     onScrollToNotesAndDocs?: () => void;
+    onHistory?: () => void;
     onPackageAction?: (action: 'payment' | 'enroll') => void;
     onRevert: () => void;
     onNoShow: () => void;
@@ -33,6 +38,8 @@ export interface ClinicalActionToolbarProps {
 }
 
 export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
+    id,
+    testId,
     isReadOnly = false,
     isEncounterLocked = false,
     isSaving = false,
@@ -40,15 +47,18 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
     activePackage,
     canUsePackages = true,
     hasQueueTicket = false,
+    hasAssignedDoctor = true,
     isCompleted = false,
     context = 'dcc',
     workspaceViewMode,
     onAppointment,
+    onEdit,
     onAddRow,
     onSave,
     onScrollToDocs,
     onScrollToNotes,
     onScrollToNotesAndDocs,
+    onHistory,
     onPackageAction,
     onRevert,
     onNoShow,
@@ -65,7 +75,7 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
             const isMobile = window.innerWidth < 768;
             setIsMobileViewport(isMobile);
             if (!isMobile) {
-                const mainEl = document.getElementById('main-clinical-workspace');
+                const mainEl = document.getElementById('main-clinical-workspace') || document.getElementById('main-patient-workspace');
                 if (mainEl) {
                     const rect = mainEl.getBoundingClientRect();
                     setPanelBounds({ left: rect.left, width: rect.width });
@@ -79,7 +89,7 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
         window.addEventListener('resize', updateBounds);
 
         let ro: ResizeObserver | null = null;
-        const mainEl = document.getElementById('main-clinical-workspace');
+        const mainEl = document.getElementById('main-clinical-workspace') || document.getElementById('main-patient-workspace');
         if (mainEl && typeof ResizeObserver !== 'undefined') {
             ro = new ResizeObserver(updateBounds);
             ro.observe(mainEl);
@@ -97,11 +107,14 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
         };
     }, []);
 
+    const toolbarId = id || (context === 'patient_record' ? 'patientWorkspaceStickyToolbar' : 'dccStickyToolbar');
+    const toolbarTestId = testId || (context === 'patient_record' ? 'patient-workspace-sticky-toolbar' : 'dcc-sticky-toolbar');
+
     return (
         <>
             <aside
-                id="dccStickyToolbar"
-                data-testid="dcc-sticky-toolbar"
+                id={toolbarId}
+                data-testid={toolbarTestId}
                 aria-label="Clinical workspace actions"
                 style={
                     !isMobileViewport && panelBounds
@@ -110,7 +123,11 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
                         ? { left: 'var(--app-sidebar-width, 0px)', right: '0px' }
                         : undefined
                 }
-                className="fixed bottom-[calc(4rem+env(safe-area-inset-bottom))] md:bottom-4 left-0 right-0 md:left-auto md:right-auto z-[1025] md:z-40 transition-[left,width] duration-200 flex flex-col items-center justify-center gap-1.5 pointer-events-none px-2 sm:px-4"
+                className={`fixed ${
+                    context === 'patient_record'
+                        ? 'bottom-[calc(4.25rem+env(safe-area-inset-bottom,0px))] md:bottom-4'
+                        : 'bottom-[calc(1rem+env(safe-area-inset-bottom))] md:bottom-4'
+                } left-0 right-0 md:left-auto md:right-auto z-[1025] md:z-40 transition-[left,width] duration-200 flex flex-col items-center justify-center gap-1.5 pointer-events-none px-2 sm:px-4`}
             >
                 <div className="pointer-events-auto bg-white/95 backdrop-blur-md rounded-2xl md:rounded-full border border-slate-200/90 shadow-xl p-1.5 px-2.5 sm:px-4 flex items-center justify-between sm:justify-center gap-1.5 sm:gap-2 max-w-full sm:max-w-fit mx-auto">
                     {/* DESKTOP-ONLY SECONDARY ACTIONS (Hidden on mobile <768px to fit 320px screens cleanly) */}
@@ -165,9 +182,10 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
                         {/* 3. Edit */}
                         <button
                             type="button"
-                            onClick={onAddRow}
+                            onClick={onEdit || onAddRow}
+                            data-testid="dock-btn-edit"
                             className="inline-flex h-8.5 items-center justify-center gap-1 px-2.5 sm:px-3 rounded-full border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 text-xs font-semibold shrink-0 transition-colors shadow-2xs cursor-pointer"
-                            title="Edit encounter clinical details"
+                            title={context === 'patient_record' ? 'Edit patient details' : 'Edit encounter clinical details'}
                         >
                             <i className="bi bi-pencil text-xs" aria-hidden="true" />
                             <span>Edit</span>
@@ -180,10 +198,10 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
                             type="button"
                             id="revertVisitBtn"
                             data-testid="btnCwRevert"
-                            disabled={isReadOnly || isCompleted || (context === 'dcc' && !hasQueueTicket)}
+                            disabled={isReadOnly || isCompleted || (context === 'dcc' && !hasQueueTicket) || (context === 'patient_record' && !hasAssignedDoctor)}
                             onClick={onRevert}
                             className="inline-flex h-8.5 items-center justify-center gap-1 px-2.5 sm:px-3 rounded-full border border-amber-400 bg-white text-amber-700 hover:bg-amber-50 text-xs font-semibold shrink-0 transition-colors shadow-2xs cursor-pointer disabled:opacity-40"
-                            title={context === 'patient_record' ? 'Transfer patient to another doctor' : 'Transfer / Return patient to waiting queue'}
+                            title={context === 'patient_record' ? (hasAssignedDoctor ? 'Transfer patient to another doctor' : 'No assigned doctor to transfer') : 'Transfer / Return patient to waiting queue'}
                         >
                             <i className="bi bi-arrow-left-right text-xs" aria-hidden="true" />
                             <span>{context === 'patient_record' ? 'Transfer' : 'Revert'}</span>
@@ -196,24 +214,32 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
                             data-testid="btnCwNoShow"
                             disabled={isReadOnly || isCompleted || (context === 'dcc' && !hasQueueTicket)}
                             onClick={onNoShow}
-                            className="inline-flex h-8.5 items-center justify-center gap-1 px-2.5 sm:px-3 rounded-full border border-rose-400 bg-white text-rose-600 hover:bg-rose-50 text-xs font-semibold shrink-0 transition-colors shadow-2xs cursor-pointer disabled:opacity-40"
-                            title={context === 'patient_record' ? 'Release patient from assigned doctor' : 'Release patient / Mark as No Show'}
+                            className={`inline-flex h-8.5 items-center justify-center gap-1 px-2.5 sm:px-3 rounded-full border text-xs font-semibold shrink-0 transition-colors shadow-2xs cursor-pointer disabled:opacity-40 ${
+                                context === 'patient_record' && !hasAssignedDoctor
+                                    ? 'border-emerald-500 bg-white text-emerald-700 hover:bg-emerald-50'
+                                    : 'border-rose-400 bg-white text-rose-600 hover:bg-rose-50'
+                            }`}
+                            title={
+                                context === 'patient_record'
+                                    ? (hasAssignedDoctor ? 'Release patient from assigned doctor' : 'Assign a doctor to this patient')
+                                    : 'Release patient / Mark as No Show'
+                            }
                         >
-                            <i className="bi bi-person-x text-xs" aria-hidden="true" />
-                            <span>{context === 'patient_record' ? 'Release' : 'No Show'}</span>
+                            <i className={`bi ${context === 'patient_record' ? (hasAssignedDoctor ? 'bi-person-x' : 'bi-person-plus') : 'bi-person-x'} text-xs`} aria-hidden="true" />
+                            <span>{context === 'patient_record' ? (hasAssignedDoctor ? 'Release' : 'Assign') : 'No Show'}</span>
                         </button>
 
-                        {/* 6. Notes & Docs */}
+                        {/* 6. History (formerly Notes & Docs) */}
                         <button
                             type="button"
                             id="dccStickyNotesDocsBtn"
                             data-testid="btnCwNotesDocs"
-                            onClick={onScrollToNotesAndDocs || onScrollToNotes}
+                            onClick={onHistory || onScrollToNotesAndDocs || onScrollToNotes}
                             className="inline-flex h-8.5 items-center justify-center gap-1 px-2.5 sm:px-3 rounded-full border border-cyan-500 bg-white text-cyan-700 hover:bg-cyan-50 text-xs font-semibold shrink-0 transition-colors shadow-2xs cursor-pointer"
-                            title="Jump to Clinical SOAP Notes & Documents"
+                            title="View Patient Clinical History & Past Encounters"
                         >
-                            <i className="bi bi-journal-text text-xs" aria-hidden="true" />
-                            <span>Notes &amp; Docs</span>
+                            <i className="bi bi-clock-history text-xs" aria-hidden="true" />
+                            <span>History</span>
                         </button>
 
                         <div className="h-4.5 w-px bg-slate-200 mx-0.5 shrink-0" aria-hidden="true" />
@@ -360,6 +386,28 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
                         </button>
                     )}
 
+                    {onEdit && (
+                        <button
+                            type="button"
+                            data-testid="dock-btn-mobile-edit"
+                            disabled={isReadOnly}
+                            onClick={() => {
+                                setIsMobileMoreOpen(false);
+                                onEdit();
+                            }}
+                            className="w-full flex items-center justify-between px-3.5 py-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-semibold disabled:opacity-40 cursor-pointer transition-colors"
+                        >
+                            <div className="flex items-center gap-2.5">
+                                <i className="bi bi-pencil text-base text-slate-600" aria-hidden="true" />
+                                <div className="text-left">
+                                    <div className="font-bold">Edit Patient Details</div>
+                                    <div className="text-[11px] text-slate-500">Edit demographic and contact information</div>
+                                </div>
+                            </div>
+                            <i className="bi bi-chevron-right text-xs text-slate-400" aria-hidden="true" />
+                        </button>
+                    )}
+
                     {canUsePackages && onPackageAction && (
                         !activePackage ? (
                             <button
@@ -409,15 +457,15 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
                         data-testid="btnCwMobileNotesDocs"
                         onClick={() => {
                             setIsMobileMoreOpen(false);
-                            (onScrollToNotesAndDocs || onScrollToNotes)?.();
+                            (onHistory || onScrollToNotesAndDocs || onScrollToNotes)?.();
                         }}
                         className="w-full flex items-center justify-between px-3.5 py-3 rounded-xl border border-cyan-200 bg-cyan-50 hover:bg-cyan-100 text-cyan-800 text-xs font-semibold cursor-pointer transition-colors"
                     >
                         <div className="flex items-center gap-2.5">
-                            <i className="bi bi-journal-text text-base text-cyan-600" aria-hidden="true" />
+                            <i className="bi bi-clock-history text-base text-cyan-600" aria-hidden="true" />
                             <div className="text-left">
-                                <div className="font-bold">Notes &amp; Docs</div>
-                                <div className="text-[11px] text-cyan-600/80">Jump to SOAP notes &amp; attachments</div>
+                                <div className="font-bold">History</div>
+                                <div className="text-[11px] text-cyan-600/80">View chronological history, SOAP notes &amp; attachments</div>
                             </div>
                         </div>
                         <i className="bi bi-chevron-right text-xs text-cyan-400" aria-hidden="true" />
@@ -426,7 +474,7 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
                     <button
                         type="button"
                         data-testid="btnCwMobileRevert"
-                        disabled={isReadOnly || isCompleted || (context === 'dcc' && !hasQueueTicket)}
+                        disabled={isReadOnly || isCompleted || (context === 'dcc' && !hasQueueTicket) || (context === 'patient_record' && !hasAssignedDoctor)}
                         onClick={() => {
                             setIsMobileMoreOpen(false);
                             onRevert();
@@ -438,7 +486,7 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
                             <div className="text-left">
                                 <div className="font-bold">{context === 'patient_record' ? 'Transfer Patient' : 'Revert to Queue'}</div>
                                 <div className="text-[11px] text-amber-600/80">
-                                    {context === 'patient_record' ? 'Transfer patient to another doctor' : 'Return patient to waiting queue'}
+                                    {context === 'patient_record' ? (hasAssignedDoctor ? 'Transfer patient to another doctor' : 'No assigned doctor to transfer') : 'Return patient to waiting queue'}
                                 </div>
                             </div>
                         </div>
@@ -456,11 +504,11 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
                         className="w-full flex items-center justify-between px-3.5 py-3 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-800 text-xs font-semibold disabled:opacity-40 cursor-pointer transition-colors"
                     >
                         <div className="flex items-center gap-2.5">
-                            <i className="bi bi-person-x text-base text-rose-600" aria-hidden="true" />
+                            <i className={`bi ${context === 'patient_record' ? (hasAssignedDoctor ? 'bi-person-x' : 'bi-person-plus') : 'bi-person-x'} text-base text-rose-600`} aria-hidden="true" />
                             <div className="text-left">
-                                <div className="font-bold">{context === 'patient_record' ? 'Release Patient' : 'Mark as No Show'}</div>
+                                <div className="font-bold">{context === 'patient_record' ? (hasAssignedDoctor ? 'Release Patient' : 'Assign Doctor') : 'Mark as No Show'}</div>
                                 <div className="text-[11px] text-rose-600/80">
-                                    {context === 'patient_record' ? 'Release patient from attending practitioner' : 'Release ticket / mark as no-show'}
+                                    {context === 'patient_record' ? (hasAssignedDoctor ? 'Release patient from attending practitioner' : 'Assign a doctor to this patient') : 'Release ticket / mark as no-show'}
                                 </div>
                             </div>
                         </div>

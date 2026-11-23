@@ -258,4 +258,68 @@ describe('DENTRA V2 — Unified Clinical Workspace Architecture Tests', () => {
             expect(bal).toBe(1500);
         });
     });
+
+    describe('ClinicalActionToolbar Patient Record Parity', () => {
+        it('renders toolbar with patient_record context, custom testId, and patient-specific actions', () => {
+            const onAddRow = vi.fn();
+            const onSave = vi.fn();
+            const onAppt = vi.fn();
+            const onEdit = vi.fn();
+            const onTransfer = vi.fn();
+            const onRelease = vi.fn();
+
+            render(
+                <ClinicalActionToolbar
+                    context="patient_record"
+                    id="patientWorkspaceStickyToolbar"
+                    testId="patient-workspace-sticky-toolbar"
+                    onAddRow={onAddRow}
+                    onSave={onSave}
+                    onAppointment={onAppt}
+                    onEdit={onEdit}
+                    onRevert={onTransfer}
+                    onNoShow={onRelease}
+                    hasAssignedDoctor={true}
+                    hasUnsavedChanges={false}
+                />
+            );
+
+            // 1. Correct patient workspace toolbar testId and id
+            const toolbar = screen.getByTestId('patient-workspace-sticky-toolbar');
+            expect(toolbar).toBeInTheDocument();
+            expect(toolbar.id).toBe('patientWorkspaceStickyToolbar');
+
+            // 2. Primary buttons on mobile dock
+            expect(screen.getByTestId('btnCwAddRow')).toBeInTheDocument();
+            expect(screen.getByTestId('btnCwSaveNotes')).toBeInTheDocument();
+            expect(screen.getByTestId('btnCwAppointment')).toBeInTheDocument();
+            expect(screen.getByTestId('btnCwMobileMore')).toBeInTheDocument();
+
+            // 3. Open More BottomSheet on mobile
+            fireEvent.click(screen.getByTestId('btnCwMobileMore'));
+            expect(screen.getByTestId('cw-mobile-actions-sheet')).toBeInTheDocument();
+
+            // 4. Verify patient-specific options in bottom sheet: Edit, Transfer, Release
+            const editBtn = screen.getByTestId('dock-btn-mobile-edit');
+            expect(editBtn).toBeInTheDocument();
+            fireEvent.click(editBtn);
+            expect(onEdit).toHaveBeenCalledTimes(1);
+
+            // Re-open sheet to test Transfer
+            fireEvent.click(screen.getByTestId('btnCwMobileMore'));
+            const transferBtn = screen.getByTestId('btnCwMobileRevert');
+            expect(transferBtn).toBeInTheDocument();
+            expect(transferBtn).toHaveTextContent('Transfer Patient');
+            fireEvent.click(transferBtn);
+            expect(onTransfer).toHaveBeenCalledTimes(1);
+
+            // Re-open sheet to test Release
+            fireEvent.click(screen.getByTestId('btnCwMobileMore'));
+            const releaseBtn = screen.getByTestId('btnCwMobileNoShow');
+            expect(releaseBtn).toBeInTheDocument();
+            expect(releaseBtn).toHaveTextContent('Release Patient');
+            fireEvent.click(releaseBtn);
+            expect(onRelease).toHaveBeenCalledTimes(1);
+        });
+    });
 });
