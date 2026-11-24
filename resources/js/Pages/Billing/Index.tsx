@@ -457,8 +457,8 @@ export default function BillingIndex({
 
   const getMobileInvoiceActions = (inv: InvoiceRecord): RowAction[] => {
     const isVoid = inv.invoice_status === 'void';
-    const canEmail = allowSendReceipt && inv.patient_email && !isVoid;
-    const canVoid = allowVoidInvoice && !isVoid;
+    const canEmail = Boolean(allowSendReceipt && inv.patient_email && !isVoid);
+    const canVoid = Boolean(allowVoidInvoice && !isVoid);
 
     return [
       ...(canEmail

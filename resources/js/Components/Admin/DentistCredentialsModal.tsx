@@ -87,7 +87,7 @@ export const DentistCredentialsModal: React.FC<DentistCredentialsModalProps> = (
         <Modal
             isOpen={Boolean(dentist)}
             onClose={onClose}
-            title="Doctor Credentials & PRC Verification"
+            title="Doctor Credentials"
             subtitle={dentist?.name}
             size="md"
             testId="dentist-credentials-modal"

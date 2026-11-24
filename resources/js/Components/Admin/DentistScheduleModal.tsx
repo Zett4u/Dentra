@@ -98,7 +98,7 @@ export const DentistScheduleModal: React.FC<DentistScheduleModalProps> = ({
                 dentist
                     ? isDoctor
                         ? `Doctor Weekly Working Hours · ${dentist.name}`
-                        : `Workforce Shift Hours · ${dentist.name}`
+                        : dentist.name
                     : 'Branch Weekly Working Hours'
             }
             subtitle={

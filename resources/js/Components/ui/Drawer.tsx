@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { X } from 'lucide-react';
 import { Button } from './Button';
 
 export interface DrawerProps {
@@ -64,14 +65,14 @@ export const Drawer: React.FC<DrawerProps> = ({
                                 <p className="mt-0.5 text-xs text-slate-600">{subtitle}</p>
                             )}
                         </div>
-                        <Button
-                            variant="ghost"
-                            size="sm"
+                        <button
+                            type="button"
                             onClick={onClose}
                             aria-label="Close drawer"
+                            className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer"
                         >
-                            Close
-                        </Button>
+                            <X className="h-5 w-5" />
+                        </button>
                     </div>
                     <div className="flex-1 overflow-y-auto px-6 py-5">{children}</div>
                     {footer && (

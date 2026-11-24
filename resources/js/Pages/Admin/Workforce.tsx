@@ -2,7 +2,19 @@ import { useCallback, useMemo, useState } from 'react';
 import { Head, Link, router } from '@inertiajs/react';
 import axios from 'axios';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
-import { PageContainer, MobileRecordCard } from '@/Components/framework';
+import {
+    PageContainer,
+    MobileFilterSheet,
+} from '@/Components/framework';
+import { useIsMobile } from '@/hooks/useIsMobile';
+import {
+    WorkforceStaffCard,
+    CredentialReviewCard,
+    MobileShiftScheduleCard,
+    WorkforceInvitationCard,
+    WorkforceMatrixInspectorCard,
+    WorkforceRoleCapabilityCard,
+} from '@/Components/Workforce';
 import { ConfirmDialog } from '@/Components/ui/ConfirmDialog';
 import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
 import { Modal } from '@/Components/ui/Modal';
@@ -114,6 +126,7 @@ export default function AdminWorkforce({
     const canManageTeam = Boolean((adminPermissions?.can_manage_team ?? true) && !isReadOnly);
     const canVerifyDoctors = Boolean((adminPermissions?.can_verify_doctors ?? false) && !isReadOnly);
     const canManageSchedules = Boolean((adminPermissions?.can_manage_schedules ?? true) && !isReadOnly);
+    const isMobile = useIsMobile(768);
 
     const [activeTab, setActiveTab] = useState<WorkforceTab>(initialTab);
     const [actionMessage, setActionMessage] = useState<string | null>(null);
@@ -121,6 +134,7 @@ export default function AdminWorkforce({
 
     // Modal & Drawer State
     const [showInviteModal, setShowInviteModal] = useState(false);
+    const [showStaffFilters, setShowStaffFilters] = useState(false);
     const [selectedMember, setSelectedMember] = useState<FoundationMember | null>(null);
     const [editingDentist, setEditingDentist] = useState<FoundationDentist | null>(null);
     const [schedulingSubject, setSchedulingSubject] = useState<SchedulableSubject | null>(null);
@@ -139,6 +153,14 @@ export default function AdminWorkforce({
     const [directoryBranchFilter, setDirectoryBranchFilter] = useState('all');
     const [directoryPage, setDirectoryPage] = useState(1);
     const [directoryPageSize, setDirectoryPageSize] = useState(10);
+
+    const activeStaffFilterCount = useMemo(() => {
+        let count = 0;
+        if (directoryRoleFilter !== 'all') count++;
+        if (directoryStatusFilter !== 'all') count++;
+        if (directoryBranchFilter !== 'all') count++;
+        return count;
+    }, [directoryRoleFilter, directoryStatusFilter, directoryBranchFilter]);
 
     // Tab 2: Doctors & Verification Search & Filters
     const [doctorSearch, setDoctorSearch] = useState('');
@@ -976,7 +998,7 @@ export default function AdminWorkforce({
                                         }`}
                                 >
                                     <UserCheck className="h-3.5 w-3.5" />
-                                    <span>Branch Matrix</span>
+                                    <span>Matrix</span>
                                 </button>
                                 <button
                                     type="button"
@@ -1030,134 +1052,270 @@ export default function AdminWorkforce({
                 {/* TAB 1: STAFF DIRECTORY */}
                 {activeTab === 'directory' && (
                     <div className="space-y-4" data-testid="section-staff-directory">
-                        <TableToolbar
-                            search={{
-                                value: directorySearch,
-                                onChange: setDirectorySearch,
-                                placeholder: 'Search employees by name, email, or workforce code...',
-                            }}
-                            filters={[
-                                {
-                                    key: 'role',
-                                    label: 'Role',
-                                    value: directoryRoleFilter,
-                                    options: [
-                                        { value: 'all', label: 'All Roles' },
-                                        { value: 'doctor', label: 'Doctor / Dentist' },
-                                        { value: 'staff', label: 'Receptionist' },
-                                        { value: 'admin', label: 'Clinic Administrator' },
-                                        { value: 'branch_admin', label: 'Branch Manager' },
-                                        { value: 'org_owner', label: 'Clinic Owner' },
-                                    ],
-                                    onChange: setDirectoryRoleFilter,
-                                },
-                                {
-                                    key: 'status',
-                                    label: 'Status',
-                                    value: directoryStatusFilter,
-                                    options: [
-                                        { value: 'all', label: 'All Statuses' },
-                                        { value: 'active', label: 'Active' },
-                                        { value: 'suspended', label: 'Suspended' },
-                                    ],
-                                    onChange: setDirectoryStatusFilter,
-                                },
-                                ...(branches.length > 1
-                                    ? [
-                                        {
-                                            key: 'branch',
-                                            label: 'Branch',
-                                            value: directoryBranchFilter,
-                                            options: [
-                                                { value: 'all', label: 'All Branches' },
-                                                ...branches.map((b) => ({ value: String(b.id), label: b.name })),
-                                            ],
-                                            onChange: setDirectoryBranchFilter,
-                                        },
-                                    ]
-                                    : []),
-                            ]}
-                            onResetFilters={() => {
-                                setDirectorySearch('');
-                                setDirectoryRoleFilter('all');
-                                setDirectoryStatusFilter('all');
-                                setDirectoryBranchFilter('all');
-                            }}
-                        />
+                        {!isMobile ? (
+                            <TableToolbar
+                                search={{
+                                    value: directorySearch,
+                                    onChange: setDirectorySearch,
+                                    placeholder: 'Search employees by name, email, or workforce code...',
+                                }}
+                                filters={[
+                                    {
+                                        key: 'role',
+                                        label: 'Role',
+                                        value: directoryRoleFilter,
+                                        options: [
+                                            { value: 'all', label: 'All Roles' },
+                                            { value: 'doctor', label: 'Doctor / Dentist' },
+                                            { value: 'staff', label: 'Receptionist' },
+                                            { value: 'admin', label: 'Clinic Administrator' },
+                                            { value: 'branch_admin', label: 'Branch Manager' },
+                                            { value: 'org_owner', label: 'Clinic Owner' },
+                                        ],
+                                        onChange: setDirectoryRoleFilter,
+                                    },
+                                    {
+                                        key: 'status',
+                                        label: 'Status',
+                                        value: directoryStatusFilter,
+                                        options: [
+                                            { value: 'all', label: 'All Statuses' },
+                                            { value: 'active', label: 'Active' },
+                                            { value: 'suspended', label: 'Suspended' },
+                                        ],
+                                        onChange: setDirectoryStatusFilter,
+                                    },
+                                    ...(branches.length > 1
+                                        ? [
+                                            {
+                                                key: 'branch',
+                                                label: 'Branch',
+                                                value: directoryBranchFilter,
+                                                options: [
+                                                    { value: 'all', label: 'All Branches' },
+                                                    ...branches.map((b) => ({ value: String(b.id), label: b.name })),
+                                                ],
+                                                onChange: setDirectoryBranchFilter,
+                                            },
+                                        ]
+                                        : []),
+                                ]}
+                                onResetFilters={() => {
+                                    setDirectorySearch('');
+                                    setDirectoryRoleFilter('all');
+                                    setDirectoryStatusFilter('all');
+                                    setDirectoryBranchFilter('all');
+                                }}
+                            />
+                        ) : (
+                            <div className="space-y-2">
+                                {/* Full-width Search */}
+                                <div className="relative w-full">
+                                    <i className="bi bi-search absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm" />
+                                    <input
+                                        type="text"
+                                        data-testid="workforce-search-input-mobile"
+                                        value={directorySearch}
+                                        onChange={(e) => {
+                                            setDirectorySearch(e.target.value);
+                                            setDirectoryPage(1);
+                                        }}
+                                        placeholder="Search employees by name, email, or code..."
+                                        className="w-full pl-9 pr-9 py-2.5 bg-white border border-slate-200/90 rounded-xl text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#122a50]"
+                                    />
+                                    {directorySearch && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setDirectorySearch('')}
+                                            className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1"
+                                        >
+                                            <i className="bi bi-x-circle-fill text-xs" />
+                                        </button>
+                                    )}
+                                </div>
 
-                        <DataTable
-                            caption="Staff Directory"
-                            testId="staff-directory-table"
-                            columns={memberColumns}
-                            data={paginatedMembers}
-                            getRowKey={(m) => String(m.user_id)}
-                            mobileCard={(m) => {
-                                const branchIds = m.assigned_branch_ids ?? [];
-                                const assignedNames = branchIds.map((id) => branchNameById.get(id)).filter(Boolean);
-                                const branchLabel = assignedNames.length > 0 ? assignedNames.join(', ') : 'All Branches (Global)';
+                                {/* Mobile Filter Controls */}
+                                <div className="grid grid-cols-2 gap-2">
+                                    <button
+                                        type="button"
+                                        data-testid="btn-open-staff-filters"
+                                        onClick={() => setShowStaffFilters(true)}
+                                        className={`min-h-[42px] px-3 py-2 rounded-xl border text-xs font-bold inline-flex items-center justify-center gap-2 transition cursor-pointer ${activeStaffFilterCount > 0
+                                            ? 'bg-[#122a50] text-white border-[#122a50]'
+                                            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                                            }`}
+                                    >
+                                        <i className="bi bi-sliders text-xs" />
+                                        <span>Filters {activeStaffFilterCount > 0 ? `(${activeStaffFilterCount})` : ''}</span>
+                                    </button>
+                                    {activeStaffFilterCount > 0 ? (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setDirectoryRoleFilter('all');
+                                                setDirectoryStatusFilter('all');
+                                                setDirectoryBranchFilter('all');
+                                            }}
+                                            className="min-h-[42px] px-3 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold transition cursor-pointer"
+                                        >
+                                            Reset Filters
+                                        </button>
+                                    ) : (
+                                        <div className="flex items-center justify-center text-xs font-semibold text-slate-500 bg-slate-50 border border-slate-200/70 rounded-xl">
+                                            {filteredMembers.length} Staff Members
+                                        </div>
+                                    )}
+                                </div>
 
-                                return (
-                                    <MobileRecordCard
-                                        testId={`workforce-mobile-card-${m.user_id}`}
-                                        title={
-                                            <div className="flex items-center gap-1.5">
-                                                <span>{m.name}</span>
-                                                {m.tenant_role === 'org_owner' && (
-                                                    <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
-                                                        Owner
-                                                    </span>
-                                                )}
-                                            </div>
-                                        }
-                                        subtitle={
-                                            <div className="font-mono text-slate-500">
-                                                {m.workforce_code ? `#${m.workforce_code} • ` : ''}{m.email}
-                                            </div>
-                                        }
-                                        badge={
-                                            <StatusBadge
-                                                size="sm"
-                                                tone={m.status === 'active' ? 'success' : m.status === 'invited' ? 'info' : 'neutral'}
-                                            >
-                                                {m.status.toUpperCase()}
-                                            </StatusBadge>
-                                        }
-                                        fields={[
-                                            { label: 'Role', value: formatRoleLabel(m.tenant_role) },
-                                            { label: 'Category', value: m.staff_category ? m.staff_category.replace('_', ' ') : 'Staff' },
-                                            { label: 'Branches', value: branchLabel, className: 'col-span-2' },
-                                        ]}
-                                        actions={
-                                            <div className="flex items-center gap-2">
+                                {/* Mobile Filter Sheet */}
+                                <MobileFilterSheet
+                                    title="Filter Staff Directory"
+                                    subtitle="Filter by role, account status, and branch assignment"
+                                    activeFilterCount={activeStaffFilterCount}
+                                    isOpen={showStaffFilters}
+                                    onClose={() => setShowStaffFilters(false)}
+                                    onReset={() => {
+                                        setDirectoryRoleFilter('all');
+                                        setDirectoryStatusFilter('all');
+                                        setDirectoryBranchFilter('all');
+                                    }}
+                                    onApply={() => setShowStaffFilters(false)}
+                                >
+                                    <div className="space-y-1.5">
+                                        <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
+                                            Employee Role
+                                        </label>
+                                        <div className="grid grid-cols-2 gap-1.5">
+                                            {[
+                                                { id: 'all', label: 'All Roles' },
+                                                { id: 'doctor', label: 'Doctor / Dentist' },
+                                                { id: 'staff', label: 'Receptionist' },
+                                                { id: 'admin', label: 'Clinic Admin' },
+                                                { id: 'branch_admin', label: 'Branch Manager' },
+                                                { id: 'org_owner', label: 'Clinic Owner' },
+                                            ].map((r) => (
+                                                <button
+                                                    key={r.id}
+                                                    type="button"
+                                                    onClick={() => setDirectoryRoleFilter(r.id)}
+                                                    className={`py-2 px-2.5 text-xs font-bold rounded-xl text-center border transition cursor-pointer ${directoryRoleFilter === r.id
+                                                        ? 'bg-[#122a50] text-white border-[#122a50] shadow-xs'
+                                                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                                                        }`}
+                                                >
+                                                    {r.label}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+
+                                    <div className="space-y-1.5 pt-2 border-t border-slate-100">
+                                        <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
+                                            Account Status
+                                        </label>
+                                        <div className="grid grid-cols-3 gap-1.5">
+                                            {[
+                                                { id: 'all', label: 'All' },
+                                                { id: 'active', label: 'Active' },
+                                                { id: 'suspended', label: 'Suspended' },
+                                            ].map((s) => (
+                                                <button
+                                                    key={s.id}
+                                                    type="button"
+                                                    onClick={() => setDirectoryStatusFilter(s.id)}
+                                                    className={`py-2 px-2 text-xs font-bold rounded-xl text-center border transition cursor-pointer ${directoryStatusFilter === s.id
+                                                        ? 'bg-[#122a50] text-white border-[#122a50] shadow-xs'
+                                                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                                                        }`}
+                                                >
+                                                    {s.label}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+
+                                    {branches.length > 1 && (
+                                        <div className="space-y-1.5 pt-2 border-t border-slate-100">
+                                            <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
+                                                Branch Assignment
+                                            </label>
+                                            <div className="space-y-1">
                                                 <button
                                                     type="button"
-                                                    data-testid={`btn-view-member-${m.user_id}`}
-                                                    onClick={() => setSelectedMember(m)}
-                                                    className="px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 min-h-[38px] cursor-pointer"
+                                                    onClick={() => setDirectoryBranchFilter('all')}
+                                                    className={`w-full py-2 px-3 text-xs font-bold rounded-xl text-left border transition cursor-pointer ${directoryBranchFilter === 'all'
+                                                        ? 'bg-[#122a50] text-white border-[#122a50]'
+                                                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                                                        }`}
                                                 >
-                                                    View Profile
+                                                    All Branches (Global)
                                                 </button>
-                                                {!isReadOnly && (
+                                                {branches.map((b) => (
                                                     <button
+                                                        key={b.id}
                                                         type="button"
-                                                        data-testid={`btn-edit-member-${m.user_id}`}
-                                                        onClick={() => setSelectedMember(m)}
-                                                        className="px-3 py-1.5 rounded-lg text-xs font-bold bg-[#122a50] hover:bg-[#1a3a6c] text-white min-h-[38px] cursor-pointer"
+                                                        onClick={() => setDirectoryBranchFilter(String(b.id))}
+                                                        className={`w-full py-2 px-3 text-xs font-bold rounded-xl text-left border transition cursor-pointer ${directoryBranchFilter === String(b.id)
+                                                            ? 'bg-[#122a50] text-white border-[#122a50]'
+                                                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                                                            }`}
                                                     >
-                                                        Edit
+                                                        {b.name}
                                                     </button>
-                                                )}
+                                                ))}
                                             </div>
-                                        }
-                                    />
-                                );
-                            }}
-                            emptyState={{
-                                title: 'No workforce members found',
-                                description: 'Try adjusting your search or filter criteria.',
-                                icon: 'bi-people',
-                            }}
-                        />
+                                        </div>
+                                    )}
+                                </MobileFilterSheet>
+                            </div>
+                        )}
+
+                        {/* Content: Desktop DataTable vs Mobile Staff Cards */}
+                        {!isMobile ? (
+                            <DataTable
+                                caption="Staff Directory"
+                                testId="staff-directory-table"
+                                columns={memberColumns}
+                                data={paginatedMembers}
+                                getRowKey={(m) => String(m.user_id)}
+                                emptyState={{
+                                    title: 'No workforce members found',
+                                    description: 'Try adjusting your search or filter criteria.',
+                                    icon: 'bi-people',
+                                }}
+                            />
+                        ) : (
+                            <div className="space-y-3">
+                                {paginatedMembers.length > 0 ? (
+                                    paginatedMembers.map((m) => (
+                                        <WorkforceStaffCard
+                                            key={m.user_id}
+                                            member={m}
+                                            branchNameById={branchNameById}
+                                            canManageTeam={canManageTeam}
+                                            canManageSchedules={canManageSchedules}
+                                            isReadOnly={isReadOnly}
+                                            isDoctor={m.tenant_role === 'doctor'}
+                                            onViewProfile={() => setSelectedMember(m)}
+                                            onEditProfile={() => setSelectedMember(m)}
+                                            onConfigureSchedule={() => setSchedulingSubject(m)}
+                                            onDoctorCredentials={() => {
+                                                const doc = dentists.find((d) => d.user_id === m.user_id);
+                                                if (doc) setEditingDentist(doc);
+                                            }}
+                                            onSuspend={handleSuspendMember}
+                                            onRestore={handleRestoreMember}
+                                        />
+                                    ))
+                                ) : (
+                                    <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center space-y-2">
+                                        <i className="bi bi-people text-3xl text-slate-300 block" />
+                                        <h4 className="font-bold text-slate-800 text-sm">No workforce members found</h4>
+                                        <p className="text-xs text-slate-500">Try adjusting your search or filter criteria.</p>
+                                    </div>
+                                )}
+                            </div>
+                        )}
 
                         {filteredMembers.length > directoryPageSize && (
                             <TablePagination
@@ -1177,82 +1335,131 @@ export default function AdminWorkforce({
                 {/* TAB 2: DOCTOR PROFILES & VERIFICATION */}
                 {activeTab === 'doctors' && (
                     <div className="space-y-4" data-testid="section-doctor-verification">
-                        <TableToolbar
-                            search={{
-                                value: doctorSearch,
-                                onChange: setDoctorSearch,
-                                placeholder: 'Search doctors by name, license number, or specialization...',
-                            }}
-                            filters={[
-                                {
-                                    key: 'standing',
-                                    label: 'Verification Standing',
-                                    value: doctorStandingFilter,
-                                    options: [
-                                        { value: 'all', label: 'All Standings' },
-                                        { value: 'verified', label: 'Verified PRC' },
-                                        { value: 'pending', label: 'Pending Review' },
-                                        { value: 'rejected', label: 'Rejected' },
-                                        { value: 'invited', label: 'Invited' },
-                                    ],
-                                    onChange: setDoctorStandingFilter,
-                                },
-                            ]}
-                            onResetFilters={() => {
-                                setDoctorSearch('');
-                                setDoctorStandingFilter('all');
-                            }}
-                        />
-
-                        <DataTable
-                            caption="Doctor Professional Profiles & PRC Verification"
-                            testId="doctors-verification-table"
-                            columns={doctorColumns}
-                            data={filteredDentists}
-                            getRowKey={(d) => String(d.id)}
-                            mobileCard={(d) => (
-                                <MobileRecordCard
-                                    testId={`doctor-mobile-card-${d.id}`}
-                                    title={`Dr. ${d.name}`}
-                                    subtitle={`PRC License: ${d.license_number ?? 'Pending'}`}
-                                    badge={
-                                        <StatusBadge
-                                            size="sm"
-                                            tone={
-                                                d.verification_status === 'verified'
-                                                    ? 'success'
-                                                    : d.verification_status === 'unverified' || d.verification_status === 'invited'
-                                                      ? 'warning'
-                                                      : 'danger'
-                                            }
+                        {!isMobile ? (
+                            <TableToolbar
+                                search={{
+                                    value: doctorSearch,
+                                    onChange: setDoctorSearch,
+                                    placeholder: 'Search doctors by name, license number, or specialization...',
+                                }}
+                                filters={[
+                                    {
+                                        key: 'standing',
+                                        label: 'Verification Standing',
+                                        value: doctorStandingFilter,
+                                        options: [
+                                            { value: 'all', label: 'All Standings' },
+                                            { value: 'verified', label: 'Verified PRC' },
+                                            { value: 'pending', label: 'Pending Review' },
+                                            { value: 'rejected', label: 'Rejected' },
+                                            { value: 'invited', label: 'Invited' },
+                                        ],
+                                        onChange: setDoctorStandingFilter,
+                                    },
+                                ]}
+                                onResetFilters={() => {
+                                    setDoctorSearch('');
+                                    setDoctorStandingFilter('all');
+                                }}
+                            />
+                        ) : (
+                            <div className="space-y-2.5">
+                                {/* Full-width Search */}
+                                <div className="relative w-full">
+                                    <i className="bi bi-search absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm" />
+                                    <input
+                                        type="text"
+                                        data-testid="doctor-search-input-mobile"
+                                        value={doctorSearch}
+                                        onChange={(e) => setDoctorSearch(e.target.value)}
+                                        placeholder="Search doctors by name, license, specialization..."
+                                        className="w-full pl-9 pr-9 py-2.5 bg-white border border-slate-200/90 rounded-xl text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#122a50]"
+                                    />
+                                    {doctorSearch && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setDoctorSearch('')}
+                                            className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1"
                                         >
-                                            {d.verification_status.toUpperCase()}
-                                        </StatusBadge>
-                                    }
-                                    fields={[
-                                        { label: 'Specialization', value: d.specialization ?? 'General Dentistry' },
-                                        { label: 'Chair', value: d.chair_assignment ?? 'General' },
-                                        { label: 'Status', value: d.is_verified ? 'PRC Verified' : 'Unverified' },
-                                    ]}
-                                    actions={
-                                        !isReadOnly ? (
+                                            <i className="bi bi-x-circle-fill text-xs" />
+                                        </button>
+                                    )}
+                                </div>
+
+                                {/* Segmented Standing Filter Track */}
+                                <div className="w-full overflow-x-auto no-scrollbar scroll-smooth overscroll-x-contain py-1">
+                                    <div className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-xl w-max">
+                                        {[
+                                            { id: 'all', label: 'All', count: dentists.length },
+                                            { id: 'verified', label: 'Verified PRC', count: dentists.filter((d) => d.is_verified).length },
+                                            { id: 'pending', label: 'Pending Review', count: dentists.filter((d) => !d.is_verified && d.verification_status !== 'rejected' && d.verification_status !== 'invited').length },
+                                            { id: 'rejected', label: 'Rejected', count: dentists.filter((d) => d.verification_status === 'rejected').length },
+                                            { id: 'invited', label: 'Invited', count: dentists.filter((d) => d.verification_status === 'invited').length },
+                                        ].map((item) => (
                                             <button
+                                                key={item.id}
                                                 type="button"
-                                                onClick={() => setEditingDentist(d)}
-                                                className="px-3 py-1.5 rounded-lg text-xs font-bold bg-[#122a50] text-white min-h-[38px] cursor-pointer"
+                                                onClick={() => setDoctorStandingFilter(item.id)}
+                                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer select-none whitespace-nowrap ${doctorStandingFilter === item.id
+                                                    ? 'bg-[#122a50] text-white shadow-xs'
+                                                    : 'text-slate-600 hover:bg-white/60'
+                                                    }`}
                                             >
-                                                Review Standing
+                                                <span>{item.label}</span>
+                                                <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${doctorStandingFilter === item.id ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'
+                                                    }`}>
+                                                    {item.count}
+                                                </span>
                                             </button>
-                                        ) : undefined
-                                    }
-                                />
-                            )}
-                            emptyState={{
-                                title: 'No doctors found',
-                                description: 'Try adjusting your search or filter criteria.',
-                                icon: 'bi-patch-check',
-                            }}
-                        />
+                                        ))}
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+
+                        {!isMobile ? (
+                            <DataTable
+                                caption="Doctor Professional Profiles & PRC Verification"
+                                testId="doctors-verification-table"
+                                columns={doctorColumns}
+                                data={filteredDentists}
+                                getRowKey={(d) => String(d.id)}
+                                emptyState={{
+                                    title: 'No doctors found',
+                                    description: 'Try adjusting your search or filter criteria.',
+                                    icon: 'bi-patch-check',
+                                }}
+                            />
+                        ) : (
+                            <div className="space-y-3">
+                                {filteredDentists.length > 0 ? (
+                                    filteredDentists.map((d) => (
+                                        <CredentialReviewCard
+                                            key={d.id}
+                                            dentist={d}
+                                            branchNameById={branchNameById}
+                                            canVerifyDoctors={canVerifyDoctors}
+                                            canManageSchedules={canManageSchedules}
+                                            isReadOnly={isReadOnly}
+                                            onReviewCredentials={setEditingDentist}
+                                            onVerify={handleVerifyDentist}
+                                            onReject={(doc) => {
+                                                setRejectingDentist(doc);
+                                                setRejectReason('');
+                                            }}
+                                            onRevoke={setConfirmRevokeDentist}
+                                            onConfigureSchedule={setSchedulingSubject}
+                                        />
+                                    ))
+                                ) : (
+                                    <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center space-y-2">
+                                        <i className="bi bi-patch-check text-3xl text-slate-300 block" />
+                                        <h4 className="font-bold text-slate-800 text-sm">No doctors found</h4>
+                                        <p className="text-xs text-slate-500">Try adjusting your search or verification standing filter.</p>
+                                    </div>
+                                )}
+                            </div>
+                        )}
                     </div>
                 )}
 
@@ -1260,321 +1467,419 @@ export default function AdminWorkforce({
                 {activeTab === 'schedules' && (
                     <div className="space-y-4" data-testid="section-workforce-schedules">
                         {scheduleSummary && (
-                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs text-xs">
-                                <div>
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3 bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-2xs text-xs">
+                                <div className="p-2 sm:p-0">
                                     <span className="block text-[10px] font-bold uppercase text-slate-400">Total Workforce</span>
-                                    <span className="text-lg font-bold text-slate-800">{members.length} Employees</span>
+                                    <span className="text-base sm:text-lg font-bold text-slate-800 tabular-nums">{members.length} Employees</span>
                                 </div>
-                                <div>
+                                <div className="p-2 sm:p-0">
                                     <span className="block text-[10px] font-bold uppercase text-slate-400">Doctors</span>
-                                    <span className="text-lg font-bold text-teal-700">{dentists.length} Clinicians</span>
+                                    <span className="text-base sm:text-lg font-bold text-teal-700 tabular-nums">{dentists.length} Clinicians</span>
                                 </div>
-                                <div>
+                                <div className="p-2 sm:p-0">
                                     <span className="block text-[10px] font-bold uppercase text-slate-400">Reception &amp; Staff</span>
-                                    <span className="text-lg font-bold text-blue-700">{members.length - dentists.length} Staff</span>
+                                    <span className="text-base sm:text-lg font-bold text-blue-700 tabular-nums">{members.length - dentists.length} Staff</span>
                                 </div>
-                                <div>
+                                <div className="p-2 sm:p-0">
                                     <span className="block text-[10px] font-bold uppercase text-slate-400">Active Branches</span>
-                                    <span className="text-lg font-bold text-slate-800">{branches.length} Locations</span>
+                                    <span className="text-base sm:text-lg font-bold text-slate-800 tabular-nums">{branches.length} Locations</span>
                                 </div>
                             </div>
                         )}
 
-                        <TableToolbar
-                            search={{
-                                value: scheduleSearch,
-                                onChange: setScheduleSearch,
-                                placeholder: 'Search workforce schedule by employee name or role...',
-                            }}
-                            filters={[
-                                {
-                                    key: 'role',
-                                    label: 'Workforce Role',
-                                    value: scheduleRoleFilter,
-                                    options: [
-                                        { value: 'all', label: 'All Workforce (Doctors & Receptionists)' },
-                                        { value: 'doctor', label: 'Doctors Only' },
-                                        { value: 'receptionist', label: 'Receptionists Only' },
-                                    ],
-                                    onChange: setScheduleRoleFilter,
-                                },
-                                ...(branches.length > 1
-                                    ? [
-                                        {
-                                            key: 'branch',
-                                            label: 'Branch Location',
-                                            value: scheduleBranchFilter,
-                                            options: [
-                                                { value: 'all', label: 'All Branch Locations' },
-                                                ...branches.map((b) => ({ value: String(b.id), label: b.name })),
-                                            ],
-                                            onChange: setScheduleBranchFilter,
-                                        },
-                                    ]
-                                    : []),
-                            ]}
-                            onResetFilters={() => {
-                                setScheduleSearch('');
-                                setScheduleRoleFilter('all');
-                                setScheduleBranchFilter('all');
-                            }}
-                        />
+                        {!isMobile ? (
+                            <TableToolbar
+                                search={{
+                                    value: scheduleSearch,
+                                    onChange: setScheduleSearch,
+                                    placeholder: 'Search workforce schedule by employee name or role...',
+                                }}
+                                filters={[
+                                    {
+                                        key: 'role',
+                                        label: 'Workforce Role',
+                                        value: scheduleRoleFilter,
+                                        options: [
+                                            { value: 'all', label: 'All Workforce (Doctors & Receptionists)' },
+                                            { value: 'doctor', label: 'Doctors Only' },
+                                            { value: 'receptionist', label: 'Receptionists Only' },
+                                        ],
+                                        onChange: setScheduleRoleFilter,
+                                    },
+                                    ...(branches.length > 1
+                                        ? [
+                                            {
+                                                key: 'branch',
+                                                label: 'Branch Location',
+                                                value: scheduleBranchFilter,
+                                                options: [
+                                                    { value: 'all', label: 'All Branch Locations' },
+                                                    ...branches.map((b) => ({ value: String(b.id), label: b.name })),
+                                                ],
+                                                onChange: setScheduleBranchFilter,
+                                            },
+                                        ]
+                                        : []),
+                                ]}
+                                onResetFilters={() => {
+                                    setScheduleSearch('');
+                                    setScheduleRoleFilter('all');
+                                    setScheduleBranchFilter('all');
+                                }}
+                            />
+                        ) : (
+                            <div className="space-y-2.5">
+                                <div className="relative w-full">
+                                    <i className="bi bi-search absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm" />
+                                    <input
+                                        type="text"
+                                        data-testid="schedule-search-input-mobile"
+                                        value={scheduleSearch}
+                                        onChange={(e) => setScheduleSearch(e.target.value)}
+                                        placeholder="Search employee schedule by name or role..."
+                                        className="w-full pl-9 pr-9 py-2.5 bg-white border border-slate-200/90 rounded-xl text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#122a50]"
+                                    />
+                                    {scheduleSearch && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setScheduleSearch('')}
+                                            className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1"
+                                        >
+                                            <i className="bi bi-x-circle-fill text-xs" />
+                                        </button>
+                                    )}
+                                </div>
 
-                        <DataTable
-                            caption="Unified Workforce Shift & Working Schedules"
-                            testId="workforce-schedules-table"
-                            columns={scheduleColumns}
-                            data={filteredScheduleSubjects}
-                            getRowKey={(m) => String(m.user_id)}
-                            mobileCard={(m) => (
-                                <MobileRecordCard
-                                    testId={`schedule-mobile-card-${m.user_id}`}
-                                    title={m.name}
-                                    subtitle={`${formatRoleLabel(m.tenant_role)} • ${m.email}`}
-                                    badge={
-                                        <StatusBadge size="sm" tone={m.status === 'active' ? 'success' : 'neutral'}>
-                                            {m.status.toUpperCase()}
-                                        </StatusBadge>
-                                    }
-                                    fields={[
-                                        { label: 'Category', value: m.staff_category ? m.staff_category.replace('_', ' ') : 'Staff' },
-                                        { label: 'Assigned Branches', value: `${(m.assigned_branch_ids ?? []).length} facilities` },
-                                    ]}
-                                    actions={
-                                        !isReadOnly ? (
+                                <div className="w-full overflow-x-auto no-scrollbar scroll-smooth overscroll-x-contain py-1">
+                                    <div className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-xl w-max">
+                                        {[
+                                            { id: 'all', label: 'All Workforce' },
+                                            { id: 'doctor', label: 'Doctors Only' },
+                                            { id: 'receptionist', label: 'Receptionists Only' },
+                                        ].map((item) => (
                                             <button
+                                                key={item.id}
                                                 type="button"
-                                                onClick={() => setSchedulingSubject(m)}
-                                                className="px-3 py-1.5 rounded-lg text-xs font-bold bg-[#122a50] text-white min-h-[38px] cursor-pointer"
+                                                onClick={() => setScheduleRoleFilter(item.id)}
+                                                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer select-none whitespace-nowrap ${scheduleRoleFilter === item.id
+                                                    ? 'bg-[#122a50] text-white shadow-xs'
+                                                    : 'text-slate-600 hover:bg-white/60'
+                                                    }`}
                                             >
-                                                Manage Schedule
+                                                {item.label}
                                             </button>
-                                        ) : undefined
-                                    }
-                                />
-                            )}
-                            emptyState={{
-                                title: 'No employee schedules found',
-                                description: 'Try adjusting your search or filter criteria.',
-                                icon: 'bi-calendar-week',
-                            }}
-                        />
+                                        ))}
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+
+                        {!isMobile ? (
+                            <DataTable
+                                caption="Unified Workforce Shift & Working Schedules"
+                                testId="workforce-schedules-table"
+                                columns={scheduleColumns}
+                                data={filteredScheduleSubjects}
+                                getRowKey={(m) => String(m.user_id)}
+                                emptyState={{
+                                    title: 'No employee schedules found',
+                                    description: 'Try adjusting your search or filter criteria.',
+                                    icon: 'bi-calendar-week',
+                                }}
+                            />
+                        ) : (
+                            <div className="space-y-3">
+                                {filteredScheduleSubjects.length > 0 ? (
+                                    filteredScheduleSubjects.map((m) => (
+                                        <MobileShiftScheduleCard
+                                            key={m.user_id}
+                                            member={m}
+                                            branchNameById={branchNameById}
+                                            canManageSchedules={canManageSchedules}
+                                            onConfigureSchedule={setSchedulingSubject}
+                                        />
+                                    ))
+                                ) : (
+                                    <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center space-y-2">
+                                        <i className="bi bi-calendar-week text-3xl text-slate-300 block" />
+                                        <h4 className="font-bold text-slate-800 text-sm">No employee schedules found</h4>
+                                        <p className="text-xs text-slate-500">Try adjusting your search or role filter.</p>
+                                    </div>
+                                )}
+                            </div>
+                        )}
                     </div>
                 )}
 
                 {/* TAB 4: INVITATIONS QUEUE */}
                 {activeTab === 'invitations' && (
                     <div className="space-y-4" data-testid="section-invitations-queue">
-                        <TableToolbar
-                            search={{
-                                value: invitationSearch,
-                                onChange: setInvitationSearch,
-                                placeholder: 'Search pending invitations by email or name...',
-                            }}
-                            filters={[
-                                {
-                                    key: 'status',
-                                    label: 'Invitation Status',
-                                    value: invitationStatusFilter,
-                                    options: [
-                                        { value: 'all', label: 'All Statuses' },
-                                        { value: 'pending', label: 'Pending' },
-                                        { value: 'accepted', label: 'Accepted' },
-                                        { value: 'revoked', label: 'Revoked' },
-                                        { value: 'expired', label: 'Expired' },
-                                    ],
-                                    onChange: setInvitationStatusFilter,
-                                },
-                            ]}
-                            onResetFilters={() => {
-                                setInvitationSearch('');
-                                setInvitationStatusFilter('all');
-                            }}
-                        />
+                        {!isMobile ? (
+                            <TableToolbar
+                                search={{
+                                    value: invitationSearch,
+                                    onChange: setInvitationSearch,
+                                    placeholder: 'Search pending invitations by email or name...',
+                                }}
+                                filters={[
+                                    {
+                                        key: 'status',
+                                        label: 'Invitation Status',
+                                        value: invitationStatusFilter,
+                                        options: [
+                                            { value: 'all', label: 'All Statuses' },
+                                            { value: 'pending', label: 'Pending' },
+                                            { value: 'accepted', label: 'Accepted' },
+                                            { value: 'revoked', label: 'Revoked' },
+                                            { value: 'expired', label: 'Expired' },
+                                        ],
+                                        onChange: setInvitationStatusFilter,
+                                    },
+                                ]}
+                                onResetFilters={() => {
+                                    setInvitationSearch('');
+                                    setInvitationStatusFilter('all');
+                                }}
+                            />
+                        ) : (
+                            <div className="space-y-2.5">
+                                <div className="relative w-full">
+                                    <i className="bi bi-search absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm" />
+                                    <input
+                                        type="text"
+                                        data-testid="invitation-search-input-mobile"
+                                        value={invitationSearch}
+                                        onChange={(e) => setInvitationSearch(e.target.value)}
+                                        placeholder="Search pending invitations by email or name..."
+                                        className="w-full pl-9 pr-9 py-2.5 bg-white border border-slate-200/90 rounded-xl text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#122a50]"
+                                    />
+                                    {invitationSearch && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setInvitationSearch('')}
+                                            className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1"
+                                        >
+                                            <i className="bi bi-x-circle-fill text-xs" />
+                                        </button>
+                                    )}
+                                </div>
 
-                        <DataTable
-                            caption="Workforce Invitations Queue"
-                            testId="invitations-table"
-                            columns={[
-                                {
-                                    key: 'email',
-                                    header: 'Invited Recipient',
-                                    kind: 'text',
-                                    render: (inv) => (
-                                        <div>
-                                            <div className="font-bold text-slate-900">
-                                                {inv.first_name || inv.last_name ? `${inv.first_name ?? ''} ${inv.last_name ?? ''}`.trim() : inv.email}
-                                            </div>
-                                            <div className="text-[11px] text-slate-500 font-mono">{inv.email}</div>
-                                        </div>
-                                    ),
-                                },
-                                {
-                                    key: 'role',
-                                    header: 'Designated Role',
-                                    kind: 'text',
-                                    render: (inv) => (
-                                        <div>
-                                            <span className="font-semibold text-slate-800 text-xs">{formatRoleLabel(inv.role)}</span>
-                                            {inv.staff_category && (
-                                                <span className="block text-[11px] text-slate-500 capitalize">{inv.staff_category}</span>
-                                            )}
-                                        </div>
-                                    ),
-                                },
-                                {
-                                    key: 'branches',
-                                    header: 'Branch Assignment',
-                                    kind: 'text',
-                                    render: (inv) => (
-                                        <div className="flex flex-wrap gap-1">
-                                            {inv.branch_ids.map((id) => (
-                                                <span key={id} className="px-2 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-700">
-                                                    {branchNameById.get(id) ?? `#${id}`}
+                                <div className="w-full overflow-x-auto no-scrollbar scroll-smooth overscroll-x-contain py-1">
+                                    <div className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-xl w-max">
+                                        {[
+                                            { id: 'all', label: 'All', count: invitations.length },
+                                            { id: 'pending', label: 'Pending', count: invitations.filter((i) => i.status === 'pending').length },
+                                            { id: 'accepted', label: 'Accepted', count: invitations.filter((i) => i.status === 'accepted').length },
+                                            { id: 'revoked', label: 'Revoked', count: invitations.filter((i) => i.status === 'revoked').length },
+                                            { id: 'expired', label: 'Expired', count: invitations.filter((i) => i.status === 'expired').length },
+                                        ].map((item) => (
+                                            <button
+                                                key={item.id}
+                                                type="button"
+                                                onClick={() => setInvitationStatusFilter(item.id)}
+                                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer select-none whitespace-nowrap ${invitationStatusFilter === item.id
+                                                    ? 'bg-[#122a50] text-white shadow-xs'
+                                                    : 'text-slate-600 hover:bg-white/60'
+                                                    }`}
+                                            >
+                                                <span>{item.label}</span>
+                                                <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${invitationStatusFilter === item.id ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'
+                                                    }`}>
+                                                    {item.count}
                                                 </span>
-                                            ))}
-                                        </div>
-                                    ),
-                                },
-                                {
-                                    key: 'status',
-                                    header: 'Status',
-                                    kind: 'status',
-                                    render: (inv) => (
-                                        <StatusBadge tone={resolveInvitationStatusTone(inv.status)} dot size="sm">
-                                            {inv.status.charAt(0).toUpperCase() + inv.status.slice(1)}
-                                        </StatusBadge>
-                                    ),
-                                },
-                                {
-                                    key: 'actions',
-                                    header: 'Actions',
-                                    kind: 'actions',
-                                    align: 'right',
-                                    render: (inv) => (
-                                        <div className="flex items-center justify-end gap-1.5">
-                                            {inv.status === 'pending' && (
-                                                <>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => handleResendInvitation(inv.id)}
-                                                        disabled={busyInvId === inv.id || isReadOnly}
-                                                        className="px-2.5 py-1 text-xs font-semibold rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 transition"
-                                                    >
-                                                        Resend
-                                                    </button>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => setConfirmRevokeInv(inv)}
-                                                        disabled={busyInvId === inv.id || isReadOnly}
-                                                        className="px-2.5 py-1 text-xs font-semibold rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 transition"
-                                                    >
-                                                        Revoke
-                                                    </button>
-                                                </>
-                                            )}
-                                        </div>
-                                    ),
-                                },
-                            ]}
-                            data={filteredInvitations}
-                            getRowKey={(inv) => String(inv.id)}
-                            mobileCard={(inv) => (
-                                <MobileRecordCard
-                                    testId={`invitation-mobile-card-${inv.id}`}
-                                    title={inv.first_name || inv.last_name ? `${inv.first_name ?? ''} ${inv.last_name ?? ''}`.trim() : inv.email}
-                                    subtitle={inv.email}
-                                    badge={
-                                        <StatusBadge tone={resolveInvitationStatusTone(inv.status)} size="sm">
-                                            {inv.status.toUpperCase()}
-                                        </StatusBadge>
-                                    }
-                                    fields={[
-                                        { label: 'Role', value: formatRoleLabel(inv.role) },
-                                        { label: 'Expires', value: inv.expires_at ?? '7 days' },
-                                    ]}
-                                    actions={
-                                        inv.status === 'pending' && !isReadOnly ? (
-                                            <div className="flex items-center gap-1.5">
-                                                <button
-                                                    type="button"
-                                                    onClick={() => handleResendInvitation(inv.id)}
-                                                    disabled={busyInvId === inv.id}
-                                                    className="px-3 py-1.5 text-xs font-bold rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 min-h-[38px]"
-                                                >
-                                                    Resend
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setConfirmRevokeInv(inv)}
-                                                    disabled={busyInvId === inv.id}
-                                                    className="px-3 py-1.5 text-xs font-bold rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 min-h-[38px]"
-                                                >
-                                                    Revoke
-                                                </button>
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+
+                        {!isMobile ? (
+                            <DataTable
+                                caption="Workforce Invitations Queue"
+                                testId="invitations-table"
+                                columns={[
+                                    {
+                                        key: 'email',
+                                        header: 'Invited Recipient',
+                                        kind: 'text',
+                                        render: (inv) => (
+                                            <div>
+                                                <div className="font-bold text-slate-900">
+                                                    {inv.first_name || inv.last_name ? `${inv.first_name ?? ''} ${inv.last_name ?? ''}`.trim() : inv.email}
+                                                </div>
+                                                <div className="text-[11px] text-slate-500 font-mono">{inv.email}</div>
                                             </div>
-                                        ) : undefined
-                                    }
-                                />
-                            )}
-                            emptyState={{
-                                title: 'No invitations found',
-                                description: 'Try adjusting your search or filter criteria.',
-                                icon: 'bi-envelope',
-                            }}
-                        />
+                                        ),
+                                    },
+                                    {
+                                        key: 'role',
+                                        header: 'Designated Role',
+                                        kind: 'text',
+                                        render: (inv) => (
+                                            <div>
+                                                <span className="font-semibold text-slate-800 text-xs">{formatRoleLabel(inv.role)}</span>
+                                                {inv.staff_category && (
+                                                    <span className="block text-[11px] text-slate-500 capitalize">{inv.staff_category}</span>
+                                                )}
+                                            </div>
+                                        ),
+                                    },
+                                    {
+                                        key: 'branches',
+                                        header: 'Branch Assignment',
+                                        kind: 'text',
+                                        render: (inv) => (
+                                            <div className="flex flex-wrap gap-1">
+                                                {inv.branch_ids.map((id) => (
+                                                    <span key={id} className="px-2 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-700">
+                                                        {branchNameById.get(id) ?? `#${id}`}
+                                                    </span>
+                                                ))}
+                                            </div>
+                                        ),
+                                    },
+                                    {
+                                        key: 'status',
+                                        header: 'Status',
+                                        kind: 'status',
+                                        render: (inv) => (
+                                            <StatusBadge tone={resolveInvitationStatusTone(inv.status)} dot size="sm">
+                                                {inv.status.charAt(0).toUpperCase() + inv.status.slice(1)}
+                                            </StatusBadge>
+                                        ),
+                                    },
+                                    {
+                                        key: 'actions',
+                                        header: 'Actions',
+                                        kind: 'actions',
+                                        align: 'right',
+                                        render: (inv) => (
+                                            <div className="flex items-center justify-end gap-1.5">
+                                                {inv.status === 'pending' && (
+                                                    <>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleResendInvitation(inv.id)}
+                                                            disabled={busyInvId === inv.id || isReadOnly}
+                                                            className="px-2.5 py-1 text-xs font-semibold rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 transition"
+                                                        >
+                                                            Resend
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setConfirmRevokeInv(inv)}
+                                                            disabled={busyInvId === inv.id || isReadOnly}
+                                                            className="px-2.5 py-1 text-xs font-semibold rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 transition"
+                                                        >
+                                                            Revoke
+                                                        </button>
+                                                    </>
+                                                )}
+                                            </div>
+                                        ),
+                                    },
+                                ]}
+                                data={filteredInvitations}
+                                getRowKey={(inv) => String(inv.id)}
+                                emptyState={{
+                                    title: 'No invitations found',
+                                    description: 'Try adjusting your search or filter criteria.',
+                                    icon: 'bi-envelope',
+                                }}
+                            />
+                        ) : (
+                            <div className="space-y-3">
+                                {filteredInvitations.length > 0 ? (
+                                    filteredInvitations.map((inv) => (
+                                        <WorkforceInvitationCard
+                                            key={inv.id}
+                                            invitation={inv}
+                                            branchNameById={branchNameById}
+                                            isReadOnly={isReadOnly}
+                                            isBusy={busyInvId === inv.id}
+                                            onResend={handleResendInvitation}
+                                            onRevoke={setConfirmRevokeInv}
+                                        />
+                                    ))
+                                ) : (
+                                    <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center space-y-2">
+                                        <i className="bi bi-envelope text-3xl text-slate-300 block" />
+                                        <h4 className="font-bold text-slate-800 text-sm">No invitations found</h4>
+                                        <p className="text-xs text-slate-500">Try adjusting your search or status filter.</p>
+                                    </div>
+                                )}
+                            </div>
+                        )}
                     </div>
                 )}
 
                 {/* TAB 5: BRANCH ASSIGNMENT MATRIX */}
                 {activeTab === 'matrix' && (
                     <div className="space-y-4" data-testid="section-branch-matrix">
-                        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs overflow-x-auto">
-                            <table className="w-full text-xs text-left text-slate-600">
-                                <thead className="bg-slate-50 text-slate-700 uppercase font-bold text-[10px] border-b border-slate-200">
-                                    <tr>
-                                        <th className="px-4 py-3">Employee Name</th>
-                                        <th className="px-4 py-3">Role</th>
-                                        {branches.map((b) => (
-                                            <th key={b.id} className="px-4 py-3 text-center">
-                                                {b.name}
+                        {!isMobile ? (
+                            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs overflow-x-auto relative">
+                                <table className="w-full text-xs text-left text-slate-600 border-separate border-spacing-0">
+                                    <thead className="bg-slate-50 text-slate-700 uppercase font-bold text-[10px]">
+                                        <tr>
+                                            <th className="px-4 py-3 sticky left-0 z-20 bg-slate-50 border-b border-r border-slate-200 shadow-[1px_0_0_0_#e2e8f0] whitespace-nowrap">
+                                                Employee Name
                                             </th>
-                                        ))}
-                                    </tr>
-                                </thead>
-                                <tbody className="divide-y divide-slate-100 font-medium">
-                                    {members.map((m) => (
-                                        <tr key={m.user_id} className="hover:bg-slate-50/50">
-                                            <td className="px-4 py-3 font-bold text-slate-900">
-                                                {m.name}
-                                            </td>
-                                            <td className="px-4 py-3">
-                                                {formatRoleLabel(m.tenant_role)}
-                                            </td>
-                                            {branches.map((b) => {
-                                                const isAssigned = m.assigned_branch_ids.includes(b.id);
-                                                const isBusy = busyMatrixKey === `${m.user_id}-${b.id}`;
-                                                return (
-                                                    <td key={b.id} className="px-4 py-3 text-center">
-                                                        <button
-                                                            type="button"
-                                                            disabled={isBusy || isReadOnly}
-                                                            onClick={() => handleToggleBranchAssignment(m, b.id, isAssigned)}
-                                                            className={`px-3 py-1 rounded-full text-[11px] font-bold transition cursor-pointer ${isAssigned
-                                                                ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
-                                                                : 'bg-slate-100 text-slate-400 hover:bg-slate-200'
-                                                                }`}
-                                                        >
-                                                            {isBusy ? '...' : isAssigned ? '✓ Assigned' : '+ Add'}
-                                                        </button>
-                                                    </td>
-                                                );
-                                            })}
+                                            <th className="px-4 py-3 border-b border-slate-200 whitespace-nowrap">Role</th>
+                                            {branches.map((b) => (
+                                                <th key={b.id} className="px-4 py-3 text-center border-b border-slate-200 whitespace-nowrap">
+                                                    {b.name}
+                                                </th>
+                                            ))}
                                         </tr>
-                                    ))}
-                                </tbody>
-                            </table>
-                        </div>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-100 font-medium">
+                                        {members.map((m) => (
+                                            <tr key={m.user_id} className="hover:bg-slate-50/50 group">
+                                                <td className="px-4 py-3 font-bold text-slate-900 sticky left-0 z-10 bg-white group-hover:bg-slate-50 border-b border-r border-slate-200/80 shadow-[1px_0_0_0_#f1f5f9] whitespace-nowrap">
+                                                    {m.name}
+                                                </td>
+                                                <td className="px-4 py-3 border-b border-slate-100 whitespace-nowrap">
+                                                    {formatRoleLabel(m.tenant_role)}
+                                                </td>
+                                                {branches.map((b) => {
+                                                    const isAssigned = m.assigned_branch_ids.includes(b.id);
+                                                    const isBusy = busyMatrixKey === `${m.user_id}-${b.id}`;
+                                                    return (
+                                                        <td key={b.id} className="px-4 py-3 text-center border-b border-slate-100 whitespace-nowrap">
+                                                            <button
+                                                                type="button"
+                                                                disabled={isBusy || isReadOnly}
+                                                                onClick={() => handleToggleBranchAssignment(m, b.id, isAssigned)}
+                                                                className={`px-3 py-1 rounded-full text-[11px] font-bold transition cursor-pointer ${isAssigned
+                                                                    ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
+                                                                    : 'bg-slate-100 text-slate-400 hover:bg-slate-200'
+                                                                    }`}
+                                                            >
+                                                                {isBusy ? '...' : isAssigned ? 'Assigned' : '+ Add'}
+                                                            </button>
+                                                        </td>
+                                                    );
+                                                })}
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        ) : (
+                            <div className="space-y-3">
+                                {members.map((m) => (
+                                    <WorkforceMatrixInspectorCard
+                                        key={m.user_id}
+                                        member={m}
+                                        branches={branches}
+                                        busyKey={busyMatrixKey}
+                                        isReadOnly={isReadOnly}
+                                        onToggleBranch={handleToggleBranchAssignment}
+                                    />
+                                ))}
+                            </div>
+                        )}
                     </div>
                 )}
 
@@ -1582,40 +1887,79 @@ export default function AdminWorkforce({
                 {activeTab === 'roles' && (
                     <div className="space-y-4" data-testid="section-roles-matrix">
                         {seatGovernance ? (
-                            <DataTable
-                                caption="Roles and permissions governance matrix"
-                                testId="roles-permissions-matrix"
-                                columns={roleColumns}
-                                data={filteredRoleRows}
-                                getRowKey={(row) => row.category}
-                                density="compact"
-                                clientPagination={{
-                                    initialPageSize: 25,
-                                    pageSizeOptions: [10, 25, 50, 100],
-                                    itemLabel: 'capabilities',
-                                }}
-                                toolbar={
-                                    <TableToolbar
-                                        embedded
-                                        search={{
-                                            value: roleSearchQuery,
-                                            onChange: setRoleSearchQuery,
-                                            placeholder: 'Search capabilities or access levels...',
-                                            label: 'Search roles and permissions matrix',
-                                        }}
-                                        hasActiveFilters={roleSearchQuery.trim().length > 0}
-                                        onResetFilters={() => setRoleSearchQuery('')}
-                                        testId="roles-toolbar"
-                                    />
-                                }
-                                emptyState={{
-                                    title: 'No matching capabilities',
-                                    description: 'No permission rows match your search filter.',
-                                    icon: 'bi-shield-lock',
-                                    secondaryActionLabel: roleSearchQuery.trim().length > 0 ? 'Clear search' : undefined,
-                                    onSecondaryAction: roleSearchQuery.trim().length > 0 ? () => setRoleSearchQuery('') : undefined,
-                                }}
-                            />
+                            !isMobile ? (
+                                <DataTable
+                                    caption="Roles and permissions governance matrix"
+                                    testId="roles-permissions-matrix"
+                                    columns={roleColumns}
+                                    data={filteredRoleRows}
+                                    getRowKey={(row) => row.category}
+                                    density="compact"
+                                    clientPagination={{
+                                        initialPageSize: 25,
+                                        pageSizeOptions: [10, 25, 50, 100],
+                                        itemLabel: 'capabilities',
+                                    }}
+                                    toolbar={
+                                        <TableToolbar
+                                            embedded
+                                            search={{
+                                                value: roleSearchQuery,
+                                                onChange: setRoleSearchQuery,
+                                                placeholder: 'Search capabilities or access levels...',
+                                                label: 'Search roles and permissions matrix',
+                                            }}
+                                            hasActiveFilters={roleSearchQuery.trim().length > 0}
+                                            onResetFilters={() => setRoleSearchQuery('')}
+                                            testId="roles-toolbar"
+                                        />
+                                    }
+                                    emptyState={{
+                                        title: 'No matching capabilities',
+                                        description: 'No permission rows match your search filter.',
+                                        icon: 'bi-shield-lock',
+                                        secondaryActionLabel: roleSearchQuery.trim().length > 0 ? 'Clear search' : undefined,
+                                        onSecondaryAction: roleSearchQuery.trim().length > 0 ? () => setRoleSearchQuery('') : undefined,
+                                    }}
+                                />
+                            ) : (
+                                <div className="space-y-3">
+                                    <div className="relative w-full">
+                                        <i className="bi bi-search absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm" />
+                                        <input
+                                            type="text"
+                                            data-testid="roles-search-input-mobile"
+                                            value={roleSearchQuery}
+                                            onChange={(e) => setRoleSearchQuery(e.target.value)}
+                                            placeholder="Search capabilities or access levels..."
+                                            className="w-full pl-9 pr-9 py-2.5 bg-white border border-slate-200/90 rounded-xl text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#122a50]"
+                                        />
+                                        {roleSearchQuery && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setRoleSearchQuery('')}
+                                                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1"
+                                            >
+                                                <i className="bi bi-x-circle-fill text-xs" />
+                                            </button>
+                                        )}
+                                    </div>
+
+                                    <div className="space-y-3" data-testid="roles-permissions-matrix">
+                                        {filteredRoleRows.length > 0 ? (
+                                            filteredRoleRows.map((row) => (
+                                                <WorkforceRoleCapabilityCard key={row.category} row={row} />
+                                            ))
+                                        ) : (
+                                            <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center space-y-2">
+                                                <i className="bi bi-shield-lock text-3xl text-slate-300 block" />
+                                                <h4 className="font-bold text-slate-800 text-sm">No matching capabilities</h4>
+                                                <p className="text-xs text-slate-500">No permission rows match your search filter.</p>
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+                            )
                         ) : (
                             <div className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-xs text-slate-500">
                                 Roles &amp; permissions matrix data is not available.

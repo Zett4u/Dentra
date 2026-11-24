@@ -140,7 +140,7 @@ export const MemberDetailDrawer: React.FC<MemberDetailDrawerProps> = ({
         <Drawer
             isOpen={Boolean(member)}
             onClose={onClose}
-            title={member ? `Manage Team Member · ${member.name}` : 'Manage Member'}
+            title={member ? member.name : 'Team Member'}
             subtitle={member?.email ?? ''}
             footer={
                 member ? (
@@ -154,7 +154,7 @@ export const MemberDetailDrawer: React.FC<MemberDetailDrawerProps> = ({
                                             data-testid={`btn-suspend-member-${member.user_id}`}
                                             disabled={isSubmitting}
                                             onClick={() => handleLifecycleAction('suspend')}
-                                            className="px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-bold"
+                                            className="px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-bold cursor-pointer"
                                         >
                                             Suspend Access
                                         </button>
@@ -164,7 +164,7 @@ export const MemberDetailDrawer: React.FC<MemberDetailDrawerProps> = ({
                                             data-testid={`btn-restore-member-${member.user_id}`}
                                             disabled={isSubmitting}
                                             onClick={() => handleLifecycleAction('restore')}
-                                            className="px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold"
+                                            className="px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold cursor-pointer"
                                         >
                                             Restore Access
                                         </button>
@@ -175,7 +175,7 @@ export const MemberDetailDrawer: React.FC<MemberDetailDrawerProps> = ({
                                             data-testid={`btn-revoke-member-${member.user_id}`}
                                             disabled={isSubmitting}
                                             onClick={() => handleLifecycleAction('revoke')}
-                                            className="px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold"
+                                            className="px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold cursor-pointer"
                                         >
                                             Revoke Membership
                                         </button>
@@ -185,7 +185,7 @@ export const MemberDetailDrawer: React.FC<MemberDetailDrawerProps> = ({
                         </div>
                         <div className="flex items-center gap-2">
                             <Button variant="outline" onClick={onClose}>
-                                Close
+                                Cancel
                             </Button>
                             {!isReadOnly && (
                                 <button
@@ -193,7 +193,7 @@ export const MemberDetailDrawer: React.FC<MemberDetailDrawerProps> = ({
                                     data-testid="btn-save-member-drawer"
                                     disabled={isSubmitting}
                                     onClick={() => handleSaveMember()}
-                                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold disabled:opacity-50"
+                                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
                                 >
                                     {isSubmitting ? 'Saving...' : 'Save Changes'}
                                 </button>

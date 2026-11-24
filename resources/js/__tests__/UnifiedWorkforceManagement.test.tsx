@@ -278,8 +278,9 @@ describe('DENTRA V2 — Unified Workforce Management Console', () => {
         // Open schedule modal for Receptionist
         fireEvent.click(screen.getByTestId('btn-schedule-2'));
 
-        // Modal should open in Workforce Shift Hours mode (not Doctor appointment slots)
-        expect(screen.getByText(/Workforce Shift Hours · Maria Receptionist/i)).toBeInTheDocument();
+        // Modal should open for Receptionist (not Doctor appointment slots)
+        expect(screen.getByTestId('dentist-schedule-modal')).toBeInTheDocument();
+        expect(screen.getAllByText(/Maria Receptionist/i).length).toBeGreaterThanOrEqual(2);
         expect(screen.queryByTestId('schedule-buffer-minutes')).toBeNull();
         expect(screen.queryByTestId('schedule-max-patients')).toBeNull();
     });
