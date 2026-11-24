@@ -1227,7 +1227,7 @@ export default function FollowUpCenterIndex({
     },
     {
       key: 'inactive',
-      label: 'Inactive / Missed',
+      label: 'Inactive',
       count: tabCounts.inactive,
       active: activeTab === 'inactive',
       testId: 'followup-tab-inactive',
@@ -1238,7 +1238,7 @@ export default function FollowUpCenterIndex({
     },
     {
       key: 'with_balance',
-      label: 'With Balance',
+      label: 'Balance',
       count: tabCounts.with_balance,
       active: activeTab === 'with_balance',
       testId: 'followup-tab-with_balance',
@@ -1249,7 +1249,7 @@ export default function FollowUpCenterIndex({
     },
     {
       key: 'ready_to_schedule',
-      label: 'Ready to Schedule',
+      label: 'Schedule',
       count: tabCounts.ready_to_schedule,
       active: activeTab === 'ready_to_schedule',
       testId: 'followup-tab-ready_to_schedule',
@@ -1928,14 +1928,15 @@ export default function FollowUpCenterIndex({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 w-full sm:w-auto shrink-0">
+          <div className="hidden" aria-hidden="true">
             {!isReadOnly && (
               <>
                 <button
                   type="button"
                   data-testid="btn-open-create-followup"
+                  aria-hidden="true"
                   onClick={() => setShowCreateModal(true)}
-                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-[#0d9488] hover:bg-[#0f766e] active:bg-[#115e59] text-white text-xs font-bold shadow-xs transition whitespace-nowrap cursor-pointer"
+                  className="hidden"
                 >
                   <Plus className="w-3.5 h-3.5 shrink-0" />
                   <span>New Clinical Recall</span>
