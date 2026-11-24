@@ -654,7 +654,9 @@ export default function AdminDoctors({
             <DentistCredentialsModal
                 dentist={editingDentist}
                 branches={branches}
+                canVerify={canVerifyDoctors}
                 onClose={() => setEditingDentist(null)}
+                onRefresh={reloadDoctors}
                 onSuccess={(msg) => {
                     setActionError(null);
                     setActionMessage(msg);

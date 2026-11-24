@@ -219,12 +219,13 @@ export default function AdminWorkforce({
             if (doctorStandingFilter === 'verified' && !d.is_verified) return false;
             if (
                 doctorStandingFilter === 'pending' &&
-                (d.is_verified || d.verification_status === 'invited' || d.verification_status === 'rejected')
+                (d.is_verified || ['invited', 'rejected', 'revoked'].includes(d.verification_status))
             ) {
                 return false;
             }
             if (doctorStandingFilter === 'invited' && d.verification_status !== 'invited') return false;
             if (doctorStandingFilter === 'rejected' && d.verification_status !== 'rejected') return false;
+            if (doctorStandingFilter === 'revoked' && d.verification_status !== 'revoked') return false;
             if (!needle) return true;
             return (
                 d.name.toLowerCase().includes(needle) ||
@@ -289,6 +290,13 @@ export default function AdminWorkforce({
 
     // Doctor Actions
     const handleVerifyDentist = async (dentist: FoundationDentist) => {
+        if (isSubmitting) return;
+        if (!(dentist.license_number ?? '').trim()) {
+            setActionMessage(null);
+            setActionError(`Please enter a PRC license number for ${dentist.name} before verifying credentials.`);
+            setEditingDentist(dentist);
+            return;
+        }
         setIsSubmitting(true);
         setActionMessage(null);
         setActionError(null);
@@ -297,6 +305,8 @@ export default function AdminWorkforce({
             if (res.data?.success) {
                 setActionMessage(res.data.message || `Doctor ${dentist.name} verified successfully.`);
                 reloadData();
+            } else {
+                setActionError(res.data?.message || 'Failed to verify doctor.');
             }
         } catch (err: unknown) {
             setActionError(extractAxiosError(err, 'Failed to verify doctor.'));
@@ -585,6 +595,15 @@ export default function AdminWorkforce({
                                 onSelect: () => setEditingDentist(docRecord),
                                 disabled: isReadOnly,
                             });
+                            if (canVerifyDoctors && !docRecord.is_verified) {
+                                actions.push({
+                                    key: 'verify-doctor',
+                                    label: 'Verify Credentials',
+                                    icon: <CheckCircle className="h-3.5 w-3.5 text-emerald-600" />,
+                                    onSelect: () => handleVerifyDentist(docRecord),
+                                    disabled: isReadOnly || isSubmitting,
+                                });
+                            }
                         }
                     }
                     if (m.status === 'active' && m.tenant_role !== 'org_owner') {
@@ -609,7 +628,7 @@ export default function AdminWorkforce({
                 },
             },
         ],
-        [branchNameById, canManageSchedules, canManageTeam, dentists, isReadOnly]
+        [branchNameById, canManageSchedules, canManageTeam, canVerifyDoctors, dentists, isReadOnly, isSubmitting]
     );
 
     // Doctors Columns
@@ -717,7 +736,7 @@ export default function AdminWorkforce({
                                 label: 'Verify Credentials',
                                 icon: <CheckCircle className="h-3.5 w-3.5 text-emerald-600" />,
                                 onSelect: () => handleVerifyDentist(d),
-                                disabled: isReadOnly,
+                                disabled: isReadOnly || isSubmitting,
                             });
                             actions.push({
                                 key: 'reject',
@@ -728,7 +747,7 @@ export default function AdminWorkforce({
                                     setRejectingDentist(d);
                                     setRejectReason('');
                                 },
-                                disabled: isReadOnly,
+                                disabled: isReadOnly || isSubmitting,
                             });
                         } else {
                             actions.push({
@@ -737,7 +756,7 @@ export default function AdminWorkforce({
                                 icon: <ShieldAlert className="h-3.5 w-3.5 text-amber-600" />,
                                 destructive: true,
                                 onSelect: () => setConfirmRevokeDentist(d),
-                                disabled: isReadOnly,
+                                disabled: isReadOnly || isSubmitting,
                             });
                         }
                     }
@@ -745,7 +764,7 @@ export default function AdminWorkforce({
                 },
             },
         ],
-        [branchNameById, canManageSchedules, canVerifyDoctors, isReadOnly]
+        [branchNameById, canManageSchedules, canVerifyDoctors, isReadOnly, isSubmitting]
     );
 
     // Schedules Columns (All Workforce)
@@ -1198,14 +1217,20 @@ tr:nth-child(even) td {
                     </nav>
 
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between pt-2">
-                        {/* Consolidated Responsive Tabs (Reduced width, all 4 fit on mobile) */}
-                        <div className="w-full sm:w-auto">
-                            <div className="grid grid-cols-4 sm:flex items-center gap-1 p-1 bg-slate-100/90 border border-slate-200/80 rounded-xl w-full sm:w-auto">
+                        {/* Consolidated Responsive Tabs (5 tabs with horizontal touch scroll on narrow mobile, no wrapping) */}
+                        <div className="w-full sm:w-auto min-w-0 max-w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                            <div
+                                role="tablist"
+                                aria-label="Workforce management sections"
+                                className="inline-flex sm:flex flex-nowrap items-center gap-1 p-1 bg-slate-100/90 border border-slate-200/80 rounded-xl min-w-max sm:min-w-0"
+                            >
                                 <button
                                     type="button"
+                                    role="tab"
+                                    aria-selected={activeTab === 'directory'}
                                     onClick={() => setActiveTab('directory')}
                                     data-testid="tab-staff-directory"
-                                    className={`inline-flex items-center justify-center gap-1.5 px-1.5 sm:px-3 py-2 min-h-[38px] text-[11px] sm:text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap select-none ${activeTab === 'directory'
+                                    className={`inline-flex shrink-0 items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 min-h-[38px] text-[11px] sm:text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap select-none ${activeTab === 'directory'
                                         ? 'bg-[#122a50] text-white shadow-xs'
                                         : 'text-slate-600 hover:bg-white/60'
                                         }`}
@@ -1215,9 +1240,28 @@ tr:nth-child(even) td {
                                 </button>
                                 <button
                                     type="button"
+                                    role="tab"
+                                    aria-selected={activeTab === 'doctors'}
+                                    onClick={() => setActiveTab('doctors')}
+                                    data-testid="tab-doctors-verification"
+                                    className={`inline-flex shrink-0 items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 min-h-[38px] text-[11px] sm:text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap select-none ${activeTab === 'doctors'
+                                        ? 'bg-[#122a50] text-white shadow-xs'
+                                        : 'text-slate-600 hover:bg-white/60'
+                                        }`}
+                                >
+                                    <Award className="hidden sm:inline-block h-3.5 w-3.5 shrink-0" />
+                                    <span>Doctors</span>
+                                    {dentists.some((d) => !d.is_verified && !['rejected', 'invited', 'revoked'].includes(d.verification_status)) && (
+                                        <span className="h-1.5 w-1.5 rounded-full bg-amber-500" title="Pending Verification" />
+                                    )}
+                                </button>
+                                <button
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={activeTab === 'invitations'}
                                     onClick={() => setActiveTab('invitations')}
                                     data-testid="tab-invitations-queue"
-                                    className={`inline-flex items-center justify-center gap-1.5 px-1.5 sm:px-3 py-2 min-h-[38px] text-[11px] sm:text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap select-none ${activeTab === 'invitations'
+                                    className={`inline-flex shrink-0 items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 min-h-[38px] text-[11px] sm:text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap select-none ${activeTab === 'invitations'
                                         ? 'bg-[#122a50] text-white shadow-xs'
                                         : 'text-slate-600 hover:bg-white/60'
                                         }`}
@@ -1227,9 +1271,11 @@ tr:nth-child(even) td {
                                 </button>
                                 <button
                                     type="button"
+                                    role="tab"
+                                    aria-selected={activeTab === 'matrix'}
                                     onClick={() => setActiveTab('matrix')}
                                     data-testid="tab-branch-matrix"
-                                    className={`inline-flex items-center justify-center gap-1.5 px-1.5 sm:px-3 py-2 min-h-[38px] text-[11px] sm:text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap select-none ${activeTab === 'matrix'
+                                    className={`inline-flex shrink-0 items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 min-h-[38px] text-[11px] sm:text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap select-none ${activeTab === 'matrix'
                                         ? 'bg-[#122a50] text-white shadow-xs'
                                         : 'text-slate-600 hover:bg-white/60'
                                         }`}
@@ -1239,9 +1285,11 @@ tr:nth-child(even) td {
                                 </button>
                                 <button
                                     type="button"
+                                    role="tab"
+                                    aria-selected={activeTab === 'roles'}
                                     onClick={() => setActiveTab('roles')}
                                     data-testid="tab-roles-matrix"
-                                    className={`inline-flex items-center justify-center gap-1.5 px-1.5 sm:px-3 py-2 min-h-[38px] text-[11px] sm:text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap select-none ${activeTab === 'roles'
+                                    className={`inline-flex shrink-0 items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 min-h-[38px] text-[11px] sm:text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap select-none ${activeTab === 'roles'
                                         ? 'bg-[#122a50] text-white shadow-xs'
                                         : 'text-slate-600 hover:bg-white/60'
                                         }`}
@@ -1531,7 +1579,10 @@ tr:nth-child(even) td {
                                             branchNameById={branchNameById}
                                             canManageTeam={canManageTeam}
                                             canManageSchedules={canManageSchedules}
+                                            canVerifyDoctors={canVerifyDoctors}
+                                            isDoctorVerified={dentists.find((d) => d.user_id === m.user_id)?.is_verified ?? false}
                                             isReadOnly={isReadOnly}
+                                            isSubmitting={isSubmitting}
                                             isDoctor={m.tenant_role === 'doctor'}
                                             onViewProfile={() => setSelectedMember(m)}
                                             onEditProfile={() => setSelectedMember(m)}
@@ -1539,6 +1590,10 @@ tr:nth-child(even) td {
                                             onDoctorCredentials={() => {
                                                 const doc = dentists.find((d) => d.user_id === m.user_id);
                                                 if (doc) setEditingDentist(doc);
+                                            }}
+                                            onVerifyDoctor={() => {
+                                                const doc = dentists.find((d) => d.user_id === m.user_id);
+                                                if (doc) handleVerifyDentist(doc);
                                             }}
                                             onSuspend={handleSuspendMember}
                                             onRestore={handleRestoreMember}
@@ -1588,6 +1643,7 @@ tr:nth-child(even) td {
                                             { value: 'all', label: 'All Standings' },
                                             { value: 'verified', label: 'Verified PRC' },
                                             { value: 'pending', label: 'Pending Review' },
+                                            { value: 'revoked', label: 'Revoked' },
                                             { value: 'rejected', label: 'Rejected' },
                                             { value: 'invited', label: 'Invited' },
                                         ],
@@ -1629,7 +1685,8 @@ tr:nth-child(even) td {
                                         {[
                                             { id: 'all', label: 'All', count: dentists.length },
                                             { id: 'verified', label: 'Verified PRC', count: dentists.filter((d) => d.is_verified).length },
-                                            { id: 'pending', label: 'Pending Review', count: dentists.filter((d) => !d.is_verified && d.verification_status !== 'rejected' && d.verification_status !== 'invited').length },
+                                            { id: 'pending', label: 'Pending Review', count: dentists.filter((d) => !d.is_verified && !['rejected', 'invited', 'revoked'].includes(d.verification_status)).length },
+                                            { id: 'revoked', label: 'Revoked', count: dentists.filter((d) => d.verification_status === 'revoked').length },
                                             { id: 'rejected', label: 'Rejected', count: dentists.filter((d) => d.verification_status === 'rejected').length },
                                             { id: 'invited', label: 'Invited', count: dentists.filter((d) => d.verification_status === 'invited').length },
                                         ].map((item) => (
@@ -2337,7 +2394,9 @@ tr:nth-child(even) td {
             <DentistCredentialsModal
                 dentist={editingDentist}
                 branches={branches}
+                canVerify={canVerifyDoctors}
                 onClose={() => setEditingDentist(null)}
+                onRefresh={reloadData}
                 onSuccess={(msg) => {
                     setActionMessage(msg);
                     setEditingDentist(null);

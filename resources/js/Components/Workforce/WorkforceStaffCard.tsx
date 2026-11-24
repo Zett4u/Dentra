@@ -10,12 +10,16 @@ export interface WorkforceStaffCardProps {
     branchNameById: Map<number, string>;
     canManageTeam: boolean;
     canManageSchedules: boolean;
+    canVerifyDoctors?: boolean;
+    isDoctorVerified?: boolean;
     isReadOnly: boolean;
+    isSubmitting?: boolean;
     isDoctor: boolean;
     onViewProfile: (m: FoundationMember) => void;
     onEditProfile: (m: FoundationMember) => void;
     onConfigureSchedule: (m: FoundationMember) => void;
     onDoctorCredentials?: (m: FoundationMember) => void;
+    onVerifyDoctor?: () => void;
     onSuspend: (m: FoundationMember) => void;
     onRestore: (m: FoundationMember) => void;
 }
@@ -31,12 +35,16 @@ export const WorkforceStaffCard: React.FC<WorkforceStaffCardProps> = ({
     branchNameById,
     canManageTeam,
     canManageSchedules,
+    canVerifyDoctors = false,
+    isDoctorVerified = false,
     isReadOnly,
+    isSubmitting = false,
     isDoctor,
     onViewProfile,
     onEditProfile: _onEditProfile,
     onConfigureSchedule,
     onDoctorCredentials,
+    onVerifyDoctor,
     onSuspend,
     onRestore,
 }) => {
@@ -69,6 +77,16 @@ export const WorkforceStaffCard: React.FC<WorkforceStaffCardProps> = ({
             onSelect: () => onDoctorCredentials(member),
             disabled: isReadOnly,
         });
+
+        if (canVerifyDoctors && onVerifyDoctor && !isDoctorVerified) {
+            actions.push({
+                key: 'verify-doctor',
+                label: 'Verify Credentials',
+                icon: <CheckCircle className="h-3.5 w-3.5 text-emerald-600" />,
+                onSelect: onVerifyDoctor,
+                disabled: isReadOnly || isSubmitting,
+            });
+        }
     }
 
     if (member.status === 'active' && member.tenant_role !== 'org_owner') {

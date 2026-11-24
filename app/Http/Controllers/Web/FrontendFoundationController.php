@@ -2821,7 +2821,31 @@ class FrontendFoundationController extends Controller
         $profile = DentistProfile::where('tenant_id', $tenantId)->where('user_id', $targetUser->id)->firstOrFail();
 
         // Domain method enforces doctor cannot self-verify and platform admin cannot verify
-        $profile->verify($actor);
+        try {
+            $profile->verify($actor);
+        } catch (\DomainException $e) {
+            $domainCode = $e->getMessage();
+            if ($domainCode === 'DENTIST_CANNOT_SELF_VERIFY') {
+                abort(403, 'DENTIST_CANNOT_SELF_VERIFY: Doctors cannot verify their own clinical credentials.');
+            }
+            if (in_array($domainCode, ['DENTIST_LICENSE_NUMBER_REQUIRED', 'DENTIST_CREDENTIAL_EXPIRED'], true)) {
+                $humanMessage = $domainCode === 'DENTIST_LICENSE_NUMBER_REQUIRED'
+                    ? 'A valid PRC license number must be saved before verifying this doctor.'
+                    : 'Cannot verify credentials because the doctor license expiration date is in the past.';
+
+                if ($request->wantsJson()) {
+                    return response()->json([
+                        'success' => false,
+                        'error' => $domainCode,
+                        'message' => $humanMessage,
+                    ], 422);
+                }
+
+                return redirect()->back()->with('error', $humanMessage);
+            }
+
+            throw $e;
+        }
 
         // Explicit administrative review grants prescribing authority upon verification
         $canPrescribe = $request->has('can_prescribe') ? $request->boolean('can_prescribe') : true;
@@ -3231,6 +3255,12 @@ class FrontendFoundationController extends Controller
             ]
         );
 
+        if ($request->filled('operations_mode') && in_array($request->input('operations_mode'), ['solo_practice', 'team_based'], true)) {
+            $tenant->update(['operations_mode' => $request->input('operations_mode')]);
+            $this->capabilityResolver->invalidateTenant((int) $tenant->id);
+            $this->capabilityResolver->clearCache();
+        }
+
         $branch = Branch::withoutGlobalScopes()->firstOrCreate(
             [
                 'tenant_id' => $tenant->id,
@@ -3380,6 +3410,22 @@ class FrontendFoundationController extends Controller
             BranchMembership::where('user_id', $user->id)->delete();
             TenantMembership::where('user_id', $user->id)->delete();
         } else {
+            // Reset any lingering dev-fixture role overrides/presets unless explicitly supplied for the test session
+            $requestedStaffCategory = $request->input('staff_category');
+            $requestedPreset = $request->input('operational_preset');
+            $requestedOverrides = $request->input('capability_overrides');
+
+            $resolvedStaffCategory = is_string($requestedStaffCategory) && $requestedStaffCategory !== ''
+                ? $requestedStaffCategory
+                : match ($role) {
+                    'doctor' => 'dentist',
+                    'org_owner' => 'clinic_owner',
+                    'staff' => 'receptionist',
+                    default => null,
+                };
+            $resolvedPreset = is_string($requestedPreset) && $requestedPreset !== '' ? $requestedPreset : null;
+            $resolvedOverrides = is_array($requestedOverrides) ? $requestedOverrides : null;
+
             TenantMembership::updateOrCreate(
                 [
                     'tenant_id' => $tenant->id,
@@ -3387,6 +3433,9 @@ class FrontendFoundationController extends Controller
                 ],
                 [
                     'role' => $role,
+                    'staff_category' => $resolvedStaffCategory,
+                    'operational_preset' => $resolvedPreset,
+                    'capability_overrides' => $resolvedOverrides,
                     'status' => 'active',
                     'joined_at' => now(),
                 ]
@@ -3419,6 +3468,17 @@ class FrontendFoundationController extends Controller
                     'status' => 'active',
                 ]
             );
+
+            if ($role === 'staff') {
+                // Ensure the dev staff fixture account never carries an accidental DentistProfile from manual UI preset experiments
+                DentistProfile::withoutGlobalScopes()
+                    ->where('tenant_id', $tenant->id)
+                    ->where('user_id', $user->id)
+                    ->delete();
+            }
+
+            $this->capabilityResolver->invalidateUser((int) $user->id);
+            $this->capabilityResolver->clearCache();
         }
 
         // Ensure 3 default verified dentists exist in dev clinic for calendar & concurrent-slot testing
@@ -3514,6 +3574,21 @@ class FrontendFoundationController extends Controller
                     'can_supervise' => true,
                 ]);
                 $userProfile->verify($adminVerifier);
+            }
+            if ($request->has('dentist_verification_status')) {
+                $requestedStatus = (string) $request->input('dentist_verification_status');
+                if ($requestedStatus === 'unverified') {
+                    $userProfile->resetVerification($adminVerifier);
+                } elseif ($requestedStatus === 'verified') {
+                    $userProfile->verify($adminVerifier);
+                } elseif ($requestedStatus === 'revoked') {
+                    $userProfile->revoke($adminVerifier);
+                }
+                $this->capabilityResolver->invalidateUser((int) $user->id);
+            } elseif (! $userProfile->isVerified()) {
+                // Default dev doctor login without explicit verification override restores baseline verified standing
+                $userProfile->verify($adminVerifier);
+                $this->capabilityResolver->invalidateUser((int) $user->id);
             }
         }
 
