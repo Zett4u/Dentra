@@ -1260,6 +1260,64 @@ export default function FollowUpCenterIndex({
     },
   ], [tabCounts, activeTab, clinicalFilter, dentistFilter, search, emailStatusFilter, dateFilter]);
 
+  const clinicalFilterBadges: TableToolbarFilterBadge[] = useMemo(() => [
+    {
+      key: 'all',
+      label: 'All',
+      count: clinicalCounts.all,
+      active: clinicalFilter === 'all',
+      testId: 'clinical-filter-all',
+      onClick: () => {
+        setClinicalFilter('all');
+        applyFilters(activeTab, 'all', dentistFilter, search, emailStatusFilter, dateFilter);
+      },
+    },
+    {
+      key: 'due_today',
+      label: 'Due Today',
+      count: clinicalCounts.due_today,
+      active: clinicalFilter === 'due_today',
+      testId: 'clinical-filter-due_today',
+      onClick: () => {
+        setClinicalFilter('due_today');
+        applyFilters(activeTab, 'due_today', dentistFilter, search, emailStatusFilter, dateFilter);
+      },
+    },
+    {
+      key: 'overdue',
+      label: 'Overdue',
+      count: clinicalCounts.overdue,
+      active: clinicalFilter === 'overdue',
+      testId: 'clinical-filter-overdue',
+      onClick: () => {
+        setClinicalFilter('overdue');
+        applyFilters(activeTab, 'overdue', dentistFilter, search, emailStatusFilter, dateFilter);
+      },
+    },
+    {
+      key: 'upcoming',
+      label: 'Upcoming',
+      count: clinicalCounts.upcoming,
+      active: clinicalFilter === 'upcoming',
+      testId: 'clinical-filter-upcoming',
+      onClick: () => {
+        setClinicalFilter('upcoming');
+        applyFilters(activeTab, 'upcoming', dentistFilter, search, emailStatusFilter, dateFilter);
+      },
+    },
+    {
+      key: 'closed',
+      label: 'Completed',
+      count: clinicalCounts.closed,
+      active: clinicalFilter === 'closed',
+      testId: 'clinical-filter-closed',
+      onClick: () => {
+        setClinicalFilter('closed');
+        applyFilters(activeTab, 'closed', dentistFilter, search, emailStatusFilter, dateFilter);
+      },
+    },
+  ], [clinicalCounts, clinicalFilter, activeTab, dentistFilter, search, emailStatusFilter, dateFilter]);
+
   const appointmentFollowUpColumns: DataTableColumn<AppointmentFollowUpRow>[] = [
     {
       key: 'select',
@@ -1590,50 +1648,50 @@ export default function FollowUpCenterIndex({
   ];
 
   const clinicalFollowUpColumns: DataTableColumn<ClinicalFollowUpRow>[] = [
-      {
-        key: 'select',
-        align: 'center',
-        className: 'w-[4%] min-w-[36px]',
-        header: (
+    {
+      key: 'select',
+      align: 'center',
+      className: 'w-[4%] min-w-[36px]',
+      header: (
+        <input
+          type="checkbox"
+          data-testid="clinical-select-all"
+          aria-label="Select all clinical recalls"
+          checked={allClinicalSelected}
+          disabled={selectableClinicalIds.length === 0}
+          onChange={toggleSelectAllClinical}
+          className="w-4 h-4 rounded border-slate-300 text-[#122a50] focus:ring-[#122a50] cursor-pointer disabled:opacity-40"
+        />
+      ),
+      render: (cf) => {
+        const isSelectable = !isReadOnly && cf.status !== 'completed' && cf.status !== 'cancelled';
+        return (
           <input
             type="checkbox"
-            data-testid="clinical-select-all"
-            aria-label="Select all clinical recalls"
-            checked={allClinicalSelected}
-            disabled={selectableClinicalIds.length === 0}
-            onChange={toggleSelectAllClinical}
+            data-testid={`clinical-select-row-${cf.id}`}
+            aria-label={`Select ${cf.patient_name}`}
+            checked={isSelectable && selectedClinicalIds.includes(cf.id)}
+            disabled={!isSelectable}
+            onChange={() => toggleSelectClinicalRow(cf.id)}
             className="w-4 h-4 rounded border-slate-300 text-[#122a50] focus:ring-[#122a50] cursor-pointer disabled:opacity-40"
           />
-        ),
-        render: (cf) => {
-          const isSelectable = !isReadOnly && cf.status !== 'completed' && cf.status !== 'cancelled';
-          return (
-            <input
-              type="checkbox"
-              data-testid={`clinical-select-row-${cf.id}`}
-              aria-label={`Select ${cf.patient_name}`}
-              checked={isSelectable && selectedClinicalIds.includes(cf.id)}
-              disabled={!isSelectable}
-              onChange={() => toggleSelectClinicalRow(cf.id)}
-              className="w-4 h-4 rounded border-slate-300 text-[#122a50] focus:ring-[#122a50] cursor-pointer disabled:opacity-40"
-            />
-          );
-        },
+        );
       },
-      {
-        key: 'patient',
-        header: 'Patient',
-        kind: 'text',
-        sortValue: (cf) => cf.patient_name,
-        render: (cf) => (
-          <div data-testid={`clinical-followup-row-${cf.id}`}>
-            <div className="font-bold text-slate-900">{cf.patient_name}</div>
-            <div className="text-xs text-slate-500">
-              <span className="font-mono">{cf.patient_chart_number}</span>
-              {cf.patient_email ? ` • ${cf.patient_email}` : ''}
-            </div>
+    },
+    {
+      key: 'patient',
+      header: 'Patient',
+      kind: 'text',
+      sortValue: (cf) => cf.patient_name,
+      render: (cf) => (
+        <div data-testid={`clinical-followup-row-${cf.id}`}>
+          <div className="font-bold text-slate-900">{cf.patient_name}</div>
+          <div className="text-xs text-slate-500">
+            <span className="font-mono">{cf.patient_chart_number}</span>
+            {cf.patient_email ? ` • ${cf.patient_email}` : ''}
           </div>
-        ),
+        </div>
+      ),
     },
     {
       key: 'type',
@@ -1883,11 +1941,10 @@ export default function FollowUpCenterIndex({
                 type="button"
                 data-testid="mode-legacy-tabs"
                 onClick={() => setSectionMode('legacy_tabs')}
-                className={`px-1.5 sm:px-3.5 py-2 min-h-[40px] rounded-xl text-[10px] sm:text-xs font-bold transition inline-flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap min-w-0 cursor-pointer select-none ${
-                  sectionMode === 'legacy_tabs'
-                    ? 'bg-[#122a50] text-white shadow-xs'
-                    : 'text-slate-700 hover:text-slate-900 hover:bg-white/60'
-                }`}
+                className={`px-1.5 sm:px-3.5 py-2 min-h-[40px] rounded-xl text-[10px] sm:text-xs font-bold transition inline-flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap min-w-0 cursor-pointer select-none ${sectionMode === 'legacy_tabs'
+                  ? 'bg-[#122a50] text-white shadow-xs'
+                  : 'text-slate-700 hover:text-slate-900 hover:bg-white/60'
+                  }`}
               >
                 <CalendarCheck className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
                 <span>Follow-Ups ({tabCounts.all})</span>
@@ -1897,11 +1954,10 @@ export default function FollowUpCenterIndex({
                 type="button"
                 data-testid="mode-clinical-recalls"
                 onClick={() => setSectionMode('clinical_recalls')}
-                className={`px-1.5 sm:px-3.5 py-2 min-h-[40px] rounded-xl text-[10px] sm:text-xs font-bold transition inline-flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap min-w-0 cursor-pointer select-none ${
-                  sectionMode === 'clinical_recalls'
-                    ? 'bg-[#122a50] text-white shadow-xs'
-                    : 'text-slate-700 hover:text-slate-900 hover:bg-white/60'
-                }`}
+                className={`px-1.5 sm:px-3.5 py-2 min-h-[40px] rounded-xl text-[10px] sm:text-xs font-bold transition inline-flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap min-w-0 cursor-pointer select-none ${sectionMode === 'clinical_recalls'
+                  ? 'bg-[#122a50] text-white shadow-xs'
+                  : 'text-slate-700 hover:text-slate-900 hover:bg-white/60'
+                  }`}
               >
                 <Stethoscope className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
                 <span>Recalls ({clinicalCounts.all})</span>
@@ -1916,11 +1972,10 @@ export default function FollowUpCenterIndex({
                 type="button"
                 data-testid="mode-email-log"
                 onClick={() => setSectionMode('email_log')}
-                className={`px-1.5 sm:px-3.5 py-2 min-h-[40px] rounded-xl text-[10px] sm:text-xs font-bold transition inline-flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap min-w-0 cursor-pointer select-none ${
-                  sectionMode === 'email_log'
-                    ? 'bg-[#122a50] text-white shadow-xs'
-                    : 'text-slate-700 hover:text-slate-900 hover:bg-white/60'
-                }`}
+                className={`px-1.5 sm:px-3.5 py-2 min-h-[40px] rounded-xl text-[10px] sm:text-xs font-bold transition inline-flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap min-w-0 cursor-pointer select-none ${sectionMode === 'email_log'
+                  ? 'bg-[#122a50] text-white shadow-xs'
+                  : 'text-slate-700 hover:text-slate-900 hover:bg-white/60'
+                  }`}
               >
                 <Mail className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
                 <span>Email Log ({emailDeliveries.length})</span>
@@ -1971,22 +2026,41 @@ export default function FollowUpCenterIndex({
             onChange: setSearch,
             onSubmit: (val) =>
               applyFilters(activeTab, clinicalFilter, dentistFilter, val, emailStatusFilter, dateFilter),
-            placeholder: 'Search patient name, chart #, doctor, or notes...',
-            label: 'Search follow-ups',
+            placeholder:
+              sectionMode === 'clinical_recalls'
+                ? 'Search recalls...'
+                : 'Search patient name, chart #, doctor, or notes...',
+            label: sectionMode === 'clinical_recalls' ? 'Search recalls' : 'Search follow-ups',
             testId: 'followup-search-input',
           }}
           filters={followUpSelectFilters}
-          filterBadges={sectionMode === 'legacy_tabs' ? followUpFilterBadges : []}
+          filterBadges={
+            sectionMode === 'legacy_tabs'
+              ? followUpFilterBadges
+              : sectionMode === 'clinical_recalls'
+              ? clinicalFilterBadges
+              : []
+          }
           mobileMaxBadges={2}
-          filterSheetTitle="Status Preferences"
-          filterSheetSubtitle="Select queue or follow-up status"
-          hasActiveFilters={Boolean(search || dentistFilter > 0 || (dateFilter && dateFilter !== 'all') || activeTab !== 'all')}
+          filterSheetTitle={sectionMode === 'clinical_recalls' ? 'Recall Status Preferences' : 'Status Preferences'}
+          filterSheetSubtitle={sectionMode === 'clinical_recalls' ? 'Select recall queue status' : 'Select queue or follow-up status'}
+          hasActiveFilters={Boolean(
+            search ||
+              dentistFilter > 0 ||
+              (dateFilter && dateFilter !== 'all') ||
+              (sectionMode === 'clinical_recalls' ? clinicalFilter !== 'all' : activeTab !== 'all')
+          )}
           onResetFilters={() => {
             setSearch('');
             setDentistFilter(0);
             setDateFilter('all');
-            setActiveTab('all');
-            applyFilters('all', clinicalFilter, 0, '', emailStatusFilter, 'all');
+            if (sectionMode === 'clinical_recalls') {
+              setClinicalFilter('all');
+              applyFilters(activeTab, 'all', 0, '', emailStatusFilter, 'all');
+            } else {
+              setActiveTab('all');
+              applyFilters('all', clinicalFilter, 0, '', emailStatusFilter, 'all');
+            }
           }}
           resetLabel="Reset filters"
         />
@@ -2349,31 +2423,7 @@ export default function FollowUpCenterIndex({
         {/* SECTION B: CLINICAL FOLLOW-UPS & RECALLS */}
         {sectionMode === 'clinical_recalls' && (
           <div className="space-y-4" data-testid="clinical-recalls-section">
-            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar scroll-smooth pb-1 shrink-0 w-full max-w-full -mx-1 px-1 sm:mx-0 sm:px-0">
-              {[
-                { id: 'all', label: 'All Recalls', count: clinicalCounts.all },
-                { id: 'due_today', label: 'Due Today', count: clinicalCounts.due_today },
-                { id: 'overdue', label: 'Overdue', count: clinicalCounts.overdue },
-                { id: 'upcoming', label: 'Upcoming', count: clinicalCounts.upcoming },
-                { id: 'closed', label: 'Completed', count: clinicalCounts.closed },
-              ].map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  data-testid={`clinical-filter-${tab.id}`}
-                  onClick={() => {
-                    setClinicalFilter(tab.id);
-                    applyFilters(activeTab, tab.id, dentistFilter, search, emailStatusFilter);
-                  }}
-                  className={`px-3.5 py-2 min-h-[42px] sm:min-h-[38px] rounded-xl text-xs font-bold border transition cursor-pointer shrink-0 whitespace-nowrap select-none ${clinicalFilter === tab.id
-                    ? 'bg-[#122a50] text-white border-[#122a50] shadow-xs'
-                    : 'bg-white text-slate-700 border-slate-200/90 hover:bg-slate-50 active:bg-slate-100'
-                    }`}
-                >
-                  {tab.label} ({tab.count})
-                </button>
-              ))}
-            </div>
+            <div data-testid="clinical-recalls-tabs" className="hidden" aria-hidden="true" />
 
             {clinicalFollowUps.length > 0 && !isReadOnly && isMobile && (
               <div
@@ -2449,11 +2499,10 @@ export default function FollowUpCenterIndex({
                             type="button"
                             onClick={() => toggleSelectClinicalRow(cf.id)}
                             data-testid={`btn-select-clinical-${cf.id}`}
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-bold transition cursor-pointer select-none shrink-0 min-h-[38px] ${
-                              selectedClinicalIds.includes(cf.id)
-                                ? 'bg-teal-50 border-teal-500 text-teal-800 ring-1 ring-teal-500/30'
-                                : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
-                            }`}
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-bold transition cursor-pointer select-none shrink-0 min-h-[38px] ${selectedClinicalIds.includes(cf.id)
+                              ? 'bg-teal-50 border-teal-500 text-teal-800 ring-1 ring-teal-500/30'
+                              : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                              }`}
                           >
                             <input
                               type="checkbox"
@@ -3051,7 +3100,7 @@ export default function FollowUpCenterIndex({
                       ? handleBulkSendClinicalReminders
                       : handleBulkAction
                   }
-                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] rounded-xl bg-[#0d9488] hover:bg-[#0f766e] active:bg-[#115e59] disabled:opacity-50 text-white text-sm font-semibold tracking-tight transition-all duration-150 shadow-md shadow-teal-950/25 active:scale-[0.98] cursor-pointer whitespace-nowrap select-none border border-teal-400/30 antialiased"
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2 min-h-[38px] rounded-xl bg-gradient-to-r from-[#0d9488] to-[#0f766e] hover:from-[#0f766e] hover:to-[#115e59] active:from-[#115e59] active:to-[#134e4a] disabled:opacity-50 text-white text-xs sm:text-sm font-bold tracking-tight transition-all duration-150 shadow-sm hover:shadow active:scale-[0.98] cursor-pointer whitespace-nowrap select-none border border-teal-500/20 antialiased"
                 >
                   {busyId?.startsWith('bulk-') ? (
                     <RefreshCw className="w-4 h-4 animate-spin shrink-0 text-white" />

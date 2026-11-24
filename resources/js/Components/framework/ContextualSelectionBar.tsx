@@ -45,12 +45,12 @@ export const ContextualSelectionBar: React.FC<ContextualSelectionBarProps> = ({
             aria-live="polite"
             className={`fixed z-[1020] inset-x-0 lg:left-[var(--app-sidebar-width,0px)] lg:right-0 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] lg:bottom-6 pointer-events-none flex justify-center px-4 sm:px-6 transition-all duration-200 ease-out animate-in fade-in slide-in-from-bottom-3 ${className}`}
         >
-            <div className="w-full max-w-xl pointer-events-auto bg-[#122a50]/95 backdrop-blur-md text-white rounded-2xl px-4 py-2.5 sm:px-5 sm:py-3 shadow-[0_16px_36px_-6px_rgba(18,42,80,0.36),0_4px_12px_rgba(0,0,0,0.12)] border border-white/12 ring-1 ring-black/10 flex items-center justify-between gap-3">
+            <div className="w-auto max-w-fit pointer-events-auto bg-white/95 backdrop-blur-xl text-slate-900 rounded-2xl px-3.5 py-2 sm:px-4 sm:py-2.5 shadow-[0_20px_45px_-8px_rgba(15,23,42,0.22),0_6px_18px_rgba(15,23,42,0.08)] border border-slate-200/90 ring-1 ring-black/5 flex items-center gap-2.5 sm:gap-3.5">
                 {/* Left: Count Indicator & Clear Button */}
-                <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+                <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
                     <span
                         data-testid="selection-count-badge"
-                        className="inline-flex items-center gap-2 px-2.5 sm:px-3 py-1 rounded-full text-xs font-semibold tracking-tight bg-teal-500/20 text-teal-200 border border-teal-400/30 tabular-nums shrink-0"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold bg-[#122a50] text-white tabular-nums shadow-2xs"
                     >
                         <span className="w-1.5 h-1.5 rounded-full bg-teal-400 animate-pulse" />
                         <span>
@@ -61,11 +61,14 @@ export const ContextualSelectionBar: React.FC<ContextualSelectionBarProps> = ({
                         type="button"
                         onClick={onClearSelection}
                         data-testid="btn-clear-selection"
-                        className="text-xs font-medium text-slate-300 hover:text-white hover:bg-white/10 px-2.5 py-1 rounded-lg transition-colors cursor-pointer shrink-0 select-none"
+                        className="text-xs font-bold text-slate-500 hover:text-slate-800 hover:bg-slate-100 px-2 py-1 rounded-lg transition-colors cursor-pointer shrink-0 select-none"
                     >
                         Clear
                     </button>
                 </div>
+
+                {/* Subtle Divider */}
+                <div className="h-5 w-px bg-slate-200 shrink-0" aria-hidden="true" />
 
                 {/* Right: Contextual Actions */}
                 <div className="flex items-center gap-2 shrink-0">
