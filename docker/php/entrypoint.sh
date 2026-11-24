@@ -17,6 +17,12 @@ mkdir -p /var/www/html/storage/framework/cache/data \
 
 mkdir -p /var/www/html/bootstrap/cache 2>/dev/null || true
 
+# Sync image-built public directory (index.php, manifest.json, images, Vite build) into shared public volume
+if [ "$1" = "php-fpm" ] && [ -d "/var/www/public-image-dist" ] && [ -w "/var/www/html/public" ]; then
+    echo "==> [Init] Syncing public directory and Vite build assets into shared public volume..."
+    cp -af /var/www/public-image-dist/. /var/www/html/public/ 2>/dev/null || true
+fi
+
 # If composer install is currently in progress in another container, wait for completion (with stale lock protection)
 if [ -f "/var/www/html/storage/.composer_installing" ] && [ -f "/var/www/html/vendor/autoload.php" ]; then
     rm -f /var/www/html/storage/.composer_installing 2>/dev/null || true
@@ -65,7 +71,9 @@ if [ "$1" = "php-fpm" ] && [ -w "/var/www/html/public" ] && command -v npm >/dev
             echo "==> [Init] Removing incompatible pnpm node_modules layout before npm ci..."
             rm -rf /var/www/html/node_modules 2>/dev/null || true
         fi
-        npm ci --prefer-offline || { rm -rf /var/www/html/node_modules 2>/dev/null || true; npm install; }
+        if [ ! -d "/var/www/html/node_modules/@vite" ] && [ ! -d "/var/www/html/node_modules/vite" ]; then
+            npm ci --prefer-offline || { rm -rf /var/www/html/node_modules 2>/dev/null || true; npm install; }
+        fi
         NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=1024}" npm run build
         if [ -n "$CURRENT_REV" ] && [ -d "/var/www/html/public/build" ]; then
             printf '%s\n' "$CURRENT_REV" > /var/www/html/public/build/.built_rev 2>/dev/null || true

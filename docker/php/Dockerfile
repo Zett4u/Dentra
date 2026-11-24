@@ -30,6 +30,24 @@ RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
 
 WORKDIR /var/www/html
 
+# Copy application source into the image and pre-build Composer & Vite production assets
+# so containers remain fully functional even if host bind mounts are stale or omitted.
+COPY . /var/www/html
+RUN rm -f /var/www/html/bootstrap/cache/*.php \
+    && mkdir -p /var/www/html/storage/framework/cache/data \
+                /var/www/html/storage/framework/sessions \
+                /var/www/html/storage/framework/views \
+                /var/www/html/storage/logs \
+                /var/www/html/storage/app/public \
+                /var/www/html/storage/app/private \
+                /var/www/html/storage/app/clinical_attachments \
+                /var/www/html/bootstrap/cache \
+    && composer install --no-dev --optimize-autoloader --no-interaction --prefer-dist \
+    && npm ci --prefer-offline \
+    && NODE_OPTIONS="--max-old-space-size=1024" npm run build \
+    && cp -a /var/www/html/public /var/www/public-image-dist \
+    && chown -R www-data:www-data /var/www/html/storage /var/www/html/bootstrap/cache /var/www/html/public/build /var/www/public-image-dist
+
 EXPOSE 9000
 
 CMD ["php-fpm"]
