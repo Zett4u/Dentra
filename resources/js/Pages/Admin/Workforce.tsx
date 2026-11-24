@@ -1883,19 +1883,17 @@ tr:nth-child(even) td {
                                         type="button"
                                         onClick={() => setInvitationStatusFilter(item.id)}
                                         data-testid={`invitation-filter-badge-${item.id}`}
-                                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer select-none whitespace-nowrap ${
-                                            invitationStatusFilter === item.id
-                                                ? 'bg-[#122a50] text-white shadow-xs'
-                                                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
-                                        }`}
+                                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer select-none whitespace-nowrap ${invitationStatusFilter === item.id
+                                            ? 'bg-[#122a50] text-white shadow-xs'
+                                            : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                                            }`}
                                     >
                                         <span>{item.label}</span>
                                         <span
-                                            className={`inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1.5 text-[10px] font-bold tabular-nums ${
-                                                invitationStatusFilter === item.id
-                                                    ? 'bg-white/20 text-white'
-                                                    : 'bg-slate-200 text-slate-700'
-                                            }`}
+                                            className={`inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1.5 text-[10px] font-bold tabular-nums ${invitationStatusFilter === item.id
+                                                ? 'bg-white/20 text-white'
+                                                : 'bg-slate-200 text-slate-700'
+                                                }`}
                                         >
                                             {invitationCounts[item.id as keyof typeof invitationCounts] ?? 0}
                                         </span>
@@ -1909,19 +1907,17 @@ tr:nth-child(even) td {
                                     type="button"
                                     onClick={() => setInvitationStatusFilter('all')}
                                     data-testid="invitation-mobile-btn-all"
-                                    className={`inline-flex items-center justify-center gap-1 px-2 py-1.5 min-h-[36px] rounded-lg text-xs font-bold transition cursor-pointer truncate ${
-                                        invitationStatusFilter === 'all'
-                                            ? 'bg-[#122a50] text-white shadow-xs'
-                                            : 'text-slate-600 hover:bg-white/60'
-                                    }`}
+                                    className={`inline-flex items-center justify-center gap-1 px-2 py-1.5 min-h-[36px] rounded-lg text-xs font-bold transition cursor-pointer truncate ${invitationStatusFilter === 'all'
+                                        ? 'bg-[#122a50] text-white shadow-xs'
+                                        : 'text-slate-600 hover:bg-white/60'
+                                        }`}
                                 >
                                     <span>All</span>
                                     <span
-                                        className={`inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-bold tabular-nums ${
-                                            invitationStatusFilter === 'all'
-                                                ? 'bg-white/20 text-white'
-                                                : 'bg-slate-200 text-slate-700'
-                                        }`}
+                                        className={`inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-bold tabular-nums ${invitationStatusFilter === 'all'
+                                            ? 'bg-white/20 text-white'
+                                            : 'bg-slate-200 text-slate-700'
+                                            }`}
                                     >
                                         {invitationCounts.all}
                                     </span>
@@ -1930,19 +1926,17 @@ tr:nth-child(even) td {
                                     type="button"
                                     onClick={() => setInvitationStatusFilter('pending')}
                                     data-testid="invitation-mobile-btn-pending"
-                                    className={`inline-flex items-center justify-center gap-1 px-2 py-1.5 min-h-[36px] rounded-lg text-xs font-bold transition cursor-pointer truncate ${
-                                        invitationStatusFilter === 'pending'
-                                            ? 'bg-[#122a50] text-white shadow-xs'
-                                            : 'text-slate-600 hover:bg-white/60'
-                                    }`}
+                                    className={`inline-flex items-center justify-center gap-1 px-2 py-1.5 min-h-[36px] rounded-lg text-xs font-bold transition cursor-pointer truncate ${invitationStatusFilter === 'pending'
+                                        ? 'bg-[#122a50] text-white shadow-xs'
+                                        : 'text-slate-600 hover:bg-white/60'
+                                        }`}
                                 >
                                     <span>Pending</span>
                                     <span
-                                        className={`inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-bold tabular-nums ${
-                                            invitationStatusFilter === 'pending'
-                                                ? 'bg-white/20 text-white'
-                                                : 'bg-slate-200 text-slate-700'
-                                        }`}
+                                        className={`inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-bold tabular-nums ${invitationStatusFilter === 'pending'
+                                            ? 'bg-white/20 text-white'
+                                            : 'bg-slate-200 text-slate-700'
+                                            }`}
                                     >
                                         {invitationCounts.pending}
                                     </span>
@@ -1951,11 +1945,10 @@ tr:nth-child(even) td {
                                     type="button"
                                     onClick={() => setIsInvitationSheetOpen(true)}
                                     data-testid="filter-badges-burger-btn"
-                                    className={`inline-flex items-center justify-center gap-1 px-2 py-1.5 min-h-[36px] rounded-lg text-xs font-bold transition cursor-pointer truncate ${
-                                        invitationStatusFilter !== 'all' && invitationStatusFilter !== 'pending'
-                                            ? 'bg-[#122a50] text-white shadow-xs'
-                                            : 'text-slate-600 hover:bg-white/60'
-                                    }`}
+                                    className={`inline-flex items-center justify-center gap-1 px-2 py-1.5 min-h-[36px] rounded-lg text-xs font-bold transition cursor-pointer truncate ${invitationStatusFilter !== 'all' && invitationStatusFilter !== 'pending'
+                                        ? 'bg-[#122a50] text-white shadow-xs'
+                                        : 'text-slate-600 hover:bg-white/60'
+                                        }`}
                                 >
                                     <i className="bi bi-list text-sm" />
                                     <span>
@@ -1988,11 +1981,10 @@ tr:nth-child(even) td {
                                                 setIsInvitationSheetOpen(false);
                                             }}
                                             data-testid={`sheet-badge-${item.id}`}
-                                            className={`w-full flex items-center justify-between p-3 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-                                                active
-                                                    ? 'bg-[#122a50] text-white shadow-xs'
-                                                    : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-100'
-                                            }`}
+                                            className={`w-full flex items-center justify-between p-3 rounded-xl text-xs font-bold transition-colors cursor-pointer ${active
+                                                ? 'bg-[#122a50] text-white shadow-xs'
+                                                : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-100'
+                                                }`}
                                         >
                                             <div className="flex items-center gap-2.5">
                                                 <span className={`h-2.5 w-2.5 rounded-full ${item.dot}`} />
@@ -2000,11 +1992,10 @@ tr:nth-child(even) td {
                                             </div>
                                             <div className="flex items-center gap-2">
                                                 <span
-                                                    className={`px-2 py-0.5 rounded-full text-xs font-mono font-bold ${
-                                                        active
-                                                            ? 'bg-white/20 text-white'
-                                                            : 'bg-slate-200 text-slate-700'
-                                                    }`}
+                                                    className={`px-2 py-0.5 rounded-full text-xs font-mono font-bold ${active
+                                                        ? 'bg-white/20 text-white'
+                                                        : 'bg-slate-200 text-slate-700'
+                                                        }`}
                                                 >
                                                     {count}
                                                 </span>
