@@ -18,10 +18,11 @@ import {
 import { ConfirmDialog } from '@/Components/ui/ConfirmDialog';
 import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
 import { Modal } from '@/Components/ui/Modal';
+import { BottomSheet } from '@/Components/mobile/BottomSheet';
 import { RowActionMenu, type RowAction } from '@/Components/ui/RowActionMenu';
 import { StatusBadge, type StatusTone } from '@/Components/ui/StatusBadge';
 import { TablePagination } from '@/Components/ui/TablePagination';
-import { TableToolbar, type TableToolbarFilterBadge } from '@/Components/ui/TableToolbar';
+import { TableToolbar } from '@/Components/ui/TableToolbar';
 import { DentistCredentialsModal } from '@/Components/Admin/DentistCredentialsModal';
 import { DentistScheduleModal, type SchedulableSubject } from '@/Components/Admin/DentistScheduleModal';
 import { InviteTeamModal } from '@/Components/Admin/InviteTeamModal';
@@ -175,6 +176,7 @@ export default function AdminWorkforce({
     // Tab 4: Invitations Search & Filters
     const [invitationSearch, setInvitationSearch] = useState('');
     const [invitationStatusFilter, setInvitationStatusFilter] = useState('all');
+    const [isInvitationSheetOpen, setIsInvitationSheetOpen] = useState(false);
 
     // Tab 6: Roles & Permissions Matrix Search
     const [roleSearchQuery, setRoleSearchQuery] = useState('');
@@ -268,53 +270,22 @@ export default function AdminWorkforce({
         });
     }, [invitations, invitationSearch, invitationStatusFilter]);
 
-    // TAB 4: Invitation Status Filter Badges (Preference Segmented Control & Preference Sheet)
-    const invitationFilterBadges: TableToolbarFilterBadge[] = useMemo(() => [
-        {
-            key: 'all',
-            label: 'All',
-            count: invitations.length,
-            active: invitationStatusFilter === 'all',
-            onClick: () => setInvitationStatusFilter('all'),
-            testId: 'invitation-filter-badge-all',
-        },
-        {
-            key: 'pending',
-            label: 'Pending',
-            count: invitations.filter((i) => i.status === 'pending').length,
-            active: invitationStatusFilter === 'pending',
-            onClick: () => setInvitationStatusFilter('pending'),
-            tone: 'warning',
-            testId: 'invitation-filter-badge-pending',
-        },
-        {
-            key: 'accepted',
-            label: 'Accepted',
-            count: invitations.filter((i) => i.status === 'accepted').length,
-            active: invitationStatusFilter === 'accepted',
-            onClick: () => setInvitationStatusFilter('accepted'),
-            tone: 'success',
-            testId: 'invitation-filter-badge-accepted',
-        },
-        {
-            key: 'revoked',
-            label: 'Revoked',
-            count: invitations.filter((i) => i.status === 'revoked').length,
-            active: invitationStatusFilter === 'revoked',
-            onClick: () => setInvitationStatusFilter('revoked'),
-            tone: 'danger',
-            testId: 'invitation-filter-badge-revoked',
-        },
-        {
-            key: 'expired',
-            label: 'Expired',
-            count: invitations.filter((i) => i.status === 'expired').length,
-            active: invitationStatusFilter === 'expired',
-            onClick: () => setInvitationStatusFilter('expired'),
-            tone: 'neutral',
-            testId: 'invitation-filter-badge-expired',
-        },
-    ], [invitations, invitationStatusFilter]);
+    // TAB 4: Invitation Status Constants & Counts
+    const invitationStatuses: Array<{ id: string; label: string; tone: StatusTone; dot: string }> = [
+        { id: 'all', label: 'All', tone: 'neutral', dot: 'bg-white' },
+        { id: 'pending', label: 'Pending', tone: 'warning', dot: 'bg-amber-500' },
+        { id: 'accepted', label: 'Accepted', tone: 'success', dot: 'bg-emerald-500' },
+        { id: 'revoked', label: 'Revoked', tone: 'danger', dot: 'bg-rose-500' },
+        { id: 'expired', label: 'Expired', tone: 'neutral', dot: 'bg-slate-400' },
+    ];
+
+    const invitationCounts = useMemo(() => ({
+        all: invitations.length,
+        pending: invitations.filter((i) => i.status === 'pending').length,
+        accepted: invitations.filter((i) => i.status === 'accepted').length,
+        revoked: invitations.filter((i) => i.status === 'revoked').length,
+        expired: invitations.filter((i) => i.status === 'expired').length,
+    }), [invitations]);
 
     // Doctor Actions
     const handleVerifyDentist = async (dentist: FoundationDentist) => {
@@ -1227,55 +1198,55 @@ tr:nth-child(even) td {
                     </nav>
 
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between pt-2">
-                        {/* Consolidated Touch-Scrollable Tabs */}
-                        <div className="w-full sm:w-auto overflow-x-auto no-scrollbar scroll-smooth -mx-1 px-1 sm:mx-0 sm:px-0">
-                            <div className="flex items-center gap-1.5 p-1 bg-slate-100/90 border border-slate-200/80 rounded-xl w-max sm:w-auto">
+                        {/* Consolidated Responsive Tabs (Reduced width, all 4 fit on mobile) */}
+                        <div className="w-full sm:w-auto">
+                            <div className="grid grid-cols-4 sm:flex items-center gap-1 p-1 bg-slate-100/90 border border-slate-200/80 rounded-xl w-full sm:w-auto">
                                 <button
                                     type="button"
                                     onClick={() => setActiveTab('directory')}
                                     data-testid="tab-staff-directory"
-                                    className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap select-none ${activeTab === 'directory'
+                                    className={`inline-flex items-center justify-center gap-1.5 px-1.5 sm:px-3 py-2 min-h-[38px] text-[11px] sm:text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap select-none ${activeTab === 'directory'
                                         ? 'bg-[#122a50] text-white shadow-xs'
                                         : 'text-slate-600 hover:bg-white/60'
                                         }`}
                                 >
-                                    <Users className="h-3.5 w-3.5" />
+                                    <Users className="hidden sm:inline-block h-3.5 w-3.5 shrink-0" />
                                     <span>Staff</span>
                                 </button>
                                 <button
                                     type="button"
                                     onClick={() => setActiveTab('invitations')}
                                     data-testid="tab-invitations-queue"
-                                    className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap select-none ${activeTab === 'invitations'
+                                    className={`inline-flex items-center justify-center gap-1.5 px-1.5 sm:px-3 py-2 min-h-[38px] text-[11px] sm:text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap select-none ${activeTab === 'invitations'
                                         ? 'bg-[#122a50] text-white shadow-xs'
                                         : 'text-slate-600 hover:bg-white/60'
                                         }`}
                                 >
-                                    <Mail className="h-3.5 w-3.5" />
+                                    <Mail className="hidden sm:inline-block h-3.5 w-3.5 shrink-0" />
                                     <span>Invitations</span>
                                 </button>
                                 <button
                                     type="button"
                                     onClick={() => setActiveTab('matrix')}
                                     data-testid="tab-branch-matrix"
-                                    className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap select-none ${activeTab === 'matrix'
+                                    className={`inline-flex items-center justify-center gap-1.5 px-1.5 sm:px-3 py-2 min-h-[38px] text-[11px] sm:text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap select-none ${activeTab === 'matrix'
                                         ? 'bg-[#122a50] text-white shadow-xs'
                                         : 'text-slate-600 hover:bg-white/60'
                                         }`}
                                 >
-                                    <UserCheck className="h-3.5 w-3.5" />
+                                    <UserCheck className="hidden sm:inline-block h-3.5 w-3.5 shrink-0" />
                                     <span>Matrix</span>
                                 </button>
                                 <button
                                     type="button"
                                     onClick={() => setActiveTab('roles')}
                                     data-testid="tab-roles-matrix"
-                                    className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap select-none ${activeTab === 'roles'
+                                    className={`inline-flex items-center justify-center gap-1.5 px-1.5 sm:px-3 py-2 min-h-[38px] text-[11px] sm:text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap select-none ${activeTab === 'roles'
                                         ? 'bg-[#122a50] text-white shadow-xs'
                                         : 'text-slate-600 hover:bg-white/60'
                                         }`}
                                 >
-                                    <ShieldAlert className="h-3.5 w-3.5" />
+                                    <ShieldAlert className="hidden sm:inline-block h-3.5 w-3.5 shrink-0" />
                                     <span>Roles</span>
                                 </button>
                             </div>
@@ -1880,24 +1851,172 @@ tr:nth-child(even) td {
                 {/* TAB 4: INVITATIONS QUEUE */}
                 {activeTab === 'invitations' && (
                     <div className="space-y-4" data-testid="section-invitations-queue">
-                        <TableToolbar
-                            search={{
-                                value: invitationSearch,
-                                onChange: setInvitationSearch,
-                                placeholder: 'Search pending invitations by email or name...',
-                                testId: 'invitation-search-input',
-                            }}
-                            filterBadges={invitationFilterBadges}
-                            mobileMaxBadges={2}
-                            filterSheetTitle="Invitation Status Preferences"
-                            filterSheetSubtitle="Select invitation queue status"
-                            hasActiveFilters={Boolean(invitationSearch || invitationStatusFilter !== 'all')}
-                            onResetFilters={() => {
-                                setInvitationSearch('');
-                                setInvitationStatusFilter('all');
-                            }}
-                            resetLabel="Clear filters"
-                        />
+                        {/* Unified Single-Row (Desktop) & Compact Preference Control (Mobile) */}
+                        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200/90 shadow-2xs">
+                            {/* Search Bar (Left on Desktop, Full Width on Mobile) */}
+                            <div className="relative flex-1 max-w-full md:max-w-xs lg:max-w-sm">
+                                <i className="bi bi-search absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm pointer-events-none" />
+                                <input
+                                    type="text"
+                                    data-testid="invitation-search-input"
+                                    value={invitationSearch}
+                                    onChange={(e) => setInvitationSearch(e.target.value)}
+                                    placeholder="Search pending invitations by email or name..."
+                                    className="w-full pl-9 pr-8 py-2 bg-slate-50/70 hover:bg-slate-50 focus:bg-white border border-slate-200/90 rounded-xl text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#122a50] transition"
+                                />
+                                {invitationSearch && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setInvitationSearch('')}
+                                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1"
+                                    >
+                                        <i className="bi bi-x-circle-fill text-xs" />
+                                    </button>
+                                )}
+                            </div>
+
+                            {/* Desktop: Status Filter Buttons in the EXACT SAME ROW (All, Pending, Accepted, Revoked, Expired) */}
+                            <div className="hidden md:flex items-center gap-1 p-1 bg-slate-100/90 border border-slate-200/80 rounded-xl shrink-0">
+                                {invitationStatuses.map((item) => (
+                                    <button
+                                        key={item.id}
+                                        type="button"
+                                        onClick={() => setInvitationStatusFilter(item.id)}
+                                        data-testid={`invitation-filter-badge-${item.id}`}
+                                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer select-none whitespace-nowrap ${
+                                            invitationStatusFilter === item.id
+                                                ? 'bg-[#122a50] text-white shadow-xs'
+                                                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                                        }`}
+                                    >
+                                        <span>{item.label}</span>
+                                        <span
+                                            className={`inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1.5 text-[10px] font-bold tabular-nums ${
+                                                invitationStatusFilter === item.id
+                                                    ? 'bg-white/20 text-white'
+                                                    : 'bg-slate-200 text-slate-700'
+                                            }`}
+                                        >
+                                            {invitationCounts[item.id as keyof typeof invitationCounts] ?? 0}
+                                        </span>
+                                    </button>
+                                ))}
+                            </div>
+
+                            {/* Mobile: 3 Compact Buttons (All, Pending, More) with Reduced Width */}
+                            <div className="grid grid-cols-3 gap-1.5 md:hidden w-full p-1 bg-slate-100/90 border border-slate-200/80 rounded-xl">
+                                <button
+                                    type="button"
+                                    onClick={() => setInvitationStatusFilter('all')}
+                                    data-testid="invitation-mobile-btn-all"
+                                    className={`inline-flex items-center justify-center gap-1 px-2 py-1.5 min-h-[36px] rounded-lg text-xs font-bold transition cursor-pointer truncate ${
+                                        invitationStatusFilter === 'all'
+                                            ? 'bg-[#122a50] text-white shadow-xs'
+                                            : 'text-slate-600 hover:bg-white/60'
+                                    }`}
+                                >
+                                    <span>All</span>
+                                    <span
+                                        className={`inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-bold tabular-nums ${
+                                            invitationStatusFilter === 'all'
+                                                ? 'bg-white/20 text-white'
+                                                : 'bg-slate-200 text-slate-700'
+                                        }`}
+                                    >
+                                        {invitationCounts.all}
+                                    </span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setInvitationStatusFilter('pending')}
+                                    data-testid="invitation-mobile-btn-pending"
+                                    className={`inline-flex items-center justify-center gap-1 px-2 py-1.5 min-h-[36px] rounded-lg text-xs font-bold transition cursor-pointer truncate ${
+                                        invitationStatusFilter === 'pending'
+                                            ? 'bg-[#122a50] text-white shadow-xs'
+                                            : 'text-slate-600 hover:bg-white/60'
+                                    }`}
+                                >
+                                    <span>Pending</span>
+                                    <span
+                                        className={`inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-bold tabular-nums ${
+                                            invitationStatusFilter === 'pending'
+                                                ? 'bg-white/20 text-white'
+                                                : 'bg-slate-200 text-slate-700'
+                                        }`}
+                                    >
+                                        {invitationCounts.pending}
+                                    </span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setIsInvitationSheetOpen(true)}
+                                    data-testid="filter-badges-burger-btn"
+                                    className={`inline-flex items-center justify-center gap-1 px-2 py-1.5 min-h-[36px] rounded-lg text-xs font-bold transition cursor-pointer truncate ${
+                                        invitationStatusFilter !== 'all' && invitationStatusFilter !== 'pending'
+                                            ? 'bg-[#122a50] text-white shadow-xs'
+                                            : 'text-slate-600 hover:bg-white/60'
+                                    }`}
+                                >
+                                    <i className="bi bi-list text-sm" />
+                                    <span>
+                                        {invitationStatusFilter !== 'all' && invitationStatusFilter !== 'pending'
+                                            ? invitationStatusFilter.charAt(0).toUpperCase() + invitationStatusFilter.slice(1)
+                                            : 'More'}
+                                    </span>
+                                </button>
+                            </div>
+                        </div>
+
+                        {/* Mobile Status Preference BottomSheet */}
+                        <BottomSheet
+                            isOpen={isInvitationSheetOpen}
+                            onClose={() => setIsInvitationSheetOpen(false)}
+                            title="Invitation Status Preferences"
+                            subtitle="Select invitation queue status"
+                            testId="table-toolbar-status-sheet"
+                        >
+                            <div className="space-y-1.5 p-1">
+                                {invitationStatuses.map((item) => {
+                                    const count = invitationCounts[item.id as keyof typeof invitationCounts] ?? 0;
+                                    const active = invitationStatusFilter === item.id;
+                                    return (
+                                        <button
+                                            key={`sheet-${item.id}`}
+                                            type="button"
+                                            onClick={() => {
+                                                setInvitationStatusFilter(item.id);
+                                                setIsInvitationSheetOpen(false);
+                                            }}
+                                            data-testid={`sheet-badge-${item.id}`}
+                                            className={`w-full flex items-center justify-between p-3 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                                                active
+                                                    ? 'bg-[#122a50] text-white shadow-xs'
+                                                    : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-100'
+                                            }`}
+                                        >
+                                            <div className="flex items-center gap-2.5">
+                                                <span className={`h-2.5 w-2.5 rounded-full ${item.dot}`} />
+                                                <span className="text-sm">{item.label}</span>
+                                            </div>
+                                            <div className="flex items-center gap-2">
+                                                <span
+                                                    className={`px-2 py-0.5 rounded-full text-xs font-mono font-bold ${
+                                                        active
+                                                            ? 'bg-white/20 text-white'
+                                                            : 'bg-slate-200 text-slate-700'
+                                                    }`}
+                                                >
+                                                    {count}
+                                                </span>
+                                                {active && (
+                                                    <i className="bi bi-check2 text-lg text-white ml-1" />
+                                                )}
+                                            </div>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        </BottomSheet>
 
                         {!isMobile ? (
                             <DataTable
