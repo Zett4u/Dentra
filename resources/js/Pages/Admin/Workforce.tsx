@@ -21,7 +21,7 @@ import { Modal } from '@/Components/ui/Modal';
 import { RowActionMenu, type RowAction } from '@/Components/ui/RowActionMenu';
 import { StatusBadge, type StatusTone } from '@/Components/ui/StatusBadge';
 import { TablePagination } from '@/Components/ui/TablePagination';
-import { TableToolbar } from '@/Components/ui/TableToolbar';
+import { TableToolbar, type TableToolbarFilterBadge } from '@/Components/ui/TableToolbar';
 import { DentistCredentialsModal } from '@/Components/Admin/DentistCredentialsModal';
 import { DentistScheduleModal, type SchedulableSubject } from '@/Components/Admin/DentistScheduleModal';
 import { InviteTeamModal } from '@/Components/Admin/InviteTeamModal';
@@ -268,6 +268,54 @@ export default function AdminWorkforce({
         });
     }, [invitations, invitationSearch, invitationStatusFilter]);
 
+    // TAB 4: Invitation Status Filter Badges (Preference Segmented Control & Preference Sheet)
+    const invitationFilterBadges: TableToolbarFilterBadge[] = useMemo(() => [
+        {
+            key: 'all',
+            label: 'All',
+            count: invitations.length,
+            active: invitationStatusFilter === 'all',
+            onClick: () => setInvitationStatusFilter('all'),
+            testId: 'invitation-filter-badge-all',
+        },
+        {
+            key: 'pending',
+            label: 'Pending',
+            count: invitations.filter((i) => i.status === 'pending').length,
+            active: invitationStatusFilter === 'pending',
+            onClick: () => setInvitationStatusFilter('pending'),
+            tone: 'warning',
+            testId: 'invitation-filter-badge-pending',
+        },
+        {
+            key: 'accepted',
+            label: 'Accepted',
+            count: invitations.filter((i) => i.status === 'accepted').length,
+            active: invitationStatusFilter === 'accepted',
+            onClick: () => setInvitationStatusFilter('accepted'),
+            tone: 'success',
+            testId: 'invitation-filter-badge-accepted',
+        },
+        {
+            key: 'revoked',
+            label: 'Revoked',
+            count: invitations.filter((i) => i.status === 'revoked').length,
+            active: invitationStatusFilter === 'revoked',
+            onClick: () => setInvitationStatusFilter('revoked'),
+            tone: 'danger',
+            testId: 'invitation-filter-badge-revoked',
+        },
+        {
+            key: 'expired',
+            label: 'Expired',
+            count: invitations.filter((i) => i.status === 'expired').length,
+            active: invitationStatusFilter === 'expired',
+            onClick: () => setInvitationStatusFilter('expired'),
+            tone: 'neutral',
+            testId: 'invitation-filter-badge-expired',
+        },
+    ], [invitations, invitationStatusFilter]);
+
     // Doctor Actions
     const handleVerifyDentist = async (dentist: FoundationDentist) => {
         setIsSubmitting(true);
@@ -461,11 +509,6 @@ export default function AdminWorkforce({
                     <div>
                         <div className="font-bold text-slate-900 flex items-center gap-1.5">
                             <span>{m.name}</span>
-                            {m.tenant_role === 'org_owner' && (
-                                <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
-                                    Owner
-                                </span>
-                            )}
                         </div>
                         <div className="text-[11px] text-slate-500 font-mono">{m.email}</div>
                     </div>
@@ -555,7 +598,7 @@ export default function AdminWorkforce({
                         },
                         {
                             key: 'schedule',
-                            label: 'Configure Shifts / Schedule',
+                            label: 'Schedule',
                             icon: <CalendarRange className="h-3.5 w-3.5 text-slate-500" />,
                             onSelect: () => setSchedulingSubject(m),
                             disabled: !canManageSchedules,
@@ -566,7 +609,7 @@ export default function AdminWorkforce({
                         if (docRecord) {
                             actions.push({
                                 key: 'doctor-credentials',
-                                label: 'Doctor Credentials & Verification',
+                                label: 'Doctor Credentials',
                                 icon: <Award className="h-3.5 w-3.5 text-teal-600" />,
                                 onSelect: () => setEditingDentist(docRecord),
                                 disabled: isReadOnly,
@@ -1837,85 +1880,24 @@ tr:nth-child(even) td {
                 {/* TAB 4: INVITATIONS QUEUE */}
                 {activeTab === 'invitations' && (
                     <div className="space-y-4" data-testid="section-invitations-queue">
-                        {!isMobile ? (
-                            <TableToolbar
-                                search={{
-                                    value: invitationSearch,
-                                    onChange: setInvitationSearch,
-                                    placeholder: 'Search pending invitations by email or name...',
-                                }}
-                                filters={[
-                                    {
-                                        key: 'status',
-                                        label: 'Invitation Status',
-                                        value: invitationStatusFilter,
-                                        options: [
-                                            { value: 'all', label: 'All Statuses' },
-                                            { value: 'pending', label: 'Pending' },
-                                            { value: 'accepted', label: 'Accepted' },
-                                            { value: 'revoked', label: 'Revoked' },
-                                            { value: 'expired', label: 'Expired' },
-                                        ],
-                                        onChange: setInvitationStatusFilter,
-                                    },
-                                ]}
-                                onResetFilters={() => {
-                                    setInvitationSearch('');
-                                    setInvitationStatusFilter('all');
-                                }}
-                            />
-                        ) : (
-                            <div className="space-y-2.5">
-                                <div className="relative w-full">
-                                    <i className="bi bi-search absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm" />
-                                    <input
-                                        type="text"
-                                        data-testid="invitation-search-input-mobile"
-                                        value={invitationSearch}
-                                        onChange={(e) => setInvitationSearch(e.target.value)}
-                                        placeholder="Search pending invitations by email or name..."
-                                        className="w-full pl-9 pr-9 py-2.5 bg-white border border-slate-200/90 rounded-xl text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#122a50]"
-                                    />
-                                    {invitationSearch && (
-                                        <button
-                                            type="button"
-                                            onClick={() => setInvitationSearch('')}
-                                            className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1"
-                                        >
-                                            <i className="bi bi-x-circle-fill text-xs" />
-                                        </button>
-                                    )}
-                                </div>
-
-                                <div className="w-full overflow-x-auto no-scrollbar scroll-smooth overscroll-x-contain py-1">
-                                    <div className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-xl w-max">
-                                        {[
-                                            { id: 'all', label: 'All', count: invitations.length },
-                                            { id: 'pending', label: 'Pending', count: invitations.filter((i) => i.status === 'pending').length },
-                                            { id: 'accepted', label: 'Accepted', count: invitations.filter((i) => i.status === 'accepted').length },
-                                            { id: 'revoked', label: 'Revoked', count: invitations.filter((i) => i.status === 'revoked').length },
-                                            { id: 'expired', label: 'Expired', count: invitations.filter((i) => i.status === 'expired').length },
-                                        ].map((item) => (
-                                            <button
-                                                key={item.id}
-                                                type="button"
-                                                onClick={() => setInvitationStatusFilter(item.id)}
-                                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer select-none whitespace-nowrap ${invitationStatusFilter === item.id
-                                                    ? 'bg-[#122a50] text-white shadow-xs'
-                                                    : 'text-slate-600 hover:bg-white/60'
-                                                    }`}
-                                            >
-                                                <span>{item.label}</span>
-                                                <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${invitationStatusFilter === item.id ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'
-                                                    }`}>
-                                                    {item.count}
-                                                </span>
-                                            </button>
-                                        ))}
-                                    </div>
-                                </div>
-                            </div>
-                        )}
+                        <TableToolbar
+                            search={{
+                                value: invitationSearch,
+                                onChange: setInvitationSearch,
+                                placeholder: 'Search pending invitations by email or name...',
+                                testId: 'invitation-search-input',
+                            }}
+                            filterBadges={invitationFilterBadges}
+                            mobileMaxBadges={2}
+                            filterSheetTitle="Invitation Status Preferences"
+                            filterSheetSubtitle="Select invitation queue status"
+                            hasActiveFilters={Boolean(invitationSearch || invitationStatusFilter !== 'all')}
+                            onResetFilters={() => {
+                                setInvitationSearch('');
+                                setInvitationStatusFilter('all');
+                            }}
+                            resetLabel="Clear filters"
+                        />
 
                         {!isMobile ? (
                             <DataTable

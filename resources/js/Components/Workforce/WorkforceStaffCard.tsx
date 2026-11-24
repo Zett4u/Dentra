@@ -3,7 +3,7 @@ import type { FoundationMember } from '@/Components/Admin/types';
 import { StatusBadge, type StatusTone } from '@/Components/ui/StatusBadge';
 import { RowActionMenu, type RowAction } from '@/Components/ui/RowActionMenu';
 import { formatRoleLabel } from '@/lib/roleLabels';
-import { CalendarRange, Award, XCircle, CheckCircle, Pencil } from 'lucide-react';
+import { CalendarRange, Award, XCircle, CheckCircle } from 'lucide-react';
 
 export interface WorkforceStaffCardProps {
     member: FoundationMember;
@@ -34,7 +34,7 @@ export const WorkforceStaffCard: React.FC<WorkforceStaffCardProps> = ({
     isReadOnly,
     isDoctor,
     onViewProfile,
-    onEditProfile,
+    onEditProfile: _onEditProfile,
     onConfigureSchedule,
     onDoctorCredentials,
     onSuspend,
@@ -53,18 +53,9 @@ export const WorkforceStaffCard: React.FC<WorkforceStaffCardProps> = ({
 
     const actions: RowAction[] = [];
 
-    if (!isReadOnly && canManageTeam) {
-        actions.push({
-            key: 'edit-profile',
-            label: 'Edit Profile & Roles',
-            icon: <Pencil className="h-3.5 w-3.5 text-slate-500" />,
-            onSelect: () => onEditProfile(member),
-        });
-    }
-
     actions.push({
         key: 'schedule',
-        label: 'Configure Shifts / Schedule',
+        label: 'Schedule',
         icon: <CalendarRange className="h-3.5 w-3.5 text-slate-500" />,
         onSelect: () => onConfigureSchedule(member),
         disabled: !canManageSchedules,
@@ -73,7 +64,7 @@ export const WorkforceStaffCard: React.FC<WorkforceStaffCardProps> = ({
     if (isDoctor && onDoctorCredentials) {
         actions.push({
             key: 'doctor-credentials',
-            label: 'Doctor Credentials & Verification',
+            label: 'Doctor Credentials',
             icon: <Award className="h-3.5 w-3.5 text-teal-600" />,
             onSelect: () => onDoctorCredentials(member),
             disabled: isReadOnly,
@@ -115,11 +106,6 @@ export const WorkforceStaffCard: React.FC<WorkforceStaffCardProps> = ({
                             <span className="font-bold text-slate-900 text-sm leading-snug truncate">
                                 {member.name}
                             </span>
-                            {member.tenant_role === 'org_owner' && (
-                                <span className="px-1.5 py-0.5 rounded text-[10px] font-black bg-amber-50 text-amber-800 border border-amber-200/80">
-                                    Owner
-                                </span>
-                            )}
                         </div>
                         <div className="text-xs text-slate-500 font-mono truncate">
                             {member.workforce_code ? `#${member.workforce_code} • ` : ''}
@@ -153,14 +139,14 @@ export const WorkforceStaffCard: React.FC<WorkforceStaffCardProps> = ({
                     </div>
                 </div>
 
-                <div className="flex items-start justify-between gap-2 pt-1 border-t border-slate-200/60">
-                    <span className="text-[11px] font-bold uppercase text-slate-400 shrink-0">Branches</span>
-                    <div className="text-right flex flex-wrap justify-end gap-1">
+                <div className="flex flex-col gap-1.5 pt-1.5 border-t border-slate-200/60">
+                    <span className="text-[11px] font-bold uppercase text-slate-400">Branches</span>
+                    <div className="flex flex-wrap gap-1.5 items-center">
                         {assignedNames.length > 0 ? (
                             assignedNames.map((name, i) => (
                                 <span
                                     key={i}
-                                    className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-teal-50 text-teal-800 border border-teal-200/60"
+                                    className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-teal-50 text-teal-800 border border-teal-200/60"
                                 >
                                     {name}
                                 </span>

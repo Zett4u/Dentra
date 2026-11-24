@@ -47,6 +47,29 @@ async function run() {
   console.log('  📸 01-workforce-mobile-390-tab1-staff.png');
   await mPage.screenshot({ path: path.join(OUT_DIR, '01-workforce-mobile-390-tab1-staff.png'), fullPage: false });
 
+  // 1a-2: Open More Action Menu on first staff card to verify button labels (Schedule)
+  console.log('  📸 01b-workforce-mobile-390-staff-more-menu.png');
+  const moreMenuBtn = mPage.locator('[aria-label^="More actions for"]').first();
+  if ((await moreMenuBtn.count()) > 0) {
+    await moreMenuBtn.click();
+    await mPage.waitForTimeout(400);
+    await mPage.screenshot({ path: path.join(OUT_DIR, '01b-workforce-mobile-390-staff-more-menu.png'), fullPage: false });
+    await mPage.keyboard.press('Escape');
+    await mPage.waitForTimeout(300);
+  }
+
+  // 1a-3: Open More Action Menu on Doctor card to verify Doctor Credentials + Schedule labels
+  console.log('  📸 01c-workforce-mobile-390-doctor-more-menu.png');
+  const doctorMoreBtn = mPage.locator('[aria-label="More actions for Dr. Danilo Cruz"]');
+  if ((await doctorMoreBtn.count()) > 0) {
+    await doctorMoreBtn.scrollIntoViewIfNeeded();
+    await doctorMoreBtn.click();
+    await mPage.waitForTimeout(400);
+    await mPage.screenshot({ path: path.join(OUT_DIR, '01c-workforce-mobile-390-doctor-more-menu.png'), fullPage: false });
+    await mPage.keyboard.press('Escape');
+    await mPage.waitForTimeout(300);
+  }
+
   // 1b: Tab 1 - Mobile Filter Sheet
   console.log('  📸 02-workforce-mobile-390-tab1-filter-sheet.png');
   const filterBtn = mPage.locator('[data-testid="btn-open-staff-filters"]');
@@ -84,6 +107,17 @@ async function run() {
   await mPage.locator('[data-testid="tab-invitations-queue"]').click();
   await mPage.waitForTimeout(800);
   await mPage.screenshot({ path: path.join(OUT_DIR, '06-workforce-mobile-390-tab4-invitations.png'), fullPage: false });
+
+  // 1d-2: Invitations Preference Sheet
+  console.log('  📸 06b-workforce-mobile-390-invitations-preference-sheet.png');
+  const burgerBtn = mPage.locator('[data-testid="filter-badges-burger-btn"]');
+  if ((await burgerBtn.count()) > 0) {
+    await burgerBtn.click();
+    await mPage.waitForTimeout(500);
+    await mPage.screenshot({ path: path.join(OUT_DIR, '06b-workforce-mobile-390-invitations-preference-sheet.png'), fullPage: false });
+    await mPage.keyboard.press('Escape');
+    await mPage.waitForTimeout(300);
+  }
 
   // 1e: Tab 3 - Branch Matrix (Mobile cards with Assigned / Add)
   console.log('  📸 07-workforce-mobile-390-tab5-matrix.png');
@@ -183,6 +217,12 @@ async function run() {
 
   console.log('  📸 15-workforce-desktop-1440-staff.png');
   await dPage.screenshot({ path: path.join(OUT_DIR, '15-workforce-desktop-1440-staff.png'), fullPage: false });
+
+  // 5b: Desktop Invitations Queue (Buttons only for status filters: All, Pending, Accepted, Revoked, Expired)
+  console.log('  📸 15b-workforce-desktop-1440-invitations.png');
+  await dPage.locator('[data-testid="tab-invitations-queue"]').click();
+  await dPage.waitForTimeout(800);
+  await dPage.screenshot({ path: path.join(OUT_DIR, '15b-workforce-desktop-1440-invitations.png'), fullPage: false });
 
   console.log('  📸 16-workforce-desktop-1440-matrix-sticky.png');
   await dPage.locator('[data-testid="tab-branch-matrix"]').click();
