@@ -44,7 +44,9 @@ class ClinicAdminController extends Controller
             return redirect()->route('app.platform.index');
         }
 
-        if (FrontendFoundationController::isMobileDevice($request)) {
+        // Redirect to Mobile Home only on the generic /app/foundation entry point when on a mobile viewport.
+        // When an administrator explicitly navigates to /app/admin (Admin Overview), render Admin/Dashboard directly.
+        if ($request->routeIs('app.foundation') && FrontendFoundationController::isMobileDevice($request)) {
             return redirect()->route('app.home');
         }
 

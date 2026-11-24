@@ -48,13 +48,83 @@ class DentistProfile extends Model
         'updated_at' => 'datetime',
     ];
 
+    public const SOLO_LICENSE_MARKERS = ['SOLO-PRACTICE', 'SOLO-ADMIN'];
+
     private bool $isAuthorizedDomainMutation = false;
+
+    public static function isSoloLicenseMarker(?string $licenseNumber): bool
+    {
+        return in_array(strtoupper(trim((string) $licenseNumber)), self::SOLO_LICENSE_MARKERS, true);
+    }
+
+    /**
+     * Authoritatively provision or activate a DentistProfile for an authorized solo-practice operator
+     * without violating credential mutation guards.
+     */
+    public static function ensureSoloPracticeProfile(int $tenantId, int $userId, ?int $primaryBranchId = null): self
+    {
+        $profile = static::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('user_id', $userId)
+            ->first();
+
+        if (! $profile) {
+            $profile = new static();
+            $profile->isAuthorizedDomainMutation = true;
+            $profile->forceFill([
+                'tenant_id' => $tenantId,
+                'user_id' => $userId,
+                'license_number' => 'SOLO-PRACTICE',
+                'verification_status' => 'verified',
+                'status' => 'active',
+                'specialization' => 'General Clinical Dentistry',
+                'primary_branch_id' => $primaryBranchId,
+                'can_prescribe' => true,
+                'can_supervise' => true,
+                'can_collect_payments' => true,
+                'queue_status' => 'available',
+                'verified_at' => now(),
+                'verified_by_user_id' => $userId,
+            ])->save();
+
+            return $profile;
+        }
+
+        $needsSave = false;
+        if (empty(trim((string) $profile->license_number))) {
+            $profile->license_number = 'SOLO-PRACTICE';
+            $needsSave = true;
+        }
+        if ($profile->verification_status !== 'verified') {
+            $profile->verification_status = 'verified';
+            $needsSave = true;
+        }
+        if ($profile->status !== 'active') {
+            $profile->status = 'active';
+            $needsSave = true;
+        }
+        if ($profile->verified_at === null) {
+            $profile->verified_at = now();
+            $needsSave = true;
+        }
+        if ($profile->verified_by_user_id === null) {
+            $profile->verified_by_user_id = $userId;
+            $needsSave = true;
+        }
+
+        if ($needsSave) {
+            $profile->isAuthorizedDomainMutation = true;
+            $profile->save();
+        }
+
+        return $profile;
+    }
 
     protected static function booted(): void
     {
         static::saving(function (DentistProfile $profile): void {
             // Solo-practice operational bypass profiles allow sole operators to run chair sessions without multi-practitioner credential sign-off
-            if ($profile->license_number === 'SOLO-PRACTICE') {
+            if (self::isSoloLicenseMarker($profile->license_number)) {
                 return;
             }
 
@@ -90,10 +160,14 @@ class DentistProfile extends Model
             if ($profile->verification_status === 'verified') {
                 if (
                     $profile->verified_by_user_id === null ||
-                    (int) $profile->verified_by_user_id === (int) $profile->user_id ||
                     $profile->verified_at === null ||
                     empty(trim((string) $profile->license_number))
                 ) {
+                    throw new DomainException('INVALID_VERIFIED_CREDENTIAL_STATE');
+                }
+
+                // A standard doctor cannot self-verify in team-based clinics unless they are an authorized solo-practice admin
+                if ((int) $profile->verified_by_user_id === (int) $profile->user_id && ! $profile->isSoloPracticeAdminClinician()) {
                     throw new DomainException('INVALID_VERIFIED_CREDENTIAL_STATE');
                 }
             }
@@ -135,19 +209,52 @@ class DentistProfile extends Model
         return $this->belongsTo(User::class, 'revoked_by_user_id');
     }
 
+    public function isSoloPracticeAdminClinician(): bool
+    {
+        if (self::isSoloLicenseMarker($this->license_number)) {
+            return true;
+        }
+
+        $tenant = Tenant::withoutGlobalScopes()->find((int) $this->tenant_id);
+        if (! $tenant || $tenant->operations_mode !== 'solo_practice') {
+            return false;
+        }
+
+        return TenantMembership::withoutGlobalScopes()
+            ->where('tenant_id', (int) $this->tenant_id)
+            ->where('user_id', (int) $this->user_id)
+            ->where('status', 'active')
+            ->whereIn('role', ['org_owner', 'admin', 'branch_admin'])
+            ->exists();
+    }
+
     public function isVerified(): bool
     {
         if ($this->expires_at !== null && $this->expires_at->isPast()) {
             return false;
         }
 
-        return $this->verification_status === 'verified'
-            && $this->status === 'active'
-            && $this->verified_at !== null
-            && $this->verified_by_user_id !== null
-            && (int) $this->verified_by_user_id !== (int) $this->user_id
-            && $this->revoked_at === null
-            && ! empty(trim((string) $this->license_number));
+        if ($this->verification_status !== 'verified' || $this->status !== 'active' || $this->revoked_at !== null) {
+            return false;
+        }
+
+        if (empty(trim((string) $this->license_number))) {
+            return false;
+        }
+
+        if (self::isSoloLicenseMarker($this->license_number)) {
+            return true;
+        }
+
+        if ($this->verified_at === null || $this->verified_by_user_id === null) {
+            return $this->isSoloPracticeAdminClinician();
+        }
+
+        if ((int) $this->verified_by_user_id === (int) $this->user_id) {
+            return $this->isSoloPracticeAdminClinician();
+        }
+
+        return true;
     }
 
     /**
@@ -161,10 +268,7 @@ class DentistProfile extends Model
 
     public function verify(User $verifier, ?\DateTimeInterface $expiresAt = null): void
     {
-        // Invariant 1: A dentist cannot verify their own profile
-        if ((int) $verifier->id === (int) $this->user_id) {
-            throw new DomainException('DENTIST_CANNOT_SELF_VERIFY');
-        }
+        $isSelfVerify = ((int) $verifier->id === (int) $this->user_id);
 
         // Invariant 2: Platform administrator (operator plane) cannot directly grant clinical standing
         if ($verifier->role === 'system') {
@@ -181,14 +285,27 @@ class DentistProfile extends Model
             throw new DomainException('UNAUTHORIZED_CREDENTIALER');
         }
 
-        // Invariant 4: Target user must hold active doctor standing in the profile's tenant
+        // Invariant 1: A dentist cannot verify their own profile unless they are an org_owner/admin operating in solo_practice mode
+        if ($isSelfVerify) {
+            $tenant = Tenant::withoutGlobalScopes()->find((int) $this->tenant_id);
+            if (! $tenant || $tenant->operations_mode !== 'solo_practice') {
+                throw new DomainException('DENTIST_CANNOT_SELF_VERIFY');
+            }
+        }
+
+        // Invariant 4: Target user must hold active doctor standing (or solo-practice admin standing) in the profile's tenant
         $dentistUser = $this->user()->first();
         if ($dentistUser === null || $dentistUser->role === 'patient') {
             throw new DomainException('INVALID_DENTIST_USER');
         }
 
         $dentistMembership = $dentistUser->getActiveTenantMembership((int) $this->tenant_id);
-        if ($dentistMembership === null || $dentistMembership->role !== 'doctor') {
+        $allowedTargetRoles = ['doctor'];
+        $tenant = Tenant::withoutGlobalScopes()->find((int) $this->tenant_id);
+        if ($tenant && $tenant->operations_mode === 'solo_practice') {
+            $allowedTargetRoles = ['doctor', 'org_owner', 'admin', 'branch_admin'];
+        }
+        if ($dentistMembership === null || ! in_array($dentistMembership->role, $allowedTargetRoles, true)) {
             throw new DomainException('DENTIST_TENANT_MEMBERSHIP_REQUIRED');
         }
 

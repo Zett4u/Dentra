@@ -52,7 +52,7 @@ class PlatformClinicDirectoryService
                 'timezone' => $tenant->timezone,
                 'branding_logo' => $tenant->logo_url ?? null,
                 'subscription' => [
-                    'plan_code' => $sub?->plan_code ?? 'clinic-starter',
+                    'plan_code' => $sub?->plan_code ?? 'trial',
                     'status' => $subState,
                     'expires_at' => $sub?->expires_at?->toIso8601String(),
                 ],
@@ -127,7 +127,7 @@ class PlatformClinicDirectoryService
             'timezone' => $tenant->timezone,
             'xoftware_org_id' => $tenant->xoftware_org_id,
             'subscription' => [
-                'plan_code' => $sub?->plan_code ?? 'clinic-starter',
+                'plan_code' => $sub?->plan_code ?? 'trial',
                 'status' => $sub?->status?->value ?? ($sub?->status ?? 'none'),
                 'expires_at' => $sub?->expires_at?->toIso8601String(),
                 'entitlements' => $sub?->entitlements ?? [],

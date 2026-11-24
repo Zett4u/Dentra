@@ -886,6 +886,34 @@ class BillingInvoiceController extends Controller
         $isPackage = $inv->items->contains(fn ($item) => $item->source_type === 'package');
         $source = $isPackage ? 'package' : 'clinical';
 
+        $totalAmount = round((float) $inv->total_amount, 2);
+        $rawPaid = round((float) $inv->amount_paid, 2);
+        $verifiedPaid = $rawPaid;
+
+        if ($inv->relationLoaded('payments')) {
+            $summedPayments = (float) $inv->payments
+                ->filter(fn ($p) => ($p->action ?? 'payment') === 'payment')
+                ->sum(fn ($p) => (float) $p->amount);
+            $summedRefunds = (float) $inv->payments
+                ->filter(fn ($p) => in_array($p->action ?? '', ['refund', 'void'], true))
+                ->sum(fn ($p) => (float) $p->amount);
+            $verifiedPaid = max(0.00, round($summedPayments - $summedRefunds, 2));
+        }
+
+        $isVoid = in_array(strtolower((string) $inv->invoice_status), ['void', 'voided'], true);
+        $balanceDue = $isVoid ? 0.00 : max(0.00, round($totalAmount - $verifiedPaid, 2));
+
+        $paymentStatus = $inv->payment_status;
+        if ($isVoid) {
+            $paymentStatus = 'void';
+        } elseif ($verifiedPaid <= 0.00) {
+            $paymentStatus = 'unpaid';
+        } elseif ($totalAmount > 0 && $verifiedPaid >= $totalAmount) {
+            $paymentStatus = 'paid';
+        } else {
+            $paymentStatus = 'partial';
+        }
+
         return [
             'id' => (int) $inv->id,
             'invoice_number' => $inv->invoice_number,
@@ -906,16 +934,16 @@ class BillingInvoiceController extends Controller
             'branch_email' => $inv->relationLoaded('branch') ? $inv->branch?->reply_to_email : null,
             'visit_id' => $inv->visit_id ? (int) $inv->visit_id : null,
             'invoice_status' => $inv->invoice_status,
-            'payment_status' => $inv->payment_status,
+            'payment_status' => $paymentStatus,
             'subtotal' => (float) $inv->subtotal,
             'discount_amount' => (float) $inv->discount_amount,
             'tax' => (float) $inv->tax_amount,
             'tax_amount' => (float) $inv->tax_amount,
-            'total' => (float) $inv->total_amount,
-            'total_amount' => (float) $inv->total_amount,
-            'total_paid' => (float) $inv->amount_paid,
-            'amount_paid' => (float) $inv->amount_paid,
-            'balance_due' => (float) $inv->balance_due,
+            'total' => $totalAmount,
+            'total_amount' => $totalAmount,
+            'total_paid' => $verifiedPaid,
+            'amount_paid' => $verifiedPaid,
+            'balance_due' => $balanceDue,
             'notes' => $inv->notes,
             'issued_at' => \App\Support\ClinicTimezone::toIso8601($inv->issued_at ?? $inv->created_at),
             'finalized_at' => \App\Support\ClinicTimezone::toIso8601($inv->finalized_at),

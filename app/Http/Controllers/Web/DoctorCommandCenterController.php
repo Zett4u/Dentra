@@ -169,23 +169,7 @@ class DoctorCommandCenterController extends Controller
 
         // In All-in-One (Solo Practice) mode, administrators operate DCC directly as the attending practitioner
         if ($isSoloPractice && in_array($actorRole, ['org_owner', 'admin', 'branch_admin'], true)) {
-            $profile = DentistProfile::withoutGlobalScopes()->firstOrCreate(
-                ['tenant_id' => $tenantId, 'user_id' => (int) $user->id],
-                [
-                    'license_number' => 'SOLO-ADMIN',
-                    'verification_status' => 'verified',
-                    'status' => 'active',
-                    'specialization' => 'General Clinical Dentistry',
-                    'can_prescribe' => true,
-                    'can_supervise' => true,
-                    'can_collect_payments' => true,
-                    'queue_status' => 'available',
-                ]
-            );
-            if ($profile->verification_status !== 'verified') {
-                $profile->verification_status = 'verified';
-                $profile->save();
-            }
+            $profile = DentistProfile::ensureSoloPracticeProfile($tenantId, (int) $user->id, $branchId);
 
             return [(int) $user->id, $profile];
         }

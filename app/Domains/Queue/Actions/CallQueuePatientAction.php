@@ -237,29 +237,7 @@ class CallQueuePatientAction
         $isSoloPractice = ($effectiveMode === 'solo_practice');
 
         if ($isSoloPractice) {
-            $profile = DentistProfile::withoutGlobalScopes()->firstOrCreate(
-                [
-                    'tenant_id' => $tenantId,
-                    'user_id' => $dentistUserId,
-                ],
-                [
-                    'license_number' => 'SOLO-PRACTICE',
-                    'verification_status' => 'verified',
-                    'status' => 'active',
-                    'specialization' => 'General Clinical Dentistry',
-                    'can_prescribe' => true,
-                    'can_supervise' => true,
-                    'can_collect_payments' => true,
-                    'queue_status' => 'available',
-                ]
-            );
-
-            if ($profile->verification_status !== 'verified') {
-                $profile->verification_status = 'verified';
-                $profile->save();
-            }
-
-            return $profile;
+            return DentistProfile::ensureSoloPracticeProfile($tenantId, $dentistUserId, $branchId);
         }
 
         $hasTenantMembership = TenantMembership::withoutGlobalScopes()

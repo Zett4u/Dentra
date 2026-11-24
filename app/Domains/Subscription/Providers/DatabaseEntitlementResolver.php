@@ -88,7 +88,9 @@ class DatabaseEntitlementResolver implements EntitlementResolver
      */
     private function resolveFromDatabase(int $tenantId): EffectiveAccess
     {
-        $subscription = TenantSubscription::where('tenant_id', $tenantId)->first();
+        $subscription = TenantSubscription::where('tenant_id', $tenantId)
+            ->orderByDesc('id')
+            ->first();
 
         if (! $subscription) {
             // Tenant has no subscription record. Look up tenant creation to enforce bounded trial.

@@ -147,6 +147,16 @@ class CreateAppointmentAction
             ->where('user_id', $dentistUserId)
             ->first();
 
+        $tenantOperationsMode = $tenantContext->getOperationsMode() ?? \App\Models\Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'team_based';
+        $branchOperationsMode = $branchContext->getOperationsMode();
+        $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
+        if ($effectiveMode === 'solo_practice' && (! $dentistProfile || ! $dentistProfile->isVerified())) {
+            $dentistMembership = $dentistUser->getActiveTenantMembership($tenantId);
+            if ($dentistMembership && in_array($dentistMembership->role, ['org_owner', 'admin', 'branch_admin', 'doctor'], true)) {
+                $dentistProfile = DentistProfile::ensureSoloPracticeProfile($tenantId, $dentistUserId, $branchId);
+            }
+        }
+
         if (! $dentistProfile || ! $dentistProfile->isVerified()) {
             throw new HttpResponseException(response()->json([
                 'message' => 'Dentist must hold an active, verified credential in this clinic.',

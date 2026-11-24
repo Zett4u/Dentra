@@ -49,12 +49,50 @@ final class TenantEffectiveAccess implements EffectiveAccess
     }
 
     /**
+     * Authoritative plan tier helpers.
+     */
+    public static function normalizePlanTier(string $planCode): string
+    {
+        $normalized = strtolower(trim($planCode));
+
+        if (str_contains($normalized, 'enterprise')) {
+            return 'enterprise';
+        }
+
+        if (str_contains($normalized, 'pro') || str_contains($normalized, 'growth')) {
+            return 'pro';
+        }
+
+        if (str_contains($normalized, 'starter') || str_contains($normalized, 'basic')) {
+            return 'starter';
+        }
+
+        if ($normalized === 'trial' || $normalized === 'trial_expired') {
+            return $normalized;
+        }
+
+        return $normalized;
+    }
+
+    public function isStarterPlan(): bool
+    {
+        return self::normalizePlanTier($this->planCode) === 'starter';
+    }
+
+    public function isProOrHigherPlan(): bool
+    {
+        return in_array(self::normalizePlanTier($this->planCode), ['pro', 'enterprise'], true);
+    }
+
+    /**
      * Normalize mixed list / associative entitlement payloads (ignoring quota keys like max_users/users)
-     * and enforce plan-level Starter denials consistently across all callers.
+     * and enforce plan-level Starter denials and Pro baseline entitlements consistently across all callers.
      */
     public function hasFeature(string $feature): bool
     {
-        if (strtolower($this->planCode) === 'clinic-starter' && in_array($feature, ['emr', 'clinic_billing', 'billing', 'queue'], true)) {
+        $tier = self::normalizePlanTier($this->planCode);
+
+        if ($tier === 'starter' && in_array($feature, ['emr', 'clinic_billing', 'billing', 'queue'], true)) {
             return false;
         }
 
@@ -64,7 +102,10 @@ final class TenantEffectiveAccess implements EffectiveAccess
 
         $stringListFeatures = [];
         $assocFeatures = [];
-        $ignoredQuotaKeys = ['users', 'doctors', 'branches', 'patients'];
+        $ignoredQuotaKeys = [
+            'users', 'doctors', 'branches', 'patients',
+            'users_limit', 'doctors_limit', 'dentists_limit', 'branches_limit', 'patients_limit',
+        ];
 
         foreach ($this->entitlements as $key => $val) {
             if (is_int($key) && is_string($val) && $val !== '') {
@@ -72,6 +113,7 @@ final class TenantEffectiveAccess implements EffectiveAccess
             } elseif (
                 is_string($key)
                 && ! str_starts_with($key, 'max_')
+                && ! str_ends_with($key, '_limit')
                 && ! in_array($key, $ignoredQuotaKeys, true)
                 && ! is_array($val)
             ) {
@@ -79,25 +121,47 @@ final class TenantEffectiveAccess implements EffectiveAccess
             }
         }
 
-        if (in_array($feature, $stringListFeatures, true)) {
-            return true;
+        $featureAliases = match ($feature) {
+            'clinic_billing', 'billing' => ['clinic_billing', 'billing'],
+            'emr' => ['emr', 'clinical_workspace', 'dcc_enabled', 'odontogram_enabled'],
+            'queue' => ['queue', 'emr', 'dcc_enabled', 'standard_operations'],
+            'follow_up' => ['follow_up', 'appointments', 'patient_management', 'standard_operations'],
+            'patients', 'patient_management' => ['patients', 'patient_management', 'standard_operations'],
+            'appointments' => ['appointments', 'standard_operations'],
+            'reports' => ['reports', 'analytics_enabled', 'standard_operations'],
+            'data_export' => ['data_export', 'export_enabled'],
+            default => [$feature],
+        };
+
+        // 1. Check explicit associative boolean overrides first (so explicit `false` is always respected)
+        foreach ($featureAliases as $alias) {
+            if (array_key_exists($alias, $assocFeatures)) {
+                return $assocFeatures[$alias];
+            }
         }
 
-        if (array_key_exists($feature, $assocFeatures)) {
-            return $assocFeatures[$feature];
+        // 2. Check string list feature presence across all canonical aliases
+        foreach ($featureAliases as $alias) {
+            if (in_array($alias, $stringListFeatures, true)) {
+                return true;
+            }
+        }
+
+        // 3. For Pro / Enterprise plans, standard clinical & operational modules are included by default
+        // unless explicitly disabled in $assocFeatures above.
+        if (in_array($tier, ['pro', 'enterprise'], true)) {
+            $proBaselineFeatures = [
+                'emr', 'clinic_billing', 'billing', 'queue',
+                'appointments', 'patients', 'patient_management',
+                'follow_up', 'reports', 'data_export', 'standard_operations',
+            ];
+            if (in_array($feature, $proBaselineFeatures, true)) {
+                return true;
+            }
         }
 
         if ($stringListFeatures !== []) {
             return false;
-        }
-
-        // Cross-check billing/clinic_billing alias in associative payloads
-        if ($feature === 'clinic_billing' && array_key_exists('billing', $assocFeatures)) {
-            return $assocFeatures['billing'];
-        }
-
-        if ($feature === 'billing' && array_key_exists('clinic_billing', $assocFeatures)) {
-            return $assocFeatures['clinic_billing'];
         }
 
         return true;

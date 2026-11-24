@@ -57,11 +57,11 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
     const [followUpNotes, setFollowUpNotes] = useState<string>('');
     const [clinicalSummary, setClinicalSummary] = useState<string>('');
 
-    const [recordPaymentNow, setRecordPaymentNow] = useState<boolean>(visitTotals.balance > 0);
-    const [paymentAmount, setPaymentAmount] = useState<string>(visitTotals.balance > 0 ? String(visitTotals.balance) : '0');
+    const [recordPaymentNow, setRecordPaymentNow] = useState<boolean>(false);
+    const [paymentAmount, setPaymentAmount] = useState<string>('');
 
     const [recordPackagePayment, setRecordPackagePayment] = useState<boolean>(false);
-    const [packagePaymentAmount, setPackagePaymentAmount] = useState<string>('0');
+    const [packagePaymentAmount, setPackagePaymentAmount] = useState<string>('');
 
     const [paymentMethod, setPaymentMethod] = useState<'cash' | 'gcash' | 'card' | 'bank_transfer' | 'other'>('cash');
     const [referenceNumber, setReferenceNumber] = useState<string>('');
@@ -71,17 +71,12 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
     useEffect(() => {
         if (!isOpen) return;
         setErrorMessage(null);
-        const hasTreatBal = visitTotals.balance > 0;
-        setRecordPaymentNow(hasTreatBal);
-        setPaymentAmount(hasTreatBal ? String(visitTotals.balance) : '0');
-
-        if (hasActivePackage && packageBalance > 0 && !hasTreatBal) {
-            setRecordPackagePayment(true);
-            setPackagePaymentAmount(String(Math.min(1000, packageBalance)));
-        } else {
-            setRecordPackagePayment(false);
-            setPackagePaymentAmount('0');
-        }
+        // FINANCIAL INTEGRITY INVARIANT: Never pre-check or pre-populate payments on modal open.
+        // Clinicians must explicitly opt-in to collect a treatment or package installment payment.
+        setRecordPaymentNow(false);
+        setPaymentAmount('');
+        setRecordPackagePayment(false);
+        setPackagePaymentAmount('');
     }, [isOpen, visitTotals.balance, hasActivePackage, packageBalance]);
 
     useEffect(() => {
@@ -136,14 +131,16 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
             const treatAmt = recordPaymentNow ? parseFloat(paymentAmount) || 0 : 0;
             const pkgAmt = recordPackagePayment ? parseFloat(packagePaymentAmount) || 0 : 0;
 
-            if (treatAmt > 0) {
+            if (recordPaymentNow && treatAmt > 0) {
+                payload.collect_payment_now = true;
                 payload.payment_amount = treatAmt;
             }
-            if (pkgAmt > 0 && activePackage?.id) {
+            if (recordPackagePayment && pkgAmt > 0 && activePackage?.id) {
+                payload.collect_package_payment_now = true;
                 payload.package_payment_amount = pkgAmt;
                 payload.patient_package_id = activePackage.id;
             }
-            if (treatAmt > 0 || pkgAmt > 0) {
+            if ((recordPaymentNow && treatAmt > 0) || (recordPackagePayment && pkgAmt > 0)) {
                 payload.payment_method = paymentMethod;
                 payload.reference_number = referenceNumber.trim() || null;
             }
@@ -312,7 +309,13 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
                                                 <input
                                                     type="checkbox"
                                                     checked={recordPaymentNow}
-                                                    onChange={(e) => setRecordPaymentNow(e.target.checked)}
+                                                    onChange={(e) => {
+                                                        const checked = e.target.checked;
+                                                        setRecordPaymentNow(checked);
+                                                        if (!checked) {
+                                                            setPaymentAmount('');
+                                                        }
+                                                    }}
                                                     className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
                                                 />
                                                 <span className="text-xs font-bold text-slate-800">
@@ -352,7 +355,13 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
                                                 <input
                                                     type="checkbox"
                                                     checked={recordPackagePayment}
-                                                    onChange={(e) => setRecordPackagePayment(e.target.checked)}
+                                                    onChange={(e) => {
+                                                        const checked = e.target.checked;
+                                                        setRecordPackagePayment(checked);
+                                                        if (!checked) {
+                                                            setPackagePaymentAmount('');
+                                                        }
+                                                    }}
                                                     className="rounded border-emerald-300 text-emerald-600 focus:ring-emerald-500"
                                                 />
                                                 <span className="text-xs font-bold text-emerald-950">

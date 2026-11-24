@@ -52,6 +52,12 @@ class PatientDoctorAssignmentService
             ->where('tenant_id', $tenantId)
             ->exists();
 
+        $tenantOperationsMode = $tenantCtx->getOperationsMode() ?? \App\Models\Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'team_based';
+        $branchOperationsMode = $branchCtx?->getOperationsMode();
+        $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
+        $isSoloPractice = ($effectiveMode === 'solo_practice');
+        $allowedRoles = $isSoloPractice ? ['doctor', 'org_owner', 'admin', 'branch_admin'] : ['doctor'];
+
         $profiles = DentistProfile::where('tenant_id', $tenantId)
             ->where('verification_status', 'verified')
             ->where('status', 'active')
@@ -71,7 +77,7 @@ class PatientDoctorAssignmentService
             }
 
             $tenantMembership = $user->getActiveTenantMembership($tenantId);
-            if (! $tenantMembership || $tenantMembership->role !== 'doctor') {
+            if (! $tenantMembership || ! in_array($tenantMembership->role, $allowedRoles, true)) {
                 continue;
             }
 
@@ -581,14 +587,25 @@ class PatientDoctorAssignmentService
             ]);
         }
 
+        $tenant = \App\Models\Tenant::withoutGlobalScopes()->find($tenantId);
+        $branch = $branchId ? Branch::withoutGlobalScopes()->where('tenant_id', $tenantId)->find($branchId) : null;
+        $effectiveMode = ($branch?->operations_mode && $branch->operations_mode !== 'inherited')
+            ? $branch->operations_mode
+            : ($tenant?->operations_mode ?? 'team_based');
+        $isSoloPractice = ($effectiveMode === 'solo_practice');
+        $allowedRoles = $isSoloPractice ? ['doctor', 'org_owner', 'admin', 'branch_admin'] : ['doctor'];
+
         $tenantMembership = $doctorUser->getActiveTenantMembership($tenantId);
-        if (! $tenantMembership || $tenantMembership->role !== 'doctor') {
+        if (! $tenantMembership || ! in_array($tenantMembership->role, $allowedRoles, true)) {
             throw ValidationException::withMessages([
                 'doctor_id' => ['Selected user does not hold an active doctor membership in this clinic.'],
             ]);
         }
 
         $profile = $doctorUser->getDentistProfile($tenantId);
+        if ($isSoloPractice && in_array($tenantMembership->role, ['org_owner', 'admin', 'branch_admin'], true)) {
+            $profile = DentistProfile::ensureSoloPracticeProfile($tenantId, (int) $doctorUser->id, $branchId);
+        }
         if (! $profile || ! $profile->isVerified()) {
             throw ValidationException::withMessages([
                 'doctor_id' => ['Selected doctor does not have verified clinical credentials in this clinic.'],

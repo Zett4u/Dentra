@@ -2534,8 +2534,11 @@ class FrontendFoundationController extends Controller
             abort(403, 'UNAUTHORIZED_CREDENTIALER: Clinic Administrator standing required to manage doctor credentials.');
         }
 
-        // Invariant: Clinicians cannot self-approve restricted privileges or edit their own credentials
-        if ((int) $actor->id === (int) $userId) {
+        $tenant = Tenant::withoutGlobalScopes()->find($tenantId);
+        $isSoloPractice = ($tenant?->operations_mode === 'solo_practice');
+
+        // Invariant: Clinicians cannot self-approve restricted privileges or edit their own credentials in team-based clinics
+        if ((int) $actor->id === (int) $userId && ! $isSoloPractice) {
             abort(403, 'CLINICIAN_CANNOT_SELF_APPROVE_CREDENTIALS: Clinicians cannot modify or self-approve their own clinical credentials.');
         }
 
@@ -2545,7 +2548,8 @@ class FrontendFoundationController extends Controller
             ->where('status', 'active')
             ->first();
 
-        if (! $targetMembership || $targetMembership->role !== 'doctor') {
+        $allowedTargetRoles = $isSoloPractice ? ['doctor', 'org_owner', 'admin', 'branch_admin'] : ['doctor'];
+        if (! $targetMembership || ! in_array($targetMembership->role, $allowedTargetRoles, true)) {
             abort(403, 'CROSS_TENANT_OR_NON_DOCTOR_DENIED: Target user must hold an active doctor membership in this clinic.');
         }
 
@@ -2755,7 +2759,7 @@ class FrontendFoundationController extends Controller
             ]
         );
 
-        if (array_key_exists('leave_dates', $validated) && $targetMembership->role === 'doctor') {
+        if (array_key_exists('leave_dates', $validated) && in_array($targetMembership->role, ['doctor', 'org_owner', 'admin', 'branch_admin'], true)) {
             $profile = DentistProfile::firstOrCreate(
                 ['tenant_id' => $tenantId, 'user_id' => $targetUser->id],
                 ['specialization' => 'General Dentistry', 'can_prescribe' => false, 'can_supervise' => false]
@@ -2808,7 +2812,9 @@ class FrontendFoundationController extends Controller
             ->where('user_id', $targetUser->id)
             ->where('status', 'active')
             ->first();
-        if (! $targetMembership || $targetMembership->role !== 'doctor') {
+        $tenant = Tenant::withoutGlobalScopes()->find($tenantId);
+        $allowedTargetRoles = ($tenant?->operations_mode === 'solo_practice') ? ['doctor', 'org_owner', 'admin', 'branch_admin'] : ['doctor'];
+        if (! $targetMembership || ! in_array($targetMembership->role, $allowedTargetRoles, true)) {
             abort(403, 'CROSS_TENANT_OR_NON_DOCTOR_DENIED: Target user must hold an active doctor membership in this clinic.');
         }
         $profile = DentistProfile::where('tenant_id', $tenantId)->where('user_id', $targetUser->id)->firstOrFail();
@@ -2912,7 +2918,9 @@ class FrontendFoundationController extends Controller
             ->where('user_id', $targetUser->id)
             ->where('status', 'active')
             ->first();
-        if (! $targetMembership || $targetMembership->role !== 'doctor') {
+        $tenant = Tenant::withoutGlobalScopes()->find($tenantId);
+        $allowedTargetRoles = ($tenant?->operations_mode === 'solo_practice') ? ['doctor', 'org_owner', 'admin', 'branch_admin'] : ['doctor'];
+        if (! $targetMembership || ! in_array($targetMembership->role, $allowedTargetRoles, true)) {
             abort(403, 'CROSS_TENANT_OR_NON_DOCTOR_DENIED: Target user must hold an active doctor membership in this clinic.');
         }
         $profile = DentistProfile::where('tenant_id', $tenantId)->where('user_id', $targetUser->id)->firstOrFail();
@@ -3248,21 +3256,72 @@ class FrontendFoundationController extends Controller
             ]
         );
 
-        TenantSubscription::firstOrCreate(
-            ['tenant_id' => $tenant->id],
-            [
-                'plan_code' => 'dentra_pro',
-                'status' => SubscriptionState::ACTIVE,
-                'effective_from' => now()->subDays(10),
-                'expires_at' => now()->addDays(25),
+        // DEF-SUB-01: Support deterministic plan_code & subscription_status injection for E2E verification
+        // while defaulting local dev sandbox to an explicit trial state when creating a fresh dev subscription
+        // unless an explicit plan_code / subscription_status is requested.
+        $requestedPlanCode = $request->input('plan_code');
+        $requestedSubStatus = $request->input('subscription_status');
+
+        $existingDevSub = TenantSubscription::where('tenant_id', $tenant->id)->orderByDesc('id')->first();
+        if (is_string($requestedPlanCode) && $requestedPlanCode !== '' || is_string($requestedSubStatus) && $requestedSubStatus !== '') {
+            $resolvedPlan = is_string($requestedPlanCode) && $requestedPlanCode !== ''
+                ? $requestedPlanCode
+                : ($existingDevSub?->plan_code ?? 'dentra_pro');
+            $resolvedState = match (strtolower((string) ($requestedSubStatus ?? 'active'))) {
+                'trial' => SubscriptionState::TRIAL,
+                'grace_period', 'past_due' => SubscriptionState::GRACE_PERIOD,
+                'expired' => SubscriptionState::EXPIRED,
+                'suspended', 'unpaid' => SubscriptionState::SUSPENDED,
+                'cancelled', 'canceled' => SubscriptionState::CANCELLED,
+                default => SubscriptionState::ACTIVE,
+            };
+            $resolvedExpiresAt = $resolvedState === SubscriptionState::EXPIRED
+                ? now()->subDay()
+                : ($resolvedState === SubscriptionState::TRIAL ? now()->addDays(14) : now()->addDays(25));
+            $isStarterPlan = str_contains(strtolower($resolvedPlan), 'starter');
+            $resolvedEntitlements = $isStarterPlan
+                ? ['appointments', 'patients', 'max_users' => 5, 'max_doctors' => 2, 'max_branches' => 1]
+                : ['appointments', 'clinic_billing', 'emr', 'patients', 'max_users' => 25, 'max_doctors' => 10, 'max_branches' => 5];
+
+            if ($existingDevSub) {
+                $existingDevSub->update([
+                    'plan_code' => $resolvedPlan,
+                    'status' => $resolvedState,
+                    'expires_at' => $resolvedExpiresAt,
+                    'grace_period_ends_at' => $resolvedState === SubscriptionState::GRACE_PERIOD ? now()->addDays(7) : null,
+                    'entitlements' => $resolvedEntitlements,
+                    'last_synced_at' => now(),
+                ]);
+            } else {
+                TenantSubscription::create([
+                    'tenant_id' => $tenant->id,
+                    'plan_code' => $resolvedPlan,
+                    'status' => $resolvedState,
+                    'effective_from' => now()->subDays(1),
+                    'expires_at' => $resolvedExpiresAt,
+                    'grace_period_ends_at' => $resolvedState === SubscriptionState::GRACE_PERIOD ? now()->addDays(7) : null,
+                    'entitlements' => $resolvedEntitlements,
+                    'subscription_version' => 1,
+                    'last_synced_at' => now(),
+                ]);
+            }
+            \App\Domains\Subscription\Providers\DatabaseEntitlementResolver::forgetTenant((int) $tenant->id);
+        } elseif (! $existingDevSub) {
+            TenantSubscription::create([
+                'tenant_id' => $tenant->id,
+                'plan_code' => 'trial',
+                'status' => SubscriptionState::TRIAL,
+                'effective_from' => now(),
+                'expires_at' => now()->addDays(14),
                 'entitlements' => [
-                    'max_users' => 25,
-                    'max_doctors' => 10,
-                    'max_branches' => 5,
+                    'max_users' => 5,
+                    'max_doctors' => 2,
+                    'max_branches' => 2,
                 ],
                 'subscription_version' => 1,
-            ]
-        );
+                'last_synced_at' => now(),
+            ]);
+        }
 
         $email = "dev.{$role}@dentra.local";
         $user = User::findByEmail($email);

@@ -67,12 +67,10 @@ class CreateInvoiceFromVisitAction
             $balanceDue = max(0.0, round($totalAmount - $combinedTotalPaid, 2));
 
             $paymentStatus = 'unpaid';
-            if ($combinedTotalPaid >= $totalAmount && $totalAmount > 0) {
+            if ($combinedTotalPaid >= $totalAmount && $totalAmount > 0 && $combinedTotalPaid > 0) {
                 $paymentStatus = 'paid';
             } elseif ($combinedTotalPaid > 0) {
                 $paymentStatus = 'partial';
-            } elseif ($totalAmount == 0) {
-                $paymentStatus = 'paid';
             }
 
             // Check if a non-void invoice already exists for this visit (DB-10: never silently un-void a voided invoice)

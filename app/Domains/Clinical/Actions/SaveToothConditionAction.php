@@ -75,12 +75,16 @@ class SaveToothConditionAction
         }
 
         // 2. Role & Credential Authorization (Verified Dentist strictly required in team mode; waived in Solo Practice mode)
+        $tenantContext = TenantContext::current();
+        $branchContext = BranchContext::current();
         $tenantOperationsMode = $tenantContext?->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'solo_practice';
-        $branchOperationsMode = $branchContext?->getOperationsMode() ?? Branch::withoutGlobalScopes()->find((int) ($visit?->branch_id ?? 0))?->operations_mode ?? 'inherited';
+        $branchOperationsMode = $branchContext?->getOperationsMode() ?? ($branchId ? Branch::withoutGlobalScopes()->find((int) $branchId)?->operations_mode : null) ?? 'inherited';
         $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
         $isSoloPractice = ($effectiveMode === 'solo_practice');
+        $actorRole = $membership->role ?: ($tenantContext?->getRole() ?: $actor->role);
+        $isSoloClinician = $isSoloPractice && in_array($actorRole, ['org_owner', 'admin', 'branch_admin', 'doctor'], true);
 
-        if (! $isSoloPractice && ! $actor->isVerifiedDentist($tenantId)) {
+        if (! $isSoloClinician && ! $actor->isVerifiedDentist($tenantId)) {
             throw new AccessDeniedHttpException('Only verified dental practitioners can update tooth conditions.');
         }
 

@@ -179,21 +179,7 @@ class CheckInQueueTicketAction
 
                 if (! $dentistProfile) {
                     if ($isSoloPractice) {
-                        $dentistProfile = DentistProfile::withoutGlobalScopes()->firstOrCreate(
-                            [
-                                'tenant_id' => $tenantId,
-                                'user_id' => $dentistUserId,
-                            ],
-                            [
-                                'license_number' => 'SOLO-PRACTICE',
-                                'status' => 'active',
-                                'specialization' => 'General Clinical Dentistry',
-                                'can_prescribe' => true,
-                                'can_supervise' => true,
-                                'can_collect_payments' => true,
-                                'queue_status' => 'available',
-                            ]
-                        );
+                        $dentistProfile = DentistProfile::ensureSoloPracticeProfile($tenantId, $dentistUserId, $branchId);
                     } else {
                         throw new DomainException('Selected dentist is not verified or active.');
                     }

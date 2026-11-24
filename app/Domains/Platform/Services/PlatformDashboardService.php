@@ -107,12 +107,12 @@ class PlatformDashboardService
         $unresolvedIncidents = PlatformIncident::whereIn('status', ['investigating', 'identified', 'monitoring'])->count();
         $openSupportTickets = PlatformSupportTicket::whereIn('status', ['open', 'in_progress', 'waiting_client'])->count();
 
-        // Plan distribution breakdown
+        // Plan distribution breakdown (normalized across plan code variants)
         $planDistribution = [
-            'clinic-enterprise' => TenantSubscription::where('plan_code', 'clinic-enterprise')->count(),
-            'clinic-pro' => TenantSubscription::where('plan_code', 'clinic-pro')->count(),
-            'clinic-starter' => TenantSubscription::where('plan_code', 'clinic-starter')->count(),
-            'trial' => TenantSubscription::where('plan_code', 'trial')->count(),
+            'clinic-enterprise' => TenantSubscription::whereIn('plan_code', ['clinic-enterprise', 'dentra_enterprise', 'enterprise'])->count(),
+            'clinic-pro' => TenantSubscription::whereIn('plan_code', ['clinic-pro', 'dentra_pro', 'pro'])->count(),
+            'clinic-starter' => TenantSubscription::whereIn('plan_code', ['clinic-starter', 'dentra_starter', 'starter', 'basic'])->count(),
+            'trial' => TenantSubscription::whereIn('plan_code', ['trial', 'trial_expired'])->count(),
         ];
 
         // 6-month historical clinic growth trend

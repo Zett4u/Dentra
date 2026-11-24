@@ -120,8 +120,20 @@ export default function InvoiceShow({
     const resolvedUser = auth?.user ?? sharedProps.auth?.user ?? null;
 
     const isVoided = ['void', 'voided'].includes((invoice.invoice_status || '').toLowerCase());
-    const isFullyPaid = !isVoided && (invoice.payment_status === 'paid' || invoice.balance_due <= 0);
-    const isPartiallyPaid = !isVoided && !isFullyPaid && (invoice.payment_status === 'partial' || invoice.payment_status === 'partially_paid');
+    const safeTotal = Number(invoice.total_amount ?? invoice.total ?? 0);
+    const safePaid = Number(invoice.amount_paid ?? invoice.total_paid ?? 0);
+    const safeBalance = Number(invoice.balance_due ?? 0);
+    const isFullyPaid =
+        !isVoided &&
+        safeTotal > 0 &&
+        safePaid > 0 &&
+        safePaid >= safeTotal &&
+        (invoice.payment_status === 'paid' || safeBalance <= 0);
+    const isPartiallyPaid =
+        !isVoided &&
+        !isFullyPaid &&
+        safePaid > 0 &&
+        (invoice.payment_status === 'partial' || invoice.payment_status === 'partially_paid' || safePaid < safeTotal);
     const totalDiscounts =
         typeof invoice.discount_amount === 'number' && invoice.discount_amount > 0
             ? invoice.discount_amount

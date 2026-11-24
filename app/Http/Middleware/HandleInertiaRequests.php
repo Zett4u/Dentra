@@ -404,8 +404,10 @@ class HandleInertiaRequests extends Middleware
 
         return [
             'plan_code' => $planCode,
-            'plan_label' => $this->formatPlanLabel($planCode),
+            'plan_label' => $this->formatPlanLabel($planCode, $subState),
             'status' => $subState->value,
+            'is_paid' => $subState === SubscriptionState::ACTIVE || $subState === SubscriptionState::EXPIRING,
+            'is_trial' => $subState === SubscriptionState::TRIAL,
             'days_remaining' => $daysRemaining,
             'expires_at' => $expiresAt !== null ? CarbonImmutable::instance($expiresAt)->toIso8601String() : null,
             'renewal_date_label' => $renewalDateLabel,
@@ -452,9 +454,24 @@ class HandleInertiaRequests extends Middleware
         return (int) $query->count();
     }
 
-    private function formatPlanLabel(string $planCode): string
+    private function formatPlanLabel(string $planCode, ?SubscriptionState $subState = null): string
     {
         $normalized = strtolower(trim($planCode));
+
+        if ($subState === SubscriptionState::TRIAL || $normalized === 'trial') {
+            if (str_contains($normalized, 'pro')) {
+                return 'Pro Trial (Unpaid)';
+            }
+            if (str_contains($normalized, 'enterprise')) {
+                return 'Enterprise Trial (Unpaid)';
+            }
+
+            return 'Trial Plan (Unpaid)';
+        }
+
+        if ($normalized === 'trial_expired') {
+            return 'Trial Expired';
+        }
 
         if (str_contains($normalized, 'enterprise')) {
             return 'Enterprise Plan';
@@ -466,10 +483,6 @@ class HandleInertiaRequests extends Middleware
 
         if (str_contains($normalized, 'starter') || str_contains($normalized, 'basic')) {
             return 'Starter Plan';
-        }
-
-        if ($normalized === 'trial' || $normalized === 'trial_expired') {
-            return 'Trial Plan';
         }
 
         $headline = Str::headline(str_replace(['_', '-'], ' ', $planCode));

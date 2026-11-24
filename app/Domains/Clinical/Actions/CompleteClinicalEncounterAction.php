@@ -87,13 +87,16 @@ class CompleteClinicalEncounterAction
             throw new AccessDeniedHttpException('Actor is not a member of this clinic tenant.');
         }
 
-        // 2. Strict Verified Dentist Credential & Branch Membership Governance (waived in Solo Practice mode)
+        // 2. Strict Verified Dentist Credential & Branch Membership Governance (waived for authorized clinicians in Solo Practice mode)
+        $tenantContext = TenantContext::current();
         $tenantOperationsMode = $tenantContext?->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'solo_practice';
         $branchOperationsMode = $branchContext?->getOperationsMode() ?? Branch::withoutGlobalScopes()->find((int) $visit->branch_id)?->operations_mode ?? 'inherited';
         $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
         $isSoloPractice = ($effectiveMode === 'solo_practice');
+        $actorRole = $tenantMembership->role ?: ($tenantContext?->getRole() ?: $actor->role);
+        $isSoloClinician = $isSoloPractice && in_array($actorRole, ['org_owner', 'admin', 'branch_admin', 'doctor'], true);
 
-        if (! $isSoloPractice && ! $actor->isVerifiedDentist($tenantId)) {
+        if (! $isSoloClinician && ! $actor->isVerifiedDentist($tenantId)) {
             throw new AccessDeniedHttpException('Only a verified dentist may complete a clinical encounter.');
         }
 
@@ -221,8 +224,10 @@ class CompleteClinicalEncounterAction
                         ]);
 
                         $patientPackage->remaining_balance = $newPkgBal;
+                        $patientPackage->amount_paid = round((float) $patientPackage->amount_paid + $actualPkgPay, 2);
                         if ($newPkgBal <= 0.001) {
                             $patientPackage->status = 'COMPLETED';
+                            $patientPackage->completed_at = now();
                         }
                         $patientPackage->save();
 
@@ -426,6 +431,14 @@ class CompleteClinicalEncounterAction
 
             if ($packagePaymentRecord && $invoice) {
                 $packagePaymentRecord->invoice_id = $invoice->id;
+                $latestTx = \App\Models\PaymentTransaction::where('tenant_id', $visit->tenant_id)
+                    ->where('invoice_id', $invoice->id)
+                    ->where('action', 'payment')
+                    ->latest('id')
+                    ->first();
+                if ($latestTx) {
+                    $packagePaymentRecord->payment_transaction_id = $latestTx->id;
+                }
                 $packagePaymentRecord->save();
             }
 
@@ -437,8 +450,6 @@ class CompleteClinicalEncounterAction
                 $paymentStatus = 'PAID IN FULL';
             } elseif ($totalPaid > 0) {
                 $paymentStatus = 'PARTIALLY PAID';
-            } elseif ($totalBilled == 0) {
-                $paymentStatus = 'NO CHARGE';
             }
 
             // 7. Update Visit Record

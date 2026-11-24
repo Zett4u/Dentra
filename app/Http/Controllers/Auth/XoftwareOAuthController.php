@@ -493,7 +493,12 @@ class XoftwareOAuthController extends Controller
                     $entitlementClient = app(\App\Domains\Subscription\Services\CentralEntitlementClient::class);
                     $assertion = $entitlementClient->assertEntitlements($orgUuid);
 
-                    if ($assertion['authorized'] && in_array($assertion['commercial_status'], ['active', 'trial', 'past_due'], true)) {
+                    $assertCommStatus = strtolower(trim((string) ($assertion['commercial_status'] ?? '')));
+                    $assertPayStatus = strtolower(trim((string) ($assertion['payment_status'] ?? ($org['payment_status'] ?? ''))));
+                    $isPaymentBlocked = in_array($assertCommStatus, ['unpaid', 'pending_payment', 'incomplete', 'payment_failed', 'none', 'free'], true)
+                        || in_array($assertPayStatus, ['unpaid', 'pending', 'pending_payment', 'failed', 'incomplete', 'payment_failed'], true);
+
+                    if ($assertion['authorized'] && ! $isPaymentBlocked && in_array($assertCommStatus, ['active', 'trial', 'past_due'], true)) {
                         $provisioningService = app(\App\Domains\Tenant\Services\TenantProvisioningService::class);
                         $orgName = (string) ($org['name'] ?? 'Clinic Organization');
                         $provisionResult = $provisioningService->provisionFromCentralAssertion(
@@ -516,6 +521,9 @@ class XoftwareOAuthController extends Controller
                             ];
                         }
                         break;
+                    } elseif ($isPaymentBlocked) {
+                        $lastDenialCode = 'ERR_SUBSCRIPTION_PAYMENT_REQUIRED';
+                        $lastDenialMessage = 'Your Xoftware X organization (' . ($org['name'] ?? 'Zen') . ') has an unpaid or pending subscription checkout. Please complete your subscription payment on Xoftware X to activate DENTRA.';
                     } elseif (! $assertion['authorized']) {
                         $lastDenialCode = 'ERR_NO_CLINIC_ENTITLEMENT';
                         $lastDenialMessage = 'Your Xoftware X organization (' . ($org['name'] ?? 'Zen') . ') does not currently hold an active Clinic X subscription or commercial contract. Please activate your subscription on Xoftware X.';
@@ -526,6 +534,10 @@ class XoftwareOAuthController extends Controller
             }
 
             if ($tenant) {
+                // Reconcile existing tenant subscription state from verified Central OIDC org claim or M2M assertion
+                // when subscription record is missing or stale plan_code disagrees with Central claim.
+                $this->reconcileExistingTenantSubscriptionFromLogin($tenant, $orgUuid, $org);
+
                 // Respect local revocation or suspension: never silently re-activate a locally suspended/revoked membership via OIDC login
                 $existingMembership = TenantMembership::where('tenant_id', $tenant->id)
                     ->where('user_id', $user->id)
@@ -806,6 +818,159 @@ class XoftwareOAuthController extends Controller
             'reason' => $lastDenialCode,
             'message' => $lastDenialMessage,
         ];
+    }
+
+    /**
+     * Reconcile an existing tenant's subscription when an authenticated user logs in via Xoftware X OIDC.
+     * Prevents existing tenants from remaining stuck on a missing/stale Starter subscription after upgrading to Pro on Xoftware X.
+     *
+     * @param  array<string, mixed>  $orgClaim
+     */
+    private function reconcileExistingTenantSubscriptionFromLogin(Tenant $tenant, string $orgUuid, array $orgClaim): void
+    {
+        try {
+            $existingSub = \App\Models\TenantSubscription::where('tenant_id', $tenant->id)
+                ->orderByDesc('id')
+                ->first();
+
+            $claimPlanCode = $orgClaim['plan_code'] ?? $orgClaim['plan_slug'] ?? $orgClaim['plan'] ?? $orgClaim['tier'] ?? null;
+            $claimCommStatus = strtolower(trim((string) ($orgClaim['commercial_status'] ?? $orgClaim['subscription_status'] ?? $orgClaim['status'] ?? '')));
+            $claimPayStatus = strtolower(trim((string) ($orgClaim['payment_status'] ?? '')));
+            $claimVersion = isset($orgClaim['subscription_version']) && is_numeric($orgClaim['subscription_version'])
+                ? (int) $orgClaim['subscription_version']
+                : null;
+
+            $needsCentralSync = ($existingSub === null)
+                || ($claimPlanCode !== null && strtolower((string) $claimPlanCode) !== strtolower((string) $existingSub->plan_code))
+                || ($claimCommStatus !== '' && $claimCommStatus !== strtolower((string) $existingSub->status->value));
+
+            if (! $needsCentralSync) {
+                return;
+            }
+
+            $entitlementClient = app(\App\Domains\Subscription\Services\CentralEntitlementClient::class);
+            $assertion = $entitlementClient->assertEntitlements($orgUuid);
+
+            if (! empty($assertion['authorized']) && ! empty($assertion['plan_code']) && $assertion['plan_code'] !== 'none') {
+                $commStatus = strtolower(trim((string) ($assertion['commercial_status'] ?? 'active')));
+                $payStatus = strtolower(trim((string) ($assertion['payment_status'] ?? $claimPayStatus)));
+                $isUnpaidOrFailed = in_array($commStatus, ['unpaid', 'pending_payment', 'incomplete', 'payment_failed', 'none', 'free'], true)
+                    || in_array($payStatus, ['unpaid', 'pending', 'pending_payment', 'failed', 'incomplete', 'payment_failed'], true);
+
+                if ($isUnpaidOrFailed) {
+                    $subState = \App\Domains\Subscription\Enums\SubscriptionState::SUSPENDED;
+                } else {
+                    $subState = match ($commStatus) {
+                        'active' => \App\Domains\Subscription\Enums\SubscriptionState::ACTIVE,
+                        'trial' => \App\Domains\Subscription\Enums\SubscriptionState::TRIAL,
+                        'past_due' => \App\Domains\Subscription\Enums\SubscriptionState::GRACE_PERIOD,
+                        'suspended' => \App\Domains\Subscription\Enums\SubscriptionState::SUSPENDED,
+                        'expired' => \App\Domains\Subscription\Enums\SubscriptionState::EXPIRED,
+                        'canceled', 'cancelled' => \App\Domains\Subscription\Enums\SubscriptionState::CANCELLED,
+                        default => $existingSub?->status ?? \App\Domains\Subscription\Enums\SubscriptionState::SUSPENDED,
+                    };
+                }
+
+                $incomingVersion = isset($assertion['subscription_version']) && is_numeric($assertion['subscription_version'])
+                    ? (int) $assertion['subscription_version']
+                    : $claimVersion;
+                $currentVersion = (int) ($existingSub?->subscription_version ?? 0);
+
+                // DEF-SUB-03: Never overwrite a newer authoritative subscription_version with an older login claim/assertion
+                if ($existingSub && $incomingVersion !== null && $incomingVersion < $currentVersion) {
+                    return;
+                }
+
+                $validUntil = ! empty($assertion['valid_until']) ? \Illuminate\Support\Carbon::parse($assertion['valid_until']) : null;
+                $entitlements = ! empty($assertion['entitlements']) && is_array($assertion['entitlements'])
+                    ? $assertion['entitlements']
+                    : ($existingSub?->entitlements ?? []);
+
+                if ($existingSub) {
+                    $existingSub->update([
+                        'status' => $subState,
+                        'plan_code' => (string) $assertion['plan_code'],
+                        'subscription_version' => $incomingVersion ?? max(1, $currentVersion),
+                        'expires_at' => $validUntil ?? $existingSub->expires_at,
+                        'external_subscription_id' => $assertion['subscription_uuid'] ?: $existingSub->external_subscription_id,
+                        'entitlements' => $entitlements ?: $existingSub->entitlements,
+                        'last_synced_at' => now(),
+                    ]);
+                } else {
+                    $defaultExpiry = $subState === \App\Domains\Subscription\Enums\SubscriptionState::TRIAL ? now()->addDays(14) : now()->addYear();
+                    \App\Models\TenantSubscription::create([
+                        'tenant_id' => $tenant->id,
+                        'status' => $subState,
+                        'plan_code' => (string) $assertion['plan_code'],
+                        'subscription_version' => $incomingVersion ?? 1,
+                        'external_subscription_id' => $assertion['subscription_uuid'] ?? (string) \Illuminate\Support\Str::uuid(),
+                        'effective_from' => now(),
+                        'expires_at' => $validUntil ?? $defaultExpiry,
+                        'entitlements' => $entitlements,
+                        'last_synced_at' => now(),
+                    ]);
+                }
+                \App\Domains\Subscription\Providers\DatabaseEntitlementResolver::forgetTenant((int) $tenant->id);
+            } elseif ($claimPlanCode !== null && is_string($claimPlanCode) && $claimPlanCode !== '') {
+                // DEF-SUB-03: When M2M assertion is offline/unpaired, enforce strict commercial_status, payment_status,
+                // and monotonic subscription_version checks before accepting any OIDC org claim fallback.
+                $unpaidOrDeniedStates = ['unpaid', 'pending', 'pending_payment', 'incomplete', 'payment_failed', 'failed', 'none', 'free', 'denied'];
+                if (in_array($claimCommStatus, $unpaidOrDeniedStates, true) || in_array($claimPayStatus, $unpaidOrDeniedStates, true)) {
+                    return;
+                }
+
+                // Require an explicit commercial_status in the OIDC org claim to prevent unverified plan_code claims from fabricating paid ACTIVE subscriptions
+                $explicitCommercialStatus = strtolower(trim((string) ($orgClaim['commercial_status'] ?? $orgClaim['subscription_status'] ?? '')));
+                if (! in_array($explicitCommercialStatus, ['active', 'trial', 'past_due', 'suspended', 'expired', 'cancelled', 'canceled'], true)) {
+                    return;
+                }
+
+                if ($explicitCommercialStatus === 'active' && $claimPayStatus !== '' && ! in_array($claimPayStatus, ['paid', 'active', 'succeeded', 'settled'], true)) {
+                    return;
+                }
+
+                $currentVersion = (int) ($existingSub?->subscription_version ?? 0);
+                if ($existingSub && ($claimVersion === null || $claimVersion < $currentVersion)) {
+                    // Never allow an unversioned or older OIDC token claim to overwrite an existing authoritative subscription state
+                    return;
+                }
+
+                $fallbackState = match ($explicitCommercialStatus) {
+                    'active' => \App\Domains\Subscription\Enums\SubscriptionState::ACTIVE,
+                    'trial' => \App\Domains\Subscription\Enums\SubscriptionState::TRIAL,
+                    'past_due' => \App\Domains\Subscription\Enums\SubscriptionState::GRACE_PERIOD,
+                    'suspended' => \App\Domains\Subscription\Enums\SubscriptionState::SUSPENDED,
+                    'expired' => \App\Domains\Subscription\Enums\SubscriptionState::EXPIRED,
+                    'canceled', 'cancelled' => \App\Domains\Subscription\Enums\SubscriptionState::CANCELLED,
+                    default => \App\Domains\Subscription\Enums\SubscriptionState::TRIAL,
+                };
+
+                if ($existingSub) {
+                    $existingSub->update([
+                        'status' => $fallbackState,
+                        'plan_code' => $claimPlanCode,
+                        'subscription_version' => $claimVersion ?? max(1, $currentVersion),
+                        'last_synced_at' => now(),
+                    ]);
+                    \App\Domains\Subscription\Providers\DatabaseEntitlementResolver::forgetTenant((int) $tenant->id);
+                } else {
+                    $defaultExpiry = $fallbackState === \App\Domains\Subscription\Enums\SubscriptionState::TRIAL ? now()->addDays(14) : now()->addYear();
+                    \App\Models\TenantSubscription::create([
+                        'tenant_id' => $tenant->id,
+                        'status' => $fallbackState,
+                        'plan_code' => $claimPlanCode,
+                        'subscription_version' => $claimVersion ?? 1,
+                        'effective_from' => now(),
+                        'expires_at' => $defaultExpiry,
+                        'entitlements' => [],
+                        'last_synced_at' => now(),
+                    ]);
+                    \App\Domains\Subscription\Providers\DatabaseEntitlementResolver::forgetTenant((int) $tenant->id);
+                }
+            }
+        } catch (\Throwable $e) {
+            Log::warning("Subscription reconciliation on OIDC login skipped for tenant {$tenant->id}: {$e->getMessage()}");
+        }
     }
 
     /**

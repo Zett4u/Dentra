@@ -863,7 +863,13 @@ class AppointmentCalendarController extends Controller
         ClinicalPlanGate::assertAllowed($effectiveAccess, true);
 
         $actorRole = $tenantContext->getRole() ?: $user->role;
-        if ($actorRole !== 'doctor' || ! $this->capabilityResolver->can($user, 'visits.open', $tenantContext, $branchContext)) {
+        $tenantOperationsMode = $tenantContext->getOperationsMode() ?? \App\Models\Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'solo_practice';
+        $branchOperationsMode = $branchContext->getOperationsMode() ?? Branch::withoutGlobalScopes()->find($branchId)?->operations_mode ?? 'inherited';
+        $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
+        $isSoloPractice = ($effectiveMode === 'solo_practice');
+        $isSoloPracticeAdmin = $isSoloPractice && in_array($actorRole, ['org_owner', 'admin', 'branch_admin'], true);
+
+        if ((! $isSoloPracticeAdmin && $actorRole !== 'doctor') || ! $this->capabilityResolver->can($user, 'visits.open', $tenantContext, $branchContext)) {
             return response()->json([
                 'success' => false,
                 'error' => 'UNAUTHORIZED_CLINICAL_ENCOUNTER',
@@ -871,9 +877,13 @@ class AppointmentCalendarController extends Controller
             ], 403);
         }
 
-        $dentistProfile = DentistProfile::where('tenant_id', $tenantId)
-            ->where('user_id', $user->id)
-            ->first();
+        if ($isSoloPracticeAdmin) {
+            $dentistProfile = DentistProfile::ensureSoloPracticeProfile($tenantId, (int) $user->id, $branchId);
+        } else {
+            $dentistProfile = DentistProfile::where('tenant_id', $tenantId)
+                ->where('user_id', $user->id)
+                ->first();
+        }
 
         if (! $dentistProfile || ! $dentistProfile->isVerified()) {
             return response()->json([
@@ -892,7 +902,7 @@ class AppointmentCalendarController extends Controller
             return response()->json(['success' => false, 'error' => 'APPOINTMENT_NOT_FOUND', 'message' => 'Appointment not found in active branch.'], 404);
         }
 
-        if ((int) $appt->dentist_user_id !== (int) $user->id) {
+        if (! $isSoloPracticeAdmin && (int) $appt->dentist_user_id !== (int) $user->id) {
             return response()->json([
                 'success' => false,
                 'error' => 'DENTIST_ASSIGNMENT_MISMATCH',

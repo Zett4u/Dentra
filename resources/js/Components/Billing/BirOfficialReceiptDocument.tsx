@@ -135,14 +135,26 @@ export const BirOfficialReceiptDocument: React.FC<BirOfficialReceiptProps> = ({
     const resolvedBranch = (branchName || '').trim() || 'Main Branch';
     const resolvedTin = (clinicTin || '').trim() || '000-000-000-000';
 
+    const safeTax = Number.isFinite(Number(taxAmount)) ? Math.max(0, Number(taxAmount)) : 0;
+    const safeSubtotal = Number.isFinite(Number(subtotal)) ? Number(subtotal) : 0;
+    const safeTotal = Number.isFinite(Number(total)) ? Number(total) : 0;
+    const safePaid = Number.isFinite(Number(totalPaid)) ? Number(totalPaid) : 0;
+    const safeBalance = Number.isFinite(Number(balanceDue)) ? Number(balanceDue) : 0;
+
     const normalizedInvoiceStatus = (invoiceStatus || '').toLowerCase();
     const normalizedPaymentStatus = (paymentStatus || '').toLowerCase();
     const isVoided = ['void', 'voided'].includes(normalizedInvoiceStatus);
-    const isFullyPaid = !isVoided && (normalizedPaymentStatus === 'paid' || balanceDue <= 0);
+    const isFullyPaid =
+        !isVoided &&
+        safeTotal > 0 &&
+        safePaid > 0 &&
+        safePaid >= safeTotal &&
+        (normalizedPaymentStatus === 'paid' || safeBalance <= 0);
     const isPartiallyPaid =
         !isVoided &&
         !isFullyPaid &&
-        (normalizedPaymentStatus === 'partial' || normalizedPaymentStatus === 'partially_paid');
+        safePaid > 0 &&
+        (normalizedPaymentStatus === 'partial' || normalizedPaymentStatus === 'partially_paid' || safePaid < safeTotal);
 
     const statusLabel = isVoided
         ? 'VOIDED'
@@ -151,12 +163,6 @@ export const BirOfficialReceiptDocument: React.FC<BirOfficialReceiptProps> = ({
           : isPartiallyPaid
             ? 'PARTIALLY PAID'
             : 'UNPAID';
-
-    const safeTax = Number.isFinite(Number(taxAmount)) ? Math.max(0, Number(taxAmount)) : 0;
-    const safeSubtotal = Number.isFinite(Number(subtotal)) ? Number(subtotal) : 0;
-    const safeTotal = Number.isFinite(Number(total)) ? Number(total) : 0;
-    const safePaid = Number.isFinite(Number(totalPaid)) ? Number(totalPaid) : 0;
-    const safeBalance = Number.isFinite(Number(balanceDue)) ? Number(balanceDue) : 0;
 
     const itemDiscountsSum = items.reduce(
         (acc, item) => acc + (Number.isFinite(Number(item.discount_amount)) ? Number(item.discount_amount) : 0),

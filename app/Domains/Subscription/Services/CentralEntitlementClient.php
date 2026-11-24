@@ -162,32 +162,109 @@ class CentralEntitlementClient
 
             $ent = $claims['x_ent'] ?? [];
             $isAuthorized = (bool) ($ent['is_authorized'] ?? false);
-            $commercialStatus = (string) ($ent['commercial_status'] ?? 'unknown');
-            $planCode = (string) ($ent['plan_code'] ?? 'clinic-starter');
-            $planName = (string) ($ent['plan_name'] ?? 'Clinic');
-            $validUntil = $ent['valid_until'] ?? null;
-            $isLegacy = (bool) ($ent['is_legacy'] ?? false);
-            $subUuid = $ent['subscription_uuid'] ?? null;
+            $commercialStatus = strtolower(trim((string) ($ent['commercial_status'] ?? 'unknown')));
+            $paymentStatus = strtolower(trim((string) ($ent['payment_status'] ?? '')));
+            $subscriptionVersion = isset($ent['subscription_version']) && is_numeric($ent['subscription_version'])
+                ? (int) $ent['subscription_version']
+                : (isset($ent['version']) && is_numeric($ent['version']) ? (int) $ent['version'] : null);
 
-            // Extract feature capabilities and limits from products
+            if (
+                in_array($commercialStatus, ['unpaid', 'pending_payment', 'incomplete', 'payment_failed', 'none', 'free'], true)
+                || in_array($paymentStatus, ['unpaid', 'pending', 'pending_payment', 'failed', 'incomplete', 'payment_failed'], true)
+            ) {
+                $isAuthorized = false;
+            }
+
+            // Extract feature capabilities, limits, and product-level plan code across top-level and nested products
             $features = [];
             $limits = [];
+            $productPlanCode = null;
+            $productPlanName = null;
+
             if (! empty($ent['products']) && is_array($ent['products'])) {
                 foreach ($ent['products'] as $prod) {
+                    if ($productPlanCode === null && ! empty($prod['plan_code'])) {
+                        $productPlanCode = (string) $prod['plan_code'];
+                    } elseif ($productPlanCode === null && ! empty($prod['plan_slug'])) {
+                        $productPlanCode = (string) $prod['plan_slug'];
+                    } elseif ($productPlanCode === null && ! empty($prod['tier'])) {
+                        $productPlanCode = (string) $prod['tier'];
+                    }
+                    if ($productPlanName === null && ! empty($prod['plan_name'])) {
+                        $productPlanName = (string) $prod['plan_name'];
+                    }
                     if (! empty($prod['features']) && is_array($prod['features'])) {
                         $features = array_merge($features, $prod['features']);
+                    }
+                    if (! empty($prod['capabilities']) && is_array($prod['capabilities'])) {
+                        $features = array_merge($features, $prod['capabilities']);
+                    }
+                    if (! empty($prod['entitlements']) && is_array($prod['entitlements'])) {
+                        $features = array_merge($features, $prod['entitlements']);
                     }
                     if (! empty($prod['limits']) && is_array($prod['limits'])) {
                         $limits = array_merge($limits, $prod['limits']);
                     }
+                    if (! empty($prod['quotas']) && is_array($prod['quotas'])) {
+                        $limits = array_merge($limits, $prod['quotas']);
+                    }
+                }
+            }
+
+            foreach (['features', 'capabilities', 'entitlements'] as $topFeatureKey) {
+                if (! empty($ent[$topFeatureKey]) && is_array($ent[$topFeatureKey])) {
+                    $features = array_merge($features, $ent[$topFeatureKey]);
+                }
+            }
+
+            foreach (['limits', 'quotas'] as $topLimitKey) {
+                if (! empty($ent[$topLimitKey]) && is_array($ent[$topLimitKey])) {
+                    $limits = array_merge($limits, $ent[$topLimitKey]);
                 }
             }
 
             $entitlements = array_merge($features, $limits);
 
+            $rawPlanCode = $ent['plan_code']
+                ?? $ent['plan_slug']
+                ?? $ent['tier']
+                ?? $ent['plan']
+                ?? $productPlanCode
+                ?? null;
+
+            $planName = (string) ($ent['plan_name'] ?? $productPlanName ?? 'Clinic');
+
+            if (empty($rawPlanCode)) {
+                $lowerPlanName = strtolower($planName);
+                $hasProFeature = in_array('emr', $entitlements, true)
+                    || in_array('clinic_billing', $entitlements, true)
+                    || ! empty($entitlements['emr'])
+                    || ! empty($entitlements['clinic_billing']);
+
+                if (! $isAuthorized || in_array($commercialStatus, ['unpaid', 'pending_payment', 'incomplete', 'payment_failed', 'none', 'free'], true)) {
+                    $planCode = 'none';
+                } elseif ($commercialStatus === 'trial') {
+                    $planCode = 'trial';
+                } elseif (str_contains($lowerPlanName, 'enterprise')) {
+                    $planCode = 'clinic-enterprise';
+                } elseif (str_contains($lowerPlanName, 'pro') || $hasProFeature) {
+                    $planCode = 'clinic-pro';
+                } else {
+                    $planCode = 'clinic-starter';
+                }
+            } else {
+                $planCode = (string) $rawPlanCode;
+            }
+
+            $validUntil = $ent['valid_until'] ?? $ent['expires_at'] ?? null;
+            $isLegacy = (bool) ($ent['is_legacy'] ?? false);
+            $subUuid = $ent['subscription_uuid'] ?? $ent['subscription_id'] ?? null;
+
             $result = [
                 'authorized' => $isAuthorized,
                 'commercial_status' => $commercialStatus,
+                'payment_status' => $paymentStatus !== '' ? $paymentStatus : null,
+                'subscription_version' => $subscriptionVersion,
                 'plan_code' => $planCode,
                 'plan_name' => $planName,
                 'valid_until' => $validUntil,

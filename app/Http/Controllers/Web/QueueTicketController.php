@@ -75,8 +75,10 @@ class QueueTicketController extends Controller
         $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
         $isSoloPractice = ($effectiveMode === 'solo_practice');
 
-        // In All-in-One (Solo Practice) mode, standing requirements are waived: sole operators can do everything alone regardless of role
-        if ($isSoloPractice) {
+        // In All-in-One (Solo Practice) mode, standing requirements are waived for authorized clinicians/admins (never for staff/patients)
+        $actor = $request->user();
+        $actorRole = strtolower((string) ($tenantContext?->getRole() ?: ($actor?->getActiveTenantMembership($tenantId)?->role ?? ($actor?->role ?? ''))));
+        if ($isSoloPractice && in_array($actorRole, ['org_owner', 'admin', 'branch_admin', 'doctor'], true)) {
             return;
         }
 
@@ -128,27 +130,7 @@ class QueueTicketController extends Controller
 
         // In All-in-One (Solo Practice) mode, ensure actor/practitioner has active membership and a dentist profile so chair sessions function
         if ($isSoloPractice) {
-            $profile = DentistProfile::withoutGlobalScopes()->firstOrCreate(
-                [
-                    'tenant_id' => $tenantId,
-                    'user_id' => $dentistUserId,
-                ],
-                [
-                    'license_number' => 'SOLO-PRACTICE',
-                    'verification_status' => 'verified',
-                    'status' => 'active',
-                    'specialization' => 'General Clinical Dentistry',
-                    'can_prescribe' => true,
-                    'can_supervise' => true,
-                    'can_collect_payments' => true,
-                    'queue_status' => 'available',
-                ]
-            );
-
-            if ($profile->verification_status !== 'verified') {
-                $profile->verification_status = 'verified';
-                $profile->save();
-            }
+            DentistProfile::ensureSoloPracticeProfile($tenantId, $dentistUserId, $branchId);
 
             return $dentistUserId;
         }

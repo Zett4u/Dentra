@@ -44,6 +44,15 @@ class TenantProvisioningService
             throw new RuntimeException('UNAUTHORIZED_COMMERCIAL_ENTITLEMENT: Central assertion indicates organization is not authorized for clinic provisioning.');
         }
 
+        $rawCommStatus = strtolower(trim((string) ($assertionData['commercial_status'] ?? '')));
+        $rawPaymentStatus = strtolower(trim((string) ($assertionData['payment_status'] ?? '')));
+        $disallowedCommercialStates = ['unpaid', 'pending_payment', 'incomplete', 'payment_failed', 'none', 'free', 'denied', 'unpaired', 'error', 'unknown'];
+        $disallowedPaymentStates = ['unpaid', 'pending', 'pending_payment', 'failed', 'incomplete', 'payment_failed'];
+
+        if (in_array($rawCommStatus, $disallowedCommercialStates, true) || in_array($rawPaymentStatus, $disallowedPaymentStates, true)) {
+            throw new RuntimeException("ERR_SUBSCRIPTION_PAYMENT_REQUIRED: Commercial status [{$rawCommStatus}] / payment status [{$rawPaymentStatus}] is not eligible for paid clinic provisioning.");
+        }
+
         return DB::transaction(function () use ($organizationUuid, $organizationName, $ownerUser, $assertionData): array {
             $isNew = false;
             $tenant = Tenant::where('xoftware_org_id', $organizationUuid)->first();
@@ -83,43 +92,56 @@ class TenantProvisioningService
                 }
             }
 
-            // Provision or update TenantSubscription
-            $planCode = (string) ($assertionData['plan_code'] ?? 'clinic-pro');
+            // Provision or update TenantSubscription (DEF-SUB-02: never default missing plan_code to 'clinic-pro' or unknown commercial_status to ACTIVE)
+            $commStatus = strtolower(trim((string) ($assertionData['commercial_status'] ?? 'trial')));
+            $rawPlanCode = trim((string) ($assertionData['plan_code'] ?? ''));
+            if ($rawPlanCode === '' || $rawPlanCode === 'none') {
+                $planCode = $commStatus === 'trial' ? 'trial' : 'clinic-starter';
+            } else {
+                $planCode = $rawPlanCode;
+            }
             $validUntil = ! empty($assertionData['valid_until']) ? Carbon::parse($assertionData['valid_until']) : null;
             $subUuid = (string) ($assertionData['subscription_uuid'] ?? Str::uuid());
             $entitlements = (array) ($assertionData['entitlements'] ?? []);
+            $incomingVersion = isset($assertionData['subscription_version']) && is_numeric($assertionData['subscription_version'])
+                ? max(1, (int) $assertionData['subscription_version'])
+                : null;
 
             // Normalize status to SubscriptionState
-            $commStatus = (string) ($assertionData['commercial_status'] ?? 'active');
-            $subState = match (strtolower($commStatus)) {
+            $subState = match ($commStatus) {
                 'active' => SubscriptionState::ACTIVE,
                 'trial' => SubscriptionState::TRIAL,
                 'past_due' => SubscriptionState::GRACE_PERIOD,
-                'suspended' => SubscriptionState::SUSPENDED,
+                'suspended', 'unpaid', 'pending_payment', 'payment_failed', 'incomplete' => SubscriptionState::SUSPENDED,
                 'expired' => SubscriptionState::EXPIRED,
                 'canceled', 'cancelled' => SubscriptionState::CANCELLED,
-                default => SubscriptionState::ACTIVE,
+                default => SubscriptionState::SUSPENDED,
             };
 
             $subscription = TenantSubscription::where('tenant_id', $tenant->id)->first();
             if ($subscription) {
-                $subscription->update([
-                    'status' => $subState,
-                    'plan_code' => $planCode,
-                    'expires_at' => $validUntil,
-                    'external_subscription_id' => $subUuid ?: $subscription->external_subscription_id,
-                    'entitlements' => $entitlements ?: $subscription->entitlements,
-                    'last_synced_at' => now(),
-                ]);
+                $currentVersion = (int) ($subscription->subscription_version ?? 0);
+                if ($incomingVersion === null || $incomingVersion >= $currentVersion) {
+                    $subscription->update([
+                        'status' => $subState,
+                        'plan_code' => $planCode,
+                        'subscription_version' => $incomingVersion ?? max(1, $currentVersion),
+                        'expires_at' => $validUntil ?? ($subState === SubscriptionState::TRIAL ? now()->addDays(14) : $subscription->expires_at),
+                        'external_subscription_id' => $subUuid ?: $subscription->external_subscription_id,
+                        'entitlements' => $entitlements ?: $subscription->entitlements,
+                        'last_synced_at' => now(),
+                    ]);
+                }
             } else {
+                $defaultExpiry = $subState === SubscriptionState::TRIAL ? now()->addDays(14) : now()->addYear();
                 $subscription = TenantSubscription::create([
                     'tenant_id' => $tenant->id,
                     'status' => $subState,
                     'plan_code' => $planCode,
-                    'subscription_version' => 1,
+                    'subscription_version' => $incomingVersion ?? 1,
                     'external_subscription_id' => $subUuid,
                     'effective_from' => now(),
-                    'expires_at' => $validUntil ?? now()->addYear(),
+                    'expires_at' => $validUntil ?? $defaultExpiry,
                     'entitlements' => $entitlements,
                     'last_synced_at' => now(),
                 ]);

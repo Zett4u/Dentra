@@ -1596,16 +1596,6 @@ export default function DoctorCommandCenter({
                                                 {availableWalkIns.length}
                                             </span>
                                         </div>
-                                        {!isReadOnly && (
-                                            <button
-                                                type="button"
-                                                onClick={() => setIsAddWalkInOpen(true)}
-                                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#122a50] hover:bg-[#1a3a6c] text-white text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
-                                            >
-                                                <i className="bi bi-plus-lg text-[10px]" aria-hidden="true" />
-                                                <span>Walk-In</span>
-                                            </button>
-                                        )}
                                     </div>
                                 }
                                 pagination={
@@ -1637,16 +1627,6 @@ export default function DoctorCommandCenter({
                                             {availableWalkIns.length}
                                         </span>
                                     </div>
-                                    {!isReadOnly && (
-                                        <button
-                                            type="button"
-                                            onClick={() => setIsAddWalkInOpen(true)}
-                                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#122a50] hover:bg-[#1a3a6c] text-white text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
-                                        >
-                                            <i className="bi bi-plus-lg text-[10px]" aria-hidden="true" />
-                                            <span>Walk-In</span>
-                                        </button>
-                                    )}
                                 </div>
 
                                 {/* Mobile Walk-Ins Cards: Mobile */}

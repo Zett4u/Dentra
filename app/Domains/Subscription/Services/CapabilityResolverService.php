@@ -201,6 +201,7 @@ class CapabilityResolverService implements CapabilityResolver
         'users.manage' => ['admin', 'org_owner'],
         'branches.manage' => ['org_owner'],
         'data.export' => ['admin', 'org_owner'],
+        'reminders.view' => ['staff', 'doctor', 'admin', 'org_owner'],
         'reminders.manage' => ['staff', 'admin', 'org_owner'],
         'reminders.sms' => ['staff', 'admin', 'org_owner'],
         'reminders.email' => ['staff', 'admin', 'org_owner'],
