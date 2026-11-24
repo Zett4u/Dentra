@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, m } from 'motion/react';
 import type { PanInfo } from 'motion/react';
 import { MOTION_EASINGS, MOTION_TIMINGS } from './MotionPrimitives';
@@ -106,13 +107,13 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
     }, [isOpen, closeOnEscape]);
 
     const handleDragEnd = (_event: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => {
-        // Dismiss if dragged down > 90px OR downward flick velocity > 350 px/s
-        if (info.offset.y > 90 || info.velocity.y > 350) {
+        // Dismiss if dragged down > 60px OR downward flick velocity > 250 px/s
+        if (info.offset.y > 60 || info.velocity.y > 250) {
             onCloseRef.current();
         }
     };
 
-    return (
+    const content = (
         <AnimatePresence>
             {isOpen && (
                 <div
@@ -120,7 +121,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
                     aria-modal="true"
                     aria-labelledby={title ? generatedTitleId : undefined}
                     data-testid={testId}
-                    className="fixed inset-0 z-[1100] flex flex-col justify-end pointer-events-none"
+                    className="fixed inset-0 !m-0 !p-0 z-[1100] flex flex-col justify-end pointer-events-none"
                 >
                     {/* Backdrop */}
                     <m.div
@@ -147,7 +148,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
                         drag={dragToDismiss ? 'y' : false}
                         dragDirectionLock
                         dragConstraints={{ top: 0 }}
-                        dragElastic={{ top: 0.05, bottom: 0.4 }}
+                        dragElastic={{ top: 0, bottom: 0.6 }}
                         onDragEnd={handleDragEnd}
                         className={[
                             'relative z-10 w-full max-h-[90dvh] flex flex-col rounded-t-3xl border-t border-slate-200/90 bg-white text-slate-900 shadow-2xl focus:outline-none pointer-events-auto',
@@ -157,10 +158,10 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
                     >
                         {/* Drag Handle Pill */}
                         {dragToDismiss && (
-                            <div className="flex justify-center pt-3 pb-1 cursor-grab active:cursor-grabbing">
+                            <div className="flex justify-center pt-3 pb-2 cursor-grab active:cursor-grabbing touch-none select-none">
                                 <div
                                     data-testid="bottom-sheet-drag-handle"
-                                    className="h-1.5 w-12 rounded-full bg-slate-300 transition-colors"
+                                    className="h-1.5 w-12 rounded-full bg-slate-300 hover:bg-slate-400 active:bg-slate-500 transition-colors"
                                     aria-hidden="true"
                                 />
                             </div>
@@ -210,13 +211,13 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
 
                         {/* Safe Area Aware Footer */}
                         {footer && (
-                            <div className="shrink-0 border-t border-slate-100 bg-slate-50/90 px-5 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom,0px))]">
+                            <div className="shrink-0 border-t border-slate-100 bg-white px-5 pt-3 pb-[calc(1.5rem+env(safe-area-inset-bottom,16px))]">
                                 {footer}
                             </div>
                         )}
                         {!footer && (
                             <div
-                                className="h-[env(safe-area-inset-bottom,0px)] shrink-0"
+                                className="h-[calc(1.5rem+env(safe-area-inset-bottom,16px))] bg-white shrink-0"
                                 aria-hidden="true"
                             />
                         )}
@@ -225,4 +226,10 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
             )}
         </AnimatePresence>
     );
+
+    if (typeof document !== 'undefined') {
+        return createPortal(content, document.body);
+    }
+
+    return content;
 };
