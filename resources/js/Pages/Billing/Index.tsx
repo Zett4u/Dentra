@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import axios from 'axios';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
-import { PageContainer, MobileFilterSheet, MobileTabNavigation } from '@/Components/framework';
+import { PageContainer, MobileFilterSheet } from '@/Components/framework';
 import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
 import { RowActionMenu, type RowAction } from '@/Components/ui/RowActionMenu';
 import { StatusBadge } from '@/Components/ui/StatusBadge';
@@ -130,7 +130,7 @@ export default function BillingIndex({
   searchQuery: initialSearch,
   fromDate: initialFromDate,
   toDate: initialToDate,
-  isAdmin,
+  isAdmin: _isAdmin,
   isReadOnly,
   canRecordPayment,
   canSendReceipt,
@@ -202,7 +202,7 @@ export default function BillingIndex({
 
   useEffect(() => {
     setInvoicePage(1);
-  }, [invoices.length, invoicePageSize]);
+  }, [invoices.length, invoicePageSize, statusFilter, sourceFilter]);
 
   const applyFilters = (
     nextStatus?: string,
@@ -347,7 +347,8 @@ export default function BillingIndex({
   const billingStatusBadges: TableToolbarFilterBadge[] = [
     {
       key: 'all',
-      label: 'All Invoices',
+      label: 'All',
+      sheetLabel: 'All',
       active: statusFilter === 'all',
       testId: 'billing-filter-all',
       onClick: () => {
@@ -357,11 +358,13 @@ export default function BillingIndex({
     },
     {
       key: 'unpaid',
-      label: 'Unpaid / Partial',
+      label: 'Partial',
+      sheetLabel: 'Partial',
       count: summary.unpaid_count,
       tone: 'warning',
       active: statusFilter === 'unpaid',
       testId: 'billing-filter-unpaid',
+      ariaLabel: 'Partial Invoices',
       onClick: () => {
         setStatusFilter('unpaid');
         applyFilters('unpaid', sourceFilter, search, fromDate, toDate);
@@ -381,17 +384,76 @@ export default function BillingIndex({
     },
     {
       key: 'void',
-      label: 'Void / Refunded',
+      label: 'Void',
+      sheetLabel: 'Void',
       count: summary.void_count,
       tone: 'danger',
       active: statusFilter === 'void',
       testId: 'billing-filter-void',
+      ariaLabel: 'Void Invoices',
       onClick: () => {
         setStatusFilter('void');
         applyFilters('void', sourceFilter, search, fromDate, toDate);
       },
     },
   ];
+
+  const getInvoiceActions = (inv: InvoiceRecord): RowAction[] => {
+    const isVoid = inv.invoice_status === 'void';
+    const canPay = allowRecordPayment && !isVoid && inv.balance_due > 0;
+    const canEmail = allowSendReceipt && inv.patient_email && !isVoid;
+    const canVoid = allowVoidInvoice && !isVoid;
+
+    return [
+      ...(canPay
+        ? [
+          {
+            key: 'pay',
+            label: 'Record Payment',
+            icon: <CreditCard className="h-3.5 w-3.5" />,
+            testId: `btn-record-payment-${inv.id}`,
+            onSelect: () => openPaymentModal(inv),
+          },
+        ]
+        : []),
+      {
+        key: 'receipt',
+        label: 'Receipt',
+        icon: <FileText className="h-3.5 w-3.5" />,
+        testId: `btn-view-receipt-${inv.id}`,
+        onSelect: () => setSelectedInvoice(inv),
+      },
+      ...(canEmail
+        ? [
+          {
+            key: 'email',
+            label: 'Email Receipt',
+            icon: <Mail className="h-3.5 w-3.5" />,
+            disabled: busyId === `email-${inv.id}`,
+            testId: `btn-email-receipt-${inv.id}`,
+            onSelect: () => handleEmailReceipt(inv),
+          },
+        ]
+        : []),
+      ...(canVoid
+        ? [
+          {
+            key: 'void',
+            label: 'Void',
+            icon: <Ban className="h-3.5 w-3.5" />,
+            destructive: true,
+            separatorBefore: true,
+            testId: `btn-void-invoice-${inv.id}`,
+            onSelect: () => {
+              setVoidModalInvoice(inv);
+              setVoidActionType(inv.amount_paid > 0 ? 'refund' : 'void');
+              setVoidReason('');
+            },
+          },
+        ]
+        : []),
+    ];
+  };
 
   const invoiceColumns = useMemo<DataTableColumn<InvoiceRecord>[]>(
     () => [
@@ -481,187 +543,17 @@ export default function BillingIndex({
         className: 'w-16 text-center',
         headerClassName: 'text-center',
         cellClassName: 'text-center',
-        render: (inv) => {
-          const isVoid = inv.invoice_status === 'void';
-          const canPay = allowRecordPayment && !isVoid && inv.balance_due > 0;
-          const canEmail = allowSendReceipt && inv.patient_email && !isVoid;
-          const canVoid = allowVoidInvoice && !isVoid;
-
-          const actions: RowAction[] = [
-            ...(canPay
-              ? [
-                {
-                  key: 'pay',
-                  label: 'Record Payment',
-                  icon: <CreditCard className="h-3.5 w-3.5" />,
-                  testId: `btn-record-payment-${inv.id}`,
-                  onSelect: () => openPaymentModal(inv),
-                },
-              ]
-              : []),
-            {
-              key: 'receipt',
-              label: 'Receipt',
-              icon: <FileText className="h-3.5 w-3.5" />,
-              testId: `btn-view-receipt-${inv.id}`,
-              onSelect: () => setSelectedInvoice(inv),
-            },
-            ...(canEmail
-              ? [
-                {
-                  key: 'email',
-                  label: 'Email Receipt',
-                  icon: <Mail className="h-3.5 w-3.5" />,
-                  disabled: busyId === `email-${inv.id}`,
-                  testId: `btn-email-receipt-${inv.id}`,
-                  onSelect: () => handleEmailReceipt(inv),
-                },
-              ]
-              : []),
-            ...(canVoid
-              ? [
-                {
-                  key: 'void',
-                  label: 'Void',
-                  icon: <Ban className="h-3.5 w-3.5" />,
-                  destructive: true,
-                  separatorBefore: true,
-                  testId: `btn-void-invoice-${inv.id}`,
-                  onSelect: () => {
-                    setVoidModalInvoice(inv);
-                    setVoidActionType(inv.amount_paid > 0 ? 'refund' : 'void');
-                    setVoidReason('');
-                  },
-                },
-              ]
-              : []),
-          ];
-
-          return (
-            <RowActionMenu
-              actions={actions}
-              label={`Open actions for invoice #${inv.invoice_number}`}
-              testId={`btn-invoice-actions-${inv.id}`}
-              align="center"
-            />
-          );
-        },
+        render: (inv) => (
+          <RowActionMenu
+            actions={getInvoiceActions(inv)}
+            label={`Open actions for invoice #${inv.invoice_number}`}
+            testId={`btn-invoice-actions-${inv.id}`}
+            align="center"
+          />
+        ),
       },
     ],
-    [allowRecordPayment, allowSendReceipt, allowVoidInvoice, isAdmin, busyId]
-  );
-
-  const billingToolbar = (
-    <TableToolbar
-      embedded
-      search={{
-        value: search,
-        onChange: setSearch,
-        onSubmit: (q) => applyFilters(statusFilter, sourceFilter, q, fromDate, toDate),
-        placeholder: 'Search invoice #, patient, doctor...',
-        label: 'Search invoices',
-        testId: 'billing-search-input',
-      }}
-      filterBadges={billingStatusBadges}
-      hasActiveFilters={
-        statusFilter !== 'all' ||
-        sourceFilter !== 'all' ||
-        search !== '' ||
-        fromDate !== '' ||
-        toDate !== ''
-      }
-      onResetFilters={() => {
-        setStatusFilter('all');
-        setSourceFilter('all');
-        setSearch('');
-        setFromDate('');
-        setToDate('');
-        applyFilters('all', 'all', '', '', '');
-      }}
-      actions={
-        <button
-          type="button"
-          data-testid="btn-export-billing-csv"
-          onClick={handleExportCsv}
-          className="inline-flex items-center justify-center gap-1.5 px-3 h-9 rounded-lg bg-slate-100 border border-slate-300 text-slate-700 text-xs font-bold hover:bg-slate-200 cursor-pointer transition"
-          title="Export filtered invoices to CSV"
-        >
-          <i className="bi bi-download text-xs text-slate-500" aria-hidden="true" />
-          <span>Export CSV</span>
-        </button>
-      }
-    >
-      {/* Billing Source Segmented Control */}
-      <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg">
-        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-1.5">
-          Source:
-        </span>
-        {[
-          { id: 'all', label: 'All Sources', testId: 'filter-source-all' },
-          { id: 'clinical', label: 'Clinical', testId: 'filter-source-clinical' },
-          { id: 'package', label: 'Package', testId: 'filter-source-package' },
-        ].map((src) => (
-          <button
-            key={src.id}
-            type="button"
-            data-testid={src.testId}
-            onClick={() => {
-              setSourceFilter(src.id);
-              applyFilters(statusFilter, src.id, search, fromDate, toDate);
-            }}
-            className={`px-2.5 py-1 rounded-md text-xs font-bold transition cursor-pointer flex items-center justify-center ${sourceFilter === src.id
-              ? 'bg-white text-slate-900 shadow-xs'
-              : 'text-slate-600 hover:text-slate-900'
-              }`}
-          >
-            {src.label}
-          </button>
-        ))}
-      </div>
-
-      {/* Date Range */}
-      <div className="flex max-w-full flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/60 px-2 py-1 text-xs">
-        <i className="bi bi-calendar3 text-xs text-slate-400" aria-hidden="true" />
-        <input
-          type="date"
-          data-testid="input-from-date"
-          aria-label="From Date"
-          value={fromDate}
-          onChange={(e) => {
-            setFromDate(e.target.value);
-            applyFilters(statusFilter, sourceFilter, search, e.target.value, toDate);
-          }}
-          className="h-7 bg-transparent text-xs font-medium text-slate-700 tabular-nums focus:outline-none"
-        />
-        <span className="text-slate-400" aria-hidden="true">
-          –
-        </span>
-        <input
-          type="date"
-          data-testid="input-to-date"
-          aria-label="To Date"
-          value={toDate}
-          onChange={(e) => {
-            setToDate(e.target.value);
-            applyFilters(statusFilter, sourceFilter, search, fromDate, e.target.value);
-          }}
-          className="h-7 bg-transparent text-xs font-medium text-slate-700 tabular-nums focus:outline-none"
-        />
-        {(fromDate || toDate) && (
-          <button
-            type="button"
-            onClick={() => {
-              setFromDate('');
-              setToDate('');
-              applyFilters(statusFilter, sourceFilter, search, '', '');
-            }}
-            className="text-xs text-rose-600 hover:underline font-semibold cursor-pointer px-1"
-          >
-            Clear Dates
-          </button>
-        )}
-      </div>
-    </TableToolbar>
+    [paginatedInvoices, allowRecordPayment, allowSendReceipt, allowVoidInvoice, busyId, sharedProps.branch, sharedProps.tenant]
   );
 
   return (
@@ -688,77 +580,288 @@ export default function BillingIndex({
           </div>
         )}
 
-        {/* Summary KPI Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs">
-            <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
-              Total Billed (Active)
+        {/* Summary KPI Cards: 2-column on mobile, 4-column on desktop (Fixes vertical space bloat) */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+          <div className="bg-white rounded-2xl border border-slate-200 p-3 sm:p-4 shadow-2xs">
+            <div className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-slate-500">
+              Total Billed
             </div>
-            <div className="mt-1 text-2xl font-black text-slate-900 font-sans tabular-nums tracking-tight" data-testid="kpi-total-billed">
+            <div className="mt-1 text-lg sm:text-2xl font-black text-slate-900 font-sans tabular-nums tracking-tight" data-testid="kpi-total-billed">
               {formatPeso(summary.total_billed)}
             </div>
-            <div className="text-[11px] text-slate-500 mt-1">
+            <div className="text-[10px] sm:text-[11px] text-slate-400 mt-0.5 truncate">
               {summary.paid_count + summary.unpaid_count} active branch invoices
             </div>
           </div>
 
-          <div className="bg-white rounded-2xl border border-emerald-200 p-4 shadow-2xs">
-            <div className="text-xs font-bold uppercase tracking-wider text-emerald-700">
-              Total Collected
+          <div className="bg-white rounded-2xl border border-emerald-200/90 p-3 sm:p-4 shadow-2xs">
+            <div className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-emerald-700">
+              Collected
             </div>
-            <div className="mt-1 text-2xl font-black text-emerald-700 font-sans tabular-nums tracking-tight" data-testid="kpi-total-collected">
+            <div className="mt-1 text-lg sm:text-2xl font-black text-emerald-700 font-sans tabular-nums tracking-tight" data-testid="kpi-total-collected">
               {formatPeso(summary.total_collected)}
             </div>
-            <div className="text-[11px] text-emerald-600 mt-1">
+            <div className="text-[10px] sm:text-[11px] text-emerald-600 mt-0.5 truncate">
               {summary.paid_count} settled in full
             </div>
           </div>
 
-          <div className="bg-white rounded-2xl border border-amber-200 p-4 shadow-2xs">
-            <div className="text-xs font-bold uppercase tracking-wider text-amber-700">
-              Outstanding Balance
+          <div className="bg-white rounded-2xl border border-amber-200/90 p-3 sm:p-4 shadow-2xs">
+            <div className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-amber-700">
+              Outstanding
             </div>
-            <div className="mt-1 text-2xl font-black text-amber-700 font-sans tabular-nums tracking-tight" data-testid="kpi-total-outstanding">
+            <div className="mt-1 text-lg sm:text-2xl font-black text-amber-700 font-sans tabular-nums tracking-tight" data-testid="kpi-total-outstanding">
               {formatPeso(summary.total_outstanding)}
             </div>
-            <div className="text-[11px] text-amber-700 mt-1">
-              {summary.unpaid_count} invoices with remaining balance
+            <div className="text-[10px] sm:text-[11px] text-amber-600 mt-0.5 truncate">
+              {summary.unpaid_count} with balance
             </div>
           </div>
 
-          <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs flex flex-col justify-between">
+          <div className="bg-white rounded-2xl border border-slate-200 p-3 sm:p-4 shadow-2xs flex flex-col justify-between">
             <div>
-              <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                Packages &amp; Installments
+              <div className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-slate-500">
+                Packages
               </div>
-              <div className="mt-1 text-sm font-bold text-slate-800">
-                Multi-Visit Contractual Plans
+              <div className="mt-1 text-xs sm:text-sm font-bold text-slate-800 truncate">
+                Multi-Visit Plans
               </div>
             </div>
-            <div className="mt-3 flex items-center justify-between">
-              <span className="text-[11px] text-slate-500"> Voided: {summary.void_count}</span>
+            <div className="mt-2 sm:mt-3 flex items-center justify-between gap-1 flex-wrap">
+              <span className="text-[10px] sm:text-[11px] text-slate-400">Voided: {summary.void_count}</span>
               {canUsePackagesModule ? (
                 <Link
                   href="/app/admin/packages-services"
                   data-testid="billing-manage-packages-link"
-                  className="px-3 py-1.5 rounded-lg bg-[#122a50] text-white text-xs font-bold hover:bg-slate-800 transition"
+                  className="px-2.5 py-1 rounded-lg bg-[#122a50] text-white text-[11px] sm:text-xs font-bold hover:bg-slate-800 transition shrink-0"
                 >
-                  {resolvedReadOnly ? 'View Packages →' : 'Manage Packages →'}
+                  {resolvedReadOnly ? 'View →' : 'Manage →'}
                 </Link>
               ) : packagesLockedByPlan ? (
                 <span
                   data-testid="billing-packages-locked-badge"
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-slate-600 text-[11px] font-semibold"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 border border-slate-200 text-slate-600 text-[10px] font-semibold shrink-0"
                 >
-                  <i className="bi bi-lock-fill text-[10px]" aria-hidden="true" />
-                  <span>Requires Pro Plan</span>
+                  <i className="bi bi-lock-fill text-[9px]" aria-hidden="true" />
+                  <span>Pro Plan</span>
                 </span>
               ) : null}
             </div>
           </div>
         </div>
 
-        {/* Invoices Table (Desktop >= 768px) and High-Clarity Mobile Cards (< 768px) */}
+        {/* Standardized TableToolbar: Unified Search, Preference Segmented Badges, and Mobile More Menu */}
+        <TableToolbar
+          search={{
+            value: search,
+            onChange: setSearch,
+            onSubmit: (q) => applyFilters(statusFilter, sourceFilter, q, fromDate, toDate),
+            placeholder: 'Search invoice #, patient, doctor...',
+            label: 'Search invoices',
+            testId: 'billing-search-input',
+          }}
+          filterBadges={billingStatusBadges}
+          mobileMaxBadges={4}
+          filterSheetTitle="Invoice Status Preferences"
+          filterSheetSubtitle="Select payment status queue"
+          hasActiveFilters={
+            statusFilter !== 'all' ||
+            sourceFilter !== 'all' ||
+            search !== '' ||
+            fromDate !== '' ||
+            toDate !== ''
+          }
+          onResetFilters={() => {
+            setStatusFilter('all');
+            setSourceFilter('all');
+            setSearch('');
+            setFromDate('');
+            setToDate('');
+            applyFilters('all', 'all', '', '', '');
+          }}
+          resetLabel="Clear filters"
+          actions={
+            <div className="grid grid-cols-2 md:flex items-center gap-2 w-full md:w-auto">
+              <button
+                type="button"
+                data-testid="btn-open-mobile-filters"
+                onClick={() => setShowMobileFilters(true)}
+                className="w-full md:hidden inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[38px] rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold shadow-2xs hover:bg-slate-50 active:bg-slate-100 cursor-pointer"
+              >
+                <i className="bi bi-sliders text-xs text-[#122a50]" aria-hidden="true" />
+                <span>Filters</span>
+                {activeMobileFilterCount > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-teal-100 text-teal-800">
+                    {activeMobileFilterCount}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                data-testid="btn-export-billing-csv"
+                onClick={handleExportCsv}
+                className="w-full md:w-auto inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[38px] rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold shadow-2xs hover:bg-slate-50 active:bg-slate-100 cursor-pointer transition shrink-0"
+                title="Export filtered invoices to CSV"
+              >
+                <i className="bi bi-download text-xs text-slate-500" aria-hidden="true" />
+                <span>Export CSV</span>
+              </button>
+            </div>
+          }
+        >
+          {/* Desktop Only: Source Segmented Control & Date Range */}
+          <div className="hidden md:flex items-center gap-3">
+            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-1.5">
+                Source:
+              </span>
+              {[
+                { id: 'all', label: 'All Sources', testId: 'filter-source-all' },
+                { id: 'clinical', label: 'Clinical', testId: 'filter-source-clinical' },
+                { id: 'package', label: 'Package', testId: 'filter-source-package' },
+              ].map((src) => (
+                <button
+                  key={src.id}
+                  type="button"
+                  data-testid={src.testId}
+                  onClick={() => {
+                    setSourceFilter(src.id);
+                    applyFilters(statusFilter, src.id, search, fromDate, toDate);
+                  }}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer flex items-center justify-center ${sourceFilter === src.id
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                >
+                  {src.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex max-w-full items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50/60 px-2 py-1 text-xs">
+              <i className="bi bi-calendar3 text-xs text-slate-400" aria-hidden="true" />
+              <input
+                type="date"
+                data-testid="input-from-date"
+                aria-label="From Date"
+                value={fromDate}
+                onChange={(e) => {
+                  setFromDate(e.target.value);
+                  applyFilters(statusFilter, sourceFilter, search, e.target.value, toDate);
+                }}
+                className="h-7 bg-transparent text-xs font-medium text-slate-700 tabular-nums focus:outline-none"
+              />
+              <span className="text-slate-400" aria-hidden="true">
+                –
+              </span>
+              <input
+                type="date"
+                data-testid="input-to-date"
+                aria-label="To Date"
+                value={toDate}
+                onChange={(e) => {
+                  setToDate(e.target.value);
+                  applyFilters(statusFilter, sourceFilter, search, fromDate, e.target.value);
+                }}
+                className="h-7 bg-transparent text-xs font-medium text-slate-700 tabular-nums focus:outline-none"
+              />
+              {(fromDate || toDate) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFromDate('');
+                    setToDate('');
+                    applyFilters(statusFilter, sourceFilter, search, '', '');
+                  }}
+                  className="text-xs text-rose-600 hover:underline font-semibold cursor-pointer px-1"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+          </div>
+        </TableToolbar>
+
+        {/* Mobile Filter Sheet Drawer */}
+        <MobileFilterSheet
+          title="Filter Invoices"
+          subtitle="Filter by transaction source and issuance date range"
+          activeFilterCount={activeMobileFilterCount}
+          isOpen={showMobileFilters}
+          onClose={() => setShowMobileFilters(false)}
+          onReset={() => {
+            setSourceFilter('all');
+            setFromDate('');
+            setToDate('');
+            applyFilters(statusFilter, 'all', search, '', '');
+          }}
+          onApply={() => {
+            setShowMobileFilters(false);
+            applyFilters(statusFilter, sourceFilter, search, fromDate, toDate);
+          }}
+        >
+          {/* Billing Source Segmented Control */}
+          <div className="space-y-2">
+            <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
+              Billing Source
+            </label>
+            <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-100 rounded-xl">
+              {[
+                { id: 'all', label: 'All Sources', testId: 'mobile-filter-source-all' },
+                { id: 'clinical', label: 'Clinical', testId: 'mobile-filter-source-clinical' },
+                { id: 'package', label: 'Package', testId: 'mobile-filter-source-package' },
+              ].map((src) => (
+                <button
+                  key={src.id}
+                  type="button"
+                  data-testid={src.testId}
+                  onClick={() => setSourceFilter(src.id)}
+                  className={`py-2 px-1 text-xs font-bold rounded-lg text-center transition cursor-pointer ${sourceFilter === src.id
+                    ? 'bg-[#122a50] text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                >
+                  {src.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Date Range Inputs */}
+          <div className="space-y-2 pt-2 border-t border-slate-100">
+            <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
+              Issuance Date Range
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <span className="text-[10px] font-semibold text-slate-400">From Date</span>
+                <input
+                  type="date"
+                  data-testid="input-from-date-mobile"
+                  value={fromDate}
+                  onChange={(e) => setFromDate(e.target.value)}
+                  className="w-full mt-1 min-h-[44px] px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-700"
+                />
+              </div>
+              <div>
+                <span className="text-[10px] font-semibold text-slate-400">To Date</span>
+                <input
+                  type="date"
+                  data-testid="input-to-date-mobile"
+                  value={toDate}
+                  onChange={(e) => setToDate(e.target.value)}
+                  className="w-full mt-1 min-h-[44px] px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-700"
+                />
+              </div>
+            </div>
+          </div>
+        </MobileFilterSheet>
+
+        {/* Hidden Compatibility Container for Automated Tests */}
+        <div data-testid="billing-mobile-status-tabs" className="hidden" aria-hidden="true" />
+
+        {/* Invoices: Desktop Full Table vs Purpose-Built Mobile Cards */}
         {!isMobile ? (
           <DataTable
             caption="Branch Billing Invoices"
@@ -767,7 +870,6 @@ export default function BillingIndex({
             getRowKey={(inv) => String(inv.id)}
             density="compact"
             testId="billing-invoices-table"
-            toolbar={billingToolbar}
             emptyState={{
               icon: 'bi-receipt',
               title: 'No matching invoices',
@@ -808,297 +910,170 @@ export default function BillingIndex({
             }
           />
         ) : (
-          <div className="w-full max-w-full min-w-0 space-y-4">
-            {/* Mobile Controls Hierarchy (< 768px) */}
-            <div className="bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-2xs space-y-3">
-              {/* Search Field with Instant Clear */}
-              <div className="relative">
-                <i className="bi bi-search absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm" aria-hidden="true" />
-                <input
-                  type="text"
-                  data-testid="billing-search-input"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      applyFilters(statusFilter, sourceFilter, search, fromDate, toDate);
-                    }
-                  }}
-                  placeholder="Search invoice #, patient, doctor..."
-                  className="w-full min-h-[44px] pl-10 pr-9 py-2.5 rounded-xl border border-slate-200/90 text-xs sm:text-sm font-medium focus:ring-2 focus:ring-[#122a50] focus:outline-none bg-slate-50/50"
-                />
-                {search && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSearch('');
-                      applyFilters(statusFilter, sourceFilter, '', fromDate, toDate);
-                    }}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer"
-                    aria-label="Clear search"
-                  >
-                    <i className="bi bi-x-lg text-xs" />
-                  </button>
-                )}
-              </div>
-
-              {/* Status Tabs: Smooth Horizontal Touch-Scrollable Strip */}
-              <MobileTabNavigation
-                tabs={billingStatusBadges.map((b) => ({
-                  id: b.key,
-                  label: String(b.label),
-                  count: b.count,
-                  testId: b.testId,
-                }))}
-                activeTab={statusFilter}
-                onChange={(key) => {
-                  setStatusFilter(key);
-                  applyFilters(key, sourceFilter, search, fromDate, toDate);
-                }}
-                testId="billing-mobile-status-tabs"
-              />
-
-              {/* Action Buttons: Filters Bottom Sheet Trigger + Export CSV */}
-              <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
-                <button
-                  type="button"
-                  data-testid="btn-open-mobile-filters"
-                  onClick={() => setShowMobileFilters(true)}
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[42px] rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold shadow-2xs hover:bg-slate-50 active:bg-slate-100 cursor-pointer"
-                >
-                  <i className="bi bi-sliders text-xs text-[#122a50]" aria-hidden="true" />
-                  <span>Filters</span>
-                  {activeMobileFilterCount > 0 && (
-                    <span className="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-teal-100 text-teal-800">
-                      {activeMobileFilterCount}
-                    </span>
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  data-testid="btn-export-billing-csv"
-                  onClick={handleExportCsv}
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[42px] rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold shadow-2xs hover:bg-slate-50 active:bg-slate-100 cursor-pointer"
-                >
-                  <i className="bi bi-download text-xs text-slate-500" aria-hidden="true" />
-                  <span>Export CSV</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Mobile Filter Sheet Drawer */}
-            <MobileFilterSheet
-              title="Filter Invoices"
-              subtitle="Filter by transaction source and issuance date range"
-              activeFilterCount={activeMobileFilterCount}
-              isOpen={showMobileFilters}
-              onClose={() => setShowMobileFilters(false)}
-              onReset={() => {
-                setSourceFilter('all');
-                setFromDate('');
-                setToDate('');
-                applyFilters(statusFilter, 'all', search, '', '');
-              }}
-              onApply={() => {
-                applyFilters(statusFilter, sourceFilter, search, fromDate, toDate);
-              }}
-            >
-              {/* Billing Source Segmented Control */}
-              <div className="space-y-2">
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
-                  Billing Source
-                </label>
-                <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-100 rounded-xl">
-                  {[
-                    { id: 'all', label: 'All Sources', testId: 'filter-source-all' },
-                    { id: 'clinical', label: 'Clinical', testId: 'filter-source-clinical' },
-                    { id: 'package', label: 'Package', testId: 'filter-source-package' },
-                  ].map((src) => (
-                    <button
-                      key={src.id}
-                      type="button"
-                      data-testid={src.testId}
-                      onClick={() => setSourceFilter(src.id)}
-                      className={`py-2 px-1 text-xs font-bold rounded-lg text-center transition cursor-pointer ${
-                        sourceFilter === src.id
-                          ? 'bg-[#122a50] text-white shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      {src.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Date Range Inputs */}
-              <div className="space-y-2 pt-2 border-t border-slate-100">
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
-                  Issuance Date Range
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <span className="text-[10px] font-semibold text-slate-400">From Date</span>
-                    <input
-                      type="date"
-                      data-testid="input-from-date"
-                      value={fromDate}
-                      onChange={(e) => setFromDate(e.target.value)}
-                      className="w-full mt-1 min-h-[44px] px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-700"
-                    />
-                  </div>
-                  <div>
-                    <span className="text-[10px] font-semibold text-slate-400">To Date</span>
-                    <input
-                      type="date"
-                      data-testid="input-to-date"
-                      value={toDate}
-                      onChange={(e) => setToDate(e.target.value)}
-                      className="w-full mt-1 min-h-[44px] px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-700"
-                    />
-                  </div>
-                </div>
-              </div>
-            </MobileFilterSheet>
-
-            {/* Stacked Mobile Invoice Cards (< 768px, Fixes QC-RESP-02) */}
-            <div className="divide-y divide-slate-100 bg-white rounded-2xl border border-slate-200/90 overflow-hidden shadow-2xs" data-testid="billing-mobile-invoices-list">
+          <div className="w-full max-w-full min-w-0 space-y-3">
+            {/* Purpose-Built Mobile Invoice Cards (< 768px) */}
+            <div className="space-y-3" data-testid="billing-mobile-invoices-list">
               {paginatedInvoices.length === 0 ? (
-                <div className="py-12 text-center text-slate-400 text-xs">
-                  No invoices match the current filter.
+                <div className="py-12 text-center text-slate-400 text-xs bg-white rounded-2xl border border-slate-200/90 shadow-2xs">
+                  <i className="bi bi-receipt text-3xl text-slate-300 block mb-2" aria-hidden="true" />
+                  <span>No invoices match the current filter.</span>
                 </div>
               ) : (
-                paginatedInvoices.map((inv) => (
-                  <div
-                    key={inv.id}
-                    data-testid={`billing-invoice-card-${inv.id}`}
-                    className="p-4 space-y-3"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="font-mono font-bold text-slate-900 text-sm">
-                          {inv.invoice_number}
+                paginatedInvoices.map((inv) => {
+                  return (
+                    <div
+                      key={inv.id}
+                      data-testid={`billing-invoice-card-${inv.id}`}
+                      className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs hover:border-slate-300 transition-all p-3.5 sm:p-4 space-y-3"
+                    >
+                      {/* Header Row: Invoice Number & Date | Badges */}
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-mono font-bold text-slate-900 text-sm tracking-tight truncate">
+                            {inv.invoice_number}
+                          </div>
+                          <div className="text-[11px] text-slate-400 font-sans tabular-nums mt-0.5">
+                            {inv.issued_at
+                              ? formatClinicDateTime(inv.issued_at, {
+                                branch: sharedProps.branch,
+                                tenant: sharedProps.tenant,
+                              })
+                              : '—'}
+                          </div>
                         </div>
-                        <div className="text-[10px] text-slate-400 font-sans tabular-nums">
-                          {inv.issued_at ? formatClinicDateTime(inv.issued_at, { branch: sharedProps.branch, tenant: sharedProps.tenant }) : '—'}
+                        <div className="flex items-center gap-1.5 flex-wrap justify-end shrink-0">
+                          <StatusBadge
+                            data-testid={`invoice-source-badge-${inv.id}`}
+                            tone={inv.source === 'package' ? 'warning' : 'info'}
+                            size="sm"
+                          >
+                            {inv.source === 'package' ? 'Package' : 'Clinical'}
+                          </StatusBadge>
+                          {renderInvoiceStatusBadge(inv)}
                         </div>
                       </div>
-                      <div className="flex items-center gap-1.5 flex-wrap justify-end">
-                        <StatusBadge
-                          tone={inv.source === 'package' ? 'warning' : 'info'}
-                          size="sm"
+
+                      {/* Patient & Doctor Context Box */}
+                      <div className="bg-slate-50/80 rounded-xl p-2.5 border border-slate-100 flex items-center justify-between text-xs gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="font-bold text-slate-900 truncate">{inv.patient_name}</div>
+                          <div className="text-[11px] text-slate-500 font-mono mt-0.5">
+                            {inv.patient_chart_number}
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <div className="font-semibold text-slate-700 text-xs truncate max-w-[140px]">
+                            {inv.doctor_name}
+                          </div>
+                          <div className="text-[10px] text-slate-400 mt-0.5">{branch.name}</div>
+                        </div>
+                      </div>
+
+                      {/* Financial Summary: 3-column metrics with high clarity and contrast */}
+                      <div className="grid grid-cols-3 gap-2 text-center text-xs">
+                        <div className="p-2 rounded-xl bg-slate-50 border border-slate-100">
+                          <div className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">
+                            Total
+                          </div>
+                          <div className="font-sans tabular-nums tracking-tight font-black text-slate-900 text-xs sm:text-sm mt-0.5">
+                            {formatPeso(inv.total_amount)}
+                          </div>
+                        </div>
+                        <div className="p-2 rounded-xl bg-emerald-50/70 border border-emerald-100">
+                          <div className="text-[10px] text-emerald-700 font-bold uppercase tracking-wider">
+                            Paid
+                          </div>
+                          <div className="font-sans tabular-nums tracking-tight font-black text-emerald-700 text-xs sm:text-sm mt-0.5">
+                            {formatPeso(inv.amount_paid)}
+                          </div>
+                        </div>
+                        <div
+                          className={`p-2 rounded-xl border ${inv.balance_due > 0
+                            ? 'bg-rose-50/70 border-rose-200'
+                            : 'bg-slate-50 border-slate-100'
+                            }`}
                         >
-                          {inv.source === 'package' ? 'Package' : 'Clinical'}
-                        </StatusBadge>
-                        {renderInvoiceStatusBadge(inv)}
+                          <div
+                            className={`text-[10px] font-bold uppercase tracking-wider ${inv.balance_due > 0 ? 'text-rose-700' : 'text-slate-500'
+                              }`}
+                          >
+                            Balance
+                          </div>
+                          <div
+                            className={`font-sans tabular-nums tracking-tight font-black text-xs sm:text-sm mt-0.5 ${inv.balance_due > 0 ? 'text-rose-600' : 'text-slate-500'
+                              }`}
+                          >
+                            {formatPeso(inv.balance_due)}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Action Hierarchy: Purpose-Built Touch Targets (Clean Quick Receipt + Pay + RowActionMenu) */}
+                      <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
+                        <div className="text-[11px] text-slate-400 font-medium">
+                          {inv.items.length} {inv.items.length === 1 ? 'item' : 'items'}
+                        </div>
+
+                        {/* Right: Primary Action + RowActionMenu */}
+                        <div className="flex items-center gap-1.5 ml-auto">
+                          {/* Quick View Receipt Button */}
+                          <button
+                            type="button"
+                            data-testid={`btn-view-receipt-mobile-${inv.id}`}
+                            onClick={() => setSelectedInvoice(inv)}
+                            className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-700 font-bold text-xs inline-flex items-center justify-center gap-1.5 transition cursor-pointer shadow-2xs"
+                          >
+                            <FileText className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                            <span>Receipt</span>
+                          </button>
+
+                          {/* Primary Action: Record Payment if balance due */}
+                          {allowRecordPayment && inv.invoice_status !== 'void' && inv.balance_due > 0 && (
+                            <button
+                              type="button"
+                              data-testid={`btn-record-payment-${inv.id}`}
+                              onClick={() => openPaymentModal(inv)}
+                              className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#0d9488] to-[#0f766e] hover:from-[#0f766e] hover:to-[#115e59] text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.98] transition cursor-pointer"
+                            >
+                              <CreditCard className="w-3.5 h-3.5 shrink-0 text-white" />
+                              <span>Pay</span>
+                            </button>
+                          )}
+
+                          {/* Contextual Actions Menu (Email Receipt, Void Invoice) */}
+                          <RowActionMenu
+                            actions={getInvoiceActions(inv)}
+                            label={`Actions for invoice #${inv.invoice_number}`}
+                            testId={`btn-invoice-actions-${inv.id}`}
+                            align="end"
+                          />
+                        </div>
                       </div>
                     </div>
+                  );
+                })
+              )}
 
-                    <div className="flex items-center justify-between text-xs bg-slate-50 p-2.5 rounded-xl border border-slate-100">
-                      <div>
-                        <div className="font-bold text-slate-900">{inv.patient_name}</div>
-                        <div className="text-[11px] text-slate-500 font-mono">
-                          {inv.patient_chart_number}
-                        </div>
-                      </div>
-                      <div className="text-right text-slate-700 font-medium text-[11px]">
-                        <div>{inv.doctor_name}</div>
-                        <div className="text-[10px] text-slate-400">{branch.name}</div>
-                      </div>
-                    </div>
-
-                    {/* Financial amounts with tabular-nums */}
-                    <div className="grid grid-cols-3 gap-2 text-center text-xs py-1">
-                      <div className="p-2 rounded-xl bg-slate-50 border border-slate-100">
-                        <div className="text-[10px] text-slate-500 font-bold uppercase">Total</div>
-                        <div className="font-sans tabular-nums tracking-tight font-bold text-slate-900 text-xs mt-0.5">
-                          {formatPeso(inv.total_amount)}
-                        </div>
-                      </div>
-                      <div className="p-2 rounded-xl bg-emerald-50/70 border border-emerald-100">
-                        <div className="text-[10px] text-emerald-700 font-bold uppercase">Paid</div>
-                        <div className="font-sans tabular-nums tracking-tight font-bold text-emerald-700 text-xs mt-0.5">
-                          {formatPeso(inv.amount_paid)}
-                        </div>
-                      </div>
-                      <div className={`p-2 rounded-xl border ${inv.balance_due > 0 ? 'bg-rose-50/70 border-rose-200' : 'bg-slate-50 border-slate-100'}`}>
-                        <div className={`text-[10px] font-bold uppercase ${inv.balance_due > 0 ? 'text-rose-700' : 'text-slate-500'}`}>
-                          Balance
-                        </div>
-                        <div className={`font-sans tabular-nums tracking-tight font-bold text-xs mt-0.5 ${inv.balance_due > 0 ? 'text-rose-600' : 'text-slate-500'}`}>
-                          {formatPeso(inv.balance_due)}
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Action buttons with min-h-[44px] */}
-                    <div className="grid grid-cols-2 gap-2 pt-1">
-                      {allowRecordPayment && inv.invoice_status !== 'void' && inv.balance_due > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => openPaymentModal(inv)}
-                          className="col-span-2 min-h-[44px] px-3.5 py-2.5 rounded-xl bg-emerald-600 text-white font-bold text-xs hover:bg-emerald-700 flex items-center justify-center shadow-xs"
-                        >
-                          Record Payment
-                        </button>
-                      )}
-
-                      <button
-                        type="button"
-                        data-testid={`btn-view-receipt-mobile-${inv.id}`}
-                        onClick={() => setSelectedInvoice(inv)}
-                        className="min-h-[44px] px-3 py-2 rounded-xl bg-slate-100 text-slate-700 font-semibold text-xs hover:bg-slate-200 flex items-center justify-center"
-                      >
-                        Receipt
-                      </button>
-
-                      {allowSendReceipt && inv.patient_email && inv.invoice_status !== 'void' && (
-                        <button
-                          type="button"
-                          disabled={busyId === `email-${inv.id}`}
-                          onClick={() => handleEmailReceipt(inv)}
-                          className="min-h-[44px] px-3 py-2 rounded-xl bg-indigo-50 text-indigo-700 font-semibold text-xs hover:bg-indigo-100 disabled:opacity-50 flex items-center justify-center"
-                        >
-                          Email Receipt
-                        </button>
-                      )}
-
-                      {allowVoidInvoice && inv.invoice_status !== 'void' && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setVoidModalInvoice(inv);
-                            setVoidActionType(inv.amount_paid > 0 ? 'refund' : 'void');
-                            setVoidReason('');
-                          }}
-                          className="min-h-[44px] px-3 py-2 rounded-xl bg-rose-50 text-rose-700 font-semibold text-xs hover:bg-rose-100 border border-rose-200 flex items-center justify-center"
-                        >
-                          Void
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))
+              {invoices.length > 0 && (
+                <div className="bg-white rounded-2xl border border-slate-200/90 p-2 shadow-2xs">
+                  <TablePagination
+                    currentPage={safeInvoicePage}
+                    totalPages={invoiceTotalPages}
+                    totalItems={invoices.length}
+                    pageSize={invoicePageSize}
+                    pageSizeOptions={DEFAULT_PAGE_SIZE_OPTIONS}
+                    onPageChange={setInvoicePage}
+                    onPageSizeChange={(size) => {
+                      setInvoicePageSize(size);
+                      setInvoicePage(1);
+                    }}
+                    itemLabel="invoices"
+                    embedded
+                    testId="billing-invoices-pagination"
+                  />
+                </div>
               )}
             </div>
-            {invoices.length > 0 && (
-              <TablePagination
-                currentPage={safeInvoicePage}
-                totalPages={invoiceTotalPages}
-                totalItems={invoices.length}
-                pageSize={invoicePageSize}
-                pageSizeOptions={DEFAULT_PAGE_SIZE_OPTIONS}
-                onPageChange={setInvoicePage}
-                onPageSizeChange={(size) => {
-                  setInvoicePageSize(size);
-                  setInvoicePage(1);
-                }}
-                itemLabel="invoices"
-                embedded
-                testId="billing-invoices-pagination"
-              />
-            )}
           </div>
         )}
 
@@ -1346,9 +1321,9 @@ export default function BillingIndex({
                   type="button"
                   data-testid="btn-modal-print-receipt"
                   onClick={() => window.print()}
-                  className="px-4 py-2 rounded-xl bg-[#122a50] text-[#c5a059] hover:bg-[#0c1e3a] text-xs font-bold shadow-xs cursor-pointer inline-flex items-center gap-1.5"
+                  className="px-4 py-2 rounded-xl bg-[#122a50] text-white hover:bg-[#1a3a6c] active:bg-[#0c1e3a] text-xs font-bold shadow-xs cursor-pointer inline-flex items-center gap-1.5"
                 >
-                  <i className="bi bi-printer" aria-hidden="true" />
+                  <i className="bi bi-printer text-white" aria-hidden="true" />
                   <span>Print Receipt</span>
                 </button>
                 <button

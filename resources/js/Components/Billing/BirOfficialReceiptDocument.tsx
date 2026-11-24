@@ -216,8 +216,8 @@ export const BirOfficialReceiptDocument: React.FC<BirOfficialReceiptProps> = ({
                     </div>
 
                     <div className="sm:text-right shrink-0 space-y-1.5">
-                        <div className="inline-block px-3 py-1 bg-[#122a50] text-[#c5a059] text-[11px] font-black uppercase tracking-[0.14em] rounded">
-                            Sales Invoice / Official Receipt
+                        <div className="inline-block px-3 py-1 bg-[#122a50] text-white text-[11px] font-black uppercase tracking-[0.14em] rounded">
+                            Invoice
                         </div>
                         <div className="font-mono text-sm font-black text-slate-900">
                             No. {invoiceNumber}

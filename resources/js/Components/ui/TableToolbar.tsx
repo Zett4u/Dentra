@@ -36,6 +36,7 @@ export interface TableToolbarSelectFilter {
 export interface TableToolbarFilterBadge {
     key: string;
     label: React.ReactNode;
+    sheetLabel?: React.ReactNode;
     count?: number;
     active: boolean;
     onClick: () => void;
@@ -397,7 +398,7 @@ export function TableToolbar({
                                                     : 'bg-slate-400'
                                             }`}
                                         />
-                                        <span className="text-sm">{badge.label}</span>
+                                        <span className="text-sm">{badge.sheetLabel ?? badge.label}</span>
                                     </div>
                                     <div className="flex items-center gap-2">
                                         {badge.count !== undefined && (

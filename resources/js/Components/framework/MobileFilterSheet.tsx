@@ -28,7 +28,7 @@ export const MobileFilterSheet: React.FC<MobileFilterSheetProps> = ({
     return (
         <div
             data-testid={testId}
-            className="fixed inset-0 z-50 flex flex-col justify-end bg-slate-900/60 backdrop-blur-xs transition-opacity sm:hidden"
+            className="fixed inset-0 z-[1100] flex flex-col justify-end bg-slate-900/60 backdrop-blur-xs transition-opacity sm:hidden"
             role="dialog"
             aria-modal="true"
             aria-label={title}
@@ -73,7 +73,7 @@ export const MobileFilterSheet: React.FC<MobileFilterSheetProps> = ({
                 </div>
 
                 {/* Footer Actions */}
-                <div className="px-5 py-4 border-t border-slate-100 bg-slate-50 flex items-center gap-3">
+                <div className="px-5 py-4 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] border-t border-slate-100 bg-slate-50 flex items-center gap-3 shrink-0">
                     {onReset && (
                         <button
                             type="button"
