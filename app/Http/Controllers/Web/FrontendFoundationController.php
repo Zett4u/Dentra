@@ -57,6 +57,7 @@ class FrontendFoundationController extends Controller
      */
     private const ALLOWED_LOGIN_ERROR_CODES = [
         'ERR_NO_CLINIC_ENTITLEMENT',
+        'ERR_SUBSCRIPTION_PAYMENT_REQUIRED',
         'ERR_SUBSCRIPTION_EXPIRED',
         'ERR_TENANT_PROVISIONING_PENDING',
         'UNAUTHORIZED_TENANT',

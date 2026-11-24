@@ -326,6 +326,29 @@ class Module1AuthOnboardingSubscriptionTest extends TestCase
         ]);
         $this->assertNull(TenantSubscription::where('tenant_id', $tenant->id)->first());
 
+        // Case B2 (REV-MOD01-01): Unpaired OIDC org claim with explicit commercial_status='active' and plan_code='clinic-pro'
+        // when no TenantSubscription exists yet ($existingSub === null) MUST NOT grant paid SubscriptionState::ACTIVE;
+        // per the Xoftware X M2M Commercial Authority Contract, unpaired fallback is capped strictly at SubscriptionState::TRIAL ('trial').
+        $controller->resolveTenantAndRole($owner, [
+            'email' => 'owner.reconcile@dentra.test',
+            'organizations' => [
+                [
+                    'uuid' => 'org-reconcile-001',
+                    'name' => 'Reconcile Clinic',
+                    'role' => 'org_owner',
+                    'status' => 'active',
+                    'plan_code' => 'clinic-pro',
+                    'commercial_status' => 'active',
+                    'payment_status' => 'paid',
+                    'subscription_version' => 1,
+                ],
+            ],
+        ]);
+        $unpairedCappedSub = TenantSubscription::where('tenant_id', $tenant->id)->firstOrFail();
+        $this->assertSame(SubscriptionState::TRIAL, $unpairedCappedSub->status);
+        $this->assertSame('trial', $unpairedCappedSub->plan_code);
+        $unpairedCappedSub->delete();
+
         // Case C: Authoritative webhook has set subscription_version=5 (SUSPENDED). Stale OIDC login claim with version=4 (ACTIVE Pro) MUST NOT overwrite it!
         $sub = TenantSubscription::create([
             'tenant_id' => $tenant->id,
@@ -358,6 +381,136 @@ class Module1AuthOnboardingSubscriptionTest extends TestCase
         $this->assertSame(5, (int) $sub->subscription_version);
         $this->assertSame(SubscriptionState::SUSPENDED, $sub->status);
         $this->assertSame('clinic-starter', $sub->plan_code);
+
+        // Case D (REV-MOD01-01): Existing legitimate paid ACTIVE subscription (version=5, 'clinic-pro')
+        // is preserved during temporary M2M unavailability when a user logs in via OIDC.
+        $sub->update([
+            'status' => SubscriptionState::ACTIVE,
+            'plan_code' => 'clinic-pro',
+            'subscription_version' => 5,
+        ]);
+        $controller->resolveTenantAndRole($owner, [
+            'email' => 'owner.reconcile@dentra.test',
+            'organizations' => [
+                [
+                    'uuid' => 'org-reconcile-001',
+                    'name' => 'Reconcile Clinic',
+                    'role' => 'org_owner',
+                    'status' => 'active',
+                    'plan_code' => 'clinic-pro',
+                    'commercial_status' => 'active',
+                    'payment_status' => 'paid',
+                    'subscription_version' => 6,
+                ],
+            ],
+        ]);
+        $sub->refresh();
+        $this->assertSame(SubscriptionState::ACTIVE, $sub->status);
+        $this->assertSame('clinic-pro', $sub->plan_code);
+    }
+
+    /**
+     * REV-MOD01-02 Proof:
+     * OIDC callback preserves specific commercial denial reasons (ERR_SUBSCRIPTION_PAYMENT_REQUIRED and ERR_NO_CLINIC_ENTITLEMENT)
+     * in top-level session 'error' and 'error_description' without altering the approved Login UI.
+     */
+    public function test_rev_mod01_02_oidc_callback_preserves_specific_commercial_denial_error_codes(): void
+    {
+        $mockValidator = $this->createMock(XoftwareJwtValidator::class);
+        $mockValidator->method('validate')->willReturn([
+            'iss' => 'https://auth.xoftware.test',
+            'sub' => 'xoftware-unpaid-owner-9901',
+            'aud' => 'dentra-client-test',
+            'nonce' => 'expected-unpaid-nonce-9901',
+            'email' => 'unpaid.owner@dentra.test',
+            'email_verified' => true,
+            'name' => 'Unpaid Owner',
+            'organizations' => [
+                [
+                    'uuid' => 'xoftware-unpaid-org-9901',
+                    'name' => 'Unpaid Dental Org',
+                    'role' => 'org_owner',
+                    'status' => 'active',
+                ],
+            ],
+        ]);
+        $this->app->instance(XoftwareJwtValidator::class, $mockValidator);
+
+        // 1. M2M assertion reports pending_payment -> callback must flash ERR_SUBSCRIPTION_PAYMENT_REQUIRED
+        $mockEntitlementUnpaid = $this->createMock(CentralEntitlementClient::class);
+        $mockEntitlementUnpaid->method('assertEntitlements')->willReturn([
+            'authorized' => false,
+            'commercial_status' => 'pending_payment',
+            'payment_status' => 'pending_payment',
+            'subscription_version' => 1,
+            'plan_code' => 'none',
+            'plan_name' => 'Pro Checkout Pending',
+            'valid_until' => null,
+            'is_legacy' => false,
+            'entitlements' => [],
+            'subscription_uuid' => null,
+            'reason' => 'ERR_SUBSCRIPTION_PAYMENT_REQUIRED',
+        ]);
+        $this->app->instance(CentralEntitlementClient::class, $mockEntitlementUnpaid);
+
+        Http::fake([
+            'https://auth.xoftware.test/oauth/token' => Http::response([
+                'access_token' => 'mock-access-token',
+                'id_token' => 'mock.jws.token',
+                'token_type' => 'Bearer',
+                'expires_in' => 3600,
+            ], 200),
+        ]);
+
+        $sessionState1 = [
+            'state' => 'state-unpaid-9901',
+            'nonce' => 'expected-unpaid-nonce-9901',
+            'code_verifier' => 'verifier-unpaid-9901',
+        ];
+
+        $resUnpaid = $this->withSession([
+            'xoftware_oauth' => $sessionState1,
+            'xoftware_oauth_states' => ['state-unpaid-9901' => $sessionState1],
+        ])->get('/auth/xoftware-callback?code=code-unpaid-9901&state=state-unpaid-9901');
+
+        $resUnpaid->assertRedirect('/login');
+        $resUnpaid->assertSessionHas('error', 'ERR_SUBSCRIPTION_PAYMENT_REQUIRED');
+        $resUnpaid->assertSessionHas('error_description');
+        $this->assertGuest();
+        $this->assertNull(Tenant::where('xoftware_org_id', 'xoftware-unpaid-org-9901')->first());
+
+        // 2. M2M assertion reports no commercial contract (denied) -> callback must flash ERR_NO_CLINIC_ENTITLEMENT
+        $mockEntitlementNoContract = $this->createMock(CentralEntitlementClient::class);
+        $mockEntitlementNoContract->method('assertEntitlements')->willReturn([
+            'authorized' => false,
+            'commercial_status' => 'denied',
+            'payment_status' => null,
+            'subscription_version' => null,
+            'plan_code' => 'none',
+            'plan_name' => 'Denied',
+            'valid_until' => null,
+            'is_legacy' => false,
+            'entitlements' => [],
+            'subscription_uuid' => null,
+            'reason' => 'ERR_NO_CLINIC_ENTITLEMENT',
+        ]);
+        $this->app->instance(CentralEntitlementClient::class, $mockEntitlementNoContract);
+
+        $sessionState2 = [
+            'state' => 'state-nocontract-9902',
+            'nonce' => 'expected-unpaid-nonce-9901',
+            'code_verifier' => 'verifier-nocontract-9902',
+        ];
+
+        $resNoContract = $this->withSession([
+            'xoftware_oauth' => $sessionState2,
+            'xoftware_oauth_states' => ['state-nocontract-9902' => $sessionState2],
+        ])->get('/auth/xoftware-callback?code=code-nocontract-9902&state=state-nocontract-9902');
+
+        $resNoContract->assertRedirect('/login');
+        $resNoContract->assertSessionHas('error', 'ERR_NO_CLINIC_ENTITLEMENT');
+        $resNoContract->assertSessionHas('error_description');
+        $this->assertGuest();
     }
 
     /**

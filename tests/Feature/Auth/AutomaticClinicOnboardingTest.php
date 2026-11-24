@@ -231,7 +231,7 @@ class AutomaticClinicOnboardingTest extends TestCase
 
         // Verify fail-closed redirection with specific denial code
         $response->assertRedirect('/login');
-        $response->assertSessionHas('error', 'UNAUTHORIZED_TENANT');
+        $response->assertSessionHas('error', 'ERR_NO_CLINIC_ENTITLEMENT');
         $response->assertSessionHas('error_description');
 
         // Verify NO tenant was provisioned

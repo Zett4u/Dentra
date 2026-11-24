@@ -358,10 +358,15 @@ class XoftwareOAuthController extends Controller
         // Phase 3: Tenant and Role Resolution (Strict Fail-Closed)
         $resolution = $this->resolveTenantAndRole($user, $claims);
         if (! $resolution['authorized']) {
-            Log::warning("SSO user {$user->id} denied access: {$resolution['reason']}");
+            $denialReason = (string) ($resolution['reason'] ?? 'UNAUTHORIZED_TENANT');
+            $topLevelError = in_array($denialReason, ['ERR_SUBSCRIPTION_PAYMENT_REQUIRED', 'ERR_NO_CLINIC_ENTITLEMENT'], true)
+                ? $denialReason
+                : 'UNAUTHORIZED_TENANT';
+            Log::warning("SSO user {$user->id} denied access: {$denialReason}");
 
-            return redirect()->route('login')->with('error', 'UNAUTHORIZED_TENANT')
-                ->with('error_description', $resolution['message']);
+            return redirect()->route('login')->with('error', $topLevelError)
+                ->with('error_description', $resolution['message'])
+                ->with('denial_reason', $denialReason);
         }
 
         $tenant = $resolution['tenant'];
@@ -935,30 +940,52 @@ class XoftwareOAuthController extends Controller
                     return;
                 }
 
+                // REV-MOD01-01: Per the Xoftware X M2M Commercial Authority Contract (CR-2026-11-10-02 & Contract-Boundaries.md),
+                // an OIDC identity token is an authentication assertion, NOT an authoritative commercial entitlement assertion.
+                // When M2M pairing (CentralEntitlementClient::assertEntitlements) is unavailable or unpaired:
+                // 1. Existing legitimate paid subscriptions ($existingSub !== null) are preserved as-is during temporary M2M outages
+                //    unless the signed OIDC claim explicitly signals an administrative restriction ('suspended', 'expired', 'cancelled', 'canceled').
+                // 2. A missing subscription ($existingSub === null) can NEVER be bootstrapped into a paid SubscriptionState::ACTIVE or GRACE_PERIOD
+                //    from an unpaired OIDC claim; it is capped strictly at SubscriptionState::TRIAL (14-day bound) or SubscriptionState::SUSPENDED
+                //    until authoritative M2M assertion or a signed Xoftware X webhook succeeds.
                 $fallbackState = match ($explicitCommercialStatus) {
-                    'active' => \App\Domains\Subscription\Enums\SubscriptionState::ACTIVE,
-                    'trial' => \App\Domains\Subscription\Enums\SubscriptionState::TRIAL,
-                    'past_due' => \App\Domains\Subscription\Enums\SubscriptionState::GRACE_PERIOD,
+                    'active', 'trial', 'past_due' => \App\Domains\Subscription\Enums\SubscriptionState::TRIAL,
                     'suspended' => \App\Domains\Subscription\Enums\SubscriptionState::SUSPENDED,
                     'expired' => \App\Domains\Subscription\Enums\SubscriptionState::EXPIRED,
                     'canceled', 'cancelled' => \App\Domains\Subscription\Enums\SubscriptionState::CANCELLED,
-                    default => \App\Domains\Subscription\Enums\SubscriptionState::TRIAL,
+                    default => \App\Domains\Subscription\Enums\SubscriptionState::SUSPENDED,
                 };
 
                 if ($existingSub) {
-                    $existingSub->update([
-                        'status' => $fallbackState,
-                        'plan_code' => $claimPlanCode,
-                        'subscription_version' => $claimVersion ?? max(1, $currentVersion),
-                        'last_synced_at' => now(),
-                    ]);
-                    \App\Domains\Subscription\Providers\DatabaseEntitlementResolver::forgetTenant((int) $tenant->id);
+                    // Preserve existing paid ACTIVE / GRACE_PERIOD subscription when M2M sync is temporarily unavailable;
+                    // only apply unpaired claim updates if transitioning to a restricted state or updating within TRIAL.
+                    $isRestrictiveTransition = in_array($fallbackState, [
+                        \App\Domains\Subscription\Enums\SubscriptionState::SUSPENDED,
+                        \App\Domains\Subscription\Enums\SubscriptionState::EXPIRED,
+                        \App\Domains\Subscription\Enums\SubscriptionState::CANCELLED,
+                    ], true);
+
+                    if ($isRestrictiveTransition || $existingSub->status === \App\Domains\Subscription\Enums\SubscriptionState::TRIAL) {
+                        $resolvedPlanForFallback = ($fallbackState === \App\Domains\Subscription\Enums\SubscriptionState::TRIAL)
+                            ? 'trial'
+                            : $claimPlanCode;
+                        $existingSub->update([
+                            'status' => $fallbackState,
+                            'plan_code' => $resolvedPlanForFallback,
+                            'subscription_version' => $claimVersion ?? max(1, $currentVersion),
+                            'last_synced_at' => now(),
+                        ]);
+                        \App\Domains\Subscription\Providers\DatabaseEntitlementResolver::forgetTenant((int) $tenant->id);
+                    }
                 } else {
-                    $defaultExpiry = $fallbackState === \App\Domains\Subscription\Enums\SubscriptionState::TRIAL ? now()->addDays(14) : now()->addYear();
+                    $defaultExpiry = $fallbackState === \App\Domains\Subscription\Enums\SubscriptionState::TRIAL ? now()->addDays(14) : now()->subMinute();
+                    $resolvedPlanForFallback = ($fallbackState === \App\Domains\Subscription\Enums\SubscriptionState::TRIAL)
+                        ? 'trial'
+                        : $claimPlanCode;
                     \App\Models\TenantSubscription::create([
                         'tenant_id' => $tenant->id,
                         'status' => $fallbackState,
-                        'plan_code' => $claimPlanCode,
+                        'plan_code' => $resolvedPlanForFallback,
                         'subscription_version' => $claimVersion ?? 1,
                         'effective_from' => now(),
                         'expires_at' => $defaultExpiry,
@@ -1121,12 +1148,17 @@ class XoftwareOAuthController extends Controller
         if (! $platformAuthResult->isAuthorized()) {
             $resolution = $this->resolveTenantAndRole($user, $claims);
             if (! $resolution['authorized']) {
+                $denialReason = (string) ($resolution['reason'] ?? 'UNAUTHORIZED_TENANT');
+                $topLevelError = in_array($denialReason, ['ERR_SUBSCRIPTION_PAYMENT_REQUIRED', 'ERR_NO_CLINIC_ENTITLEMENT'], true)
+                    ? $denialReason
+                    : 'UNAUTHORIZED_TENANT';
                 $this->securityAudit->logSecurityEvent('user', $user->id, 'oauth.exchange_code.unauthorized_tenant', null, 'user', $user->id, [
-                    'reason' => $resolution['reason'] ?? 'UNAUTHORIZED_TENANT',
+                    'reason' => $denialReason,
                 ]);
 
                 return response()->json([
-                    'error' => 'UNAUTHORIZED_TENANT',
+                    'error' => $topLevelError,
+                    'reason' => $denialReason,
                     'message' => $resolution['message'] ?? 'Your account does not hold an active authorized clinic membership.',
                 ], 403);
             }
