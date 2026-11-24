@@ -79,76 +79,23 @@ async function run() {
     await mPage.waitForTimeout(400);
   }
 
-  // 1d: Tab 2 - Verification
-  console.log('  📸 04-workforce-mobile-390-tab2-verification.png');
-  await mPage.locator('[data-testid="tab-doctor-profiles"]').click();
-  await mPage.waitForTimeout(800);
-  await mPage.screenshot({ path: path.join(OUT_DIR, '04-workforce-mobile-390-tab2-verification.png'), fullPage: false });
-
-  // 1d-modal: Tab 2 - Doctor Credentials Modal ("Doctor Credentials" title)
-  console.log('  📸 04b-workforce-mobile-390-tab2-credentials-modal.png');
-  const reviewBtn = mPage.locator('button:has-text("Review Standing"), button:has-text("View Credentials")').first();
-  if ((await reviewBtn.count()) > 0) {
-    await reviewBtn.click();
-    await mPage.waitForTimeout(700);
-    await mPage.screenshot({ path: path.join(OUT_DIR, '04b-workforce-mobile-390-tab2-credentials-modal.png'), fullPage: false });
-    const closeCredModal = mPage.locator('button[aria-label="Close modal"]');
-    if ((await closeCredModal.count()) > 0) {
-      await closeCredModal.click();
-    } else {
-      await mPage.keyboard.press('Escape');
-    }
-    await mPage.waitForTimeout(400);
-  }
-
-  // 1e: Tab 3 - Schedule
-  console.log('  📸 05-workforce-mobile-390-tab3-schedules.png');
-  await mPage.locator('[data-testid="tab-workforce-schedules"]').click();
-  await mPage.waitForTimeout(800);
-  await mPage.screenshot({ path: path.join(OUT_DIR, '05-workforce-mobile-390-tab3-schedules.png'), fullPage: false });
-
-  // 1e-modal: Tab 3 - Schedule Configuration Modal
-  console.log('  📸 05b-workforce-mobile-390-tab3-schedule-modal.png');
-  const scheduleBtn = mPage.locator('[data-testid^="btn-schedule-"]').first();
-  if ((await scheduleBtn.count()) > 0) {
-    await scheduleBtn.click();
-    await mPage.waitForTimeout(700);
-    await mPage.screenshot({ path: path.join(OUT_DIR, '05b-workforce-mobile-390-tab3-schedule-modal.png'), fullPage: false });
-    const closeSchedModal = mPage.locator('button[aria-label="Close modal"]');
-    if ((await closeSchedModal.count()) > 0) {
-      await closeSchedModal.click();
-    } else {
-      await mPage.keyboard.press('Escape');
-    }
-    await mPage.waitForTimeout(400);
-  }
-
-  // 1f: Tab 4 - Invitations
+  // 1d: Tab 2 - Invitations
   console.log('  📸 06-workforce-mobile-390-tab4-invitations.png');
   await mPage.locator('[data-testid="tab-invitations-queue"]').click();
   await mPage.waitForTimeout(800);
   await mPage.screenshot({ path: path.join(OUT_DIR, '06-workforce-mobile-390-tab4-invitations.png'), fullPage: false });
 
-  // 1g: Tab 5 - Branch Matrix (Mobile cards with Assigned / Add)
+  // 1e: Tab 3 - Branch Matrix (Mobile cards with Assigned / Add)
   console.log('  📸 07-workforce-mobile-390-tab5-matrix.png');
   await mPage.locator('[data-testid="tab-branch-matrix"]').click();
   await mPage.waitForTimeout(800);
   await mPage.screenshot({ path: path.join(OUT_DIR, '07-workforce-mobile-390-tab5-matrix.png'), fullPage: false });
 
-  // 1h: Tab 6 - Roles (Mobile with full-width Download PDF button directly below search bar)
+  // 1f: Tab 4 - Roles (Mobile Cards UI with full-width Download Roles Matrix button)
   console.log('  📸 08-workforce-mobile-390-tab6-roles.png');
   await mPage.locator('[data-testid="tab-roles-matrix"]').click();
   await mPage.waitForTimeout(800);
   await mPage.screenshot({ path: path.join(OUT_DIR, '08-workforce-mobile-390-tab6-roles.png'), fullPage: false });
-
-  // 1h-scrolled: Verify sticky first column on mobile
-  console.log('  📸 08b-workforce-mobile-390-tab6-roles-scrolled.png');
-  await mPage.evaluate(() => {
-    const tableContainer = document.querySelector('[data-testid="section-roles-matrix"] .overflow-x-auto');
-    if (tableContainer) tableContainer.scrollLeft = 250;
-  });
-  await mPage.waitForTimeout(500);
-  await mPage.screenshot({ path: path.join(OUT_DIR, '08b-workforce-mobile-390-tab6-roles-scrolled.png'), fullPage: false });
 
   await mContext.close();
 
@@ -191,10 +138,10 @@ async function run() {
   console.log('  📸 11-workforce-mobile-430-staff.png');
   await lPage.screenshot({ path: path.join(OUT_DIR, '11-workforce-mobile-430-staff.png'), fullPage: false });
 
-  console.log('  📸 12-workforce-mobile-430-schedules.png');
-  await lPage.locator('[data-testid="tab-workforce-schedules"]').click();
+  console.log('  📸 12-workforce-mobile-430-roles.png');
+  await lPage.locator('[data-testid="tab-roles-matrix"]').click();
   await lPage.waitForTimeout(800);
-  await lPage.screenshot({ path: path.join(OUT_DIR, '12-workforce-mobile-430-schedules.png'), fullPage: false });
+  await lPage.screenshot({ path: path.join(OUT_DIR, '12-workforce-mobile-430-roles.png'), fullPage: false });
 
   await lContext.close();
 

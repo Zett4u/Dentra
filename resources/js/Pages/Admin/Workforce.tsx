@@ -13,6 +13,7 @@ import {
     MobileShiftScheduleCard,
     WorkforceInvitationCard,
     WorkforceMatrixInspectorCard,
+    WorkforceRoleCapabilityCard,
 } from '@/Components/Workforce';
 import { ConfirmDialog } from '@/Components/ui/ConfirmDialog';
 import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
@@ -931,92 +932,101 @@ export default function AdminWorkforce({
 <style>
 @page {
     size: landscape;
-    margin: 12mm 15mm;
+    margin: 6mm 8mm;
 }
 * { box-sizing: border-box; }
-body {
+html, body {
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
     color: #0f172a;
     background: #ffffff;
     margin: 0;
     padding: 0;
-    -webkit-print-color-adjust: exact;
-    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+    height: 100%;
 }
 .header {
     display: flex;
     justify-content: space-between;
-    align-items: flex-start;
-    border-bottom: 2px solid #122a50;
-    padding-bottom: 12px;
-    margin-bottom: 16px;
+    align-items: center;
+    border-bottom: 1.5px solid #122a50;
+    padding-bottom: 4px;
+    margin-bottom: 6px;
 }
 .title-group h1 {
-    font-size: 18px;
+    font-size: 13.5px;
     font-weight: 800;
     color: #122a50;
-    margin: 0 0 4px 0;
-    letter-spacing: -0.3px;
+    margin: 0;
+    letter-spacing: -0.2px;
+    line-height: 1.2;
 }
 .title-group p {
-    font-size: 11px;
+    font-size: 9px;
     color: #64748b;
-    margin: 0;
+    margin: 1px 0 0 0;
 }
 .meta-group {
-    text-align: right;
-    font-size: 10px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 8.5px;
     color: #475569;
 }
 .meta-badge {
     display: inline-block;
     background: #f1f5f9;
     border: 1px solid #cbd5e1;
-    padding: 3px 8px;
-    border-radius: 6px;
+    padding: 1.5px 6px;
+    border-radius: 4px;
     font-weight: 700;
     color: #1e293b;
-    margin-bottom: 4px;
 }
 table {
     width: 100%;
     border-collapse: collapse;
-    margin-bottom: 16px;
+    margin-bottom: 6px;
+    page-break-inside: avoid;
 }
 th {
     background: #122a50;
     color: #ffffff;
     font-weight: 700;
-    font-size: 10px;
+    font-size: 8.5px;
     text-transform: uppercase;
-    letter-spacing: 0.5px;
-    padding: 9px 10px;
+    letter-spacing: 0.3px;
+    padding: 4px 6px;
     text-align: left;
     border: 1px solid #0f2342;
+    line-height: 1.15;
 }
 th.center, td.center {
     text-align: center;
 }
 td {
-    padding: 7px 10px;
+    padding: 3px 6px;
     border: 1px solid #e2e8f0;
-    font-size: 10.5px;
+    font-size: 8.5px;
+    line-height: 1.15;
 }
 td.category-cell {
     font-weight: 700;
     color: #0f172a;
+    white-space: nowrap;
 }
 tr:nth-child(even) td {
     background: #f8fafc;
 }
 .badge {
     display: inline-block;
-    padding: 2.5px 7px;
-    border-radius: 5px;
-    font-size: 9.5px;
+    padding: 1.5px 5px;
+    border-radius: 3px;
+    font-size: 7.5px;
     font-weight: 700;
-    letter-spacing: 0.2px;
+    letter-spacing: 0.1px;
     border: 1px solid transparent;
+    line-height: 1.1;
+    white-space: nowrap;
 }
 .badge-success { background: #ecfdf5; color: #065f46; border-color: #a7f3d0; }
 .badge-info { background: #eff6ff; color: #1e40af; border-color: #bfdbfe; }
@@ -1028,19 +1038,20 @@ tr:nth-child(even) td {
     justify-content: space-between;
     align-items: center;
     border-top: 1px solid #e2e8f0;
-    padding-top: 10px;
-    font-size: 9.5px;
+    padding-top: 4px;
+    font-size: 8px;
     color: #64748b;
+    page-break-inside: avoid;
 }
 .legend {
     display: flex;
-    gap: 12px;
+    gap: 8px;
     align-items: center;
 }
 .legend-item {
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: 3px;
 }
 </style>
 </head>
@@ -1187,30 +1198,6 @@ tr:nth-child(even) td {
                                 >
                                     <Users className="h-3.5 w-3.5" />
                                     <span>Staff</span>
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => setActiveTab('doctors')}
-                                    data-testid="tab-doctor-profiles"
-                                    className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap select-none ${activeTab === 'doctors'
-                                        ? 'bg-[#122a50] text-white shadow-xs'
-                                        : 'text-slate-600 hover:bg-white/60'
-                                        }`}
-                                >
-                                    <Award className="h-3.5 w-3.5" />
-                                    <span>Verification</span>
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => setActiveTab('schedules')}
-                                    data-testid="tab-workforce-schedules"
-                                    className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap select-none ${activeTab === 'schedules'
-                                        ? 'bg-[#122a50] text-white shadow-xs'
-                                        : 'text-slate-600 hover:bg-white/60'
-                                        }`}
-                                >
-                                    <CalendarRange className="h-3.5 w-3.5" />
-                                    <span>Schedule</span>
                                 </button>
                                 <button
                                     type="button"
@@ -2154,7 +2141,7 @@ tr:nth-child(even) td {
                                                     title="Download Enterprise Roles & Permissions Matrix PDF (Landscape)"
                                                 >
                                                     <FileDown className="h-4 w-4 text-teal-400" />
-                                                    <span>Download Roles PDF</span>
+                                                    <span>Download Roles Matrix</span>
                                                 </button>
                                             }
                                         />
@@ -2198,27 +2185,23 @@ tr:nth-child(even) td {
                                             className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold text-white bg-[#122a50] hover:bg-[#1a3a6c] active:scale-[0.98] transition shadow-xs cursor-pointer"
                                         >
                                             <FileDown className="h-4 w-4 text-teal-400" />
-                                            <span>Download Roles PDF (Landscape)</span>
+                                            <span>Download Roles Matrix</span>
                                         </button>
                                     </div>
 
-                                    <DataTable
-                                        caption="Roles and permissions governance matrix"
-                                        testId="roles-permissions-matrix"
-                                        columns={roleColumns}
-                                        data={filteredRoleRows}
-                                        getRowKey={(row) => row.category}
-                                        density="compact"
-                                        stickyHeader
-                                        stickyFirstColumn
-                                        emptyState={{
-                                            title: 'No matching capabilities',
-                                            description: 'No permission rows match your search filter.',
-                                            icon: 'bi-shield-lock',
-                                            secondaryActionLabel: roleSearchQuery.trim().length > 0 ? 'Clear search' : undefined,
-                                            onSecondaryAction: roleSearchQuery.trim().length > 0 ? () => setRoleSearchQuery('') : undefined,
-                                        }}
-                                    />
+                                    <div className="space-y-3" data-testid="roles-permissions-matrix">
+                                        {filteredRoleRows.length > 0 ? (
+                                            filteredRoleRows.map((row) => (
+                                                <WorkforceRoleCapabilityCard key={row.category} row={row} />
+                                            ))
+                                        ) : (
+                                            <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center space-y-2">
+                                                <i className="bi bi-shield-lock text-3xl text-slate-300 block" />
+                                                <h4 className="font-bold text-slate-800 text-sm">No matching capabilities</h4>
+                                                <p className="text-xs text-slate-500">No permission rows match your search filter.</p>
+                                            </div>
+                                        )}
+                                    </div>
                                 </div>
                             )
                         ) : (

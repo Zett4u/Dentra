@@ -211,10 +211,10 @@ describe('DENTRA V2 — Unified Workforce Management Console', () => {
         expect(screen.getAllByText('Workforce Management').length).toBeGreaterThanOrEqual(1);
         expect(screen.getByTestId('btn-hero-invite-staff')).toBeInTheDocument();
 
-        // 6 Canonical Tabs
+        // 4 Canonical Tabs (Verification & Schedules consolidated directly into Staff section)
         expect(screen.getByTestId('tab-staff-directory')).toBeInTheDocument();
-        expect(screen.getByTestId('tab-doctor-profiles')).toBeInTheDocument();
-        expect(screen.getByTestId('tab-workforce-schedules')).toBeInTheDocument();
+        expect(screen.queryByTestId('tab-doctor-profiles')).toBeNull();
+        expect(screen.queryByTestId('tab-workforce-schedules')).toBeNull();
         expect(screen.getByTestId('tab-invitations-queue')).toBeInTheDocument();
         expect(screen.getByTestId('tab-branch-matrix')).toBeInTheDocument();
         expect(screen.getByTestId('tab-roles-matrix')).toBeInTheDocument();
@@ -225,7 +225,7 @@ describe('DENTRA V2 — Unified Workforce Management Console', () => {
         expect(screen.getByText('Maria Receptionist')).toBeInTheDocument();
     });
 
-    it('navigates to Doctor Profiles & Verification tab and displays credentials and PRC status', () => {
+    it('navigates to Doctor Profiles & Verification section and displays credentials and PRC status', () => {
         render(
             <Workforce
                 auth={{ user: { id: 1, name: 'Dr. Victoria Owner', email: 'owner@dentra.ph', role: 'org_owner' } } as any}
@@ -237,11 +237,9 @@ describe('DENTRA V2 — Unified Workforce Management Console', () => {
                 dentists={mockDentists}
                 invitations={mockInvitations}
                 branches={mockBranches as any}
-                initialTab="directory"
+                initialTab="doctors"
             />
         );
-
-        fireEvent.click(screen.getByTestId('tab-doctor-profiles'));
 
         expect(screen.getByTestId('section-doctor-verification')).toBeInTheDocument();
         expect(screen.getByText('PRC-0987654')).toBeInTheDocument();
