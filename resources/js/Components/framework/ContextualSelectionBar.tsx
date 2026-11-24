@@ -43,14 +43,14 @@ export const ContextualSelectionBar: React.FC<ContextualSelectionBarProps> = ({
             role="region"
             aria-label="Selection actions"
             aria-live="polite"
-            className={`fixed z-[1020] inset-x-3 sm:inset-x-auto sm:right-6 max-w-xl mx-auto sm:mx-0 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] lg:bottom-6 pointer-events-auto transition-all duration-200 ease-out animate-in fade-in slide-in-from-bottom-3 ${className}`}
+            className={`fixed z-[1020] inset-x-0 lg:left-[var(--app-sidebar-width,0px)] lg:right-0 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] lg:bottom-6 pointer-events-none flex justify-center px-4 sm:px-6 transition-all duration-200 ease-out animate-in fade-in slide-in-from-bottom-3 ${className}`}
         >
-            <div className="bg-[#122a50]/95 backdrop-blur-md text-white rounded-2xl px-4 py-2.5 sm:px-5 sm:py-3 shadow-[0_16px_36px_-6px_rgba(18,42,80,0.36),0_4px_12px_rgba(0,0,0,0.12)] border border-white/12 ring-1 ring-black/10 flex items-center justify-between gap-3">
+            <div className="w-full max-w-xl pointer-events-auto bg-[#122a50]/95 backdrop-blur-md text-white rounded-2xl px-4 py-2.5 sm:px-5 sm:py-3 shadow-[0_16px_36px_-6px_rgba(18,42,80,0.36),0_4px_12px_rgba(0,0,0,0.12)] border border-white/12 ring-1 ring-black/10 flex items-center justify-between gap-3">
                 {/* Left: Count Indicator & Clear Button */}
                 <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
                     <span
                         data-testid="selection-count-badge"
-                        className="inline-flex items-center gap-2 px-2.5 sm:px-3 py-1 rounded-full text-xs font-medium tracking-tight bg-teal-500/15 text-teal-200 border border-teal-400/25 tabular-nums shrink-0"
+                        className="inline-flex items-center gap-2 px-2.5 sm:px-3 py-1 rounded-full text-xs font-semibold tracking-tight bg-teal-500/20 text-teal-200 border border-teal-400/30 tabular-nums shrink-0"
                     >
                         <span className="w-1.5 h-1.5 rounded-full bg-teal-400 animate-pulse" />
                         <span>

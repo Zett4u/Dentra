@@ -202,6 +202,9 @@ export default function FollowUpCenterIndex({
         if (activeTab === 'with_balance') {
           return row.outstanding_balance > 0 || row.id < 0;
         }
+        if (activeTab === 'ready_to_schedule') {
+          return row.ready_to_schedule || row.id > 0;
+        }
         if (activeTab === 'all') {
           return true;
         }
@@ -233,6 +236,32 @@ export default function FollowUpCenterIndex({
   const toggleSelectRow = (id: number) => {
     if (!selectableIdSet.has(id)) return;
     setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  // Clinical Recalls selection state
+  const [selectedClinicalIds, setSelectedClinicalIds] = useState<number[]>([]);
+  const selectableClinicalIds = useMemo(() => {
+    return clinicalFollowUps
+      .filter((cf) => !isReadOnly && cf.status !== 'completed' && cf.status !== 'cancelled')
+      .map((cf) => cf.id);
+  }, [clinicalFollowUps, isReadOnly]);
+
+  const allClinicalSelected =
+    selectableClinicalIds.length > 0 &&
+    selectableClinicalIds.every((id) => selectedClinicalIds.includes(id));
+
+  const toggleSelectAllClinical = () => {
+    if (allClinicalSelected) {
+      setSelectedClinicalIds([]);
+    } else {
+      setSelectedClinicalIds(selectableClinicalIds);
+    }
+  };
+
+  const toggleSelectClinicalRow = (id: number) => {
+    setSelectedClinicalIds((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
     );
   };
@@ -603,12 +632,197 @@ export default function FollowUpCenterIndex({
     if (isReadOnly || busyId) return;
     if (activeTab === 'confirmed') {
       await handleBulkSendReminders();
-    } else if (activeTab === 'inactive') {
+    } else if (activeTab === 'inactive' || activeTab === 'ready_to_schedule') {
       await handleBulkSendInvites();
     } else if (activeTab === 'with_balance') {
       await handleBulkSendPaymentReminders();
-    } else {
+    } else if (activeTab === 'pending_confirmation') {
       await handleBulkResendConfirmations();
+    } else {
+      await handleBulkSendAll();
+    }
+  };
+
+  const handleBulkSendAll = async () => {
+    if (isReadOnly || busyId) return;
+    setBusyId('bulk-all');
+    try {
+      const selectedRows = appointmentFollowUps.filter((r) =>
+        selectedIds.length > 0 ? selectedIdSet.has(r.id) : true
+      );
+
+      const balanceRows = selectedRows.filter((r) => r.outstanding_balance > 0 || r.id < 0);
+      const pendingRows = selectedRows.filter((r) => r.id > 0 && r.status === 'pending_confirmation');
+      const confirmedRows = selectedRows.filter((r) => r.id > 0 && r.status === 'confirmed');
+      const inviteRows = selectedRows.filter(
+        (r) => r.is_missed_or_inactive || ['no_show', 'cancelled', 'needs_reschedule'].includes(r.status) || r.ready_to_schedule
+      );
+
+      const promises: Promise<any>[] = [];
+      let totalSent = 0;
+
+      if (balanceRows.length > 0) {
+        const patientIds = Array.from(new Set(balanceRows.map((r) => r.patient_id)));
+        promises.push(
+          fetch('/app/follow-ups/bulk-payment-reminders', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+              'X-CSRF-TOKEN': getCsrfToken(),
+            },
+            body: JSON.stringify({
+              confirm_bulk: true,
+              dentist_id: dentistFilter || undefined,
+              search: search || undefined,
+              patient_ids: patientIds.length > 0 ? patientIds : undefined,
+              appointment_ids: balanceRows.filter((r) => r.id > 0).map((r) => r.id),
+            }),
+          }).then((r) => safeJson<{ message?: string; sent?: number; batch?: { sent?: number } }>(r))
+        );
+      }
+
+      if (pendingRows.length > 0) {
+        promises.push(
+          fetch('/app/follow-ups/bulk-resend', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+              'X-CSRF-TOKEN': getCsrfToken(),
+            },
+            body: JSON.stringify({
+              confirm_bulk: true,
+              dentist_id: dentistFilter || undefined,
+              search: search || undefined,
+              appointment_ids: pendingRows.map((r) => r.id),
+            }),
+          }).then((r) => safeJson<{ message?: string; sent?: number; batch?: { sent?: number } }>(r))
+        );
+      }
+
+      if (confirmedRows.length > 0) {
+        promises.push(
+          fetch('/app/follow-ups/bulk-remind', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+              'X-CSRF-TOKEN': getCsrfToken(),
+            },
+            body: JSON.stringify({
+              confirm_bulk: true,
+              dentist_id: dentistFilter || undefined,
+              search: search || undefined,
+              appointment_ids: confirmedRows.map((r) => r.id),
+            }),
+          }).then((r) => safeJson<{ message?: string; sent?: number; batch?: { sent?: number } }>(r))
+        );
+      }
+
+      if (inviteRows.length > 0) {
+        const patientIds = Array.from(new Set(inviteRows.map((r) => r.patient_id)));
+        promises.push(
+          fetch('/app/follow-ups/bulk-invite', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+              'X-CSRF-TOKEN': getCsrfToken(),
+            },
+            body: JSON.stringify({
+              confirm_bulk: true,
+              dentist_id: dentistFilter || undefined,
+              search: search || undefined,
+              patient_ids: patientIds.length > 0 ? patientIds : undefined,
+              appointment_ids: inviteRows.filter((r) => r.id > 0).map((r) => r.id),
+            }),
+          }).then((r) => safeJson<{ message?: string; sent?: number; batch?: { sent?: number } }>(r))
+        );
+      }
+
+      if (promises.length === 0) {
+        promises.push(
+          fetch('/app/follow-ups/bulk-resend', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+              'X-CSRF-TOKEN': getCsrfToken(),
+            },
+            body: JSON.stringify({
+              confirm_bulk: true,
+              dentist_id: dentistFilter || undefined,
+              search: search || undefined,
+              appointment_ids: selectedIds.length > 0 ? selectedIds : undefined,
+            }),
+          }).then((r) => safeJson<{ message?: string; sent?: number; batch?: { sent?: number } }>(r))
+        );
+      }
+
+      const results = await Promise.all(promises);
+      for (const res of results) {
+        if (res.ok) {
+          const sent = res.data?.batch?.sent ?? res.data?.sent ?? 0;
+          totalSent += sent;
+        }
+      }
+
+      if (totalSent === 0) {
+        setToast({
+          type: 'warning',
+          message: 'Bulk email processed: no new email dispatches required for the selected records.',
+        });
+      } else {
+        setToast({
+          type: 'success',
+          message: `Bulk emails processed successfully (${totalSent} email${totalSent === 1 ? '' : 's'} dispatched).`,
+        });
+      }
+      setSelectedIds([]);
+      reloadFollowUpData();
+    } catch (err: unknown) {
+      setToast({ type: 'error', message: extractAxiosError(err, 'Network error during bulk email dispatch.') });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleBulkSendClinicalReminders = async () => {
+    if (isReadOnly || busyId || selectedClinicalIds.length === 0) return;
+    setBusyId('bulk-clinical-reminders');
+    try {
+      const targetFollowUps = clinicalFollowUps.filter((cf) => selectedClinicalIds.includes(cf.id));
+      const results = await Promise.all(
+        targetFollowUps.map((cf) =>
+          fetch(`/app/follow-ups/${cf.id}/remind`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+              'X-CSRF-TOKEN': getCsrfToken(),
+            },
+          }).then((r) => safeJson<{ message?: string }>(r))
+        )
+      );
+      const successfulCount = results.filter((r) => r.ok).length;
+      if (successfulCount > 0) {
+        setToast({
+          type: 'success',
+          message: `Sent recall reminder emails for ${successfulCount} patient${successfulCount === 1 ? '' : 's'}.`,
+        });
+      } else {
+        setToast({
+          type: 'warning',
+          message: 'Could not send recall reminder emails for the selected patients.',
+        });
+      }
+      setSelectedClinicalIds([]);
+      reloadFollowUpData();
+    } catch (err: unknown) {
+      setToast({ type: 'error', message: extractAxiosError(err, 'Network error sending recall reminders.') });
+    } finally {
+      setBusyId(null);
     }
   };
 
@@ -940,41 +1154,41 @@ export default function FollowUpCenterIndex({
   }, [appointmentFollowUps.length, apptPageSize, activeTab]);
 
   const followUpSelectFilters: TableToolbarSelectFilter[] = [
-      {
-        key: 'dentist',
-        label: 'Doctor',
-        value: String(dentistFilter),
-        testId: 'followup-dentist-filter',
-        options: [
-          { value: '0', label: 'All Doctors' },
-          ...dentists.map((d) => ({ value: String(d.id), label: d.name })),
-        ],
-        onChange: (val) => {
-          const num = Number(val);
-          setDentistFilter(num);
-          applyFilters(activeTab, clinicalFilter, num, search, emailStatusFilter, dateFilter);
-        },
+    {
+      key: 'dentist',
+      label: 'Doctor',
+      value: String(dentistFilter),
+      testId: 'followup-dentist-filter',
+      options: [
+        { value: '0', label: 'All Doctors' },
+        ...dentists.map((d) => ({ value: String(d.id), label: d.name })),
+      ],
+      onChange: (val) => {
+        const num = Number(val);
+        setDentistFilter(num);
+        applyFilters(activeTab, clinicalFilter, num, search, emailStatusFilter, dateFilter);
       },
-      ...(activeTab !== 'with_balance' && activeTab !== 'inactive' && activeTab !== 'ready_to_schedule'
-        ? [
-            {
-              key: 'date',
-              label: 'Date',
-              value: dateFilter,
-              testId: 'followup-date-filter',
-              options: [
-                { value: 'all', label: 'All Dates' },
-                { value: 'today', label: 'Today' },
-                { value: 'upcoming', label: 'Upcoming' },
-                { value: 'past_due', label: 'Past Due' },
-              ],
-              onChange: (val: string) => {
-                setDateFilter(val);
-                applyFilters(activeTab, clinicalFilter, dentistFilter, search, emailStatusFilter, val);
-              },
-            },
-          ]
-        : []),
+    },
+    ...(activeTab !== 'with_balance' && activeTab !== 'inactive' && activeTab !== 'ready_to_schedule'
+      ? [
+        {
+          key: 'date',
+          label: 'Date',
+          value: dateFilter,
+          testId: 'followup-date-filter',
+          options: [
+            { value: 'all', label: 'All Dates' },
+            { value: 'today', label: 'Today' },
+            { value: 'upcoming', label: 'Upcoming' },
+            { value: 'past_due', label: 'Past Due' },
+          ],
+          onChange: (val: string) => {
+            setDateFilter(val);
+            applyFilters(activeTab, clinicalFilter, dentistFilter, search, emailStatusFilter, val);
+          },
+        },
+      ]
+      : []),
   ];
 
   const followUpFilterBadges: TableToolbarFilterBadge[] = useMemo(() => [
@@ -1047,6 +1261,335 @@ export default function FollowUpCenterIndex({
   ], [tabCounts, activeTab, clinicalFilter, dentistFilter, search, emailStatusFilter, dateFilter]);
 
   const appointmentFollowUpColumns: DataTableColumn<AppointmentFollowUpRow>[] = [
+    {
+      key: 'select',
+      align: 'center',
+      className: 'w-[4%] min-w-[36px]',
+      header: (
+        <input
+          type="checkbox"
+          data-testid="followup-select-all"
+          aria-label="Select all follow-up rows"
+          checked={allSelectableSelected}
+          disabled={selectableAppointmentIds.length === 0}
+          onChange={toggleSelectAll}
+          className="w-4 h-4 rounded border-slate-300 text-[#122a50] focus:ring-[#122a50] cursor-pointer disabled:opacity-40"
+        />
+      ),
+      render: (row) => {
+        const isRowSelectable = !isReadOnly && selectableIdSet.has(row.id);
+        return (
+          <input
+            type="checkbox"
+            data-testid={`followup-select-row-${row.id}`}
+            aria-label={`Select ${row.patient_name}`}
+            checked={isRowSelectable && selectedIdSet.has(row.id)}
+            disabled={!isRowSelectable}
+            title={
+              !isRowSelectable
+                ? 'Row cannot be selected for bulk actions under the current tab'
+                : undefined
+            }
+            onChange={() => toggleSelectRow(row.id)}
+            className="w-4 h-4 rounded border-slate-300 text-[#122a50] focus:ring-[#122a50] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+          />
+        );
+      },
+    },
+    {
+      key: 'patient',
+      header: 'Patient',
+      kind: 'text',
+      className: 'w-[24%]',
+      sortValue: (row) => row.patient_name,
+      cellClassName: 'max-w-[230px]',
+      render: (row) => (
+        <div data-testid={`followup-appt-row-${row.id}`} className="min-w-0">
+          <div className="font-bold text-slate-900 break-words">{row.patient_name}</div>
+          <div className="text-xs text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
+            <span className="font-mono whitespace-nowrap">{row.patient_chart_number}</span>
+            {row.patient_email && (
+              <span className="truncate max-w-[180px]" title={row.patient_email}>
+                • {row.patient_email}
+              </span>
+            )}
+            {row.patient_phone && (
+              <span className="inline-flex items-center gap-0.5 whitespace-nowrap font-sans tabular-nums">
+                • <Phone className="w-3 h-3 shrink-0" /> {row.patient_phone}
+              </span>
+            )}
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: 'schedule',
+      header: 'Schedule & Doctor',
+      kind: 'datetime',
+      className: 'w-[22%]',
+      sortValue: (row) => `${row.appointment_day} ${row.time_label}`,
+      cellClassName: 'max-w-[200px] whitespace-normal',
+      render: (row) => (
+        <div className="min-w-0">
+          <div className="font-semibold text-slate-900 text-xs font-sans tabular-nums whitespace-nowrap">
+            {row.appointment_day} • {row.time_label}
+          </div>
+          <div className="text-xs text-slate-500 mt-0.5">{row.dentist_name}</div>
+          {row.notes && <div className="text-[11px] text-slate-600 mt-0.5 italic line-clamp-2">{row.notes}</div>}
+        </div>
+      ),
+    },
+    {
+      key: 'status',
+      header: 'Status',
+      kind: 'status',
+      align: 'center',
+      className: 'w-[16%] text-center',
+      headerClassName: 'text-center',
+      cellClassName: 'text-center',
+      render: (row) => (
+        <StatusBadge
+          status={row.status}
+          size="sm"
+          tone={
+            row.status === 'confirmed'
+              ? 'success'
+              : row.status === 'pending_confirmation'
+                ? 'warning'
+                : row.status === 'no_show' || row.status === 'cancelled'
+                  ? 'danger'
+                  : 'neutral'
+          }
+        >
+          {row.status.replace(/_/g, ' ')}
+        </StatusBadge>
+      ),
+    },
+    {
+      key: 'balance',
+      header: 'Balance Due',
+      kind: 'currency',
+      align: 'right',
+      className: 'w-[16%] text-right',
+      headerClassName: 'text-right',
+      cellClassName: 'text-right',
+      sortValue: (row) => row.outstanding_balance,
+      render: (row) => {
+        const totalBal = Number(row.outstanding_balance ?? 0);
+        if (totalBal <= 0) {
+          return <span className="text-xs text-slate-400 font-sans tabular-nums">{formatPeso(0)}</span>;
+        }
+
+        const ledgerBal = Number(row.ledger_balance ?? row.invoice_balance ?? 0);
+        const pkgBal = Number(row.package_balance ?? 0);
+        const isLedger = ledgerBal > 0;
+        const isPkg = pkgBal > 0;
+
+        return (
+          <div className="space-y-1 text-right">
+            <span className="font-bold text-rose-600 font-sans tabular-nums block whitespace-nowrap">
+              {formatPeso(totalBal)}
+            </span>
+            <div className="flex flex-wrap justify-end gap-1">
+              {isLedger && isPkg ? (
+                <>
+                  <span
+                    data-testid={`followup-ledger-balance-${row.id}`}
+                    className="inline-flex items-center px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200 text-[10px] font-bold font-sans tabular-nums text-rose-700 whitespace-nowrap"
+                  >
+                    Ledger: {formatPeso(ledgerBal)}
+                  </span>
+                  <span
+                    data-testid={`followup-package-balance-${row.id}`}
+                    className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-[10px] font-bold font-sans tabular-nums text-amber-800 whitespace-nowrap"
+                  >
+                    {activeTab === 'with_balance' ? 'Subscription:' : 'Package:'} {formatPeso(pkgBal)}
+                  </span>
+                </>
+              ) : isLedger ? (
+                <span
+                  data-testid={`followup-ledger-balance-${row.id}`}
+                  className="inline-flex items-center px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200 text-[10px] font-bold font-sans tabular-nums text-rose-700 whitespace-nowrap"
+                >
+                  Ledger Only ({formatPeso(ledgerBal)})
+                </span>
+              ) : isPkg ? (
+                <span
+                  data-testid={`followup-package-balance-${row.id}`}
+                  className="inline-flex items-center px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-[10px] font-bold font-sans tabular-nums text-blue-800 whitespace-nowrap"
+                >
+                  Subscription Only ({formatPeso(pkgBal)})
+                </span>
+              ) : null}
+            </div>
+          </div>
+        );
+      },
+    },
+    {
+      key: 'email',
+      header: 'Email',
+      kind: 'status',
+      align: 'center',
+      className: 'w-[10%] text-center',
+      headerClassName: 'text-center',
+      cellClassName: 'text-center',
+      render: (row) => (
+        <div className="inline-flex flex-col items-center">
+          <div>{renderEmailStatusBadge(row.email_status)}</div>
+          {row.last_email_at && (
+            <div className="text-[11px] text-slate-400 font-sans tabular-nums mt-0.5">{row.last_email_at}</div>
+          )}
+          {row.last_email_error && (
+            <div
+              className="text-[11px] text-rose-600 mt-0.5 max-w-[140px] truncate"
+              title={row.last_email_error}
+            >
+              {row.last_email_error}
+            </div>
+          )}
+        </div>
+      ),
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      kind: 'actions',
+      align: 'center',
+      className: 'w-[8%] text-center',
+      headerClassName: 'text-center',
+      cellClassName: 'text-center',
+      render: (row) => {
+        const isPending = !isReadOnly && row.id > 0 && (row.status === 'pending_confirmation' || activeTab === 'pending_confirmation');
+        const isRemindable = !isReadOnly && row.id > 0 && row.status !== 'pending_confirmation' && activeTab !== 'pending_confirmation' && (row.status === 'confirmed' || activeTab === 'confirmed');
+        const isInactive = !isReadOnly && (activeTab === 'inactive' || row.is_missed_or_inactive);
+        const hasBalance = activeTab === 'with_balance' || row.outstanding_balance > 0;
+        const canSendBalance = !isReadOnly && (row.id !== 0 || row.patient_id > 0) && activeTab === 'with_balance';
+        const canSchedule = !isReadOnly && (activeTab === 'ready_to_schedule' || row.ready_to_schedule);
+        const canRescheduleOrCancel = !isReadOnly && row.id > 0 && !['cancelled', 'completed'].includes(row.status);
+
+        const actions: RowAction[] = [
+          ...(isPending
+            ? [
+              {
+                key: 'confirm',
+                label: 'Confirm',
+                icon: <Check className="w-3.5 h-3.5 text-emerald-600" />,
+                testId: `btn-confirm-appt-${row.id}`,
+                disabled: busyId === `confirm-${row.id}`,
+                onSelect: () => handleConfirmAppointment(row),
+              },
+              {
+                key: 'send',
+                label: 'Resend Confirmation',
+                icon: <Send className="w-3.5 h-3.5 text-sky-600" />,
+                testId: `btn-resend-confirm-${row.id}`,
+                disabled: busyId === `resend-${row.id}`,
+                onSelect: () => handleResendConfirmation(row),
+              },
+            ]
+            : []),
+          ...(isRemindable
+            ? [
+              {
+                key: 'remind',
+                label: 'Remind',
+                icon: <Send className="w-3.5 h-3.5" />,
+                testId: `btn-remind-appt-${row.id}`,
+                title: 'Send Reminder',
+                disabled: busyId === `remind-${row.id}`,
+                onSelect: () => handleSendAppointmentReminder(row),
+              },
+            ]
+            : []),
+          ...(isInactive && !isPending && !isRemindable && row.patient_id > 0
+            ? [
+              {
+                key: 'send_invite',
+                label: 'Send Reminder',
+                icon: <Send className="w-3.5 h-3.5" />,
+                testId: `btn-invite-appt-${row.id}`,
+                title: 'Send Availability Invite',
+                disabled: busyId === `invite-${row.id}`,
+                onSelect: () => handleSendAvailabilityInvite(row),
+              },
+            ]
+            : []),
+          ...(hasBalance && canSendBalance
+            ? [
+              {
+                key: 'send_balance',
+                label: 'Send Balance Reminder',
+                icon: <Wallet className="w-3.5 h-3.5 text-amber-600" />,
+                testId: `btn-send-balance-${row.id}`,
+                disabled: busyId === `balance-${row.id}`,
+                onSelect: () => handleSendPaymentReminder(row),
+              },
+            ]
+            : []),
+          ...(hasBalance
+            ? [
+              {
+                key: 'view_billing',
+                label: 'View Billing',
+                icon: <Wallet className="w-3.5 h-3.5 text-amber-600" />,
+                testId: `btn-view-billing-${row.id}`,
+                href: `/app/patients?patient_id=${row.patient_id}&tab=billing`,
+              },
+            ]
+            : []),
+          ...(canSchedule
+            ? [
+              {
+                key: 'review_availability',
+                label: 'Review Availability',
+                icon: <CalendarPlus className="w-3.5 h-3.5 text-teal-600" />,
+                testId: `btn-review-availability-${row.id}`,
+                onSelect: () => openAvailabilityModal(row),
+              },
+            ]
+            : []),
+          ...(canRescheduleOrCancel
+            ? [
+              {
+                key: 'reschedule',
+                label: 'Reschedule',
+                icon: <Clock className="w-3.5 h-3.5" />,
+                testId: `btn-followup-reschedule-${row.id}`,
+                onSelect: () => openRescheduleModal(row),
+              },
+              {
+                key: 'cancel',
+                label: 'Cancel',
+                icon: <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />,
+                destructive: true,
+                testId: `btn-followup-cancel-${row.id}`,
+                onSelect: () => openCancelModal(row),
+              },
+            ]
+            : []),
+          {
+            key: 'patient_record',
+            label: 'Patient Record',
+            icon: <ExternalLink className="w-3.5 h-3.5" />,
+            testId: `btn-patient-record-${row.id}`,
+            href: `/app/patients?patient_id=${row.patient_id}`,
+          },
+        ];
+
+        return (
+          <RowActionMenu
+            actions={actions}
+            label={`Open actions for follow-up #${row.id}`}
+            testId={`btn-followup-actions-${row.id}`}
+            align="center"
+          />
+        );
+      },
+    },
+  ];
+
+  const clinicalFollowUpColumns: DataTableColumn<ClinicalFollowUpRow>[] = [
       {
         key: 'select',
         align: 'center',
@@ -1054,328 +1597,29 @@ export default function FollowUpCenterIndex({
         header: (
           <input
             type="checkbox"
-            data-testid="followup-select-all"
-            aria-label="Select all follow-up rows"
-            checked={allSelectableSelected}
-            disabled={selectableAppointmentIds.length === 0}
-            onChange={toggleSelectAll}
+            data-testid="clinical-select-all"
+            aria-label="Select all clinical recalls"
+            checked={allClinicalSelected}
+            disabled={selectableClinicalIds.length === 0}
+            onChange={toggleSelectAllClinical}
             className="w-4 h-4 rounded border-slate-300 text-[#122a50] focus:ring-[#122a50] cursor-pointer disabled:opacity-40"
           />
         ),
-        render: (row) => {
-          const isRowSelectable = !isReadOnly && selectableIdSet.has(row.id);
+        render: (cf) => {
+          const isSelectable = !isReadOnly && cf.status !== 'completed' && cf.status !== 'cancelled';
           return (
             <input
               type="checkbox"
-              data-testid={`followup-select-row-${row.id}`}
-              aria-label={`Select ${row.patient_name}`}
-              checked={isRowSelectable && selectedIdSet.has(row.id)}
-              disabled={!isRowSelectable}
-              title={
-                !isRowSelectable
-                  ? 'Row cannot be selected for bulk actions under the current tab'
-                  : undefined
-              }
-              onChange={() => toggleSelectRow(row.id)}
-              className="w-4 h-4 rounded border-slate-300 text-[#122a50] focus:ring-[#122a50] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              data-testid={`clinical-select-row-${cf.id}`}
+              aria-label={`Select ${cf.patient_name}`}
+              checked={isSelectable && selectedClinicalIds.includes(cf.id)}
+              disabled={!isSelectable}
+              onChange={() => toggleSelectClinicalRow(cf.id)}
+              className="w-4 h-4 rounded border-slate-300 text-[#122a50] focus:ring-[#122a50] cursor-pointer disabled:opacity-40"
             />
           );
         },
       },
-      {
-        key: 'patient',
-        header: 'Patient',
-        kind: 'text',
-        className: 'w-[24%]',
-        sortValue: (row) => row.patient_name,
-        cellClassName: 'max-w-[230px]',
-        render: (row) => (
-          <div data-testid={`followup-appt-row-${row.id}`} className="min-w-0">
-            <div className="font-bold text-slate-900 break-words">{row.patient_name}</div>
-            <div className="text-xs text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
-              <span className="font-mono whitespace-nowrap">{row.patient_chart_number}</span>
-              {row.patient_email && (
-                <span className="truncate max-w-[180px]" title={row.patient_email}>
-                  • {row.patient_email}
-                </span>
-              )}
-              {row.patient_phone && (
-                <span className="inline-flex items-center gap-0.5 whitespace-nowrap font-sans tabular-nums">
-                  • <Phone className="w-3 h-3 shrink-0" /> {row.patient_phone}
-                </span>
-              )}
-            </div>
-          </div>
-        ),
-      },
-      {
-        key: 'schedule',
-        header: 'Schedule & Doctor',
-        kind: 'datetime',
-        className: 'w-[22%]',
-        sortValue: (row) => `${row.appointment_day} ${row.time_label}`,
-        cellClassName: 'max-w-[200px] whitespace-normal',
-        render: (row) => (
-          <div className="min-w-0">
-            <div className="font-semibold text-slate-900 text-xs font-sans tabular-nums whitespace-nowrap">
-              {row.appointment_day} • {row.time_label}
-            </div>
-            <div className="text-xs text-slate-500 mt-0.5">{row.dentist_name}</div>
-            {row.notes && <div className="text-[11px] text-slate-600 mt-0.5 italic line-clamp-2">{row.notes}</div>}
-          </div>
-        ),
-      },
-      {
-        key: 'status',
-        header: 'Status',
-        kind: 'status',
-        align: 'center',
-        className: 'w-[16%] text-center',
-        headerClassName: 'text-center',
-        cellClassName: 'text-center',
-        render: (row) => (
-          <StatusBadge
-            status={row.status}
-            size="sm"
-            tone={
-              row.status === 'confirmed'
-                ? 'success'
-                : row.status === 'pending_confirmation'
-                  ? 'warning'
-                  : row.status === 'no_show' || row.status === 'cancelled'
-                    ? 'danger'
-                    : 'neutral'
-            }
-          >
-            {row.status.replace(/_/g, ' ')}
-          </StatusBadge>
-        ),
-      },
-      {
-        key: 'balance',
-        header: 'Balance Due',
-        kind: 'currency',
-        align: 'right',
-        className: 'w-[16%] text-right',
-        headerClassName: 'text-right',
-        cellClassName: 'text-right',
-        sortValue: (row) => row.outstanding_balance,
-        render: (row) => {
-          const totalBal = Number(row.outstanding_balance ?? 0);
-          if (totalBal <= 0) {
-            return <span className="text-xs text-slate-400 font-sans tabular-nums">{formatPeso(0)}</span>;
-          }
-
-          const ledgerBal = Number(row.ledger_balance ?? row.invoice_balance ?? 0);
-          const pkgBal = Number(row.package_balance ?? 0);
-          const isLedger = ledgerBal > 0;
-          const isPkg = pkgBal > 0;
-
-          return (
-            <div className="space-y-1 text-right">
-              <span className="font-bold text-rose-600 font-sans tabular-nums block whitespace-nowrap">
-                {formatPeso(totalBal)}
-              </span>
-              <div className="flex flex-wrap justify-end gap-1">
-                {isLedger && isPkg ? (
-                  <>
-                    <span
-                      data-testid={`followup-ledger-balance-${row.id}`}
-                      className="inline-flex items-center px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200 text-[10px] font-bold font-sans tabular-nums text-rose-700 whitespace-nowrap"
-                    >
-                      Ledger: {formatPeso(ledgerBal)}
-                    </span>
-                    <span
-                      data-testid={`followup-package-balance-${row.id}`}
-                      className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-[10px] font-bold font-sans tabular-nums text-amber-800 whitespace-nowrap"
-                    >
-                      {activeTab === 'with_balance' ? 'Subscription:' : 'Package:'} {formatPeso(pkgBal)}
-                    </span>
-                  </>
-                ) : isLedger ? (
-                  <span
-                    data-testid={`followup-ledger-balance-${row.id}`}
-                    className="inline-flex items-center px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200 text-[10px] font-bold font-sans tabular-nums text-rose-700 whitespace-nowrap"
-                  >
-                    Ledger Only ({formatPeso(ledgerBal)})
-                  </span>
-                ) : isPkg ? (
-                  <span
-                    data-testid={`followup-package-balance-${row.id}`}
-                    className="inline-flex items-center px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-[10px] font-bold font-sans tabular-nums text-blue-800 whitespace-nowrap"
-                  >
-                    Subscription Only ({formatPeso(pkgBal)})
-                  </span>
-                ) : null}
-              </div>
-            </div>
-          );
-        },
-      },
-      {
-        key: 'email',
-        header: 'Email',
-        kind: 'status',
-        align: 'center',
-        className: 'w-[10%] text-center',
-        headerClassName: 'text-center',
-        cellClassName: 'text-center',
-        render: (row) => (
-          <div className="inline-flex flex-col items-center">
-            <div>{renderEmailStatusBadge(row.email_status)}</div>
-            {row.last_email_at && (
-              <div className="text-[11px] text-slate-400 font-sans tabular-nums mt-0.5">{row.last_email_at}</div>
-            )}
-            {row.last_email_error && (
-              <div
-                className="text-[11px] text-rose-600 mt-0.5 max-w-[140px] truncate"
-                title={row.last_email_error}
-              >
-                {row.last_email_error}
-              </div>
-            )}
-          </div>
-        ),
-      },
-      {
-        key: 'actions',
-        header: 'Actions',
-        kind: 'actions',
-        align: 'center',
-        className: 'w-[8%] text-center',
-        headerClassName: 'text-center',
-        cellClassName: 'text-center',
-        render: (row) => {
-          const isPending = !isReadOnly && row.id > 0 && (row.status === 'pending_confirmation' || activeTab === 'pending_confirmation');
-          const isRemindable = !isReadOnly && row.id > 0 && row.status !== 'pending_confirmation' && activeTab !== 'pending_confirmation' && (row.status === 'confirmed' || activeTab === 'confirmed');
-          const isInactive = !isReadOnly && (activeTab === 'inactive' || row.is_missed_or_inactive);
-          const hasBalance = activeTab === 'with_balance' || row.outstanding_balance > 0;
-          const canSendBalance = !isReadOnly && (row.id !== 0 || row.patient_id > 0) && activeTab === 'with_balance';
-          const canSchedule = !isReadOnly && (activeTab === 'ready_to_schedule' || row.ready_to_schedule);
-          const canRescheduleOrCancel = !isReadOnly && row.id > 0 && !['cancelled', 'completed'].includes(row.status);
-
-          const actions: RowAction[] = [
-            ...(isPending
-              ? [
-                  {
-                    key: 'confirm',
-                    label: 'Confirm',
-                    icon: <Check className="w-3.5 h-3.5 text-emerald-600" />,
-                    testId: `btn-confirm-appt-${row.id}`,
-                    disabled: busyId === `confirm-${row.id}`,
-                    onSelect: () => handleConfirmAppointment(row),
-                  },
-                  {
-                    key: 'send',
-                    label: 'Resend Confirmation',
-                    icon: <Send className="w-3.5 h-3.5 text-sky-600" />,
-                    testId: `btn-resend-confirm-${row.id}`,
-                    disabled: busyId === `resend-${row.id}`,
-                    onSelect: () => handleResendConfirmation(row),
-                  },
-                ]
-              : []),
-            ...(isRemindable
-              ? [
-                  {
-                    key: 'remind',
-                    label: 'Remind',
-                    icon: <Send className="w-3.5 h-3.5" />,
-                    testId: `btn-remind-appt-${row.id}`,
-                    title: 'Send Reminder',
-                    disabled: busyId === `remind-${row.id}`,
-                    onSelect: () => handleSendAppointmentReminder(row),
-                  },
-                ]
-              : []),
-            ...(isInactive && !isPending && !isRemindable && row.patient_id > 0
-              ? [
-                  {
-                    key: 'send_invite',
-                    label: 'Send Reminder',
-                    icon: <Send className="w-3.5 h-3.5" />,
-                    testId: `btn-invite-appt-${row.id}`,
-                    title: 'Send Availability Invite',
-                    disabled: busyId === `invite-${row.id}`,
-                    onSelect: () => handleSendAvailabilityInvite(row),
-                  },
-                ]
-              : []),
-            ...(hasBalance && canSendBalance
-              ? [
-                  {
-                    key: 'send_balance',
-                    label: 'Send Balance Reminder',
-                    icon: <Wallet className="w-3.5 h-3.5 text-amber-600" />,
-                    testId: `btn-send-balance-${row.id}`,
-                    disabled: busyId === `balance-${row.id}`,
-                    onSelect: () => handleSendPaymentReminder(row),
-                  },
-                ]
-              : []),
-            ...(hasBalance
-              ? [
-                  {
-                    key: 'view_billing',
-                    label: 'View Billing',
-                    icon: <Wallet className="w-3.5 h-3.5 text-amber-600" />,
-                    testId: `btn-view-billing-${row.id}`,
-                    href: `/app/patients?patient_id=${row.patient_id}&tab=billing`,
-                  },
-                ]
-              : []),
-            ...(canSchedule
-              ? [
-                  {
-                    key: 'review_availability',
-                    label: 'Review Availability',
-                    icon: <CalendarPlus className="w-3.5 h-3.5 text-teal-600" />,
-                    testId: `btn-review-availability-${row.id}`,
-                    onSelect: () => openAvailabilityModal(row),
-                  },
-                ]
-              : []),
-            ...(canRescheduleOrCancel
-              ? [
-                  {
-                    key: 'reschedule',
-                    label: 'Reschedule',
-                    icon: <Clock className="w-3.5 h-3.5" />,
-                    testId: `btn-followup-reschedule-${row.id}`,
-                    onSelect: () => openRescheduleModal(row),
-                  },
-                  {
-                    key: 'cancel',
-                    label: 'Cancel',
-                    icon: <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />,
-                    destructive: true,
-                    testId: `btn-followup-cancel-${row.id}`,
-                    onSelect: () => openCancelModal(row),
-                  },
-                ]
-              : []),
-            {
-              key: 'patient_record',
-              label: 'Patient Record',
-              icon: <ExternalLink className="w-3.5 h-3.5" />,
-              testId: `btn-patient-record-${row.id}`,
-              href: `/app/patients?patient_id=${row.patient_id}`,
-            },
-          ];
-
-          return (
-            <RowActionMenu
-              actions={actions}
-              label={`Open actions for follow-up #${row.id}`}
-              testId={`btn-followup-actions-${row.id}`}
-              align="center"
-            />
-          );
-        },
-      },
-  ];
-
-  const clinicalFollowUpColumns: DataTableColumn<ClinicalFollowUpRow>[] = [
       {
         key: 'patient',
         header: 'Patient',
@@ -1390,216 +1634,216 @@ export default function FollowUpCenterIndex({
             </div>
           </div>
         ),
-      },
-      {
-        key: 'type',
-        header: 'Type & Interval',
-        kind: 'text',
-        sortValue: (cf) => cf.followup_type,
-        render: (cf) => (
-          <div>
-            <div className="font-semibold text-slate-800 capitalize">
-              {cf.followup_type.replace(/_/g, ' ')}
-            </div>
-            {cf.interval_label && <div className="text-xs text-slate-500">{cf.interval_label}</div>}
-            {cf.notes && <div className="text-xs text-slate-600 mt-0.5 italic">{cf.notes}</div>}
+    },
+    {
+      key: 'type',
+      header: 'Type & Interval',
+      kind: 'text',
+      sortValue: (cf) => cf.followup_type,
+      render: (cf) => (
+        <div>
+          <div className="font-semibold text-slate-800 capitalize">
+            {cf.followup_type.replace(/_/g, ' ')}
           </div>
-        ),
-      },
-      {
-        key: 'due_date',
-        header: 'Due Date & Urgency',
-        kind: 'date',
-        sortValue: (cf) => cf.recommended_due_date,
-        render: (cf) => (
-          <div>
-            <div className="font-semibold text-slate-900 font-sans tabular-nums">
-              {cf.recommended_due_date}
-            </div>
-            <div className="mt-1">
-              <StatusBadge
-                size="sm"
-                tone={
-                  cf.urgency === 'overdue'
-                    ? 'danger'
-                    : cf.urgency === 'due_today'
-                      ? 'warning'
-                      : cf.urgency === 'upcoming'
-                        ? 'info'
-                        : 'neutral'
-                }
-              >
-                {cf.urgency.replace(/_/g, ' ')}
-              </StatusBadge>
-            </div>
+          {cf.interval_label && <div className="text-xs text-slate-500">{cf.interval_label}</div>}
+          {cf.notes && <div className="text-xs text-slate-600 mt-0.5 italic">{cf.notes}</div>}
+        </div>
+      ),
+    },
+    {
+      key: 'due_date',
+      header: 'Due Date & Urgency',
+      kind: 'date',
+      sortValue: (cf) => cf.recommended_due_date,
+      render: (cf) => (
+        <div>
+          <div className="font-semibold text-slate-900 font-sans tabular-nums">
+            {cf.recommended_due_date}
           </div>
-        ),
-      },
-      {
-        key: 'responsible',
-        header: 'Responsible',
-        kind: 'text',
-        sortValue: (cf) => cf.responsible_user_name,
-        render: (cf) => <div className="font-medium text-slate-800">{cf.responsible_user_name}</div>,
-      },
-      {
-        key: 'status',
-        header: 'Status & Reminders',
-        kind: 'status',
-        render: (cf) => (
-          <div className="inline-flex flex-col items-center">
-            <StatusBadge status={cf.status} size="sm">
-              {cf.status.replace(/_/g, ' ')}
+          <div className="mt-1">
+            <StatusBadge
+              size="sm"
+              tone={
+                cf.urgency === 'overdue'
+                  ? 'danger'
+                  : cf.urgency === 'due_today'
+                    ? 'warning'
+                    : cf.urgency === 'upcoming'
+                      ? 'info'
+                      : 'neutral'
+              }
+            >
+              {cf.urgency.replace(/_/g, ' ')}
             </StatusBadge>
-            <div className="text-[11px] text-slate-500 font-sans tabular-nums mt-1">
-              Reminders sent: {cf.reminder_count}
-              {cf.last_reminded_at ? ` (${cf.last_reminded_at})` : ''}
-            </div>
           </div>
-        ),
-      },
-      {
-        key: 'actions',
-        header: 'Actions',
-        kind: 'actions',
-        align: 'center',
-        className: 'w-16 text-center',
-        headerClassName: 'text-center',
-        cellClassName: 'text-center',
-        render: (cf) => {
-          const canManage = !isReadOnly && !['completed', 'cancelled', 'declined'].includes(cf.status);
+        </div>
+      ),
+    },
+    {
+      key: 'responsible',
+      header: 'Responsible',
+      kind: 'text',
+      sortValue: (cf) => cf.responsible_user_name,
+      render: (cf) => <div className="font-medium text-slate-800">{cf.responsible_user_name}</div>,
+    },
+    {
+      key: 'status',
+      header: 'Status & Reminders',
+      kind: 'status',
+      render: (cf) => (
+        <div className="inline-flex flex-col items-center">
+          <StatusBadge status={cf.status} size="sm">
+            {cf.status.replace(/_/g, ' ')}
+          </StatusBadge>
+          <div className="text-[11px] text-slate-500 font-sans tabular-nums mt-1">
+            Reminders sent: {cf.reminder_count}
+            {cf.last_reminded_at ? ` (${cf.last_reminded_at})` : ''}
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      kind: 'actions',
+      align: 'center',
+      className: 'w-16 text-center',
+      headerClassName: 'text-center',
+      cellClassName: 'text-center',
+      render: (cf) => {
+        const canManage = !isReadOnly && !['completed', 'cancelled', 'declined'].includes(cf.status);
 
-          const actions: RowAction[] = [
-            ...(canManage
-              ? [
-                  {
-                    key: 'remind',
-                    label: 'Remind',
-                    icon: <Send className="w-3.5 h-3.5" />,
-                    testId: `btn-cf-remind-${cf.id}`,
-                    disabled: busyId === `cf-remind-${cf.id}`,
-                    onSelect: () => handleSendFollowUpReminder(cf),
-                  },
-                  {
-                    key: 'contacted',
-                    label: 'Contacted',
-                    icon: <Phone className="w-3.5 h-3.5" />,
-                    testId: `btn-cf-contacted-${cf.id}`,
-                    onSelect: () => handleUpdateClinicalStatus(cf, 'contacted'),
-                  },
-                  {
-                    key: 'complete',
-                    label: 'Complete',
-                    icon: <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />,
-                    testId: `btn-cf-complete-${cf.id}`,
-                    onSelect: () => handleUpdateClinicalStatus(cf, 'completed'),
-                  },
-                ]
-              : []),
-            {
-              key: 'history',
-              label: isReadOnly ? 'View Audit' : 'Manage / Audit',
-              icon: <History className="w-3.5 h-3.5" />,
-              testId: `btn-cf-history-${cf.id}`,
-              onSelect: () => setSelectedFollowUp(cf),
-            },
-          ];
+        const actions: RowAction[] = [
+          ...(canManage
+            ? [
+              {
+                key: 'remind',
+                label: 'Remind',
+                icon: <Send className="w-3.5 h-3.5" />,
+                testId: `btn-cf-remind-${cf.id}`,
+                disabled: busyId === `cf-remind-${cf.id}`,
+                onSelect: () => handleSendFollowUpReminder(cf),
+              },
+              {
+                key: 'contacted',
+                label: 'Contacted',
+                icon: <Phone className="w-3.5 h-3.5" />,
+                testId: `btn-cf-contacted-${cf.id}`,
+                onSelect: () => handleUpdateClinicalStatus(cf, 'contacted'),
+              },
+              {
+                key: 'complete',
+                label: 'Complete',
+                icon: <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />,
+                testId: `btn-cf-complete-${cf.id}`,
+                onSelect: () => handleUpdateClinicalStatus(cf, 'completed'),
+              },
+            ]
+            : []),
+          {
+            key: 'history',
+            label: isReadOnly ? 'View Audit' : 'Manage / Audit',
+            icon: <History className="w-3.5 h-3.5" />,
+            testId: `btn-cf-history-${cf.id}`,
+            onSelect: () => setSelectedFollowUp(cf),
+          },
+        ];
 
-          return (
-            <RowActionMenu
-              actions={actions}
-              label={`Open actions for clinical follow-up #${cf.id}`}
-              testId={`btn-cf-actions-${cf.id}`}
-              align="center"
-            />
-          );
-        },
+        return (
+          <RowActionMenu
+            actions={actions}
+            label={`Open actions for clinical follow-up #${cf.id}`}
+            testId={`btn-cf-actions-${cf.id}`}
+            align="center"
+          />
+        );
       },
+    },
   ];
 
   const emailDeliveryColumns: DataTableColumn<EmailDeliveryRow>[] = [
-      {
-        key: 'timestamp',
-        header: 'ID / Timestamp',
-        kind: 'datetime',
-        sortValue: (nd) => nd.updated_at,
-        render: (nd) => (
-          <div data-testid={`email-delivery-row-${nd.id}`}>
-            <div className="font-mono text-xs font-bold text-slate-700">#{nd.id}</div>
-            <div className="text-xs text-slate-400 font-sans tabular-nums">{nd.updated_at}</div>
-          </div>
-        ),
-      },
-      {
-        key: 'event_type',
-        header: 'Event Type',
-        kind: 'text',
-        sortValue: (nd) => nd.event_type,
-        render: (nd) => <span className="font-mono text-xs font-semibold text-slate-800">{nd.event_type}</span>,
-      },
-      {
-        key: 'recipient',
-        header: 'Recipient',
-        kind: 'text',
-        sortValue: (nd) => nd.recipient_reference,
-        render: (nd) => <span className="text-xs font-medium text-slate-700">{nd.recipient_reference}</span>,
-      },
-      {
-        key: 'subject',
-        header: 'Subject Summary',
-        kind: 'text',
-        render: (nd) => (
-          <div className="text-xs text-slate-800">
-            <div>{nd.subject_summary}</div>
-            {nd.provider_message_id && (
-              <div className="text-[10px] font-mono text-slate-400">MsgID: {nd.provider_message_id}</div>
-            )}
-          </div>
-        ),
-      },
-      {
-        key: 'status',
-        header: 'Status / Outcome',
-        kind: 'status',
-        render: (nd) => (
-          <div className="inline-flex flex-col items-center">
-            {renderEmailStatusBadge(nd.delivery_outcome || nd.status)}
-            {nd.last_error && <div className="text-[11px] text-rose-600 mt-0.5">{nd.last_error}</div>}
-          </div>
-        ),
-      },
-      {
-        key: 'action',
-        header: 'Action',
-        kind: 'actions',
-        align: 'center',
-        className: 'w-16 text-center',
-        headerClassName: 'text-center',
-        cellClassName: 'text-center',
-        render: (nd) => {
-          if (isReadOnly) return null;
+    {
+      key: 'timestamp',
+      header: 'ID / Timestamp',
+      kind: 'datetime',
+      sortValue: (nd) => nd.updated_at,
+      render: (nd) => (
+        <div data-testid={`email-delivery-row-${nd.id}`}>
+          <div className="font-mono text-xs font-bold text-slate-700">#{nd.id}</div>
+          <div className="text-xs text-slate-400 font-sans tabular-nums">{nd.updated_at}</div>
+        </div>
+      ),
+    },
+    {
+      key: 'event_type',
+      header: 'Event Type',
+      kind: 'text',
+      sortValue: (nd) => nd.event_type,
+      render: (nd) => <span className="font-mono text-xs font-semibold text-slate-800">{nd.event_type}</span>,
+    },
+    {
+      key: 'recipient',
+      header: 'Recipient',
+      kind: 'text',
+      sortValue: (nd) => nd.recipient_reference,
+      render: (nd) => <span className="text-xs font-medium text-slate-700">{nd.recipient_reference}</span>,
+    },
+    {
+      key: 'subject',
+      header: 'Subject Summary',
+      kind: 'text',
+      render: (nd) => (
+        <div className="text-xs text-slate-800">
+          <div>{nd.subject_summary}</div>
+          {nd.provider_message_id && (
+            <div className="text-[10px] font-mono text-slate-400">MsgID: {nd.provider_message_id}</div>
+          )}
+        </div>
+      ),
+    },
+    {
+      key: 'status',
+      header: 'Status / Outcome',
+      kind: 'status',
+      render: (nd) => (
+        <div className="inline-flex flex-col items-center">
+          {renderEmailStatusBadge(nd.delivery_outcome || nd.status)}
+          {nd.last_error && <div className="text-[11px] text-rose-600 mt-0.5">{nd.last_error}</div>}
+        </div>
+      ),
+    },
+    {
+      key: 'action',
+      header: 'Action',
+      kind: 'actions',
+      align: 'center',
+      className: 'w-16 text-center',
+      headerClassName: 'text-center',
+      cellClassName: 'text-center',
+      render: (nd) => {
+        if (isReadOnly) return null;
 
-          const actions: RowAction[] = [
-            {
-              key: 'retry',
-              label: 'Send Again',
-              icon: <RefreshCw className="w-3.5 h-3.5" />,
-              testId: `btn-retry-email-${nd.id}`,
-              disabled: busyId === `retry-email-${nd.id}`,
-              onSelect: () => handleRetryEmail(nd.id),
-            },
-          ];
+        const actions: RowAction[] = [
+          {
+            key: 'retry',
+            label: 'Send Again',
+            icon: <RefreshCw className="w-3.5 h-3.5" />,
+            testId: `btn-retry-email-${nd.id}`,
+            disabled: busyId === `retry-email-${nd.id}`,
+            onSelect: () => handleRetryEmail(nd.id),
+          },
+        ];
 
-          return (
-            <RowActionMenu
-              actions={actions}
-              label={`Open actions for email notification #${nd.id}`}
-              testId={`btn-email-actions-${nd.id}`}
-              align="center"
-            />
-          );
-        },
+        return (
+          <RowActionMenu
+            actions={actions}
+            label={`Open actions for email notification #${nd.id}`}
+            testId={`btn-email-actions-${nd.id}`}
+            align="center"
+          />
+        );
       },
+    },
   ];
 
 
@@ -1616,13 +1860,12 @@ export default function FollowUpCenterIndex({
           <div
             data-testid="followup-toast"
             data-toast-tone={toast.type}
-            className={`p-4 rounded-xl border flex items-center justify-between ${
-              toast.type === 'success'
-                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                : toast.type === 'warning'
+            className={`p-4 rounded-xl border flex items-center justify-between ${toast.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : toast.type === 'warning'
                 ? 'bg-amber-50 border-amber-200 text-amber-900'
                 : 'bg-rose-50 border-rose-200 text-rose-800'
-            }`}
+              }`}
           >
             <span className="text-sm font-medium">{toast.message}</span>
             <button type="button" onClick={() => setToast(null)} className="text-xs font-bold underline">
@@ -1634,19 +1877,19 @@ export default function FollowUpCenterIndex({
         {/* Top Module Switcher & Primary CTA */}
         <div className="bg-white rounded-2xl border border-slate-200/90 p-3 sm:p-4 shadow-2xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           {/* Touch-Scrollable Mode Switcher (Never clipped on 360-430px screens) */}
-          <div className="w-full sm:w-auto overflow-x-auto no-scrollbar scroll-smooth -mx-1 px-1 sm:mx-0 sm:px-0">
-            <div className="flex items-center gap-1.5 p-1 rounded-2xl bg-slate-100 border border-slate-200/80 w-max sm:w-auto">
+          <div className="w-full sm:w-auto overflow-x-auto no-scrollbar scroll-smooth">
+            <div className="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-slate-100 border border-slate-200/80 w-full sm:w-auto sm:flex sm:items-center sm:gap-1.5">
               <button
                 type="button"
                 data-testid="mode-legacy-tabs"
                 onClick={() => setSectionMode('legacy_tabs')}
-                className={`px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-bold transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer select-none ${
+                className={`px-1.5 sm:px-3.5 py-2 min-h-[40px] rounded-xl text-[10px] sm:text-xs font-bold transition inline-flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap min-w-0 cursor-pointer select-none ${
                   sectionMode === 'legacy_tabs'
                     ? 'bg-[#122a50] text-white shadow-xs'
                     : 'text-slate-700 hover:text-slate-900 hover:bg-white/60'
                 }`}
               >
-                <CalendarCheck className="w-3.5 h-3.5 shrink-0" />
+                <CalendarCheck className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
                 <span>Follow-Ups ({tabCounts.all})</span>
               </button>
 
@@ -1654,16 +1897,16 @@ export default function FollowUpCenterIndex({
                 type="button"
                 data-testid="mode-clinical-recalls"
                 onClick={() => setSectionMode('clinical_recalls')}
-                className={`px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-bold transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer select-none ${
+                className={`px-1.5 sm:px-3.5 py-2 min-h-[40px] rounded-xl text-[10px] sm:text-xs font-bold transition inline-flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap min-w-0 cursor-pointer select-none ${
                   sectionMode === 'clinical_recalls'
                     ? 'bg-[#122a50] text-white shadow-xs'
                     : 'text-slate-700 hover:text-slate-900 hover:bg-white/60'
                 }`}
               >
-                <Stethoscope className="w-3.5 h-3.5 shrink-0" />
+                <Stethoscope className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
                 <span>Recalls ({clinicalCounts.all})</span>
                 {(clinicalCounts.due_today + clinicalCounts.overdue) > 0 && (
-                  <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-amber-400 text-slate-950 font-bold">
+                  <span className="hidden sm:inline px-1.5 py-0.5 rounded-full text-[10px] bg-amber-400 text-slate-950 font-bold">
                     {clinicalCounts.due_today + clinicalCounts.overdue} Due
                   </span>
                 )}
@@ -1673,13 +1916,13 @@ export default function FollowUpCenterIndex({
                 type="button"
                 data-testid="mode-email-log"
                 onClick={() => setSectionMode('email_log')}
-                className={`px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-bold transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer select-none ${
+                className={`px-1.5 sm:px-3.5 py-2 min-h-[40px] rounded-xl text-[10px] sm:text-xs font-bold transition inline-flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap min-w-0 cursor-pointer select-none ${
                   sectionMode === 'email_log'
                     ? 'bg-[#122a50] text-white shadow-xs'
                     : 'text-slate-700 hover:text-slate-900 hover:bg-white/60'
                 }`}
               >
-                <Mail className="w-3.5 h-3.5 shrink-0" />
+                <Mail className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
                 <span>Email Log ({emailDeliveries.length})</span>
               </button>
             </div>
@@ -1700,6 +1943,7 @@ export default function FollowUpCenterIndex({
                 <button
                   type="button"
                   data-testid="btn-bulk-resend-confirmations"
+                  aria-hidden="true"
                   disabled={
                     Boolean(busyId?.startsWith('bulk-')) ||
                     (activeTab === 'pending_confirmation' && tabCounts.pending_confirmation === 0 && selectedIds.length === 0) ||
@@ -1709,7 +1953,7 @@ export default function FollowUpCenterIndex({
                     (activeTab === 'all' && tabCounts.pending_confirmation === 0 && selectedIds.length === 0)
                   }
                   onClick={handleBulkAction}
-                  className="hidden sm:inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-[#122a50] hover:bg-[#1e3f73] active:bg-[#0e2238] disabled:opacity-50 text-white text-xs font-bold shadow-xs transition whitespace-nowrap cursor-pointer"
+                  className="hidden"
                 >
                   <Send className="w-3.5 h-3.5 shrink-0" />
                   <span>{getBulkButtonLabel()}</span>
@@ -1834,11 +2078,10 @@ export default function FollowUpCenterIndex({
                         <div
                           key={`m-followup-${row.id}`}
                           data-testid={`m-followup-card-${row.id}`}
-                          className={`p-4 rounded-2xl border transition-all space-y-3 ${
-                            isSelected
-                              ? 'border-[#0d9488] ring-2 ring-[#0d9488]/20 bg-teal-50/15 shadow-xs'
-                              : 'border-slate-200/90 bg-white shadow-2xs hover:border-slate-300'
-                          }`}
+                          className={`p-4 rounded-2xl border transition-all space-y-3 ${isSelected
+                            ? 'border-[#0d9488] ring-2 ring-[#0d9488]/20 bg-teal-50/15 shadow-xs'
+                            : 'border-slate-200/90 bg-white shadow-2xs hover:border-slate-300'
+                            }`}
                         >
                           {/* Top: Selection, Name, Chart, Status */}
                           <div className="flex items-start justify-between gap-2.5">
@@ -1848,11 +2091,10 @@ export default function FollowUpCenterIndex({
                                   type="button"
                                   onClick={() => toggleSelectRow(row.id)}
                                   data-testid={`btn-select-card-${row.id}`}
-                                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-bold transition cursor-pointer select-none shrink-0 ${
-                                    isSelected
-                                      ? 'bg-teal-50 border-teal-500 text-teal-800 ring-1 ring-teal-500/30'
-                                      : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
-                                  }`}
+                                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-bold transition cursor-pointer select-none shrink-0 ${isSelected
+                                    ? 'bg-teal-50 border-teal-500 text-teal-800 ring-1 ring-teal-500/30'
+                                    : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                                    }`}
                                 >
                                   <input
                                     type="checkbox"
@@ -1915,10 +2157,10 @@ export default function FollowUpCenterIndex({
                               const badgeLabel = isLedger && isPkg
                                 ? 'Ledger & Subscription'
                                 : isLedger
-                                ? 'Ledger Only'
-                                : isPkg
-                                ? 'Subscription Only'
-                                : 'No Balance';
+                                  ? 'Ledger Only'
+                                  : isPkg
+                                    ? 'Subscription Only'
+                                    : 'No Balance';
 
                               return (
                                 <div className="pt-1.5 border-t border-slate-200/60 space-y-1">
@@ -2087,18 +2329,18 @@ export default function FollowUpCenterIndex({
                       totalItems={appointmentFollowUps.length}
                       pageSize={apptPageSize}
                       pageSizeOptions={DEFAULT_PAGE_SIZE_OPTIONS}
-                    onPageChange={setApptPage}
-                    onPageSizeChange={(size) => {
-                      setApptPageSize(size);
-                      setApptPage(1);
-                    }}
-                    itemLabel="follow-ups"
-                    embedded
-                    testId="legacy-followup-pagination"
-                  />
-                </div>
-              )}
-            </div>
+                      onPageChange={setApptPage}
+                      onPageSizeChange={(size) => {
+                        setApptPageSize(size);
+                        setApptPage(1);
+                      }}
+                      itemLabel="follow-ups"
+                      embedded
+                      testId="legacy-followup-pagination"
+                    />
+                  </div>
+                )}
+              </div>
             )}
           </div>
         )}
@@ -2122,16 +2364,47 @@ export default function FollowUpCenterIndex({
                     setClinicalFilter(tab.id);
                     applyFilters(activeTab, tab.id, dentistFilter, search, emailStatusFilter);
                   }}
-                  className={`px-3.5 py-2 min-h-[42px] sm:min-h-[38px] rounded-xl text-xs font-bold border transition cursor-pointer shrink-0 whitespace-nowrap select-none ${
-                    clinicalFilter === tab.id
-                      ? 'bg-[#122a50] text-white border-[#122a50] shadow-xs'
-                      : 'bg-white text-slate-700 border-slate-200/90 hover:bg-slate-50 active:bg-slate-100'
-                  }`}
+                  className={`px-3.5 py-2 min-h-[42px] sm:min-h-[38px] rounded-xl text-xs font-bold border transition cursor-pointer shrink-0 whitespace-nowrap select-none ${clinicalFilter === tab.id
+                    ? 'bg-[#122a50] text-white border-[#122a50] shadow-xs'
+                    : 'bg-white text-slate-700 border-slate-200/90 hover:bg-slate-50 active:bg-slate-100'
+                    }`}
                 >
                   {tab.label} ({tab.count})
                 </button>
               ))}
             </div>
+
+            {clinicalFollowUps.length > 0 && !isReadOnly && isMobile && (
+              <div
+                data-testid="clinical-mobile-select-all-bar"
+                className="flex items-center justify-between p-3 bg-white rounded-2xl border border-slate-200/90 shadow-2xs"
+              >
+                <label className="flex items-center gap-2.5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    data-testid="clinical-select-all-mobile"
+                    aria-label="Select all clinical recalls"
+                    checked={allClinicalSelected}
+                    disabled={selectableClinicalIds.length === 0}
+                    onChange={toggleSelectAllClinical}
+                    className="w-4.5 h-4.5 rounded border-slate-300 text-[#0d9488] focus:ring-[#0d9488] cursor-pointer disabled:opacity-40"
+                  />
+                  <span className="text-xs font-bold text-slate-800">
+                    {allClinicalSelected ? 'Deselect All' : 'Select All'}
+                    {selectableClinicalIds.length > 0 && (
+                      <span className="text-slate-400 font-semibold ml-1 tabular-nums">
+                        ({selectableClinicalIds.length})
+                      </span>
+                    )}
+                  </span>
+                </label>
+                {selectedClinicalIds.length > 0 && (
+                  <span className="text-xs font-bold text-[#0d9488] tabular-nums">
+                    {selectedClinicalIds.length} of {selectableClinicalIds.length} selected
+                  </span>
+                )}
+              </div>
+            )}
 
             <DataTable
               caption="Clinical Follow-Ups and Recalls"
@@ -2169,7 +2442,27 @@ export default function FollowUpCenterIndex({
                   ]}
                   actions={
                     !isReadOnly ? (
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {cf.status !== 'completed' && cf.status !== 'cancelled' && (
+                          <button
+                            type="button"
+                            onClick={() => toggleSelectClinicalRow(cf.id)}
+                            data-testid={`btn-select-clinical-${cf.id}`}
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-bold transition cursor-pointer select-none shrink-0 min-h-[38px] ${
+                              selectedClinicalIds.includes(cf.id)
+                                ? 'bg-teal-50 border-teal-500 text-teal-800 ring-1 ring-teal-500/30'
+                                : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={selectedClinicalIds.includes(cf.id)}
+                              onChange={() => toggleSelectClinicalRow(cf.id)}
+                              className="w-4 h-4 rounded border-slate-300 text-[#0d9488] focus:ring-[#0d9488] pointer-events-none"
+                            />
+                            <span>{selectedClinicalIds.includes(cf.id) ? 'Selected' : 'Select'}</span>
+                          </button>
+                        )}
                         {cf.status !== 'completed' && (
                           <button
                             type="button"
@@ -2681,22 +2974,22 @@ export default function FollowUpCenterIndex({
                 const bodyPayload =
                   availabilityRow.id > 0
                     ? {
-                        scheduling_type: 'fixed_one_hour',
-                        appointment_day: slot.date,
-                        selected_slot: slot.time,
-                        expected_revision: availabilityRow.revision || 1,
-                        purpose: `Scheduled from Patient Availability Review (${slot.label})`,
-                        notes: `Scheduled from Patient Availability Review (${slot.label})`,
-                      }
+                      scheduling_type: 'fixed_one_hour',
+                      appointment_day: slot.date,
+                      selected_slot: slot.time,
+                      expected_revision: availabilityRow.revision || 1,
+                      purpose: `Scheduled from Patient Availability Review (${slot.label})`,
+                      notes: `Scheduled from Patient Availability Review (${slot.label})`,
+                    }
                     : {
-                        patient_id: availabilityRow.patient_id,
-                        dentist_user_id: availabilityRow.dentist_user_id || dentists[0]?.id,
-                        scheduling_type: 'fixed_one_hour',
-                        appointment_day: slot.date,
-                        selected_slot: slot.time,
-                        purpose: `Scheduled from Patient Availability Review (${slot.label})`,
-                        notes: `Scheduled from Patient Availability Review (${slot.label})`,
-                      };
+                      patient_id: availabilityRow.patient_id,
+                      dentist_user_id: availabilityRow.dentist_user_id || dentists[0]?.id,
+                      scheduling_type: 'fixed_one_hour',
+                      appointment_day: slot.date,
+                      selected_slot: slot.time,
+                      purpose: `Scheduled from Patient Availability Review (${slot.label})`,
+                      notes: `Scheduled from Patient Availability Review (${slot.label})`,
+                    };
 
                 const res = await fetch(endpoint, {
                   method,
@@ -2730,10 +3023,20 @@ export default function FollowUpCenterIndex({
           />
         )}
 
-        {/* Floating Contextual Selection Bar for Mobile & Desktop */}
+        {/* Floating Contextual Selection Bar for Mobile & Desktop (Centered in Workspace Panel) */}
         <ContextualSelectionBar
-          selectedCount={selectedIds.length}
-          onClearSelection={() => setSelectedIds([])}
+          selectedCount={
+            sectionMode === 'clinical_recalls'
+              ? selectedClinicalIds.length
+              : selectedIds.length
+          }
+          onClearSelection={() => {
+            if (sectionMode === 'clinical_recalls') {
+              setSelectedClinicalIds([]);
+            } else {
+              setSelectedIds([]);
+            }
+          }}
           testId="followup-contextual-bar"
           actions={
             !isReadOnly ? (
@@ -2742,7 +3045,11 @@ export default function FollowUpCenterIndex({
                   type="button"
                   data-testid="btn-bulk-action-floating"
                   disabled={Boolean(busyId?.startsWith('bulk-'))}
-                  onClick={handleBulkAction}
+                  onClick={
+                    sectionMode === 'clinical_recalls'
+                      ? handleBulkSendClinicalReminders
+                      : handleBulkAction
+                  }
                   className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] rounded-xl bg-[#0d9488] hover:bg-[#0f766e] active:bg-[#115e59] disabled:opacity-50 text-white text-sm font-semibold tracking-tight transition-all duration-150 shadow-md shadow-teal-950/25 active:scale-[0.98] cursor-pointer whitespace-nowrap select-none border border-teal-400/30 antialiased"
                 >
                   {busyId?.startsWith('bulk-') ? (
