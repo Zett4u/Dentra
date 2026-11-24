@@ -13,7 +13,6 @@ import {
     MobileShiftScheduleCard,
     WorkforceInvitationCard,
     WorkforceMatrixInspectorCard,
-    WorkforceRoleCapabilityCard,
 } from '@/Components/Workforce';
 import { ConfirmDialog } from '@/Components/ui/ConfirmDialog';
 import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
@@ -41,6 +40,7 @@ import {
     Award,
     CalendarRange,
     CheckCircle,
+    FileDown,
     Mail,
     Pencil,
     Send,
@@ -837,6 +837,9 @@ export default function AdminWorkforce({
                 key: 'category',
                 header: 'Operational / Clinical Capability',
                 kind: 'text',
+                nowrap: true,
+                className: 'whitespace-nowrap min-w-[200px]',
+                cellClassName: 'whitespace-nowrap font-semibold text-slate-900',
                 sortValue: (row) => row.category,
                 render: (row) => <span className="font-semibold text-slate-900">{row.category}</span>,
             },
@@ -881,6 +884,239 @@ export default function AdminWorkforce({
         ],
         []
     );
+
+    const handleDownloadRolesPdf = useCallback(() => {
+        const rows = matrixRows;
+        if (!rows || rows.length === 0) return;
+
+        const clinicName = tenant?.name || 'DENTRA Manila Dental Clinic';
+        const planCode = (seatGovernance?.plan_code || 'PRO').replace('dentra_', '').replace('clinic-', '').toUpperCase();
+        const generatedDate = new Date().toLocaleDateString('en-US', {
+            year: 'numeric',
+            month: 'long',
+            day: 'numeric',
+        });
+
+        const getBadgeClass = (val: string) => {
+            const normalized = val.trim().toLowerCase();
+            if (!normalized || normalized === '—' || normalized === '-') return 'badge-neutral';
+            if (/(none|blocked|denied|isolated|prohibited|\bno\b)/.test(normalized)) return 'badge-danger';
+            if (/(view only|read only|read-only|limited|self|unverified|pending)/.test(normalized)) return 'badge-warning';
+            if (/(branch|scoped|delegat|assigned)/.test(normalized)) return 'badge-info';
+            if (/(full|allow|write|yes|verified|all)/.test(normalized)) return 'badge-success';
+            return 'badge-neutral';
+        };
+
+        const tableRowsHtml = rows
+            .map(
+                (r) => `
+                <tr>
+                    <td class="category-cell">${r.category}</td>
+                    <td class="center"><span class="badge ${getBadgeClass(r.org_owner)}">${r.org_owner}</span></td>
+                    <td class="center"><span class="badge ${getBadgeClass(r.admin)}">${r.admin}</span></td>
+                    <td class="center"><span class="badge ${getBadgeClass(r.branch_admin)}">${r.branch_admin}</span></td>
+                    <td class="center"><span class="badge ${getBadgeClass(r.doctor_verified)}">${r.doctor_verified}</span></td>
+                    <td class="center"><span class="badge ${getBadgeClass(r.doctor_unverified)}">${r.doctor_unverified}</span></td>
+                    <td class="center"><span class="badge ${getBadgeClass(r.receptionist)}">${r.receptionist}</span></td>
+                </tr>
+            `
+            )
+            .join('');
+
+        const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Roles & Permissions Governance Matrix - ${clinicName}</title>
+<style>
+@page {
+    size: landscape;
+    margin: 12mm 15mm;
+}
+* { box-sizing: border-box; }
+body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: #0f172a;
+    background: #ffffff;
+    margin: 0;
+    padding: 0;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+}
+.header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    border-bottom: 2px solid #122a50;
+    padding-bottom: 12px;
+    margin-bottom: 16px;
+}
+.title-group h1 {
+    font-size: 18px;
+    font-weight: 800;
+    color: #122a50;
+    margin: 0 0 4px 0;
+    letter-spacing: -0.3px;
+}
+.title-group p {
+    font-size: 11px;
+    color: #64748b;
+    margin: 0;
+}
+.meta-group {
+    text-align: right;
+    font-size: 10px;
+    color: #475569;
+}
+.meta-badge {
+    display: inline-block;
+    background: #f1f5f9;
+    border: 1px solid #cbd5e1;
+    padding: 3px 8px;
+    border-radius: 6px;
+    font-weight: 700;
+    color: #1e293b;
+    margin-bottom: 4px;
+}
+table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-bottom: 16px;
+}
+th {
+    background: #122a50;
+    color: #ffffff;
+    font-weight: 700;
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    padding: 9px 10px;
+    text-align: left;
+    border: 1px solid #0f2342;
+}
+th.center, td.center {
+    text-align: center;
+}
+td {
+    padding: 7px 10px;
+    border: 1px solid #e2e8f0;
+    font-size: 10.5px;
+}
+td.category-cell {
+    font-weight: 700;
+    color: #0f172a;
+}
+tr:nth-child(even) td {
+    background: #f8fafc;
+}
+.badge {
+    display: inline-block;
+    padding: 2.5px 7px;
+    border-radius: 5px;
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.2px;
+    border: 1px solid transparent;
+}
+.badge-success { background: #ecfdf5; color: #065f46; border-color: #a7f3d0; }
+.badge-info { background: #eff6ff; color: #1e40af; border-color: #bfdbfe; }
+.badge-warning { background: #fffbeb; color: #92400e; border-color: #fde68a; }
+.badge-danger { background: #fff1f2; color: #9f1239; border-color: #fecdd3; }
+.badge-neutral { background: #f1f5f9; color: #475569; border-color: #cbd5e1; }
+.footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-top: 1px solid #e2e8f0;
+    padding-top: 10px;
+    font-size: 9.5px;
+    color: #64748b;
+}
+.legend {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+}
+.legend-item {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+</style>
+</head>
+<body>
+<div class="header">
+    <div class="title-group">
+        <h1>${clinicName}</h1>
+        <p>Enterprise Roles & Permissions Governance Matrix (RBAC Authority)</p>
+    </div>
+    <div class="meta-group">
+        <div class="meta-badge">PLAN: ${planCode}</div>
+        <div>Generated: ${generatedDate}</div>
+        <div>Policy Version: DENTRA V2 Security Standard</div>
+    </div>
+</div>
+
+<table>
+    <thead>
+        <tr>
+            <th style="width: 28%;">Operational / Clinical Capability</th>
+            <th class="center" style="width: 12%;">Clinic Owner</th>
+            <th class="center" style="width: 12%;">Clinic Admin</th>
+            <th class="center" style="width: 12%;">Branch Manager</th>
+            <th class="center" style="width: 12%;">Doctor (Verified)</th>
+            <th class="center" style="width: 12%;">Doctor (Unverified)</th>
+            <th class="center" style="width: 12%;">Receptionist</th>
+        </tr>
+    </thead>
+    <tbody>
+        ${tableRowsHtml}
+    </tbody>
+</table>
+
+<div class="footer">
+    <div class="legend">
+        <span style="font-weight: 700; color: #1e293b;">Legend:</span>
+        <span class="legend-item"><span class="badge badge-success">Full / Allowed</span></span>
+        <span class="legend-item"><span class="badge badge-info">Branch Scoped</span></span>
+        <span class="legend-item"><span class="badge badge-warning">Limited / View Only</span></span>
+        <span class="legend-item"><span class="badge badge-danger">Denied / Prohibited</span></span>
+    </div>
+    <div>Confidential & Authoritative · DENTRA Clinic Operating System</div>
+</div>
+</body>
+</html>`;
+
+        const iframe = document.createElement('iframe');
+        iframe.style.position = 'fixed';
+        iframe.style.right = '0';
+        iframe.style.bottom = '0';
+        iframe.style.width = '0';
+        iframe.style.height = '0';
+        iframe.style.border = '0';
+        document.body.appendChild(iframe);
+
+        const doc = iframe.contentWindow?.document;
+        if (!doc) {
+            window.print();
+            return;
+        }
+        doc.open();
+        doc.write(html);
+        doc.close();
+
+        iframe.contentWindow?.focus();
+        setTimeout(() => {
+            iframe.contentWindow?.print();
+            setTimeout(() => {
+                try {
+                    document.body.removeChild(iframe);
+                } catch {
+                    // ignore
+                }
+            }, 1000);
+        }, 300);
+    }, [matrixRows, seatGovernance, tenant]);
 
     return (
         <AppShellLayout
@@ -1895,11 +2131,8 @@ export default function AdminWorkforce({
                                     data={filteredRoleRows}
                                     getRowKey={(row) => row.category}
                                     density="compact"
-                                    clientPagination={{
-                                        initialPageSize: 25,
-                                        pageSizeOptions: [10, 25, 50, 100],
-                                        itemLabel: 'capabilities',
-                                    }}
+                                    stickyHeader
+                                    stickyFirstColumn
                                     toolbar={
                                         <TableToolbar
                                             embedded
@@ -1912,6 +2145,18 @@ export default function AdminWorkforce({
                                             hasActiveFilters={roleSearchQuery.trim().length > 0}
                                             onResetFilters={() => setRoleSearchQuery('')}
                                             testId="roles-toolbar"
+                                            actions={
+                                                <button
+                                                    type="button"
+                                                    data-testid="btn-download-roles-pdf"
+                                                    onClick={handleDownloadRolesPdf}
+                                                    className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold text-white bg-[#122a50] hover:bg-[#1a3a6c] active:scale-[0.98] transition shadow-xs cursor-pointer whitespace-nowrap min-h-[40px]"
+                                                    title="Download Enterprise Roles & Permissions Matrix PDF (Landscape)"
+                                                >
+                                                    <FileDown className="h-4 w-4 text-teal-400" />
+                                                    <span>Download Roles PDF</span>
+                                                </button>
+                                            }
                                         />
                                     }
                                     emptyState={{
@@ -1924,40 +2169,56 @@ export default function AdminWorkforce({
                                 />
                             ) : (
                                 <div className="space-y-3">
-                                    <div className="relative w-full">
-                                        <i className="bi bi-search absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm" />
-                                        <input
-                                            type="text"
-                                            data-testid="roles-search-input-mobile"
-                                            value={roleSearchQuery}
-                                            onChange={(e) => setRoleSearchQuery(e.target.value)}
-                                            placeholder="Search capabilities or access levels..."
-                                            className="w-full pl-9 pr-9 py-2.5 bg-white border border-slate-200/90 rounded-xl text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#122a50]"
-                                        />
-                                        {roleSearchQuery && (
-                                            <button
-                                                type="button"
-                                                onClick={() => setRoleSearchQuery('')}
-                                                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1"
-                                            >
-                                                <i className="bi bi-x-circle-fill text-xs" />
-                                            </button>
-                                        )}
+                                    <div className="space-y-2">
+                                        <div className="relative w-full">
+                                            <i className="bi bi-search absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm" />
+                                            <input
+                                                type="text"
+                                                data-testid="roles-search-input-mobile"
+                                                value={roleSearchQuery}
+                                                onChange={(e) => setRoleSearchQuery(e.target.value)}
+                                                placeholder="Search capabilities or access levels..."
+                                                className="w-full pl-9 pr-9 py-2.5 bg-white border border-slate-200/90 rounded-xl text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#122a50]"
+                                            />
+                                            {roleSearchQuery && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setRoleSearchQuery('')}
+                                                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1"
+                                                >
+                                                    <i className="bi bi-x-circle-fill text-xs" />
+                                                </button>
+                                            )}
+                                        </div>
+
+                                        <button
+                                            type="button"
+                                            data-testid="btn-download-roles-pdf-mobile"
+                                            onClick={handleDownloadRolesPdf}
+                                            className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold text-white bg-[#122a50] hover:bg-[#1a3a6c] active:scale-[0.98] transition shadow-xs cursor-pointer"
+                                        >
+                                            <FileDown className="h-4 w-4 text-teal-400" />
+                                            <span>Download Roles PDF (Landscape)</span>
+                                        </button>
                                     </div>
 
-                                    <div className="space-y-3" data-testid="roles-permissions-matrix">
-                                        {filteredRoleRows.length > 0 ? (
-                                            filteredRoleRows.map((row) => (
-                                                <WorkforceRoleCapabilityCard key={row.category} row={row} />
-                                            ))
-                                        ) : (
-                                            <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center space-y-2">
-                                                <i className="bi bi-shield-lock text-3xl text-slate-300 block" />
-                                                <h4 className="font-bold text-slate-800 text-sm">No matching capabilities</h4>
-                                                <p className="text-xs text-slate-500">No permission rows match your search filter.</p>
-                                            </div>
-                                        )}
-                                    </div>
+                                    <DataTable
+                                        caption="Roles and permissions governance matrix"
+                                        testId="roles-permissions-matrix"
+                                        columns={roleColumns}
+                                        data={filteredRoleRows}
+                                        getRowKey={(row) => row.category}
+                                        density="compact"
+                                        stickyHeader
+                                        stickyFirstColumn
+                                        emptyState={{
+                                            title: 'No matching capabilities',
+                                            description: 'No permission rows match your search filter.',
+                                            icon: 'bi-shield-lock',
+                                            secondaryActionLabel: roleSearchQuery.trim().length > 0 ? 'Clear search' : undefined,
+                                            onSecondaryAction: roleSearchQuery.trim().length > 0 ? () => setRoleSearchQuery('') : undefined,
+                                        }}
+                                    />
                                 </div>
                             )
                         ) : (

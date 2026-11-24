@@ -135,11 +135,20 @@ async function run() {
   await mPage.waitForTimeout(800);
   await mPage.screenshot({ path: path.join(OUT_DIR, '07-workforce-mobile-390-tab5-matrix.png'), fullPage: false });
 
-  // 1h: Tab 6 - Roles
+  // 1h: Tab 6 - Roles (Mobile with full-width Download PDF button directly below search bar)
   console.log('  📸 08-workforce-mobile-390-tab6-roles.png');
   await mPage.locator('[data-testid="tab-roles-matrix"]').click();
   await mPage.waitForTimeout(800);
   await mPage.screenshot({ path: path.join(OUT_DIR, '08-workforce-mobile-390-tab6-roles.png'), fullPage: false });
+
+  // 1h-scrolled: Verify sticky first column on mobile
+  console.log('  📸 08b-workforce-mobile-390-tab6-roles-scrolled.png');
+  await mPage.evaluate(() => {
+    const tableContainer = document.querySelector('[data-testid="section-roles-matrix"] .overflow-x-auto');
+    if (tableContainer) tableContainer.scrollLeft = 250;
+  });
+  await mPage.waitForTimeout(500);
+  await mPage.screenshot({ path: path.join(OUT_DIR, '08b-workforce-mobile-390-tab6-roles-scrolled.png'), fullPage: false });
 
   await mContext.close();
 

@@ -433,7 +433,7 @@ export function DataTable<T>({
                         mobileCard ? 'hidden md:block' : ''
                     }`}
                 >
-                    <table className={`w-full min-w-full border-collapse text-left text-sm ${tableLayout === 'fixed' ? 'table-fixed' : ''} ${tableClassName}`}>
+                    <table className={`w-full min-w-full ${stickyFirstColumn ? 'border-separate border-spacing-0' : 'border-collapse'} text-left text-sm ${tableLayout === 'fixed' ? 'table-fixed' : ''} ${tableClassName}`}>
                         <caption className="sr-only">{caption}</caption>
                         <thead
                             className={`border-b border-slate-200 bg-slate-50/90 ${
@@ -450,8 +450,8 @@ export function DataTable<T>({
                                         const canSort = h.column.getCanSort();
                                         const isFirstCol = stickyFirstColumn && hIdx === 0;
                                         const stickyClass = isFirstCol
-                                            ? 'sticky left-0 z-20 bg-slate-50/95 after:absolute after:right-0 after:top-0 after:bottom-0 after:w-px after:bg-slate-200/90'
-                                            : '';
+                                            ? 'sticky left-0 z-30 bg-slate-50 border-r border-b border-slate-200 shadow-[1px_0_0_0_#e2e8f0]'
+                                            : stickyFirstColumn ? 'border-b border-slate-200' : '';
 
                                         return (
                                             <th
@@ -541,8 +541,8 @@ export function DataTable<T>({
                                             const nowrapClass = col.nowrap ? 'whitespace-nowrap' : '';
                                             const isFirstCol = stickyFirstColumn && cIdx === 0;
                                             const stickyClass = isFirstCol
-                                                ? 'sticky left-0 z-10 bg-white group-hover:bg-slate-50 after:absolute after:right-0 after:top-0 after:bottom-0 after:w-px after:bg-slate-200/90'
-                                                : '';
+                                                ? 'sticky left-0 z-10 bg-white group-hover:bg-slate-50 border-r border-b border-slate-200/80 shadow-[1px_0_0_0_#f1f5f9]'
+                                                : stickyFirstColumn ? 'border-b border-slate-100' : '';
 
                                             return (
                                                 <td
