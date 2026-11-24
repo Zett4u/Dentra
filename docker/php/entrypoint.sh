@@ -61,7 +61,11 @@ if [ "$1" = "php-fpm" ] && [ -w "/var/www/html/public" ] && command -v npm >/dev
     BUILT_REV="$(cat /var/www/html/public/build/.built_rev 2>/dev/null || echo "")"
     if [ ! -f "/var/www/html/public/build/manifest.json" ] || { [ -n "$CURRENT_REV" ] && [ "$CURRENT_REV" != "$BUILT_REV" ]; }; then
         echo "==> [Init] Vite build missing or stale (built='${BUILT_REV:-none}', current='${CURRENT_REV:-unknown}'). Installing npm dependencies and building assets..."
-        npm ci --prefer-offline || npm install
+        if [ -d "/var/www/html/node_modules/.pnpm" ]; then
+            echo "==> [Init] Removing incompatible pnpm node_modules layout before npm ci..."
+            rm -rf /var/www/html/node_modules 2>/dev/null || true
+        fi
+        npm ci --prefer-offline || { rm -rf /var/www/html/node_modules 2>/dev/null || true; npm install; }
         NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=1024}" npm run build
         if [ -n "$CURRENT_REV" ] && [ -d "/var/www/html/public/build" ]; then
             printf '%s\n' "$CURRENT_REV" > /var/www/html/public/build/.built_rev 2>/dev/null || true
