@@ -291,7 +291,7 @@ export function TableToolbar({
                 >
                     {/* Preference-style Segmented Control Container */}
                     <div
-                        className="inline-flex p-1 bg-slate-100/90 rounded-xl gap-1 overflow-x-auto max-w-full dentra-scrollbar-hidden no-scrollbar shrink-0"
+                        className="flex w-full md:w-auto md:inline-flex p-1 bg-slate-100/90 rounded-xl gap-1 overflow-x-auto max-w-full dentra-scrollbar-hidden no-scrollbar shrink-0"
                         style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
                         role="tablist"
                         aria-label="Status filter preference"
@@ -311,7 +311,7 @@ export function TableToolbar({
                                     aria-selected={badge.active}
                                     className={`
                                         ${isVisibleOnMobile ? 'inline-flex' : 'hidden md:inline-flex'}
-                                        items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold
+                                        flex-1 md:flex-initial justify-center items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold
                                         transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0
                                         disabled:cursor-not-allowed disabled:opacity-50
                                         ${badge.active

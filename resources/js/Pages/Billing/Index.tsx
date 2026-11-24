@@ -455,6 +455,44 @@ export default function BillingIndex({
     ];
   };
 
+  const getMobileInvoiceActions = (inv: InvoiceRecord): RowAction[] => {
+    const isVoid = inv.invoice_status === 'void';
+    const canEmail = allowSendReceipt && inv.patient_email && !isVoid;
+    const canVoid = allowVoidInvoice && !isVoid;
+
+    return [
+      ...(canEmail
+        ? [
+          {
+            key: 'email',
+            label: 'Email Receipt',
+            icon: <Mail className="h-3.5 w-3.5" />,
+            disabled: busyId === `email-${inv.id}`,
+            testId: `btn-email-receipt-${inv.id}`,
+            onSelect: () => handleEmailReceipt(inv),
+          },
+        ]
+        : []),
+      ...(canVoid
+        ? [
+          {
+            key: 'void',
+            label: 'Void',
+            icon: <Ban className="h-3.5 w-3.5" />,
+            destructive: true,
+            separatorBefore: canEmail,
+            testId: `btn-void-invoice-${inv.id}`,
+            onSelect: () => {
+              setVoidModalInvoice(inv);
+              setVoidActionType(inv.amount_paid > 0 ? 'refund' : 'void');
+              setVoidReason('');
+            },
+          },
+        ]
+        : []),
+    ];
+  };
+
   const invoiceColumns = useMemo<DataTableColumn<InvoiceRecord>[]>(
     () => [
       {
@@ -1008,46 +1046,40 @@ export default function BillingIndex({
                         </div>
                       </div>
 
-                      {/* Action Hierarchy: Purpose-Built Touch Targets (Clean Quick Receipt + Pay + RowActionMenu) */}
-                      <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
-                        <div className="text-[11px] text-slate-400 font-medium">
-                          {inv.items.length} {inv.items.length === 1 ? 'item' : 'items'}
-                        </div>
+                      {/* Action Hierarchy: Purpose-Built Touch Targets (Clean Full-Width Buttons + RowActionMenu) */}
+                      <div className="pt-2.5 border-t border-slate-100 flex items-center gap-2 w-full">
+                        {/* Quick View Receipt Button */}
+                        <button
+                          type="button"
+                          data-testid={`btn-view-receipt-mobile-${inv.id}`}
+                          onClick={() => setSelectedInvoice(inv)}
+                          className="flex-1 min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-700 font-bold text-xs inline-flex items-center justify-center gap-1.5 transition cursor-pointer shadow-2xs"
+                        >
+                          <FileText className="w-4 h-4 text-slate-400 shrink-0" />
+                          <span>Receipt</span>
+                        </button>
 
-                        {/* Right: Primary Action + RowActionMenu */}
-                        <div className="flex items-center gap-1.5 ml-auto">
-                          {/* Quick View Receipt Button */}
+                        {/* Primary Action: Record Payment if balance due */}
+                        {allowRecordPayment && inv.invoice_status !== 'void' && inv.balance_due > 0 && (
                           <button
                             type="button"
-                            data-testid={`btn-view-receipt-mobile-${inv.id}`}
-                            onClick={() => setSelectedInvoice(inv)}
-                            className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-700 font-bold text-xs inline-flex items-center justify-center gap-1.5 transition cursor-pointer shadow-2xs"
+                            data-testid={`btn-record-payment-${inv.id}`}
+                            onClick={() => openPaymentModal(inv)}
+                            className="flex-1 min-h-[42px] px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#0d9488] to-[#0f766e] hover:from-[#0f766e] hover:to-[#115e59] text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.98] transition cursor-pointer"
                           >
-                            <FileText className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                            <span>Receipt</span>
+                            <CreditCard className="w-4 h-4 shrink-0 text-white" />
+                            <span>Pay</span>
                           </button>
+                        )}
 
-                          {/* Primary Action: Record Payment if balance due */}
-                          {allowRecordPayment && inv.invoice_status !== 'void' && inv.balance_due > 0 && (
-                            <button
-                              type="button"
-                              data-testid={`btn-record-payment-${inv.id}`}
-                              onClick={() => openPaymentModal(inv)}
-                              className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#0d9488] to-[#0f766e] hover:from-[#0f766e] hover:to-[#115e59] text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.98] transition cursor-pointer"
-                            >
-                              <CreditCard className="w-3.5 h-3.5 shrink-0 text-white" />
-                              <span>Pay</span>
-                            </button>
-                          )}
-
-                          {/* Contextual Actions Menu (Email Receipt, Void Invoice) */}
-                          <RowActionMenu
-                            actions={getInvoiceActions(inv)}
-                            label={`Actions for invoice #${inv.invoice_number}`}
-                            testId={`btn-invoice-actions-${inv.id}`}
-                            align="end"
-                          />
-                        </div>
+                        {/* Contextual Actions Menu (Email Receipt, Void only) */}
+                        <RowActionMenu
+                          actions={getMobileInvoiceActions(inv)}
+                          label={`Actions for invoice #${inv.invoice_number}`}
+                          testId={`btn-invoice-actions-${inv.id}`}
+                          align="end"
+                          triggerClassName="min-h-[42px] min-w-[42px] px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 active:bg-slate-100 flex items-center justify-center shrink-0"
+                        />
                       </div>
                     </div>
                   );

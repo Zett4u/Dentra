@@ -29,6 +29,7 @@ export interface RowActionMenuProps {
     orientation?: 'horizontal' | 'vertical';
     disabled?: boolean;
     testId?: string;
+    triggerClassName?: string;
 }
 
 const ITEM_BASE =
@@ -49,6 +50,7 @@ export function RowActionMenu({
     orientation = 'horizontal',
     disabled = false,
     testId,
+    triggerClassName,
 }: RowActionMenuProps) {
     const [open, setOpen] = useState(false);
     const visibleActions = actions.filter((a) => !a.hidden);
@@ -124,7 +126,7 @@ export function RowActionMenu({
                         disabled={disabled}
                         aria-label={label}
                         data-testid={testId}
-                        className={`inline-flex ${triggerSizing} cursor-pointer items-center justify-center rounded-lg border border-slate-200/90 bg-white font-medium text-slate-500 shadow-2xs transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488] focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50 data-[state=open]:border-slate-300 data-[state=open]:bg-slate-100 data-[state=open]:text-slate-900`}
+                        className={`inline-flex ${triggerClassName || `${triggerSizing} rounded-lg`} cursor-pointer items-center justify-center border border-slate-200/90 bg-white font-medium text-slate-500 shadow-2xs transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488] focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50 data-[state=open]:border-slate-300 data-[state=open]:bg-slate-100 data-[state=open]:text-slate-900`}
                     >
                         {triggerLabel && <span>{triggerLabel}</span>}
                         <EllipsisIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
