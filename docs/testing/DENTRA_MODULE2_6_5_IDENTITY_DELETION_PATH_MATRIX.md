@@ -1,0 +1,19 @@
+# DENTRA V2 — Module 2.6.5 Identity Deletion-Path Security Matrix
+
+**Document ID:** `docs/testing/DENTRA_MODULE2_6_5_IDENTITY_DELETION_PATH_MATRIX.md`
+**Phase:** Module 2.6.5 — Section 3 Read-Only Deletion-Path Review (`7` Mechanisms)
+**Date:** `2026-11-25`
+
+---
+
+## 1. Evaluation of All `7` Deletion Mechanisms
+
+| # | Mechanism | Actual Implementation / Behavior | Reliable Historical Central Classification Retained? | Severity & Evidence |
+|---:|---|---|---|---|
+| **1** | **Eloquent model deletion** (`$identity->delete()`) | Fires [`ExternalIdentity::booted()` `static::deleted`](file:///home/zendrick/projects/Clinic/app/Models/ExternalIdentity.php#L29-L43), inserting `external_identity.deleted` (`actor_id = $identity->user_id`). | **YES** *(caught even without prior OIDC login)* | **Verified Pass** (`DirectLoginAndLogoutTest::test_edge_case_7_...`) |
+| **2** | **Eloquent mass deletion** (`ExternalIdentity::where(...)->delete()`) | Laravel query delete **bypasses Eloquent `deleted` model events**. Used in dormant helper [`app/Services/Auth/ExternalIdentityService.php:172`](file:///home/zendrick/projects/Clinic/app/Services/Auth/ExternalIdentityService.php#L172) (`unlinkAccount()`, currently unrouted). | **CONDITIONAL:** Retained **only if** user already has prior `external_identity.linked`, `oauth.callback.succeeded`, or `oauth.exchange_code.succeeded` audit rows; **missed** if `ExternalIdentity` was seeded/linked without those events. | **Low (`FINDING-DEL-01`)** — unrouted today; recommend deprecating or emitting audit inside `unlinkAccount()`. |
+| **3** | **Query-builder deletion** (`DB::table('external_identities')->where(...)->delete()`) | Bypasses Eloquent model hooks completely. | **CONDITIONAL:** Retained **only if** prior OIDC/link audit history exists; **missed** on un-audited seeded/direct-SQL accounts. | **Low (`FINDING-DEL-02`)** — architectural limitation without DB schema `auth_origin` / trigger. |
+| **4** | **Raw SQL deletion** (`DELETE FROM external_identities ...`) | Bypasses Laravel & Eloquent completely. | **CONDITIONAL:** Retained **only if** prior OIDC/link audit history exists; **missed** if both creation and deletion occurred via raw SQL without audit rows. | **Low (`FINDING-DEL-02`)** — requires future migration (`users.auth_origin` or immutable DB trigger) for raw-SQL immunity. |
+| **5** | **Foreign-key cascading deletion** (`ON DELETE CASCADE`) | [`2026_01_01_000004_create_external_identities_table.php:16`](file:///home/zendrick/projects/Clinic/database/migrations/2026_01_01_000004_create_external_identities_table.php#L16) defines `foreignId('user_id')->constrained('users')->onDelete('cascade')`. [`User`](file:///home/zendrick/projects/Clinic/app/Models/User.php#L18) uses `SoftDeletes`, so `$user->delete()` does **not** cascade; only `forceDelete()` / raw `DELETE FROM users` cascades, deleting the `users` row itself. | **YES / N/A** *(user row itself is deleted on hard cascade, so login is impossible)* | **Verified Safe** (inspected migration + `User.php:18`). |
+| **6** | **Administrative identity unlinking** | Searched `routes/web.php`, `routes/api.php`, `FrontendFoundationController.php`, `PlatformAccountsController.php`: **zero web or API routes expose unlinking**. Only dormant `app/Services/Auth/ExternalIdentityService::unlinkAccount()` exists (`line 165`). | **N/A (No Active Route)** — if ever wired without fixing `line 172`, would inherit `FINDING-DEL-01`. | **Low (`FINDING-DEL-01`)** |
+| **7** | **Automated cleanup or synchronization** | Searched `app/` and `routes/`: zero cron jobs, listeners, or webhook handlers delete `external_identities`. [`SeedThreeClinicStagingCommand.php:391`](file:///home/zendrick/projects/Clinic/app/Console/Commands/SeedThreeClinicStagingCommand.php#L391) uses `updateOrCreate` only. | **N/A (No Deletion Path)** | **Verified Clean** |

@@ -1,0 +1,17 @@
+# DENTRA V2 — Module 2.6.3 Authentication Remediation Report
+
+**Document ID:** `docs/testing/DENTRA_MODULE2_6_3_AUTHENTICATION_REMEDIATION_REPORT.md`
+**Phase:** Module 2.6.3 — Final Authentication Edge-Case Hardening & Release Security Gate
+**Policy Preserved:** Option A — Hybrid Authentication
+**Date:** `2026-11-25`
+
+---
+
+## 1. Summary of Module 2.6.3 Remediations (`LOW-01`, `LOW-02`, Uniform Login Errors & Edge Case 7)
+
+| Item | Root Cause Found in Module 2.6.2 | Remediation Applied in Module 2.6.3 | Verification |
+|---|---|---|---|
+| **`LOW-01` — Invitation Concurrency TOCTOU** | [`FrontendFoundationController::setupWorkforceAccount()`](file:///home/zendrick/projects/Clinic/app/Http/Controllers/Web/FrontendFoundationController.php#L1751-L1900) checked `$invitation->status` and `$invitation->isExpired()` before entering `DB::transaction`, without `lockForUpdate()` inside the transaction. | Moved invitation fetch (`where('token_hash', $tokenHash)->lockForUpdate()->first()`), `revoked`/`accepted`/`expired`/`pending` status checks, `isExpired()` update, tenant/role validation, and existing `User` / `TenantMembership` (`lockForUpdate()`) checks **inside** `DB::transaction(...)`. | `DirectLoginAndLogoutTest::test_low01_invitation_setup_enforces_locked_single_use_expiry_revocation_and_suspended_membership` (**PASS**) |
+| **`LOW-02a` — Password Reset Redemption Gate** | [`PasswordResetController::resetPassword()`](file:///home/zendrick/projects/Clinic/app/Http/Controllers/Auth/PasswordResetController.php#L56-L99) validated the broker token without re-checking whether the target account was Central OIDC-linked, `org_owner`, `platform_operator`, `patient`, inactive, or lacked an active non-closed workforce membership. | Revalidates full Option A identity/membership eligibility at redemption (`externalIdentities()->exists()`, `is_platform_operator`, `users.role`, active `org_owner` membership, `user.status === 'active'`, active non-closed workforce membership). Ineligible attempts delete the broker token, log `auth.password_reset.rejected`, and return the generic invalid-token error. | `DirectLoginAndLogoutTest::test_low02_password_reset_revalidates_identity_eligibility_and_login_errors_are_uniform` (**PASS**) |
+| **`LOW-02b` — Uniform Login Error Response** | [`XoftwareOAuthController::directLogin()`](file:///home/zendrick/projects/Clinic/app/Http/Controllers/Auth/XoftwareOAuthController.php#L171-L220) returned account-specific messages (`Xoftware X Single Sign-On`, `inactive`, `no active clinic membership`), allowing account-type enumeration on `POST /login`. | Unified external error message to `'Invalid email or password.'` across all `directLogin` auth rejections while preserving internal audit events (`auth.local_login.central_sso_required`, `auth.local_login.failed`, `auth.local_login.inactive_user`, `auth.local_login.cross_tenant_denied`) and email-only OIDC redirects. | `DirectLoginAndLogoutTest` uniform error assertions (**PASS**) |
+| **Edge Case 7 — Deleted `ExternalIdentity` Proof** | Needed executable proof of what occurs when a Central-linked account's `ExternalIdentity` row is deleted (with vs. without an existing password hash). | Added `test_edge_case_7_deleted_external_identity_behavior_with_password_hash_and_null_password` and documented recovery analysis in [`DENTRA_MODULE2_6_3_EXTERNAL_IDENTITY_RECOVERY_ANALYSIS.md`](file:///home/zendrick/projects/Clinic/docs/testing/DENTRA_MODULE2_6_3_EXTERNAL_IDENTITY_RECOVERY_ANALYSIS.md). | `DirectLoginAndLogoutTest` Edge Case 7 (**PASS**) |

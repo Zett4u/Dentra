@@ -1,0 +1,25 @@
+# DENTRA V2 — Module 2.6.2 Independent Authentication Security Audit
+
+**Document ID:** `docs/testing/DENTRA_MODULE2_6_2_INDEPENDENT_AUTH_SECURITY_AUDIT.md`
+**Phase:** Module 2.6.2 — Verification-Only Independent Audit (`0` code/test/DB/Git mutations)
+**Audited Policy:** Option A — Hybrid Authentication
+**Date:** `2026-11-25`
+
+---
+
+## 1. Security Domain Verification Results
+
+### A. Central Identity Enforcement (`PASS` — `0` Critical/High Defects)
+- **OIDC PKCE `S256`, `state`, `nonce` & `EdDSA`/`RS256`/`ES256` JWKS:** Verified in [`XoftwareOAuthController::redirect()`](file:///home/zendrick/projects/Clinic/app/Http/Controllers/Auth/XoftwareOAuthController.php#L39-L123) and [`callback()`](file:///home/zendrick/projects/Clinic/app/Http/Controllers/Auth/XoftwareOAuthController.php#L302-L424): generates 128-bit `state` & `nonce` and 256-bit RFC 7636 `S256` `code_verifier`, compares `hash_equals` on `state` and `nonce`, rejects `error` callbacks, and validates JWS via `XoftwareJwtValidator` (`none`/`HS256` permanently blocked).
+- **Local-Password Bypass Prevention:** Verified in [`XoftwareOAuthController::directLogin()`](file:///home/zendrick/projects/Clinic/app/Http/Controllers/Auth/XoftwareOAuthController.php#L159-L173): accounts with `external_identities`, `is_platform_operator`, `users.role IN ('system','platform_operator','org_owner','patient')`, or active `tenant_memberships.role = 'org_owner'` are blocked unconditionally from local password authentication.
+- **Passwordless OIDC Provisioning:** Verified in [`ExternalIdentityService::handleXoftwareLogin()`](file:///home/zendrick/projects/Clinic/app/Domains/Identity/Services/ExternalIdentityService.php#L68-L76) (`'password' => null`), `users.password` column (`Null: YES`), and [`FrontendFoundationController::resetMemberPassword()`](file:///home/zendrick/projects/Clinic/app/Http/Controllers/Web/FrontendFoundationController.php#L2460-L2472) (`422` block for OIDC/owner/platform/patient).
+
+### B. Invited Workforce Authentication (`PASS` with `2` Low-Severity Observations)
+- **Eligibility & Status Checks:** [`directLogin()`](file:///home/zendrick/projects/Clinic/app/Http/Controllers/Auth/XoftwareOAuthController.php#L174-L221) enforces `Hash::check`, opportunistic Argon2id rehash (`needsRehash`), `user.status === 'active'`, `membership.status === 'active'`, `revoked_at IS NULL`, `membership.role IN ('admin','branch_admin','doctor','staff')`, and `tenant.status != 'closed'`. Unknown emails trigger a dummy `Hash::check` (`line 149`) and return `'Invalid email or password.'` without disclosing existence.
+- **Low Finding `LOW-01` (Concurrency / TOCTOU in `setupWorkforceAccount`):** [`FrontendFoundationController::setupWorkforceAccount()`](file:///home/zendrick/projects/Clinic/app/Http/Controllers/Web/FrontendFoundationController.php#L1754-L1810) checks `$invitation->status` and `$invitation->isExpired()` **before** entering `DB::transaction`, and inside the transaction does not re-fetch `$invitation` with `->lockForUpdate()` or re-verify `status === 'pending'` (unlike `acceptWorkforceInvitation()` at `line 1597`). *Mitigated by `throttle:10,1` and single-use `status='accepted'` update.*
+- **Low Finding `LOW-02` (SSO Guidance Error vs Strict Uniformity & Reset Redemption):** Submitting a password on `/login` for a Central-linked / `org_owner` email emits `'This account authenticates through Xoftware X Single Sign-On...'` (`line 171`), distinguishing an existing SSO account from an unknown email (`'Invalid email or password.'`, `line 155`); and [`PasswordResetController::resetPassword()`](file:///home/zendrick/projects/Clinic/app/Http/Controllers/Auth/PasswordResetController.php#L54-L66) relies on `resetMemberPassword()` gating token creation rather than re-checking `external_identities` during token redemption.
+
+### C. Authorization, Tenant Isolation & Session / Audit Security (`PASS`)
+- **Tenant & Branch Membership:** [`ResolveTenantContext`](file:///home/zendrick/projects/Clinic/app/Http/Middleware/ResolveTenantContext.php#L23-L96) and [`ResolveBranchContext`](file:///home/zendrick/projects/Clinic/app/Http/Middleware/ResolveBranchContext.php#L37-L115) validate active tenant/branch memberships independently of `users.role` and reject inactive users, closed tenants, and unauthorized cross-tenant/cross-branch requests (`403`).
+- **Intended URL Sanitization:** [`directLogin()`](file:///home/zendrick/projects/Clinic/app/Http/Controllers/Auth/XoftwareOAuthController.php#L258-L268) strips non-relative/`//`, `/app/platform`, and (for `staff`/`doctor`) `/app/admin` & `/app/foundation` from `url.intended`.
+- **Session & Audit:** `Auth::guard('web')->login($user)` is followed immediately by `$request->session()->regenerate()`; `POST /logout` logs `auth.logout.succeeded` (non-blocking `try/catch` so logout cannot fail on audit write), invalidates session, and regenerates CSRF token (`GET /logout` leaves session untouched); audit events use actual schema columns (`action`, `actor_type`, `actor_id`, `tenant_id`, `ip_address`).
