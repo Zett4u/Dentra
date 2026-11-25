@@ -325,14 +325,91 @@ describe('Stage 6 Hardening Frontend Regression Suite (FE-S6-01..12 & REQ-MODA-1
         expect(hasCalendarChangedListener).toBe(true);
     });
 
-    it('FE-S6-08 / S6-P1-14: FollowUp disables non-pending checkboxes and renders warning toast when sent === 0', async () => {
+    it('FE-S6-08 / S6-P1-14: FollowUp restricts pending_confirmation selection to pending rows, disables completed rows on all tab, and renders warning toast when sent === 0', async () => {
         global.fetch = vi.fn().mockResolvedValueOnce({
             ok: true,
             status: 200,
             json: async () => ({ sent: 0, processed: 0, message: 'No eligible pending appointments selected.' }),
         }) as any;
 
-        render(
+        const baseRows = [
+            {
+                id: 101,
+                patient_id: 1,
+                patient_name: 'Pending Patient',
+                patient_chart_number: 'CH-101',
+                patient_email: 'p1@example.com',
+                patient_phone: '09171111111',
+                dentist_user_id: 1,
+                dentist_name: 'Dr. Santos',
+                scheduling_type: 'fixed_slot',
+                appointment_day: '2026-11-20',
+                time_label: '09:00 AM',
+                status: 'pending_confirmation',
+                revision: 1,
+                notes: null,
+                outstanding_balance: 0,
+                invoice_balance: 0,
+                package_balance: 0,
+                is_missed_or_inactive: false,
+                ready_to_schedule: false,
+                email_status: 'not_sent',
+                last_email_at: null,
+                last_email_error: null,
+            },
+            {
+                id: 102,
+                patient_id: 2,
+                patient_name: 'Confirmed Patient',
+                patient_chart_number: 'CH-102',
+                patient_email: 'p2@example.com',
+                patient_phone: '09172222222',
+                dentist_user_id: 1,
+                dentist_name: 'Dr. Santos',
+                scheduling_type: 'fixed_slot',
+                appointment_day: '2026-11-20',
+                time_label: '10:00 AM',
+                status: 'confirmed',
+                revision: 1,
+                notes: null,
+                outstanding_balance: 0,
+                invoice_balance: 0,
+                package_balance: 0,
+                is_missed_or_inactive: false,
+                ready_to_schedule: false,
+                email_status: 'sent',
+                last_email_at: null,
+                last_email_error: null,
+            },
+            {
+                id: 103,
+                patient_id: 3,
+                patient_name: 'Completed Patient',
+                patient_chart_number: 'CH-103',
+                patient_email: 'p3@example.com',
+                patient_phone: '09173333333',
+                dentist_user_id: 1,
+                dentist_name: 'Dr. Santos',
+                scheduling_type: 'fixed_slot',
+                appointment_day: '2026-11-19',
+                time_label: '11:00 AM',
+                status: 'completed',
+                revision: 1,
+                notes: null,
+                outstanding_balance: 0,
+                invoice_balance: 0,
+                package_balance: 0,
+                is_missed_or_inactive: false,
+                ready_to_schedule: false,
+                email_status: 'sent',
+                last_email_at: null,
+                last_email_error: null,
+            },
+        ];
+
+        // 1. On "all" tab (Phase 4 universal dispatch), pending (101) & confirmed (102) are selectable,
+        //    whereas settled completed records without balance (103) remain strictly disabled.
+        const { unmount } = render(
             <FollowUpCenterIndex
                 tenant={{ id: 1, name: 'Smile Studio Dental' }}
                 branch={{ id: 1, name: 'Makati Main', timezone: 'Asia/Manila' }}
@@ -342,58 +419,36 @@ describe('Stage 6 Hardening Frontend Regression Suite (FE-S6-01..12 & REQ-MODA-1
                 searchQuery=""
                 emailStatusFilter="all"
                 filters={{ date_filter: 'all' }}
-                tabCounts={{ all: 2, pending_confirmation: 1, confirmed: 1, inactive: 0, with_balance: 0, ready_to_schedule: 0 }}
+                tabCounts={{ all: 3, pending_confirmation: 1, confirmed: 1, inactive: 0, with_balance: 0, ready_to_schedule: 0 }}
                 clinicalCounts={{ all: 0, due_today: 0, overdue: 0, upcoming: 0, closed: 0 }}
-                appointmentFollowUps={[
-                    {
-                        id: 101,
-                        patient_id: 1,
-                        patient_name: 'Pending Patient',
-                        patient_chart_number: 'CH-101',
-                        patient_email: 'p1@example.com',
-                        patient_phone: '09171111111',
-                        dentist_user_id: 1,
-                        dentist_name: 'Dr. Santos',
-                        scheduling_type: 'fixed_slot',
-                        appointment_day: '2026-11-20',
-                        time_label: '09:00 AM',
-                        status: 'pending_confirmation',
-                        revision: 1,
-                        notes: null,
-                        outstanding_balance: 0,
-                        invoice_balance: 0,
-                        package_balance: 0,
-                        is_missed_or_inactive: false,
-                        ready_to_schedule: false,
-                        email_status: 'not_sent',
-                        last_email_at: null,
-                        last_email_error: null,
-                    },
-                    {
-                        id: 102,
-                        patient_id: 2,
-                        patient_name: 'Confirmed Patient',
-                        patient_chart_number: 'CH-102',
-                        patient_email: 'p2@example.com',
-                        patient_phone: '09172222222',
-                        dentist_user_id: 1,
-                        dentist_name: 'Dr. Santos',
-                        scheduling_type: 'fixed_slot',
-                        appointment_day: '2026-11-20',
-                        time_label: '10:00 AM',
-                        status: 'confirmed',
-                        revision: 1,
-                        notes: null,
-                        outstanding_balance: 0,
-                        invoice_balance: 0,
-                        package_balance: 0,
-                        is_missed_or_inactive: false,
-                        ready_to_schedule: false,
-                        email_status: 'sent',
-                        last_email_at: null,
-                        last_email_error: null,
-                    },
-                ]}
+                appointmentFollowUps={baseRows}
+                clinicalFollowUps={[]}
+                emailDeliveries={[]}
+                dentists={[]}
+                workforceUsers={[]}
+                patients={[]}
+                isReadOnly={false}
+            />
+        );
+        expect(screen.getByTestId('followup-select-row-101')).not.toBeDisabled();
+        expect(screen.getByTestId('followup-select-row-102')).not.toBeDisabled();
+        expect(screen.getByTestId('followup-select-row-103')).toBeDisabled();
+        unmount();
+
+        // 2. On "pending_confirmation" tab, non-pending rows remain disabled and warning toast renders when sent === 0.
+        render(
+            <FollowUpCenterIndex
+                tenant={{ id: 1, name: 'Smile Studio Dental' }}
+                branch={{ id: 1, name: 'Makati Main', timezone: 'Asia/Manila' }}
+                activeTab="pending_confirmation"
+                clinicalFilter="all"
+                dentistFilter={0}
+                searchQuery=""
+                emailStatusFilter="all"
+                filters={{ date_filter: 'all' }}
+                tabCounts={{ all: 3, pending_confirmation: 1, confirmed: 1, inactive: 0, with_balance: 0, ready_to_schedule: 0 }}
+                clinicalCounts={{ all: 0, due_today: 0, overdue: 0, upcoming: 0, closed: 0 }}
+                appointmentFollowUps={baseRows}
                 clinicalFollowUps={[]}
                 emailDeliveries={[]}
                 dentists={[]}
@@ -405,6 +460,7 @@ describe('Stage 6 Hardening Frontend Regression Suite (FE-S6-01..12 & REQ-MODA-1
 
         expect(screen.getByTestId('followup-select-row-101')).not.toBeDisabled();
         expect(screen.getByTestId('followup-select-row-102')).toBeDisabled();
+        expect(screen.getByTestId('followup-select-row-103')).toBeDisabled();
 
         fireEvent.click(screen.getByTestId('followup-select-row-101'));
         fireEvent.click(screen.getByTestId('btn-bulk-resend-confirmations'));

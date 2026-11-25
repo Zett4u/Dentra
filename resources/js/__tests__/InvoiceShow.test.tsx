@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
-import InvoiceShow, { type InvoiceData } from '@/Pages/Billing/InvoiceShow';
+import InvoiceShow, { resolveInvoiceFinancials, type InvoiceData } from '@/Pages/Billing/InvoiceShow';
 
 vi.mock('@inertiajs/react', () => ({
     Head: ({ title }: { title: string }) => <title>{title}</title>,
@@ -119,5 +119,131 @@ describe('InvoiceShow payment_status badge rendering', () => {
             />
         );
         expect(screen.getByTestId('invoice-status-badge')).toHaveTextContent('Paid');
+    });
+});
+
+describe('InvoiceShow financial totals, aliases, and null-safety (BLK-STG-06)', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+    });
+
+    it('renders zero payment invoice totals accurately', () => {
+        render(
+            <InvoiceShow
+                invoice={{
+                    ...baseInvoice,
+                    total: 3500,
+                    total_amount: 3500,
+                    total_paid: 0,
+                    amount_paid: 0,
+                    balance_due: 3500,
+                    payment_status: 'unpaid',
+                }}
+            />
+        );
+
+        expect(screen.getByTestId('invoice-status-badge')).toHaveTextContent('Unpaid');
+        expect(screen.getByTestId('invoice-total')).toHaveTextContent('3,500.00');
+        expect(screen.getByTestId('invoice-total-paid')).toHaveTextContent('0.00');
+        expect(screen.getByTestId('invoice-balance-due')).toHaveTextContent('3,500.00');
+    });
+
+    it('renders partial payment using serializer total_amount and amount_paid fields', () => {
+        render(
+            <InvoiceShow
+                invoice={{
+                    ...baseInvoice,
+                    total: 0,
+                    total_amount: 4500,
+                    total_paid: 0,
+                    amount_paid: 1500,
+                    balance_due: 3000,
+                    payment_status: 'partial',
+                }}
+            />
+        );
+
+        expect(screen.getByTestId('invoice-status-badge')).toHaveTextContent('Partially Paid');
+        expect(screen.getByTestId('invoice-total')).toHaveTextContent('4,500.00');
+        expect(screen.getByTestId('invoice-total-paid')).toHaveTextContent('1,500.00');
+        expect(screen.getByTestId('invoice-balance-due')).toHaveTextContent('3,000.00');
+        expect(screen.getByTestId('open-payment-modal-btn')).toBeInTheDocument();
+    });
+
+    it('renders full payment accurately and hides record payment button', () => {
+        render(
+            <InvoiceShow
+                invoice={{
+                    ...baseInvoice,
+                    total: 2500,
+                    total_amount: 2500,
+                    total_paid: 2500,
+                    amount_paid: 2500,
+                    balance_due: 0,
+                    payment_status: 'paid',
+                }}
+            />
+        );
+
+        expect(screen.getByTestId('invoice-status-badge')).toHaveTextContent('Paid');
+        expect(screen.getByTestId('invoice-total')).toHaveTextContent('2,500.00');
+        expect(screen.getByTestId('invoice-total-paid')).toHaveTextContent('2,500.00');
+        expect(screen.getByTestId('invoice-balance-due')).toHaveTextContent('0.00');
+        expect(screen.queryByTestId('open-payment-modal-btn')).not.toBeInTheDocument();
+    });
+
+    it('handles missing and nullable financial fields safely in resolveInvoiceFinancials and UI', () => {
+        const resolvedMissing = resolveInvoiceFinancials({
+            subtotal: undefined,
+            discount_amount: null,
+            tax: undefined,
+            tax_amount: null,
+            total: undefined,
+            total_amount: null,
+            total_paid: undefined,
+            amount_paid: null,
+            balance_due: undefined,
+            items: [],
+        });
+
+        expect(resolvedMissing).toEqual({
+            subtotal: 0,
+            discountAmount: 0,
+            tax: 0,
+            total: 0,
+            totalPaid: 0,
+            balanceDue: 0,
+        });
+
+        const resolvedAliasFallback = resolveInvoiceFinancials({
+            total_amount: 1200,
+            amount_paid: 450,
+            tax_amount: 128.57,
+            balance_due: null as unknown as number,
+        });
+
+        expect(resolvedAliasFallback.total).toBe(1200);
+        expect(resolvedAliasFallback.totalPaid).toBe(450);
+        expect(resolvedAliasFallback.tax).toBe(128.57);
+        expect(resolvedAliasFallback.balanceDue).toBe(750);
+
+        const nullableInvoice = {
+            ...baseInvoice,
+            subtotal: null as unknown as number,
+            discount_amount: null,
+            tax: null as unknown as number,
+            tax_amount: null,
+            total: null as unknown as number,
+            total_amount: 1800,
+            total_paid: null as unknown as number,
+            amount_paid: null,
+            balance_due: null as unknown as number,
+            payment_status: 'unpaid',
+        };
+
+        render(<InvoiceShow invoice={nullableInvoice} />);
+        expect(screen.getByTestId('invoice-total')).toHaveTextContent('1,800.00');
+        expect(screen.getByTestId('invoice-total-paid')).toHaveTextContent('0.00');
+        expect(screen.getByTestId('invoice-balance-due')).toHaveTextContent('1,800.00');
     });
 });

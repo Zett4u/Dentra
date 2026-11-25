@@ -82,11 +82,11 @@ class CapabilityResolverTest extends TestCase
 
         $ctx = TenantContext::fromMembership($tenant, $admin, $membership);
 
-        // Configure subscription as EXPIRED
+        // Configure Pro subscription as EXPIRED (historical Pro billing reads + export remain permitted; writes denied)
         MockSubscriptionProvider::setMockOverride((int) $tenant->id, new TenantEffectiveAccess(
             state: SubscriptionState::EXPIRED,
-            planCode: 'starter',
-            entitlements: ['data_export' => true]
+            planCode: 'clinic-pro',
+            entitlements: ['clinic_billing' => true, 'data_export' => true]
         ));
 
         // Read is TRUE

@@ -639,7 +639,7 @@ class ClinicRoleAndCapabilityTest extends TestCase
     public function test_dentist_cannot_self_verify_credential(): void
     {
         $this->expectException(\DomainException::class);
-        $this->expectExceptionMessage('DENTIST_CANNOT_SELF_VERIFY');
+        $this->expectExceptionMessage('UNAUTHORIZED_CREDENTIALER');
 
         $unverifiedProfile = $this->doctorUnverified->getDentistProfile($this->tenantA->id);
         $unverifiedProfile->verify($this->doctorUnverified);

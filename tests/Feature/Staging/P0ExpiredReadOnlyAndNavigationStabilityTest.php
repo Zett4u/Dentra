@@ -187,7 +187,7 @@ class P0ExpiredReadOnlyAndNavigationStabilityTest extends TestCase
             '/app/calendar',
             '/app/patients',
             '/app/billing',
-            '/app/billing/packages',
+            '/app/admin/packages-services',
             '/app/follow-ups',
             '/app/audit-logs',
         ];

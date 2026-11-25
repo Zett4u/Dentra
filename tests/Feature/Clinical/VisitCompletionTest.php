@@ -274,7 +274,7 @@ class VisitCompletionTest extends TestCase
 
         $response->assertOk()
             ->assertJsonPath('success', true)
-            ->assertJsonPath('payment_status', 'NO CHARGE')
+            ->assertJsonPath('payment_status', 'UNPAID')
             ->assertJsonPath('show_receipt', false);
 
         $this->setTenantContext($this->tenantA, $this->branchA, $this->dentistA);

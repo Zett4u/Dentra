@@ -43,11 +43,16 @@ class FlexibleOperationsModeAndAllInOneDoctorTest extends TestCase
 
         TenantSubscription::create([
             'tenant_id' => $tenant->id,
-            'plan_code' => 'dentra_starter',
+            'plan_code' => 'clinic-pro',
             'status' => SubscriptionState::ACTIVE,
             'effective_from' => now()->subDays(5),
             'expires_at' => now()->addDays(25),
             'entitlements' => [
+                'appointments',
+                'patients',
+                'emr',
+                'clinic_billing',
+                'queue',
                 'max_users' => 5,
                 'max_doctors' => 2,
                 'max_branches' => 2,
@@ -555,7 +560,7 @@ class FlexibleOperationsModeAndAllInOneDoctorTest extends TestCase
         ]);
     }
 
-    public function test_solo_practice_mode_allows_receptionist_or_admin_to_call_next_without_verified_standing(): void
+    public function test_solo_practice_mode_allows_admin_without_verified_standing_and_denies_staff_from_calling_next(): void
     {
         $fixture = $this->createSoloClinicFixture();
         $tenant = $fixture['tenant'];
@@ -612,7 +617,22 @@ class FlexibleOperationsModeAndAllInOneDoctorTest extends TestCase
             'active_branch_id' => $makati->id,
         ]);
 
-        // Receptionist calls next patient without verified dentist credentials in solo practice
+        // Unverified staff/receptionist must remain denied from calling patients into clinical chair sessions even in solo practice
+        $staffCallRes = $this->postJson('/app/queue/call-next');
+        $staffCallRes->assertStatus(403);
+        $this->assertDatabaseHas('queue_tickets', [
+            'tenant_id' => $tenant->id,
+            'branch_id' => $makati->id,
+            'patient_id' => $patient->id,
+            'status' => 'waiting',
+        ]);
+
+        // Solo-practice clinic owner/admin (even without verified DentistProfile) can call next patient
+        $this->actingAs($owner)->withSession([
+            'active_tenant_id' => $tenant->id,
+            'active_branch_id' => $makati->id,
+        ]);
+
         $callRes = $this->postJson('/app/queue/call-next');
         $callRes->assertOk()->assertJsonPath('success', true);
         $this->assertDatabaseHas('queue_tickets', [

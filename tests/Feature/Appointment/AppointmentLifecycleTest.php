@@ -620,10 +620,16 @@ class AppointmentLifecycleTest extends TestCase
 
     public function test_cancellation_releases_slot_availability(): void
     {
+        $targetDay = now('Asia/Manila')->addDays(7);
+        while ($targetDay->isSunday()) {
+            $targetDay->addDay();
+        }
+        $dayStr = $targetDay->format('Y-m-d');
+
         $appointment = $this->createScheduledAppointment([
-            'appointment_day' => '2026-11-20',
-            'scheduled_start_at' => '2026-11-20 10:00:00',
-            'scheduled_end_at' => '2026-11-20 11:00:00',
+            'appointment_day' => $dayStr,
+            'scheduled_start_at' => "{$dayStr} 10:00:00",
+            'scheduled_end_at' => "{$dayStr} 11:00:00",
             'status' => 'confirmed',
             'revision' => 1,
         ]);
@@ -646,7 +652,7 @@ class AppointmentLifecycleTest extends TestCase
                 'patient_id' => $patient2->id,
                 'dentist_user_id' => $this->dentistA1->id,
                 'scheduling_type' => 'fixed_one_hour',
-                'appointment_day' => '2026-11-20',
+                'appointment_day' => $dayStr,
                 'selected_slot' => '10:00 AM',
             ]);
 
@@ -674,6 +680,11 @@ class AppointmentLifecycleTest extends TestCase
 
     public function test_rescheduling_a_completed_appointment_is_rejected(): void
     {
+        $targetDay = now('Asia/Manila')->addDays(7);
+        while ($targetDay->isSunday()) {
+            $targetDay->addDay();
+        }
+
         $appointment = $this->createScheduledAppointment([
             'status' => 'completed',
             'revision' => 2,
@@ -682,7 +693,7 @@ class AppointmentLifecycleTest extends TestCase
         $response = $this->authRequest($this->receptionistA1)
             ->patchJson("/app/appointments/{$appointment->id}/reschedule", [
                 'expected_revision' => 2,
-                'appointment_day' => '2026-11-25',
+                'appointment_day' => $targetDay->format('Y-m-d'),
                 'selected_slot' => '10:00 AM',
             ]);
 

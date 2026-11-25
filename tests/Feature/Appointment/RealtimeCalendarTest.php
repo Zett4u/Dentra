@@ -521,7 +521,7 @@ class RealtimeCalendarTest extends TestCase
 
         $this->move($this->staff, $a, '12:00:00', 1)->assertStatus(409)->assertJson(['error' => 'LUNCH_BREAK_CONFLICT']);
         $this->move($this->staff, $a, '17:00:00', 1)->assertStatus(409)->assertJson(['error' => 'OUTSIDE_WORKING_HOURS']);
-        $this->move($this->staff, $a, '08:00:00', 1)->assertStatus(409)->assertJson(['error' => 'OUTSIDE_WORKING_HOURS']);
+        $this->move($this->staff, $a, '08:00:00', 1)->assertStatus(409)->assertJson(['error' => 'OUTSIDE_BRANCH_OPERATING_HOURS']);
     }
 
     public function test_duplicate_patient_day_rule_is_enforced_excluding_self(): void

@@ -796,7 +796,7 @@ class AppointmentSchedulingTest extends TestCase
         $result = $service->getAvailableSlots($this->tenantA->id, $this->branchA1->id, $this->dentistA1->id, $nextSunday);
 
         $this->assertFalse($result['is_working_day']);
-        $this->assertSame('off_duty', $result['reason']);
+        $this->assertSame('branch_closed', $result['reason']);
         $this->assertEmpty($result['slots']);
     }
 

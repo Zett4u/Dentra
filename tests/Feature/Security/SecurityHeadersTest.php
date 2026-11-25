@@ -81,4 +81,18 @@ class SecurityHeadersTest extends TestCase
         $this->assertTrue(config('session.http_only'), 'Session cookies must be marked HttpOnly.');
         $this->assertEquals('strict', config('session.same_site'), 'Session cookies must be marked SameSite=Strict.');
     }
+
+    public function test_unauthenticated_sse_and_cors_config_preserve_strict_security_boundaries(): void
+    {
+        $sseResponse = $this->get('/api/v1/sse');
+        $sseResponse->assertStatus(401);
+        $sseResponse->assertHeader('X-Frame-Options', 'DENY');
+        $sseResponse->assertHeader('X-Content-Type-Options', 'nosniff');
+        $sseResponse->assertHeader('X-XSS-Protection', '0');
+
+        $allowedOrigins = config('cors.allowed_origins');
+        $this->assertIsArray($allowedOrigins);
+        $this->assertNotContains('*', $allowedOrigins);
+        $this->assertFalse((bool) config('cors.supports_credentials'));
+    }
 }

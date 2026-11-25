@@ -732,7 +732,7 @@ class Stage9NotificationsAndSubscriptionTest extends TestCase
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
                 ->where('subscriptionSummary.status', 'trial')
-                ->where('subscriptionSummary.plan_label', 'Trial Plan')
+                ->where('subscriptionSummary.plan_label', 'Trial Plan (Unpaid)')
                 ->where('subscriptionSummary.days_remaining', $expectedTrialDays)
             );
 
