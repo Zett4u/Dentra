@@ -249,7 +249,7 @@ describe('DENTRA V2 — Unified Clinical Workspace Architecture Tests', () => {
             };
 
             const computed = computeRowStatus(row);
-            expect(computed.displayStatus).toBe('PARTIAL');
+            expect(computed.displayStatus).toBe('PENDING');
             expect(computed.isRowLocked).toBe(false);
 
             const net = Math.max(0, row.fee - row.discount_amount);

@@ -42,6 +42,10 @@ export interface EncounterVisit {
     completed_at: string | null;
     chief_complaint: string | null;
     notes: string | null;
+    receipt_number?: string | null;
+    total_billed?: number;
+    total_paid?: number;
+    balance_due?: number;
 }
 
 export interface ActivePackageSummary {
@@ -149,25 +153,18 @@ export const PatientEncounterHeader: React.FC<PatientEncounterHeaderProps> = ({
                             <span>Back</span>
                         </Link>
 
-                        <div className="min-w-0 flex-1 space-y-1">
-                            {/* Primary Heading Line: Name + Status + Queue Reference */}
-                            <div className="flex items-center justify-between lg:justify-start gap-2 sm:gap-2.5">
+                        <div className="min-w-0 flex-1 space-y-1.5">
+                            {/* Primary Heading Line: Full Name + Status + Queue Reference */}
+                            <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between lg:justify-start gap-1.5 sm:gap-2.5">
                                 <h1
                                     data-testid="patient-encounter-name"
-                                    className="text-base sm:text-xl font-bold text-slate-900 tracking-tight leading-tight truncate min-w-0"
+                                    className="text-base sm:text-xl font-bold text-slate-900 tracking-tight leading-snug break-words"
                                     title={nameInfo.full}
                                 >
-                                    {nameInfo.isLong ? (
-                                        <>
-                                            <span className="sm:hidden">{nameInfo.short}</span>
-                                            <span className="hidden sm:inline">{nameInfo.full}</span>
-                                        </>
-                                    ) : (
-                                        nameInfo.full
-                                    )}
+                                    {nameInfo.full}
                                 </h1>
 
-                                <div className="inline-flex items-center gap-1.5 shrink-0 ml-auto lg:ml-0">
+                                <div className="inline-flex flex-wrap items-center gap-1.5 shrink-0">
                                     {resolveVisitStatusBadge()}
 
                                     {queueTicket && (
@@ -277,7 +274,7 @@ export const PatientEncounterHeader: React.FC<PatientEncounterHeaderProps> = ({
                                     </div>
                                 </div>
 
-                                {onPackageAction && (
+                                {onPackageAction && !isCompleted && (
                                     <button
                                         type="button"
                                         data-testid="cw-header-btn-add-payment"
@@ -292,7 +289,7 @@ export const PatientEncounterHeader: React.FC<PatientEncounterHeaderProps> = ({
                         )}
 
                         {/* If No Active Package — full-width on mobile, auto on desktop */}
-                        {canUsePackages && !activePackage && onPackageAction && (
+                        {canUsePackages && !activePackage && onPackageAction && !isCompleted && (
                             <button
                                 type="button"
                                 data-testid="cw-header-btn-add-package"

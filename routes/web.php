@@ -173,6 +173,7 @@ Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.acce
     Route::post('/patients/{patient}/release-doctor', [PatientDirectoryController::class, 'releaseDoctor'])->name('app.patients.release-doctor');
     Route::patch('/patients/{patient}/medical-alerts', [PatientDirectoryController::class, 'updateMedicalAlerts'])->name('app.patients.medical-alerts.update');
     Route::post('/patients/{patient}/notes', [PatientDirectoryController::class, 'saveNotes'])->name('app.patients.notes.save');
+    Route::post('/patients/{patient}/clinical-activities', [PatientDirectoryController::class, 'createStandaloneActivity'])->name('app.patients.clinical-activities.store');
     Route::post('/patients', [PatientRegistrationController::class, 'store'])->name('app.patients.store');
     Route::post('/patients/{patient}/documents', [PatientDocumentController::class, 'store'])->name('app.patients.documents.store');
     Route::get('/patients/{patient}/documents/{document}', [PatientDocumentController::class, 'show'])->name('app.patients.documents.show');
@@ -284,6 +285,7 @@ Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.acce
     Route::get('/patients/{patient}/packages', [PatientPackageController::class, 'index'])->name('app.patients.packages.index');
     Route::post('/patients/{patient}/packages/enroll', [PatientPackageController::class, 'enroll'])->name('app.patients.packages.enroll');
     Route::post('/patients/packages/{patientPackage}/payments', [PatientPackageController::class, 'recordPayment'])->name('app.patients.packages.record-payment');
+    Route::post('/patients/{patient}/checkout', [BillingInvoiceController::class, 'patientCheckout'])->name('app.patients.checkout');
 });
 
 // Restricted Platform Operations & Satellite Integration (Platform Operator only, zero PHI/clinical access)

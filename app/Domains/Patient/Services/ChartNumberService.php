@@ -2,7 +2,11 @@
 
 namespace App\Domains\Patient\Services;
 
+use App\Models\Tenant;
 use App\Models\TenantChartSequence;
+use App\Support\ClinicTimezone;
+use App\Context\BranchContext;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
 class ChartNumberService
@@ -25,7 +29,12 @@ class ChartNumberService
      */
     public function generate(int $tenantId, ?int $year = null): string
     {
-        $regYear = $year ?? (int) date('Y');
+        if ($year !== null) {
+            $regYear = $year;
+        } else {
+            $resolvedTz = ClinicTimezone::resolve(BranchContext::current()?->getBranch(), $tenantId);
+            $regYear = CarbonImmutable::now($resolvedTz)->year;
+        }
 
         return DB::transaction(function () use ($tenantId, $regYear) {
             // Lock the sequence row for the tenant

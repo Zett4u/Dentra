@@ -3,6 +3,7 @@
 namespace App\Domains\Queue\Services;
 
 use App\Models\QueueTicketCounter;
+use Illuminate\Support\Facades\DB;
 
 class QueueNumberService
 {
@@ -20,39 +21,26 @@ class QueueNumberService
     {
         $prefix = $dentistUserId ? "DR{$dentistUserId}" : 'WI';
 
+        // Seed the counter row idempotently without triggering transaction-aborting duplicate-key exceptions.
+        DB::table('queue_ticket_counters')->insertOrIgnore([
+            'tenant_id' => $tenantId,
+            'branch_id' => $branchId,
+            'prefix' => $prefix,
+            'counter_date' => $date,
+            'last_number' => 0,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
         $counter = QueueTicketCounter::where('tenant_id', $tenantId)
             ->where('branch_id', $branchId)
             ->where('prefix', $prefix)
             ->where('counter_date', $date)
             ->lockForUpdate()
-            ->first();
+            ->firstOrFail();
 
-        if (! $counter) {
-            try {
-                $counter = QueueTicketCounter::create([
-                    'tenant_id' => $tenantId,
-                    'branch_id' => $branchId,
-                    'prefix' => $prefix,
-                    'counter_date' => $date,
-                    'last_number' => 1,
-                ]);
-                $sequence = 1;
-            } catch (\Throwable $e) {
-                // In case of concurrent insert on duplicate key, re-fetch and lock
-                $counter = QueueTicketCounter::where('tenant_id', $tenantId)
-                    ->where('branch_id', $branchId)
-                    ->where('prefix', $prefix)
-                    ->where('counter_date', $date)
-                    ->lockForUpdate()
-                    ->firstOrFail();
-
-                $counter->increment('last_number');
-                $sequence = (int) $counter->last_number;
-            }
-        } else {
-            $counter->increment('last_number');
-            $sequence = (int) $counter->last_number;
-        }
+        $counter->increment('last_number');
+        $sequence = (int) $counter->last_number;
 
         $formattedSequence = str_pad((string) $sequence, 3, '0', STR_PAD_LEFT);
         $compactDate = str_replace('-', '', $date);

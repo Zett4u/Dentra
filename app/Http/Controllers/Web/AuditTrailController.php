@@ -99,11 +99,31 @@ class AuditTrailController extends Controller
 
         $events = collect();
 
+        // Non-admin team members (doctor/staff) can view their own actor events and operational
+        // patient/clinical/appointment/queue events in their authorized branches, never clinic-wide admin/security governance logs.
+        $isAdminAuditor = in_array($role, ['org_owner', 'admin', 'branch_admin'], true);
+
         // 1. Security & Domain Audit Events
         $secQuery = SecurityAuditEvent::where('tenant_id', $tenantId)
             ->with('actor')
             ->orderByDesc('occurred_at')
             ->limit(200);
+        if (! $isAdminAuditor) {
+            $secQuery->where(function ($q) use ($user) {
+                $q->where('actor_id', $user->id)
+                    ->orWhereIn('resource_type', [
+                        'patient',
+                        'patient_visit',
+                        'appointment',
+                        'queue_ticket',
+                        'clinical_follow_up',
+                        'clinical_note',
+                        'clinical_note_amendment',
+                        'visit_attachment',
+                        'visit_treatment_ledger',
+                    ]);
+            });
+        }
         if ($isBranchScoped) {
             $secQuery->where(function ($q) use ($authorizedBranchIds, $authorizedBranchStrings, $user) {
                 $q->whereIn('branch_id', $authorizedBranchIds ?: [0])

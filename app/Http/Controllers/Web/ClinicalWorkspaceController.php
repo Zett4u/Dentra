@@ -11,12 +11,14 @@ use App\Domains\Notification\Services\TransactionalEmailService;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Http\Controllers\Controller;
+use App\Models\Branch;
 use App\Models\BranchMembership;
 use App\Models\ClinicalNote;
 use App\Models\ClinicalNoteAmendment;
 use App\Models\Invoice;
 use App\Models\Patient;
 use App\Models\PatientVisit;
+use App\Models\Tenant;
 use App\Models\User;
 use App\Services\Audit\SecurityAuditService;
 use Illuminate\Http\JsonResponse;
@@ -69,44 +71,68 @@ class ClinicalWorkspaceController extends Controller
         }
         $tenantId = (int) $tenantContext->getTenantId();
         $branchId = (int) $branchContext->getBranchId();
+        $actor = $request->user();
+        $capabilityResolver = app(CapabilityResolver::class);
 
         $patientModel = Patient::where('id', $patient)
             ->where('tenant_id', $tenantId)
             ->firstOrFail();
 
-        // 1. Check for active open or in_progress visit
-        $activeVisit = PatientVisit::where('tenant_id', $tenantId)
-            ->where('patient_id', $patientModel->id)
-            ->whereIn('status', ['open', 'checked_in', 'in_progress'])
-            ->latest('id')
-            ->first();
-
-        if ($activeVisit) {
-            return redirect()->route('app.clinical.encounters.show', ['visit' => $activeVisit->id]);
+        if (! $actor || ! $capabilityResolver->can($actor, 'clinical_records.read', $tenantContext, $branchContext, $patientModel)) {
+            abort(403, 'UNAUTHORIZED_CLINICAL_WORKSPACE: Verified clinician standing is required to open clinical workspaces.');
         }
 
-        // 2. Check for latest completed visit
-        $latestVisit = PatientVisit::where('tenant_id', $tenantId)
-            ->where('patient_id', $patientModel->id)
-            ->latest('id')
-            ->first();
-
-        if ($latestVisit) {
-            return redirect()->route('app.clinical.encounters.show', ['visit' => $latestVisit->id]);
+        $visitScope = PatientVisit::where('tenant_id', $tenantId)
+            ->where('patient_id', $patientModel->id);
+        if (! ($branchContext->isOrgAdminBypass() ?? false)) {
+            $visitScope->where('branch_id', $branchId);
         }
 
-        // 3. Create initial clinical encounter if zero visits exist
-        $actor = $request->user();
+        $forceNewActivity = $request->query('mode') === 'new_activity' || $request->boolean('standalone');
+
+        // 1. Check for active open or in_progress visit (unless explicitly starting a new standalone activity)
+        if (! $forceNewActivity) {
+            $activeVisit = (clone $visitScope)
+                ->whereIn('status', ['open', 'checked_in', 'in_progress'])
+                ->latest('id')
+                ->first();
+
+            if ($activeVisit) {
+                return redirect()->route('app.clinical.encounters.show', ['visit' => $activeVisit->id]);
+            }
+
+            // 2. Check for latest completed visit (read-only historical view)
+            $latestVisit = (clone $visitScope)
+                ->latest('id')
+                ->first();
+
+            if ($latestVisit) {
+                return redirect()->route('app.clinical.encounters.show', ['visit' => $latestVisit->id]);
+            }
+        }
+
+        // 3. Enforce clinical write + subscription entitlement before initializing a new encounter
+        $this->assertClinicalWriteAllowed($tenantId);
+        if (! $capabilityResolver->can($actor, 'clinical_records.write', $tenantContext, $branchContext, $patientModel)) {
+            abort(403, 'CLINICAL_WRITE_REQUIRED: Only verified clinicians may initialize a new clinical encounter.');
+        }
+        if ($patientModel->isArchived() || $patientModel->isDeceased()) {
+            abort(422, 'PATIENT_RECORD_READ_ONLY: Cannot initialize clinical encounters for an archived or deceased patient.');
+        }
+
+        $assignedDoctorId = $patientModel->activeDoctorAssignment()->value('doctor_id') ?: $actor->id;
         $newVisit = PatientVisit::create([
             'tenant_id' => $tenantId,
             'branch_id' => $branchId,
             'patient_id' => $patientModel->id,
-            'doctor_id' => $actor?->id,
-            'treating_doctor_id' => $actor?->id,
+            'doctor_id' => $assignedDoctorId,
+            'treating_doctor_id' => $actor->id,
+            'appointment_id' => null,
+            'queue_ticket_id' => null,
             'status' => 'open',
             'visit_type' => 'consultation',
             'started_at' => now(),
-            'chief_complaint' => 'Clinical consultation',
+            'chief_complaint' => $forceNewActivity ? 'Standalone clinical activity' : 'Clinical consultation',
         ]);
 
         return redirect()->route('app.clinical.encounters.show', ['visit' => $newVisit->id]);
@@ -249,18 +275,41 @@ class ClinicalWorkspaceController extends Controller
             'reason' => ['required', 'string', 'min:3', 'max:255'],
         ]);
 
-        $note = ClinicalNote::where('visit_id', $visit)
-            ->where('tenant_id', $tenantId)
-            ->firstOrFail();
+        $amendment = DB::transaction(function () use ($visit, $tenantId, $patientVisit, $actor, $validated) {
+            $lockedVisit = PatientVisit::where('id', $visit)
+                ->where('tenant_id', $tenantId)
+                ->lockForUpdate()
+                ->firstOrFail();
 
-        if (! $note->is_locked && $patientVisit->status !== 'completed') {
-            return response()->json([
-                'success' => false,
-                'message' => 'Clinical note must be signed and locked before appending an amendment.',
-            ], 422);
-        }
+            $note = ClinicalNote::where('visit_id', $visit)
+                ->where('tenant_id', $tenantId)
+                ->lockForUpdate()
+                ->first();
 
-        $amendment = DB::transaction(function () use ($note, $actor, $validated) {
+            if (! $note) {
+                if ($lockedVisit->status !== 'completed') {
+                    return null;
+                }
+
+                $note = ClinicalNote::create([
+                    'tenant_id' => $tenantId,
+                    'branch_id' => $lockedVisit->branch_id,
+                    'visit_id' => $lockedVisit->id,
+                    'patient_id' => $lockedVisit->patient_id,
+                    'doctor_id' => $lockedVisit->treating_doctor_id ?: $actor->id,
+                    'subjective' => ($lockedVisit->chief_complaint ?: $lockedVisit->appointment?->purpose) ?? '',
+                    'objective' => '',
+                    'assessment' => '',
+                    'plan' => '',
+                    'is_locked' => true,
+                    'locked_at' => $lockedVisit->completed_at ?? now(),
+                    'locked_by' => $lockedVisit->treating_doctor_id ?: $actor->id,
+                    'version' => 1,
+                ]);
+            } elseif (! $note->is_locked && $lockedVisit->status !== 'completed') {
+                return null;
+            }
+
             return ClinicalNoteAmendment::create([
                 'tenant_id' => $note->tenant_id,
                 'clinical_note_id' => $note->id,
@@ -270,6 +319,13 @@ class ClinicalWorkspaceController extends Controller
                 'signed_at' => now(),
             ]);
         });
+
+        if (! $amendment) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Clinical note must be signed and locked before appending an amendment.',
+            ], 422);
+        }
 
         app(SecurityAuditService::class)->logSecurityEvent(
             actorType: 'user',
@@ -282,7 +338,7 @@ class ClinicalWorkspaceController extends Controller
                 'visit_id' => $patientVisit->id,
                 'patient_id' => $patientVisit->patient_id,
                 'branch_id' => $patientVisit->branch_id,
-                'clinical_note_id' => $note->id,
+                'clinical_note_id' => $amendment->clinical_note_id,
             ]
         );
 
@@ -369,10 +425,15 @@ class ClinicalWorkspaceController extends Controller
             abort(403, 'Cross-branch clinical access is prohibited.');
         }
 
+        $patientVisit->loadMissing('patient');
+        if ($patientVisit->patient && ($patientVisit->patient->isArchived() || $patientVisit->patient->isDeceased())) {
+            abort(422, 'PATIENT_RECORD_READ_ONLY: Cannot modify clinical records for an archived or deceased patient.');
+        }
+
         $actor = $request->user();
         $capabilityResolver = app(CapabilityResolver::class);
 
-        $tenantOperationsMode = $tenantContext->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'solo_practice';
+        $tenantOperationsMode = $tenantContext->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'team_based';
         $branchOperationsMode = $branchContext->getOperationsMode() ?? Branch::withoutGlobalScopes()->find($branchId)?->operations_mode ?? 'inherited';
         $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
         $isSoloPractice = ($effectiveMode === 'solo_practice');
@@ -467,16 +528,22 @@ class ClinicalWorkspaceController extends Controller
             abort(403, 'Cross-branch clinical access is prohibited.');
         }
 
+        $patientVisit->loadMissing('patient');
+        if ($patientVisit->patient && ($patientVisit->patient->isArchived() || $patientVisit->patient->isDeceased())) {
+            abort(422, 'PATIENT_RECORD_READ_ONLY: Cannot modify clinical records for an archived or deceased patient.');
+        }
+
         $actor = $request->user();
 
-        $tenantOperationsMode = TenantContext::current()?->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'solo_practice';
+        $tenantOperationsMode = TenantContext::current()?->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'team_based';
         $branchOperationsMode = $branchContext?->getOperationsMode() ?? Branch::withoutGlobalScopes()->find($branchId)?->operations_mode ?? 'inherited';
         $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
         $isSoloPractice = ($effectiveMode === 'solo_practice');
         $actorRole = TenantContext::current()?->getRole() ?: $actor->role;
         $isSoloPracticeAdmin = $isSoloPractice && in_array($actorRole, ['org_owner', 'admin', 'branch_admin'], true);
 
-        if (! $isSoloPracticeAdmin && (! $actor || ! $actor->isVerifiedDentist($tenantId))) {
+        $capabilityResolver = app(CapabilityResolver::class);
+        if (! $isSoloPracticeAdmin && (! $actor || ! $actor->isVerifiedDentist($tenantId) || ! $capabilityResolver->can($actor, 'clinical_records.write', TenantContext::current(), $branchContext))) {
             abort(403, 'Only a verified dentist can author, sign, or complete clinical encounters.');
         }
 

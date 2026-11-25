@@ -22,7 +22,7 @@ final class LedgerEditLogPresenter
      *     recorded_by: string
      * }
      */
-    public static function format(LedgerEditLog $log): array
+    public static function format(LedgerEditLog $log, bool $canReadClinical = true): array
     {
         $fieldChanged = (string) ($log->field_changed ?: 'updated');
         $action = match ($fieldChanged) {
@@ -34,8 +34,11 @@ final class LedgerEditLogPresenter
             default => strtoupper(str_replace('_', ' ', $fieldChanged)),
         };
 
-        $decodedNew = json_decode((string) $log->new_value, true);
-        $decodedOld = json_decode((string) $log->old_value, true);
+        $isFinancialField = in_array($fieldChanged, ['paid_amount', 'fee', 'discount_amount'], true);
+        $redactClinical = ! $canReadClinical && ! $isFinancialField;
+
+        $decodedNew = $redactClinical ? null : json_decode((string) $log->new_value, true);
+        $decodedOld = $redactClinical ? null : json_decode((string) $log->old_value, true);
 
         if ($fieldChanged === 'paid_amount') {
             $oldFormatted = number_format((float) $log->old_value, 2);
@@ -44,6 +47,8 @@ final class LedgerEditLogPresenter
             if ($log->edit_reason) {
                 $summary .= " ({$log->edit_reason})";
             }
+        } elseif ($redactClinical) {
+            $summary = ucfirst(str_replace('_', ' ', $fieldChanged)).' (Clinical details restricted)';
         } elseif ($fieldChanged === 'procedure_deleted' && is_array($decodedOld) && isset($decodedOld['finding'])) {
             $finding = (string) $decodedOld['finding'];
             $tooth = ! empty($decodedOld['tooth_number']) ? " (Tooth {$decodedOld['tooth_number']})" : '';
@@ -84,7 +89,7 @@ final class LedgerEditLogPresenter
             'action' => $action,
             'field_changed' => $fieldChanged,
             'change_summary' => $summary,
-            'edit_reason' => $log->edit_reason,
+            'edit_reason' => $redactClinical ? ($log->edit_reason ? '[REDACTED_CLINICAL_PHI]' : null) : $log->edit_reason,
             'recorded_by' => $recordedBy,
         ];
     }

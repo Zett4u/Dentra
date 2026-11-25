@@ -155,14 +155,7 @@ class PatientDirectoryController extends Controller
             abort(403, 'TENANT_CONTEXT_REQUIRED');
         }
 
-        $patientRecord = Patient::withoutGlobalScopes()
-            ->where('id', $patient)
-            ->first();
-
-        // Strict cross-tenant prevention: return 404 if not found or belongs to another tenant
-        if (! $patientRecord || (int) $patientRecord->tenant_id !== (int) $tenantContext->getTenantId()) {
-            abort(404, 'Patient record not found.');
-        }
+        $patientRecord = $this->findTenantPatient($patient, (int) $tenantContext->getTenantId());
 
         try {
             $profile = $this->profileService->getProfile($patientRecord, $user, $tenantContext, $branchContext);
@@ -171,9 +164,19 @@ class PatientDirectoryController extends Controller
         }
 
         if ($request->header('X-Inertia') || (! $request->wantsJson() && ! $request->isJson())) {
+            $canViewMedicalAlerts = $this->capabilityResolver->can($user, 'clinical_records.read_limited', $tenantContext, $branchContext, $patientRecord)
+                || $this->capabilityResolver->can($user, 'clinical_records.read', $tenantContext, $branchContext, $patientRecord);
+
             return Inertia::render('Patients/Workspace', [
                 'patient' => $profile,
                 'activeTab' => (string) $request->query('tab', 'overview'),
+                'permissions' => [
+                    'canViewPatients' => true,
+                    'canCreatePatient' => $this->capabilityResolver->can($user, 'patients.create', $tenantContext, $branchContext),
+                    'canEditPatient' => $this->capabilityResolver->can($user, 'patients.edit', $tenantContext, $branchContext, $patientRecord),
+                    'canViewMedicalAlerts' => $canViewMedicalAlerts,
+                    'canEditMedicalAlerts' => $this->capabilityResolver->can($user, 'clinical_records.write', $tenantContext, $branchContext, $patientRecord),
+                ],
             ]);
         }
 
@@ -250,10 +253,7 @@ class PatientDirectoryController extends Controller
             abort(403, 'TENANT_CONTEXT_REQUIRED');
         }
 
-        $patientRecord = Patient::withoutGlobalScopes()->where('id', $patient)->first();
-        if (! $patientRecord || (int) $patientRecord->tenant_id !== (int) $tenantContext->getTenantId()) {
-            abort(404, 'Patient record not found.');
-        }
+        $patientRecord = $this->findTenantPatient($patient, (int) $tenantContext->getTenantId(), true);
 
         $validated = $request->validate([
             'doctor_id' => ['required', 'integer', 'min:1'],
@@ -296,10 +296,7 @@ class PatientDirectoryController extends Controller
             abort(403, 'TENANT_CONTEXT_REQUIRED');
         }
 
-        $patientRecord = Patient::withoutGlobalScopes()->where('id', $patient)->first();
-        if (! $patientRecord || (int) $patientRecord->tenant_id !== (int) $tenantContext->getTenantId()) {
-            abort(404, 'Patient record not found.');
-        }
+        $patientRecord = $this->findTenantPatient($patient, (int) $tenantContext->getTenantId(), true);
 
         $validated = $request->validate([
             'doctor_id' => ['required', 'integer', 'min:1'],
@@ -342,10 +339,7 @@ class PatientDirectoryController extends Controller
             abort(403, 'TENANT_CONTEXT_REQUIRED');
         }
 
-        $patientRecord = Patient::withoutGlobalScopes()->where('id', $patient)->first();
-        if (! $patientRecord || (int) $patientRecord->tenant_id !== (int) $tenantContext->getTenantId()) {
-            abort(404, 'Patient record not found.');
-        }
+        $patientRecord = $this->findTenantPatient($patient, (int) $tenantContext->getTenantId(), true);
 
         $validated = $request->validate([
             'reason' => ['required', 'string', 'min:3', 'max:500'],
@@ -391,10 +385,7 @@ class PatientDirectoryController extends Controller
             abort(403, 'TENANT_CONTEXT_REQUIRED');
         }
 
-        $patientRecord = Patient::withoutGlobalScopes()->where('id', $patient)->first();
-        if (! $patientRecord || (int) $patientRecord->tenant_id !== (int) $tenantContext->getTenantId()) {
-            abort(404, 'Patient record not found.');
-        }
+        $patientRecord = $this->findTenantPatient($patient, (int) $tenantContext->getTenantId(), true);
 
         if (! $this->capabilityResolver->can($user, 'clinical_records.write', $tenantContext, $branchContext, $patientRecord)) {
             abort(403, 'CLINICAL_WRITE_REQUIRED: Only active verified doctors may update chairside medical alerts & allergies.');
@@ -455,10 +446,7 @@ class PatientDirectoryController extends Controller
             abort(403, 'TENANT_CONTEXT_REQUIRED');
         }
 
-        $patientRecord = Patient::withoutGlobalScopes()->where('id', $patient)->first();
-        if (! $patientRecord || (int) $patientRecord->tenant_id !== (int) $tenantContext->getTenantId()) {
-            abort(404, 'Patient record not found.');
-        }
+        $patientRecord = $this->findTenantPatient($patient, (int) $tenantContext->getTenantId(), true);
 
         if (! $this->capabilityResolver->can($user, 'clinical_records.write', $tenantContext, $branchContext, $patientRecord)) {
             abort(403, 'CLINICAL_WRITE_REQUIRED: Only verified clinical staff or doctors may record consultation notes.');
@@ -471,6 +459,7 @@ class PatientDirectoryController extends Controller
             'plan' => ['nullable', 'string'],
             'notes_raw' => ['nullable', 'string'],
             'visit_id' => ['nullable', 'integer'],
+            'activity_date' => ['nullable', 'date_format:Y-m-d'],
         ]);
 
         $tenantId = (int) $tenantContext->getTenantId();
@@ -481,6 +470,8 @@ class PatientDirectoryController extends Controller
 
         if ($visitId) {
             $noteQuery->where('visit_id', $visitId);
+        } else {
+            $noteQuery->whereNull('visit_id')->where('is_locked', false);
         }
 
         $note = $noteQuery->latest('id')->first();
@@ -508,6 +499,9 @@ class PatientDirectoryController extends Controller
         $note->assessment = $validated['assessment'] ?? $note->assessment ?? '';
         $note->plan = $validated['plan'] ?? $note->plan ?? '';
         $note->doctor_id = $user->id;
+        if (! empty($validated['activity_date'])) {
+            $note->created_at = \Carbon\CarbonImmutable::parse($validated['activity_date'], 'Asia/Manila')->setTimeFrom(now());
+        }
         $note->save();
 
         return response()->json([
@@ -524,6 +518,143 @@ class PatientDirectoryController extends Controller
                 'is_locked' => $note->is_locked,
             ],
         ]);
+    }
+
+    /**
+     * Create a standalone dated clinical activity (notes-only, files-only, ledger-only, or combined)
+     * without requiring an appointment or queue ticket and without mutating completed encounters.
+     */
+    public function createStandaloneActivity(Request $request, int|string $patient): JsonResponse
+    {
+        $user = $request->user();
+        $tenantContext = TenantContext::current();
+        $branchContext = BranchContext::current();
+
+        if (! $user || ! $tenantContext || $tenantContext->getUserId() === 0) {
+            abort(403, 'TENANT_CONTEXT_REQUIRED');
+        }
+
+        $tenantId = (int) $tenantContext->getTenantId();
+        $patientRecord = $this->findTenantPatient($patient, $tenantId, true);
+
+        if (! $this->capabilityResolver->can($user, 'clinical_records.write', $tenantContext, $branchContext, $patientRecord)) {
+            abort(403, 'CLINICAL_WRITE_REQUIRED: Only verified clinicians may create standalone clinical activities.');
+        }
+
+        if ($patientRecord->isArchived() || $patientRecord->isDeceased()) {
+            abort(422, 'PATIENT_RECORD_READ_ONLY: Cannot create clinical activities for an archived or deceased patient.');
+        }
+
+        $effectiveAccess = app(\App\Domains\Subscription\Contracts\EntitlementResolver::class)->resolveForTenant($tenantId);
+        if ($effectiveAccess->isReadOnly()) {
+            abort(403, 'READ_ONLY_MODE: Clinical writes are disabled while subscription is in read-only mode.');
+        }
+
+        $validated = $request->validate([
+            'activity_date' => ['nullable', 'date_format:Y-m-d'],
+            'chief_complaint' => ['nullable', 'string', 'max:255'],
+            'notes' => ['nullable', 'array'],
+            'notes.subjective' => ['nullable', 'string'],
+            'notes.objective' => ['nullable', 'string'],
+            'notes.assessment' => ['nullable', 'string'],
+            'notes.plan' => ['nullable', 'string'],
+            'rows' => ['nullable', 'array'],
+            'rows.*.ledger_date' => ['nullable', 'date_format:Y-m-d'],
+            'rows.*.tooth_number' => ['nullable', 'string', 'max:30'],
+            'rows.*.finding' => ['required_with:rows', 'string', 'max:500'],
+            'rows.*.remarks' => ['nullable', 'string', 'max:500'],
+            'rows.*.status' => ['nullable', 'string', 'in:planned,in_progress,completed,locked,pending,partial,scheduled,cancelled'],
+            'rows.*.fee' => ['nullable', 'numeric', 'min:0'],
+            'rows.*.discount_amount' => ['nullable', 'numeric', 'min:0'],
+            'rows.*.paid_amount' => ['nullable', 'numeric', 'min:0'],
+        ]);
+
+        $branchId = (int) ($branchContext?->getBranchId() ?: $patientRecord->primary_branch_id ?: 0);
+        $branch = \App\Models\Branch::withoutGlobalScopes()->where('tenant_id', $tenantId)->find($branchId);
+        $tz = $branch?->getTimezone() ?? 'Asia/Manila';
+        $activityDate = $validated['activity_date'] ?? \Carbon\CarbonImmutable::now($tz)->toDateString();
+        $startedAt = \Carbon\CarbonImmutable::parse($activityDate, $tz)->setTimeFrom(\Carbon\CarbonImmutable::now($tz));
+
+        $visit = \Illuminate\Support\Facades\DB::transaction(function () use (
+            $tenantId,
+            $branchId,
+            $patientRecord,
+            $user,
+            $validated,
+            $activityDate,
+            $startedAt
+        ) {
+            // Preserve patient's primary assigned doctor; record actual attending clinician in treating_doctor_id
+            $assignedDoctorId = $patientRecord->activeDoctorAssignment()->value('doctor_id') ?: $user->id;
+            $visit = \App\Models\PatientVisit::create([
+                'tenant_id' => $tenantId,
+                'branch_id' => $branchId,
+                'patient_id' => $patientRecord->id,
+                'doctor_id' => $assignedDoctorId,
+                'treating_doctor_id' => $user->id,
+                'appointment_id' => null,
+                'queue_ticket_id' => null,
+                'status' => 'open',
+                'visit_type' => 'consultation',
+                'started_at' => $startedAt,
+                'chief_complaint' => $validated['chief_complaint'] ?? 'Standalone clinical activity',
+            ]);
+
+            $notesInput = $validated['notes'] ?? null;
+            if ($notesInput && (
+                ! empty($notesInput['subjective']) ||
+                ! empty($notesInput['objective']) ||
+                ! empty($notesInput['assessment']) ||
+                ! empty($notesInput['plan'])
+            )) {
+                ClinicalNote::create([
+                    'tenant_id' => $tenantId,
+                    'branch_id' => $branchId,
+                    'visit_id' => $visit->id,
+                    'patient_id' => $patientRecord->id,
+                    'doctor_id' => $user->id,
+                    'subjective' => $notesInput['subjective'] ?? '',
+                    'objective' => $notesInput['objective'] ?? '',
+                    'assessment' => $notesInput['assessment'] ?? '',
+                    'plan' => $notesInput['plan'] ?? '',
+                    'is_locked' => false,
+                    'version' => 1,
+                ]);
+            }
+
+            foreach ($validated['rows'] ?? [] as $idx => $row) {
+                $fee = round((float) ($row['fee'] ?? 0), 2);
+                $disc = min($fee, max(0.0, round((float) ($row['discount_amount'] ?? 0), 2)));
+                $paid = round((float) ($row['paid_amount'] ?? 0), 2);
+
+                \App\Models\VisitTreatmentLedger::create([
+                    'tenant_id' => $tenantId,
+                    'branch_id' => $branchId,
+                    'visit_id' => $visit->id,
+                    'patient_id' => $patientRecord->id,
+                    'doctor_id' => $user->id,
+                    'ledger_date' => $row['ledger_date'] ?? $activityDate,
+                    'tooth_number' => $row['tooth_number'] ?? null,
+                    'finding' => $row['finding'],
+                    'remarks' => $row['remarks'] ?? null,
+                    'fee' => $fee,
+                    'discount_amount' => $disc,
+                    'paid_amount' => $paid,
+                    'status' => $row['status'] ?? 'pending',
+                    'sort_order' => $idx + 1,
+                ]);
+            }
+
+            return $visit;
+        });
+
+        return response()->json([
+            'success' => true,
+            'visit_id' => $visit->id,
+            'activity_date' => $activityDate,
+            'workspace_url' => route('app.clinical.encounters.show', ['visit' => $visit->id]),
+            'message' => 'Standalone clinical activity created.',
+        ], 201);
     }
 
     /**
@@ -727,5 +858,23 @@ class PatientDirectoryController extends Controller
             'Cache-Control' => 'no-store, no-cache, must-revalidate, private',
             'Pragma' => 'no-cache',
         ]);
+    }
+
+    private function findTenantPatient(int|string $patientId, int $tenantId, bool $requireActiveStatus = false): Patient
+    {
+        $patientRecord = Patient::withoutGlobalScopes()
+            ->whereNull('deleted_at')
+            ->where('id', $patientId)
+            ->first();
+
+        if (! $patientRecord || (int) $patientRecord->tenant_id !== $tenantId) {
+            abort(404, 'Patient record not found.');
+        }
+
+        if ($requireActiveStatus && ($patientRecord->isArchived() || $patientRecord->isDeceased())) {
+            abort(422, 'PATIENT_RECORD_READ_ONLY: Archived or deceased patient records cannot be modified.');
+        }
+
+        return $patientRecord;
     }
 }

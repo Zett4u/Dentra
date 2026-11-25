@@ -64,12 +64,18 @@ class UpdatePatientAction
             // 1. Pessimistic row-level lock for atomic precondition evaluation
             $lockedPatient = Patient::where('id', $patient->id)
                 ->where('tenant_id', $tenantId)
+                ->whereNull('deleted_at')
                 ->lockForUpdate()
                 ->firstOrFail();
 
+            if ($lockedPatient->isArchived() || $lockedPatient->isDeceased()) {
+                abort(422, 'PATIENT_RECORD_READ_ONLY: Archived or deceased patient demographics cannot be modified.');
+            }
+
             // 2. Concurrency Precondition Validation
-            if (! empty($data['updated_at'])) {
-                $expected = Carbon::parse((string) $data['updated_at'])->toIso8601String();
+            $concurrencyToken = ! empty($data['updated_at']) ? $data['updated_at'] : ($data['expected_updated_at'] ?? null);
+            if (! empty($concurrencyToken)) {
+                $expected = Carbon::parse((string) $concurrencyToken)->toIso8601String();
                 $actual = $lockedPatient->updated_at?->toIso8601String();
                 if ($actual !== null && $expected !== $actual) {
                     abort(409, 'CONCURRENCY_CONFLICT: This patient profile was modified by another staff member while you were editing. Please refresh to see the latest information before applying your changes.');

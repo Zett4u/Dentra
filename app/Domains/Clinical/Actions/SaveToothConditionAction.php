@@ -77,7 +77,7 @@ class SaveToothConditionAction
         // 2. Role & Credential Authorization (Verified Dentist strictly required in team mode; waived in Solo Practice mode)
         $tenantContext = TenantContext::current();
         $branchContext = BranchContext::current();
-        $tenantOperationsMode = $tenantContext?->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'solo_practice';
+        $tenantOperationsMode = $tenantContext?->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'team_based';
         $branchOperationsMode = $branchContext?->getOperationsMode() ?? ($branchId ? Branch::withoutGlobalScopes()->find((int) $branchId)?->operations_mode : null) ?? 'inherited';
         $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
         $isSoloPractice = ($effectiveMode === 'solo_practice');
@@ -97,15 +97,25 @@ class SaveToothConditionAction
             throw new NotFoundHttpException('Patient not found in this tenant.');
         }
 
-        // 4. If Visit provided, verify visit in Tenant
+        if ($patient->isArchived() || $patient->isDeceased()) {
+            abort(422, 'PATIENT_RECORD_READ_ONLY: Cannot chart tooth conditions on an archived or deceased patient.');
+        }
+
+        // 4. If Visit provided, verify visit in Tenant, Patient match, Branch isolation & open status
         $visit = null;
         if ($visitId) {
             $visit = PatientVisit::where('id', $visitId)
                 ->where('tenant_id', $tenantId)
                 ->first();
 
-            if (! $visit) {
-                throw new NotFoundHttpException('Encounter visit not found.');
+            if (! $visit || (int) $visit->patient_id !== (int) $patientId) {
+                throw new NotFoundHttpException('Encounter visit not found for this patient.');
+            }
+            if ($branchId && ! ($branchContext?->isOrgAdminBypass() ?? false) && (int) $visit->branch_id !== (int) $branchId) {
+                throw new AccessDeniedHttpException('Cross-branch clinical encounter access is forbidden.');
+            }
+            if ($visit->status === 'completed') {
+                abort(422, 'Cannot modify odontogram on a completed encounter.');
             }
             if (! $branchId) {
                 $branchId = $visit->branch_id;
@@ -132,10 +142,30 @@ class SaveToothConditionAction
             $treatmentStatus = 'existing';
         }
 
-        $surfaces = $payload['surfaces'] ?? 'whole';
-        if (is_array($surfaces)) {
-            $surfaces = empty($surfaces) ? 'whole' : implode(',', array_map('trim', $surfaces));
+        $rawSurfaces = $payload['surfaces'] ?? 'whole';
+        $surfaceTokensRaw = is_array($rawSurfaces)
+            ? $rawSurfaces
+            : explode(',', (string) $rawSurfaces);
+        $surfaceTokens = [];
+        foreach ($surfaceTokensRaw as $token) {
+            $trimmed = trim((string) $token);
+            if ($trimmed === '') {
+                continue;
+            }
+            $canonical = match (strtolower($trimmed)) {
+                'whole' => 'whole',
+                'm', 'mesial' => 'M',
+                'd', 'distal' => 'D',
+                'o', 'occlusal', 'i', 'incisal' => 'O',
+                'b', 'buccal', 'f', 'facial' => 'B',
+                'l', 'lingual', 'p', 'palatal' => 'L',
+                default => strtoupper($trimmed),
+            };
+            if (! in_array($canonical, $surfaceTokens, true)) {
+                $surfaceTokens[] = $canonical;
+            }
         }
+        $surfaces = empty($surfaceTokens) ? 'whole' : implode(',', $surfaceTokens);
 
         $severity = ! empty($payload['severity']) ? trim((string) $payload['severity']) : null;
         $notes = ! empty($payload['notes']) ? trim((string) $payload['notes']) : null;
@@ -173,6 +203,7 @@ class SaveToothConditionAction
                         ->where('patient_id', $patientId)
                         ->where('tooth_number', $tooth)
                         ->where('is_active', true)
+                        ->lockForUpdate()
                         ->update(['is_active' => false]);
 
                     PatientToothRecord::create([
@@ -206,6 +237,7 @@ class SaveToothConditionAction
                             ->where('patient_id', $patientId)
                             ->where('tooth_number', $tooth)
                             ->where('is_active', true)
+                            ->lockForUpdate()
                             ->update(['is_active' => false]);
                     }
 

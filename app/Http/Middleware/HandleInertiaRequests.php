@@ -144,11 +144,13 @@ class HandleInertiaRequests extends Middleware
                         $availableBranches = \App\Models\Branch::where('tenant_id', $tenantId)
                             ->where('status', 'active')
                             ->orderBy('id')
-                            ->get(['id', 'name', 'slug', 'status'])
+                            ->get(['id', 'name', 'slug', 'status', 'timezone', 'operations_mode'])
                             ->map(fn ($b) => [
                                 'id' => (int) $b->id,
                                 'name' => (string) $b->name,
                                 'slug' => (string) $b->slug,
+                                'timezone' => $b->timezone,
+                                'operations_mode' => $b->operations_mode ?? 'inherited',
                             ])
                             ->values()
                             ->all();
@@ -156,13 +158,15 @@ class HandleInertiaRequests extends Middleware
                         $availableBranches = $user->branchMemberships()
                             ->where('tenant_id', $tenantId)
                             ->where('status', 'active')
-                            ->with('branch:id,name,slug,status')
+                            ->with('branch:id,name,slug,status,timezone,operations_mode')
                             ->get()
                             ->filter(fn ($bm) => $bm->branch && $bm->branch->status === 'active')
                             ->map(fn ($bm) => [
                                 'id' => (int) $bm->branch->id,
                                 'name' => (string) $bm->branch->name,
                                 'slug' => (string) $bm->branch->slug,
+                                'timezone' => $bm->branch->timezone,
+                                'operations_mode' => $bm->branch->operations_mode ?? 'inherited',
                             ])
                             ->values()
                             ->all();
@@ -190,7 +194,8 @@ class HandleInertiaRequests extends Middleware
                         'name' => $fallbackBranch['name'],
                         'status' => 'active',
                         'role' => $tenantContext->getRole(),
-                        'timezone' => $tenantContext->getTimezone(),
+                        'timezone' => $fallbackBranch['timezone'] ?? $tenantContext->getTimezone(),
+                        'operations_mode' => $fallbackBranch['operations_mode'] ?? 'inherited',
                         'is_org_admin_bypass' => $tenantContext->isAdmin(),
                         'available_branches' => $availableBranches,
                     ];

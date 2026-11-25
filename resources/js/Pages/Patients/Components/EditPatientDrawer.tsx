@@ -132,11 +132,13 @@ export const EditPatientDrawer: React.FC<EditPatientDrawerProps> = ({
         };
 
         try {
+            const { status: _omitStatus, ...editablePayload } = formData;
             const res = await fetch(`/app/patients/${patient.id}`, {
                 method: 'PATCH',
                 headers,
                 body: JSON.stringify({
-                    ...formData,
+                    ...editablePayload,
+                    updated_at: patient.updated_at,
                     expected_updated_at: patient.updated_at,
                 }),
             });
@@ -162,10 +164,12 @@ export const EditPatientDrawer: React.FC<EditPatientDrawerProps> = ({
                     for (const [key, val] of Object.entries(parsed.data.errors)) {
                         formattedErrors[key] = Array.isArray(val) ? (val[0] ?? '') : String(val);
                     }
-                    if (parsed.data.candidate_hash) {
+                    const resolvedCandidateHash =
+                        parsed.data.candidate_hash || formattedErrors.duplicate_candidate_hash || '';
+                    if (resolvedCandidateHash) {
                         setFormData((prev) => ({
                             ...prev,
-                            duplicate_candidate_hash: parsed.data?.candidate_hash || '',
+                            duplicate_candidate_hash: resolvedCandidateHash,
                         }));
                     }
                     setErrors(formattedErrors);

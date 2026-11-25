@@ -751,4 +751,155 @@ class PatientEditingAndDuplicateTest extends TestCase
         $this->assertArrayNotHasKey('email_lookup_hmac', $array);
         $this->assertArrayNotHasKey('phone_lookup_hmac', $array);
     }
+
+    public function test_p1_empty_hash_duplicate_override_is_blocked_and_edit_override_emits_hash(): void
+    {
+        $existing = $this->createPatientFixture($this->tenantA, $this->branchA1, [
+            'phone' => '09175551234',
+        ]);
+        $second = $this->createPatientFixture($this->tenantA, $this->branchA1, [
+            'phone' => '09175559999',
+        ]);
+
+        // Empty duplicate_candidate_hash cannot bypass soft duplicate override on registration
+        $this->actingAs($this->staffA1)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
+            ->postJson('/app/patients', [
+                'first_name' => 'NoHash',
+                'last_name' => 'Override',
+                'dob' => '1991-02-03',
+                'gender' => 'female',
+                'phone' => '09175551234',
+                'override_duplicate' => true,
+                'duplicate_override_reason' => 'Attempting empty hash override',
+                'duplicate_candidate_hash' => '',
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['duplicate']);
+
+        // Edit detecting soft duplicate must return duplicate_candidate_hash so UI override succeeds
+        $editWarning = $this->actingAs($this->staffA1)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
+            ->patchJson("/app/patients/{$second->id}", [
+                'phone' => '09175551234',
+                'expected_updated_at' => $second->updated_at->toIso8601String(),
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['duplicate', 'duplicate_candidate_hash']);
+
+        $candidateHash = $editWarning->json('errors.duplicate_candidate_hash.0');
+        $this->assertNotEmpty($candidateHash);
+
+        // Stale expected_updated_at triggers 409 concurrency conflict
+        $this->actingAs($this->staffA1)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
+            ->patchJson("/app/patients/{$second->id}", [
+                'first_name' => 'StaleEdit',
+                'expected_updated_at' => now()->subHour()->toIso8601String(),
+            ])
+            ->assertStatus(409);
+
+        // Resubmitting with returned candidate hash completes edit override
+        $this->actingAs($this->staffA1)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
+            ->patchJson("/app/patients/{$second->id}", [
+                'phone' => '09175551234',
+                'expected_updated_at' => $second->updated_at->toIso8601String(),
+                'override_duplicate' => true,
+                'duplicate_override_reason' => 'Family household member shares contact',
+                'duplicate_candidate_hash' => $candidateHash,
+            ])
+            ->assertOk()
+            ->assertJsonPath('success', true);
+    }
+
+    public function test_p1_archived_and_soft_deleted_guards_and_clinical_document_delete_policy(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        $docProfile = \App\Models\DentistProfile::create([
+            'tenant_id' => $this->tenantA->id,
+            'user_id' => $this->doctorA1->id,
+            'license_number' => 'PRC-P1-900',
+            'status' => 'active',
+        ]);
+        $docProfile->verify($this->orgAdminA);
+
+        $patient = $this->createPatientFixture($this->tenantA, $this->branchA1);
+
+        // Verified doctor uploads a clinical xray
+        $xrayRes = $this->actingAs($this->doctorA1)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
+            ->post("/app/patients/{$patient->id}/documents", [
+                'file' => \Illuminate\Http\UploadedFile::fake()->create('panoramic.png', 50, 'image/png'),
+                'attachment_type' => 'xray',
+            ]);
+        $xrayRes->assertStatus(201);
+        $xrayId = $xrayRes->json('document.id');
+
+        // Receptionist with patients.edit (without clinical_records.write) cannot delete clinical xray
+        $this->actingAs($this->staffA1)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
+            ->deleteJson("/app/patients/{$patient->id}/documents/{$xrayId}")
+            ->assertForbidden();
+
+        // Verified doctor can delete clinical xray when uncompleted
+        $this->actingAs($this->doctorA1)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
+            ->deleteJson("/app/patients/{$patient->id}/documents/{$xrayId}")
+            ->assertOk();
+
+        $consentRes = $this->actingAs($this->staffA1)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
+            ->post("/app/patients/{$patient->id}/documents", [
+                'file' => \Illuminate\Http\UploadedFile::fake()->create('consent.pdf', 50, 'application/pdf'),
+                'attachment_type' => 'consent',
+            ]);
+        $consentRes->assertStatus(201);
+        $consentId = $consentRes->json('document.id');
+
+        // Archived patient blocks demographic, doctor assignment, and document mutations, while keeping historical reads
+        $patient->update(['status' => 'archived']);
+
+        $this->actingAs($this->staffA1)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
+            ->get("/app/patients/{$patient->id}/documents/{$consentId}")
+            ->assertOk();
+
+        $this->actingAs($this->staffA1)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
+            ->deleteJson("/app/patients/{$patient->id}/documents/{$consentId}")
+            ->assertStatus(422);
+
+        $this->actingAs($this->staffA1)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
+            ->patchJson("/app/patients/{$patient->id}", ['first_name' => 'ArchivedEdit'])
+            ->assertStatus(422);
+
+        $this->actingAs($this->staffA1)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
+            ->postJson("/app/patients/{$patient->id}/assign-doctor", ['doctor_id' => $this->doctorA1->id])
+            ->assertStatus(422);
+
+        // Soft-deleted patient returns 404 on show/update
+        $patient->deleted_at = now();
+        $patient->saveQuietly();
+
+        $this->actingAs($this->staffA1)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
+            ->getJson("/app/patients/{$patient->id}")
+            ->assertNotFound();
+    }
 }

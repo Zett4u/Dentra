@@ -374,7 +374,11 @@ export default function RegistryShell({
             }));
         }
 
-        // Fallback synthetic filtering
+        if (!shellMetadata?.isSyntheticShell) {
+            return [];
+        }
+
+        // Explicit synthetic UI demonstration fallback only when isSyntheticShell is true
         const q = searchQuery.trim().toLowerCase();
         if (!q) {
             return SYNTHETIC_PATIENTS.map((pt) => ({ ...pt, __type: 'synthetic' as const }));
@@ -742,11 +746,17 @@ export default function RegistryShell({
 
             if (!parsed.ok) {
                 if (parsed.data?.errors) {
-                    setEditErrors(
-                        Object.fromEntries(
-                            Object.entries(parsed.data.errors).map(([k, v]) => [k, Array.isArray(v) ? (v[0] ?? '') : String(v)])
-                        )
+                    const formatted = Object.fromEntries(
+                        Object.entries(parsed.data.errors).map(([k, v]) => [k, Array.isArray(v) ? (v[0] ?? '') : String(v)])
                     );
+                    setEditErrors(formatted);
+                    const candidateHash = formatted.duplicate_candidate_hash ?? '';
+                    if (candidateHash) {
+                        setEditFormData((prev) => ({
+                            ...prev,
+                            duplicate_candidate_hash: candidateHash,
+                        }));
+                    }
                 } else {
                     setEditConflictError(parsed.errorMessage || 'Failed to update patient demographic record.');
                 }
@@ -2103,26 +2113,26 @@ export default function RegistryShell({
                                             <h4 className="text-base font-extrabold text-[#122a50] truncate mb-0.5">
                                                 {selectedLiveProfile?.full_name_formatted ?? selectedSyntheticPatient?.fullNameFormatted}
                                             </h4>
-                                                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                                                    <span className="capitalize">
-                                                        <i className="bi bi-gender-ambiguous me-1" />
-                                                        {selectedLiveProfile?.gender ?? selectedSyntheticPatient?.sexAtBirth}
-                                                    </span>
-                                                    <span>&bull;</span>
-                                                    <span>
-                                                        <i className="bi bi-cake2 me-1" />
-                                                        {selectedLiveProfile?.age_years ?? selectedSyntheticPatient?.ageYears ?? 'N/A'} yrs old
-                                                    </span>
-                                                    {selectedLiveProfile && (
-                                                        <>
-                                                            <span>&bull;</span>
-                                                            <span>
-                                                                {selectedLiveProfile.visit_count ?? 0} visits
-                                                            </span>
-                                                        </>
-                                                    )}
-                                                </div>
+                                            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                                                <span className="capitalize">
+                                                    <i className="bi bi-gender-ambiguous me-1" />
+                                                    {selectedLiveProfile?.gender ?? selectedSyntheticPatient?.sexAtBirth}
+                                                </span>
+                                                <span>&bull;</span>
+                                                <span>
+                                                    <i className="bi bi-cake2 me-1" />
+                                                    {selectedLiveProfile?.age_years ?? selectedSyntheticPatient?.ageYears ?? 'N/A'} yrs old
+                                                </span>
+                                                {selectedLiveProfile && (
+                                                    <>
+                                                        <span>&bull;</span>
+                                                        <span>
+                                                            {selectedLiveProfile.visit_count ?? 0} visits
+                                                        </span>
+                                                    </>
+                                                )}
                                             </div>
+                                        </div>
 
                                         {selectedLiveProfile && (
                                             <div className="flex items-center gap-2 flex-wrap">

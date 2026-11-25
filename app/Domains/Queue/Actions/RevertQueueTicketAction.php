@@ -46,8 +46,8 @@ class RevertQueueTicketAction
                 throw new DomainException('Cannot revert a completed visit.');
             }
 
-            if (! in_array($lockedTicket->status, ['current', 'waiting'], true)) {
-                throw new DomainException("Cannot revert a ticket with status '{$lockedTicket->status}'.");
+            if ($lockedTicket->status !== 'current') {
+                throw new DomainException("Only an active 'current' consultation ticket can be reverted (current status: '{$lockedTicket->status}').");
             }
 
             // Handle unfinalized PatientVisit
@@ -118,19 +118,27 @@ class RevertQueueTicketAction
             DentistChairSession::where('tenant_id', $lockedTicket->tenant_id)
                 ->where('branch_id', $lockedTicket->branch_id)
                 ->where(function ($q) use ($lockedTicket) {
-                    $q->where('queue_ticket_id', $lockedTicket->id)
-                        ->orWhere('visit_id', $lockedTicket->visit_id);
+                    $q->where('queue_ticket_id', $lockedTicket->id);
+                    if ($lockedTicket->visit_id) {
+                        $q->orWhere('visit_id', $lockedTicket->visit_id);
+                    }
                 })
                 ->update([
                     'status' => 'available',
                     'released_at' => now(),
                     'queue_ticket_id' => null,
                     'visit_id' => null,
+                    'patient_id' => null,
                 ]);
+
+            // Restore original scheduled dentist (or unassign unassigned walk-in)
+            $restoredDentistId = $lockedTicket->scheduled_dentist_user_id
+                ?: ($lockedTicket->is_walk_in ? null : $lockedTicket->dentist_user_id);
 
             // Revert ticket state to waiting
             $lockedTicket->update([
                 'status' => 'waiting',
+                'dentist_user_id' => $restoredDentistId,
                 'started_at' => null,
                 'visit_id' => null,
                 'revision' => (int) $lockedTicket->revision + 1,

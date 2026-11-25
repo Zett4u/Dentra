@@ -208,12 +208,12 @@ class RegisterWalkInArrivalAction
                 ], 409));
             }
 
-            // Existing appointment correlation: If patient already has a scheduled appointment today, link it
+            // Existing appointment correlation: If patient already has an open/in-flight scheduled appointment today, link it
             $existingAppt = Appointment::where('tenant_id', $tenantId)
                 ->where('branch_id', $branchId)
                 ->where('patient_id', $patientId)
                 ->where('appointment_day', $arrivalDay)
-                ->active()
+                ->openOrInFlight()
                 ->lockForUpdate()
                 ->first();
 

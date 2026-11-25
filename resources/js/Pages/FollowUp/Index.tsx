@@ -48,6 +48,7 @@ interface AppointmentFollowUpRow {
   time_label: string;
   status: string;
   revision: number;
+  purpose?: string | null;
   notes: string | null;
   outstanding_balance: number;
   invoice_balance?: number;
@@ -1047,11 +1048,11 @@ export default function FollowUpCenterIndex({
           'X-CSRF-TOKEN': getCsrfToken(),
         },
         body: JSON.stringify({
-          scheduling_type: 'fixed_one_hour',
+          scheduling_type: rescheduleRow.scheduling_type === 'open_time' ? 'open_time' : 'fixed_one_hour',
           appointment_day: rescheduleDate,
-          selected_slot: rescheduleStart,
+          ...(rescheduleRow.scheduling_type === 'open_time' ? {} : { selected_slot: rescheduleStart }),
           expected_revision: rescheduleRow.revision,
-          purpose: 'Rescheduled from Follow-Up Center',
+          purpose: rescheduleRow.purpose || 'Rescheduled from Follow-Up Center',
           notes: 'Rescheduled from Follow-Up Center',
         }),
       });

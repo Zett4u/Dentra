@@ -25,6 +25,7 @@ use App\Models\Patient;
 use App\Models\PatientVisit;
 use App\Models\ProcedureTemplate;
 use App\Models\QueueTicket;
+use App\Models\Tenant;
 use App\Models\User;
 use App\Models\VisitTreatmentLedger;
 use App\Models\WalkInIntake;
@@ -863,7 +864,7 @@ class AppointmentCalendarController extends Controller
         ClinicalPlanGate::assertAllowed($effectiveAccess, true);
 
         $actorRole = $tenantContext->getRole() ?: $user->role;
-        $tenantOperationsMode = $tenantContext->getOperationsMode() ?? \App\Models\Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'solo_practice';
+        $tenantOperationsMode = $tenantContext->getOperationsMode() ?? \App\Models\Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'team_based';
         $branchOperationsMode = $branchContext->getOperationsMode() ?? Branch::withoutGlobalScopes()->find($branchId)?->operations_mode ?? 'inherited';
         $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
         $isSoloPractice = ($effectiveMode === 'solo_practice');
@@ -942,6 +943,8 @@ class AppointmentCalendarController extends Controller
                     ->orderByDesc('id')
                     ->first();
 
+                $preCallStatus = (string) $lockedAppt->status;
+
                 if (! $existingOpenVisit) {
                     $ticket = QueueTicket::where('tenant_id', $tenantId)
                         ->where('branch_id', $branchId)
@@ -973,7 +976,9 @@ class AppointmentCalendarController extends Controller
                             ->first();
                     }
 
-                    if (! $existingOpenVisit) {
+                    $preCallStatus = (string) $lockedAppt->status;
+
+                if (! $existingOpenVisit) {
                         if ($ticket->status === 'current' && (int) $ticket->appointment_id !== (int) $lockedAppt->id) {
                             throw new \DomainException('Patient currently has another active in-chair queue session.');
                         }
@@ -1002,15 +1007,18 @@ class AppointmentCalendarController extends Controller
                         'status' => 'seated',
                         'revision' => $newRevision,
                     ]);
+                }
 
+                if ($preCallStatus !== 'seated' && ! AppointmentStatusHistory::where('appointment_id', $lockedAppt->id)->where('to_status', 'seated')->where('reason_code', 'VISIT_STARTED')->exists()) {
+                    $historyRevision = (int) $lockedAppt->revision;
                     AppointmentStatusHistory::create([
                         'tenant_id' => $tenantId,
                         'branch_id' => $branchId,
                         'appointment_id' => $lockedAppt->id,
-                        'from_status' => $fromStatus,
+                        'from_status' => $fromStatus !== 'seated' ? $fromStatus : $preCallStatus,
                         'to_status' => 'seated',
                         'actor_user_id' => $user->id,
-                        'revision' => $newRevision,
+                        'revision' => $historyRevision,
                         'reason_code' => 'VISIT_STARTED',
                         'notes' => 'Doctor initiated clinical encounter #'.$existingOpenVisit->id.' directly from calendar.',
                         'created_at' => now(),
@@ -1028,9 +1036,9 @@ class AppointmentCalendarController extends Controller
                             'visit_id' => $existingOpenVisit->id,
                             'tenant_id' => $tenantId,
                             'branch_id' => $branchId,
-                            'from_status' => $fromStatus,
+                            'from_status' => $fromStatus !== 'seated' ? $fromStatus : $preCallStatus,
                             'to_status' => 'seated',
-                            'revision' => $newRevision,
+                            'revision' => $historyRevision,
                         ]
                     );
 
@@ -1039,7 +1047,7 @@ class AppointmentCalendarController extends Controller
                         branchId: $branchId,
                         changeType: CalendarChangePublisher::QUEUE_TICKET_CALLED,
                         appointmentId: (int) $lockedAppt->id,
-                        revision: $newRevision,
+                        revision: $historyRevision,
                         changeDate: $lockedAppt->appointment_day instanceof \DateTimeInterface
                             ? $lockedAppt->appointment_day->format('Y-m-d')
                             : (string) $lockedAppt->appointment_day,

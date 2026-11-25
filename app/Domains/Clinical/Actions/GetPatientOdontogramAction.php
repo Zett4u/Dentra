@@ -160,16 +160,14 @@ class GetPatientOdontogramAction
             if ($rec->surface && $rec->surface !== 'whole') {
                 $surfaceList = array_filter(explode(',', $rec->surface));
                 foreach ($surfaceList as $s) {
-                    $sTrimmed = strtoupper(trim($s));
-                    if ($sTrimmed === 'I') {
-                        $sTrimmed = 'O';
-                    }
-                    if ($sTrimmed === 'F') {
-                        $sTrimmed = 'B';
-                    }
-                    if ($sTrimmed === 'P') {
-                        $sTrimmed = 'L';
-                    }
+                    $sTrimmed = match (strtoupper(trim($s))) {
+                        'MESIAL' => 'M',
+                        'DISTAL' => 'D',
+                        'OCCLUSAL', 'INCISAL', 'I' => 'O',
+                        'BUCCAL', 'FACIAL', 'F' => 'B',
+                        'LINGUAL', 'PALATAL', 'P' => 'L',
+                        default => strtoupper(trim($s)),
+                    };
                     if (! in_array($sTrimmed, $teeth[$toothKey]['surfaces'], true)) {
                         $teeth[$toothKey]['surfaces'][] = $sTrimmed;
                     }

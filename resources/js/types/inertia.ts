@@ -371,6 +371,7 @@ export interface PatientProfileIndexCardRow {
     net_fee: number;
     paid_amount: number;
     balance: number;
+    status?: string;
     doctor_name: string;
     provenance: string;
 }
@@ -503,10 +504,13 @@ export interface PatientProfileRecord {
     visit_count?: number;
     last_visit_at?: string | null;
     latest_visit_id?: number | null;
+    active_visit_id?: number | null;
     appointments?: PatientProfileAppointment[];
     encounters?: PatientProfileEncounter[];
     odontogram_summary?: PatientProfileToothSummary[];
     index_card?: PatientProfileIndexCardRow[];
+    ledger_edit_logs?: any[];
+    edit_logs?: any[];
     index_card_totals?: {
         fee: number;
         discount: number;

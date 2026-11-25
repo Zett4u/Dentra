@@ -390,4 +390,66 @@ class ClinicalWorkspaceTest extends TestCase
         $response->assertStatus(422)
             ->assertJsonValidationErrors(['amendment_text', 'reason']);
     }
+
+    public function test_p2_completed_encounter_amendment_initializes_note_and_ledger_status_downgrade_requires_reason(): void
+    {
+        // Complete visit directly without prior ClinicalNote row
+        $this->visitA->update(['status' => 'completed', 'completed_at' => now()]);
+
+        $amendRes = $this->actingAs($this->dentistA)
+            ->postJson("/app/clinical/encounters/{$this->visitA->id}/amendments", [
+                'amendment_text' => 'Post-completion radiographic review note.',
+                'reason' => 'Late imaging addendum',
+            ]);
+        $amendRes->assertOk()
+            ->assertJsonPath('success', true);
+
+        $this->assertDatabaseHas('clinical_notes', [
+            'tenant_id' => $this->tenantA->id,
+            'visit_id' => $this->visitA->id,
+            'is_locked' => true,
+        ]);
+
+        // Ledger completed row status downgrade without explicit edit_reason is blocked with 422
+        $openVisit = PatientVisit::create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA->id,
+            'patient_id' => $this->patientA->id,
+            'doctor_id' => $this->dentistA->id,
+            'treating_doctor_id' => $this->dentistA->id,
+            'status' => 'open',
+            'started_at' => now(),
+        ]);
+
+        $row = \App\Models\VisitTreatmentLedger::create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA->id,
+            'visit_id' => $openVisit->id,
+            'patient_id' => $this->patientA->id,
+            'doctor_id' => $this->dentistA->id,
+            'ledger_date' => now()->toDateString(),
+            'tooth_number' => '16',
+            'finding' => 'Composite Fill',
+            'fee' => 1500.00,
+            'discount_amount' => 0.00,
+            'paid_amount' => 0.00,
+            'status' => 'completed',
+            'is_deleted' => false,
+        ]);
+
+        $this->actingAs($this->dentistA)
+            ->postJson("/app/clinical/encounters/{$openVisit->id}/ledger", [
+                'rows' => [[
+                    'id' => $row->id,
+                    'ledger_date' => now()->toDateString(),
+                    'tooth_number' => '16',
+                    'finding' => 'Composite Fill',
+                    'fee' => 1500.00,
+                    'discount_amount' => 0.00,
+                    'paid_amount' => 0.00,
+                    'status' => 'in_progress',
+                ]],
+            ])
+            ->assertStatus(422);
+    }
 }

@@ -56,6 +56,19 @@ class CallQueuePatientAction
             $timezone = $branch?->getTimezone() ?? 'Asia/Manila';
             $today = CarbonImmutable::now($timezone)->toDateString();
 
+            // Prevent calling a patient who already has an active 'current' ticket on another dentist's chair
+            $otherCurrentPatientTicket = QueueTicket::where('tenant_id', $ticket->tenant_id)
+                ->where('branch_id', $ticket->branch_id)
+                ->where('patient_id', $ticket->patient_id)
+                ->where('status', 'current')
+                ->where('id', '!=', $ticket->id)
+                ->lockForUpdate()
+                ->first();
+
+            if ($otherCurrentPatientTicket) {
+                throw new DomainException("Patient is already seated in an active consultation (Ticket {$otherCurrentPatientTicket->queue_code}).");
+            }
+
             // 2. Conclude any open/stale 'current' tickets for this doctor regardless of queue_date
             $previousCurrentTickets = QueueTicket::where('tenant_id', $ticket->tenant_id)
                 ->where('branch_id', $ticket->branch_id)
@@ -75,16 +88,38 @@ class CallQueuePatientAction
                     PatientVisit::withoutGlobalScopes()
                         ->where('tenant_id', $previousCurrent->tenant_id)
                         ->where('id', $previousCurrent->visit_id)
+                        ->where('status', 'open')
                         ->update([
                             'status' => 'completed',
                             'completed_at' => now(),
                         ]);
                 }
 
+                if ($previousCurrent->appointment_id) {
+                    $prevAppt = \App\Models\Appointment::withoutGlobalScopes()
+                        ->where('tenant_id', $previousCurrent->tenant_id)
+                        ->where('id', $previousCurrent->appointment_id)
+                        ->lockForUpdate()
+                        ->first();
+                    if ($prevAppt && ! in_array($prevAppt->status, ['completed', 'cancelled', 'no_show'], true)) {
+                        $prevAppt->update([
+                            'status' => 'completed',
+                            'revision' => (int) $prevAppt->revision + 1,
+                        ]);
+                    }
+                }
+
+                if ($previousCurrent->walk_in_intake_id) {
+                    \App\Models\WalkInIntake::where('tenant_id', $previousCurrent->tenant_id)
+                        ->where('id', $previousCurrent->walk_in_intake_id)
+                        ->whereIn('intake_status', ['pending_intake', 'queued'])
+                        ->update(['intake_status' => 'completed']);
+                }
+
                 $this->calendarChangePublisher->record(
                     tenantId: $previousCurrent->tenant_id,
                     branchId: $previousCurrent->branch_id,
-                    changeType: CalendarChangePublisher::QUEUE_TICKET_CALLED,
+                    changeType: CalendarChangePublisher::QUEUE_TICKET_COMPLETED,
                     appointmentId: $previousCurrent->appointment_id,
                     revision: $previousCurrent->revision,
                     changeDate: $today,
@@ -150,6 +185,20 @@ class CallQueuePatientAction
             $ticket->visit_id = $visit->id;
             $ticket->revision += 1;
             $ticket->save();
+
+            if ($ticket->appointment_id) {
+                $calledAppt = \App\Models\Appointment::withoutGlobalScopes()
+                    ->where('tenant_id', $ticket->tenant_id)
+                    ->where('id', $ticket->appointment_id)
+                    ->lockForUpdate()
+                    ->first();
+                if ($calledAppt && ! in_array($calledAppt->status, ['seated', 'completed', 'cancelled', 'no_show'], true)) {
+                    $calledAppt->update([
+                        'status' => 'seated',
+                        'revision' => (int) $calledAppt->revision + 1,
+                    ]);
+                }
+            }
 
             // 5. Update Dentist Chair Session
             DentistChairSession::updateOrCreate(
@@ -233,21 +282,21 @@ class CallQueuePatientAction
     {
         $tenant = Tenant::withoutGlobalScopes()->find($tenantId);
         $branch = Branch::withoutGlobalScopes()->find($branchId);
-        $effectiveMode = ($branch?->operations_mode && $branch->operations_mode !== 'inherited') ? $branch->operations_mode : ($tenant?->operations_mode ?? 'solo_practice');
+        $effectiveMode = ($branch?->operations_mode && $branch->operations_mode !== 'inherited') ? $branch->operations_mode : ($tenant?->operations_mode ?? 'team_based');
         $isSoloPractice = ($effectiveMode === 'solo_practice');
 
-        if ($isSoloPractice) {
-            return DentistProfile::ensureSoloPracticeProfile($tenantId, $dentistUserId, $branchId);
-        }
-
-        $hasTenantMembership = TenantMembership::withoutGlobalScopes()
+        $tenantMembershipRole = strtolower((string) TenantMembership::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->where('user_id', $dentistUserId)
             ->where('status', 'active')
-            ->exists();
+            ->value('role'));
 
-        if (! $hasTenantMembership) {
+        if ($tenantMembershipRole === '') {
             throw new DomainException('Practitioner does not hold active membership in this clinic.');
+        }
+
+        if (! in_array($tenantMembershipRole, ['org_owner', 'admin', 'branch_admin', 'doctor'], true)) {
+            throw new DomainException('Non-practitioner staff cannot manage chair consultations.');
         }
 
         $tenantTracksBranches = BranchMembership::withoutGlobalScopes()
@@ -265,6 +314,10 @@ class CallQueuePatientAction
             if (! $hasBranchMembership) {
                 throw new DomainException('Practitioner does not hold active membership in this branch.');
             }
+        }
+
+        if ($isSoloPractice) {
+            return DentistProfile::ensureSoloPracticeProfile($tenantId, $dentistUserId, $branchId);
         }
 
         $profile = DentistProfile::withoutGlobalScopes()

@@ -7,9 +7,12 @@ use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Models\Appointment;
 use App\Models\AppointmentStatusHistory;
 use App\Models\DentistChairSession;
+use App\Models\Invoice;
 use App\Models\PatientVisit;
 use App\Models\QueueTicket;
 use App\Models\User;
+use App\Models\VisitTreatmentLedger;
+use App\Models\WalkInIntake;
 use DomainException;
 use Illuminate\Support\Facades\DB;
 
@@ -44,15 +47,44 @@ class MarkQueueNoShowAction
                 throw new DomainException('Cannot mark a completed visit as no-show.');
             }
 
-            // Cancel any open visit
+            if ($lockedTicket->status === 'cancelled') {
+                throw new DomainException('Cannot mark an already cancelled queue ticket as no-show.');
+            }
+
+            // Guard against no-showing a visit with active invoices or signed treatments
             if ($lockedTicket->visit_id) {
-                PatientVisit::where('tenant_id', $lockedTicket->tenant_id)
+                $visit = PatientVisit::where('tenant_id', $lockedTicket->tenant_id)
                     ->where('id', $lockedTicket->visit_id)
-                    ->where('status', 'open')
-                    ->update([
-                        'status' => 'cancelled',
-                        'notes' => trim(($lockedTicket->visit?->notes ?? '').' [Encounter cancelled: Patient marked no-show]'),
-                    ]);
+                    ->lockForUpdate()
+                    ->first();
+
+                if ($visit) {
+                    if ($visit->status === 'completed') {
+                        throw new DomainException('Cannot mark a completed visit as no-show.');
+                    }
+
+                    $hasInvoices = Invoice::where('tenant_id', $lockedTicket->tenant_id)
+                        ->where('visit_id', $visit->id)
+                        ->whereNotIn('invoice_status', ['void', 'voided'])
+                        ->exists();
+
+                    $hasProcedures = VisitTreatmentLedger::where('tenant_id', $lockedTicket->tenant_id)
+                        ->where('visit_id', $visit->id)
+                        ->where('is_deleted', false)
+                        ->whereNotNull('signed_by_user_id')
+                        ->exists();
+
+                    if ($hasInvoices || $hasProcedures) {
+                        throw new DomainException('Cannot mark a visit with finalized invoices or signed clinical procedures as no-show.');
+                    }
+
+                    if ($visit->status === 'open') {
+                        $visit->update([
+                            'status' => 'cancelled',
+                            'notes' => trim(($visit->notes ?? '').' [Encounter cancelled: Patient marked no-show]'),
+                        ]);
+                    }
+                }
             }
 
             // Update linked appointment to no-show
@@ -62,7 +94,8 @@ class MarkQueueNoShowAction
                     ->lockForUpdate()
                     ->first();
 
-                if ($appointment && ! in_array($appointment->status, ['completed', 'cancelled'], true)) {
+                if ($appointment && ! in_array($appointment->status, ['completed', 'cancelled', 'no_show'], true)) {
+                    $fromStatus = (string) $appointment->status;
                     $newRevision = (int) $appointment->revision + 1;
                     $appointment->update([
                         'status' => 'no_show',
@@ -73,7 +106,7 @@ class MarkQueueNoShowAction
                         'tenant_id' => $lockedTicket->tenant_id,
                         'branch_id' => $lockedTicket->branch_id,
                         'appointment_id' => $appointment->id,
-                        'from_status' => $appointment->status,
+                        'from_status' => $fromStatus,
                         'to_status' => 'no_show',
                         'actor_user_id' => $actor->id,
                         'revision' => $newRevision,
@@ -88,15 +121,25 @@ class MarkQueueNoShowAction
             DentistChairSession::where('tenant_id', $lockedTicket->tenant_id)
                 ->where('branch_id', $lockedTicket->branch_id)
                 ->where(function ($q) use ($lockedTicket) {
-                    $q->where('queue_ticket_id', $lockedTicket->id)
-                        ->orWhere('visit_id', $lockedTicket->visit_id);
+                    $q->where('queue_ticket_id', $lockedTicket->id);
+                    if ($lockedTicket->visit_id) {
+                        $q->orWhere('visit_id', $lockedTicket->visit_id);
+                    }
                 })
                 ->update([
                     'status' => 'available',
                     'released_at' => now(),
                     'queue_ticket_id' => null,
                     'visit_id' => null,
+                    'patient_id' => null,
                 ]);
+
+            if ($lockedTicket->walk_in_intake_id) {
+                WalkInIntake::where('tenant_id', $lockedTicket->tenant_id)
+                    ->where('id', $lockedTicket->walk_in_intake_id)
+                    ->whereIn('intake_status', ['pending_intake', 'queued'])
+                    ->update(['intake_status' => 'cancelled']);
+            }
 
             // Update ticket to cancelled / no_show
             $lockedTicket->update([

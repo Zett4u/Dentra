@@ -44,6 +44,7 @@ class RescheduleAppointmentRequest extends FormRequest
             'purpose' => ['nullable', 'string', 'max:255'],
             'selected_slot' => ['nullable', 'string', 'max:10'],
             'notes' => ['nullable', 'string', 'max:1000'],
+            'requires_confirmation' => ['nullable', 'boolean'],
         ];
     }
 }

@@ -980,7 +980,7 @@ class FrontendFoundationController extends Controller
         }
 
         $validated = $request->validate([
-            'trigger_keyword' => 'required|string|max:60',
+            'trigger_keyword' => 'required|string|max:50',
             'finding_text' => 'required|string|max:255',
             'default_fee' => 'required|numeric|min:0',
             'clinical_summary' => 'nullable|string|max:500',
@@ -2027,7 +2027,7 @@ class FrontendFoundationController extends Controller
             'last_name' => 'nullable|string|max:120',
             'email' => 'nullable|string|email|max:255',
             'phone' => 'nullable|string|max:40',
-            'workforce_code' => 'nullable|string|max:64',
+            'workforce_code' => 'nullable|string|max:40',
             'role' => 'nullable|string|in:org_owner,admin,branch_admin,doctor,staff',
             'staff_category' => 'nullable|string|in:clinic_owner,clinic_manager,dentist,receptionist,dental_assistant,administrative_staff',
             'primary_branch_id' => 'nullable|integer',
@@ -2819,7 +2819,7 @@ class FrontendFoundationController extends Controller
                 'sun_end' => $validated['sun_end'],
                 'lunch_start' => $validated['lunch_start'] ?? '12:00',
                 'lunch_end' => $validated['lunch_end'] ?? '13:00',
-                'slot_duration_minutes' => (int) ($validated['slot_duration_minutes'] ?? 30),
+                'slot_duration_minutes' => (int) ($validated['slot_duration_minutes'] ?? 60),
                 'appointment_buffer_minutes' => (int) ($validated['appointment_buffer_minutes'] ?? 0),
                 'max_patients_per_day' => (int) ($validated['max_patients_per_day'] ?? 16),
             ]

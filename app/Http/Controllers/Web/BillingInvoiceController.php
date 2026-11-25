@@ -14,6 +14,7 @@ use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Http\Controllers\Controller;
 use App\Models\Branch;
 use App\Models\Invoice;
+use App\Models\InvoiceItem;
 use App\Models\LedgerEditLog;
 use App\Models\PackagePayment;
 use App\Models\PatientBranchAssignment;
@@ -102,10 +103,7 @@ class BillingInvoiceController extends Controller
         }
 
         if ($sourceFilter === 'clinical') {
-            $invoicesQuery->where(function ($q) {
-                $q->whereNotNull('visit_id')
-                    ->orWhereHas('items', fn ($iq) => $iq->where('source_type', '!=', 'package'));
-            });
+            $invoicesQuery->whereHas('items', fn ($iq) => $iq->where('source_type', 'service'));
         } elseif ($sourceFilter === 'package') {
             $invoicesQuery->whereHas('items', fn ($iq) => $iq->where('source_type', 'package'));
         }
@@ -508,7 +506,7 @@ class BillingInvoiceController extends Controller
                 'reference_number' => $request->input('reference_number'),
                 'reason' => $request->input('reason', 'Front Desk POS Settlement'),
                 'notes' => $request->input('notes'),
-                'idempotency_key' => $request->input('idempotency_key') ?? $request->header('Idempotency-Key'),
+                'idempotency_key' => $request->input('idempotency_key') ?? $request->header('Idempotency-Key') ?? $request->header('X-Idempotency-Key'),
             ]);
         } catch (DomainException $e) {
             return response()->json([
@@ -531,6 +529,41 @@ class BillingInvoiceController extends Controller
             }
         }
 
+        $updatedInvoice = $result['invoice']->load(['items', 'patient']);
+        $paymentRecord = $result['payment'];
+
+        $serviceAllocations = [[
+            'invoice_id' => (int) $updatedInvoice->id,
+            'invoice_number' => $updatedInvoice->invoice_number,
+            'procedure_name' => 'Invoice #' . $updatedInvoice->invoice_number . ' Payment',
+            'tooth_number' => null,
+            'net_fee' => round((float) $updatedInvoice->total_amount, 2),
+            'paid_amount' => round((float) $paymentRecord->amount, 2),
+            'remaining_balance' => round((float) $updatedInvoice->balance_due, 2),
+        ]];
+
+        $receipt = app(\App\Domains\Billing\Services\PaymentReceiptPayloadBuilder::class)->build(
+            $serviceAllocations,
+            [],
+            [
+                'receipt_number' => $paymentRecord->payment_number ?: $updatedInvoice->invoice_number,
+                'payment_number' => $paymentRecord->payment_number,
+                'invoice_id' => (int) $updatedInvoice->id,
+                'visit_id' => $updatedInvoice->visit_id ? (int) $updatedInvoice->visit_id : null,
+                'patient_id' => (int) $updatedInvoice->patient_id,
+                'patient_name' => $updatedInvoice->patient ? trim("{$updatedInvoice->patient->first_name} {$updatedInvoice->patient->last_name}") : 'Patient',
+                'patient_email' => $updatedInvoice->patient?->email,
+                'doctor_name' => $user->name ?? 'Authorized Clinic Representative',
+                'payment_method' => $paymentRecord->payment_method,
+                'reference_number' => $paymentRecord->reference_number,
+                'total_billed' => round((float) $updatedInvoice->total_amount, 2),
+                'remaining_service_balance' => round((float) $updatedInvoice->balance_due, 2),
+                'remaining_package_balance' => 0.0,
+                'balance_due' => round((float) $updatedInvoice->balance_due, 2),
+                'payment_status' => $updatedInvoice->balance_due <= 0.001 ? 'PAID IN FULL' : 'PARTIALLY PAID',
+            ]
+        );
+
         return response()->json([
             'success' => true,
             'invoice' => $this->transformInvoice($result['invoice']),
@@ -544,6 +577,8 @@ class BillingInvoiceController extends Controller
                 'recorded_at' => \App\Support\ClinicTimezone::toIso8601($result['payment']->recorded_at),
                 'email_delivery_status' => $emailDeliveryStatus,
             ],
+            'show_receipt' => true,
+            'receipt' => $receipt,
             'message' => 'Payment of ₱'.number_format((float) $result['payment']->amount, 2).' recorded successfully.',
         ]);
     }
@@ -634,33 +669,66 @@ class BillingInvoiceController extends Controller
                 'notes' => trim(($lockedInvoice->notes ? $lockedInvoice->notes."\n" : '')."[VOIDED by {$user->name}: {$validated['reason']}]"),
             ]);
 
-            // BE-DB-P0-03: Reset visit treatment ledger paid amounts when refunding/voiding a paid visit invoice
-            // so re-generating an invoice via CreateInvoiceFromVisitAction cannot fabricate a phantom paid invoice.
+            // BE-DB-P0-03: Reset visit treatment ledger paid amounts when refunding/voiding a paid clinical visit invoice
+            // (never reset clinical ledger rows when voiding a package-only installment invoice that carries a visit_id).
             if ($lockedInvoice->visit_id && ($actionType === 'refund' || $refundAmount > 0)) {
-                $paidLedgers = VisitTreatmentLedger::where('tenant_id', $tenantId)
+                $hasServiceItems = \App\Models\InvoiceItem::where('tenant_id', $tenantId)
+                    ->where('invoice_id', $lockedInvoice->id)
+                    ->where('source_type', 'service')
+                    ->exists();
+                $hasPackageItems = \App\Models\InvoiceItem::where('tenant_id', $tenantId)
+                    ->where('invoice_id', $lockedInvoice->id)
+                    ->where('source_type', 'package')
+                    ->exists();
+                $isPackageOnlyInvoice = $hasPackageItems && ! $hasServiceItems;
+
+                $otherActiveClinicalInvoiceExists = Invoice::where('tenant_id', $tenantId)
                     ->where('visit_id', $lockedInvoice->visit_id)
-                    ->where('is_deleted', false)
-                    ->where('paid_amount', '>', 0)
-                    ->lockForUpdate()
-                    ->get();
+                    ->where('id', '!=', $lockedInvoice->id)
+                    ->whereNotIn('invoice_status', ['void', 'voided'])
+                    ->where(function ($q) use ($tenantId) {
+                        $q->whereHas('items', fn ($iq) => $iq->withoutGlobalScopes()->where('tenant_id', $tenantId)->where('source_type', 'service'))
+                            ->orWhereDoesntHave('items');
+                    })
+                    ->exists();
 
-                foreach ($paidLedgers as $ledger) {
-                    $oldPaid = number_format((float) $ledger->paid_amount, 2, '.', '');
-                    $ledger->update(['paid_amount' => 0.00]);
+                if (! $isPackageOnlyInvoice && ! $otherActiveClinicalInvoiceExists) {
+                    $paidLedgers = VisitTreatmentLedger::where('tenant_id', $tenantId)
+                        ->where('visit_id', $lockedInvoice->visit_id)
+                        ->where('is_deleted', false)
+                        ->where('paid_amount', '>', 0)
+                        ->lockForUpdate()
+                        ->get();
 
-                    LedgerEditLog::create([
-                        'tenant_id' => $tenantId,
-                        'branch_id' => (int) ($ledger->branch_id ?: $lockedInvoice->branch_id),
-                        'ledger_id' => (int) $ledger->id,
-                        'visit_id' => (int) $lockedInvoice->visit_id,
-                        'patient_id' => (int) $lockedInvoice->patient_id,
-                        'doctor_id' => (int) ($ledger->doctor_id ?: $lockedInvoice->doctor_id ?: $user->id),
-                        'field_changed' => 'paid_amount',
-                        'old_value' => $oldPaid,
-                        'new_value' => '0.00',
-                        'edit_reason' => "Invoice {$lockedInvoice->invoice_number} {$actionType}: {$validated['reason']}",
-                        'edited_by_user_id' => (int) $user->id,
-                    ]);
+                    foreach ($paidLedgers as $ledger) {
+                        $oldPaid = number_format((float) $ledger->paid_amount, 2, '.', '');
+                        $ledger->update(['paid_amount' => 0.00]);
+
+                        LedgerEditLog::create([
+                            'tenant_id' => $tenantId,
+                            'branch_id' => (int) ($ledger->branch_id ?: $lockedInvoice->branch_id),
+                            'ledger_id' => (int) $ledger->id,
+                            'visit_id' => (int) $lockedInvoice->visit_id,
+                            'patient_id' => (int) $lockedInvoice->patient_id,
+                            'doctor_id' => (int) ($ledger->doctor_id ?: $lockedInvoice->doctor_id ?: $user->id),
+                            'field_changed' => 'paid_amount',
+                            'old_value' => $oldPaid,
+                            'new_value' => '0.00',
+                            'edit_reason' => "Invoice {$lockedInvoice->invoice_number} {$actionType}: {$validated['reason']}",
+                            'edited_by_user_id' => (int) $user->id,
+                        ]);
+                    }
+
+                    $visitRecord = PatientVisit::where('tenant_id', $tenantId)
+                        ->where('id', $lockedInvoice->visit_id)
+                        ->lockForUpdate()
+                        ->first();
+                    if ($visitRecord) {
+                        $visitRecord->update([
+                            'total_paid' => 0.00,
+                            'balance_due' => round((float) $visitRecord->total_billed, 2),
+                        ]);
+                    }
                 }
             }
 
@@ -688,6 +756,20 @@ class BillingInvoiceController extends Controller
                         $patientPackage->completed_at = null;
                     }
                     $patientPackage->save();
+                }
+
+                if ($lockedInvoice->visit_id && InvoiceItem::where('tenant_id', $tenantId)->where('invoice_id', $lockedInvoice->id)->where('source_type', 'service')->exists()) {
+                    $visitForPkg = PatientVisit::where('tenant_id', $tenantId)
+                        ->where('id', $lockedInvoice->visit_id)
+                        ->lockForUpdate()
+                        ->first();
+                    if ($visitForPkg) {
+                        $adjustedBilled = max(0.00, round((float) $visitForPkg->total_billed - (float) $packagePayment->amount_paid, 2));
+                        $visitForPkg->update([
+                            'total_billed' => $adjustedBilled,
+                            'balance_due' => max(0.00, round($adjustedBilled - (float) $visitForPkg->total_paid, 2)),
+                        ]);
+                    }
                 }
             }
 
@@ -813,6 +895,229 @@ class BillingInvoiceController extends Controller
             'visit_id' => $visit->id,
             'invoice' => $invoice ? $this->transformInvoice($invoice) : null,
         ]);
+    }
+
+    /**
+     * Combined Patient Checkout: record payments across zero or more service invoices
+     * and zero or more active packages in a single atomic transaction and return one unified receipt.
+     */
+    public function patientCheckout(
+        Request $request,
+        int $patientId,
+        \App\Domains\Billing\Actions\RecordPackagePaymentAction $packagePaymentAction,
+        \App\Domains\Billing\Services\PaymentReceiptPayloadBuilder $receiptBuilder
+    ): JsonResponse {
+        $tenantContext = TenantContext::require();
+        $branchContext = BranchContext::current();
+        $tenantId = (int) $tenantContext->getTenantId();
+        $this->assertBillingWriteAllowed($tenantId);
+
+        $user = $this->assertBillingCapability(
+            $request,
+            'billing.process_payment',
+            'Insufficient capability to process combined patient checkout.',
+            $tenantContext,
+            $branchContext
+        );
+
+        $patient = \App\Models\Patient::where('tenant_id', $tenantId)->find($patientId);
+        if (! $patient) {
+            throw new NotFoundHttpException('Patient not found.');
+        }
+        $this->assertInvoiceBranchAccess($patient->branch_id ? (int) $patient->branch_id : null, (int) $patient->id);
+
+        $validated = $request->validate([
+            'service_allocations' => ['nullable', 'array'],
+            'service_allocations.*.invoice_id' => ['required', 'integer'],
+            'service_allocations.*.amount' => ['required', 'numeric', 'min:0.01'],
+            'package_allocations' => ['nullable', 'array'],
+            'package_allocations.*.patient_package_id' => ['required', 'integer'],
+            'package_allocations.*.amount' => ['required', 'numeric', 'min:0.01'],
+            'package_allocations.*.remarks' => ['nullable', 'string', 'max:255'],
+            'payment_method' => ['required', 'string', 'in:cash,card,credit_card,debit_card,maya,gcash,bank_transfer,check,other'],
+            'reference_number' => ['nullable', 'string', 'max:100'],
+            'notes' => ['nullable', 'string', 'max:500'],
+            'idempotency_key' => ['nullable', 'string', 'max:120'],
+        ]);
+
+        $serviceRequests = $validated['service_allocations'] ?? [];
+        $packageRequests = $validated['package_allocations'] ?? [];
+
+        if (empty($serviceRequests) && empty($packageRequests)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Select at least one service invoice or package allocation with a positive payment amount.',
+            ], 422);
+        }
+
+        $rawMethod = strtolower(trim((string) $validated['payment_method']));
+        $normalizedServiceMethod = match ($rawMethod) {
+            'card', 'credit_card', 'debit_card' => 'card',
+            'gcash' => 'gcash',
+            'bank_transfer' => 'bank_transfer',
+            'maya', 'check', 'other' => 'other',
+            default => 'cash',
+        };
+        $normalizedPackageMethod = match ($rawMethod) {
+            'card' => 'card',
+            'credit_card' => 'credit_card',
+            'debit_card' => 'debit_card',
+            'gcash' => 'gcash',
+            'bank_transfer' => 'bank_transfer',
+            'check' => 'check',
+            'maya', 'other' => 'other',
+            default => 'cash',
+        };
+
+        $baseIdempotencyKey = $validated['idempotency_key']
+            ?? $request->header('Idempotency-Key')
+            ?? $request->header('X-Idempotency-Key');
+
+        try {
+            $checkoutResult = DB::transaction(function () use (
+                $tenantId,
+                $patient,
+                $user,
+                $serviceRequests,
+                $packageRequests,
+                $normalizedServiceMethod,
+                $normalizedPackageMethod,
+                $validated,
+                $baseIdempotencyKey,
+                $packagePaymentAction,
+                $receiptBuilder
+            ) {
+                $serviceAllocations = [];
+                $packageAllocations = [];
+                $paymentNumbers = [];
+                $primaryInvoiceId = null;
+
+                foreach ($serviceRequests as $idx => $svcReq) {
+                    $invoice = Invoice::where('tenant_id', $tenantId)
+                        ->where('patient_id', $patient->id)
+                        ->lockForUpdate()
+                        ->find((int) $svcReq['invoice_id']);
+
+                    if (! $invoice) {
+                        throw new DomainException("Invoice #{$svcReq['invoice_id']} was not found for this patient.");
+                    }
+                    $this->assertInvoiceBranchAccess($invoice->branch_id ? (int) $invoice->branch_id : null, (int) $invoice->patient_id);
+
+                    $refNo = $validated['reference_number'] ?? null;
+                    if ($refNo && count($serviceRequests) > 1 && $idx > 0) {
+                        $refNo = $refNo . '-' . ($idx + 1);
+                    }
+
+                    $svcResult = $this->recordPaymentAction->execute($invoice, $user, [
+                        'amount' => (float) $svcReq['amount'],
+                        'payment_method' => $normalizedServiceMethod,
+                        'reference_number' => $refNo,
+                        'reason' => 'Combined Patient Checkout',
+                        'notes' => $validated['notes'] ?? null,
+                        'idempotency_key' => $baseIdempotencyKey ? "{$baseIdempotencyKey}:svc:{$invoice->id}:{$idx}" : null,
+                    ]);
+
+                    $updatedInv = $svcResult['invoice'];
+                    $payTx = $svcResult['payment'];
+                    $primaryInvoiceId ??= (int) $updatedInv->id;
+                    if ($payTx?->payment_number) {
+                        $paymentNumbers[] = $payTx->payment_number;
+                    }
+
+                    $serviceAllocations[] = [
+                        'invoice_id' => (int) $updatedInv->id,
+                        'invoice_number' => $updatedInv->invoice_number,
+                        'procedure_name' => 'Invoice #' . $updatedInv->invoice_number,
+                        'tooth_number' => null,
+                        'net_fee' => round((float) $updatedInv->total_amount, 2),
+                        'paid_amount' => round((float) $svcReq['amount'], 2),
+                        'remaining_balance' => round((float) $updatedInv->balance_due, 2),
+                    ];
+                }
+
+                foreach ($packageRequests as $idx => $pkgReq) {
+                    $pkg = PatientPackage::where('tenant_id', $tenantId)
+                        ->where('patient_id', $patient->id)
+                        ->with('package')
+                        ->lockForUpdate()
+                        ->find((int) $pkgReq['patient_package_id']);
+
+                    if (! $pkg) {
+                        throw new DomainException("Patient package #{$pkgReq['patient_package_id']} was not found for this patient.");
+                    }
+
+                    $pkgPayment = $packagePaymentAction->execute(
+                        (int) $pkg->id,
+                        (float) $pkgReq['amount'],
+                        (int) $user->id,
+                        trim((string) ($pkgReq['remarks'] ?? 'Combined Checkout Installment')) ?: 'Combined Checkout Installment',
+                        $normalizedPackageMethod,
+                        null,
+                        $baseIdempotencyKey ? "{$baseIdempotencyKey}:pkg:{$pkg->id}:{$idx}" : null
+                    );
+
+                    $pkgPayment->load(['patientPackage.package', 'paymentTransaction']);
+                    if ($pkgPayment->paymentTransaction?->payment_number) {
+                        $paymentNumbers[] = $pkgPayment->paymentTransaction->payment_number;
+                    }
+
+                    $packageAllocations[] = [
+                        'patient_package_id' => (int) $pkg->id,
+                        'package_name' => $pkgPayment->patientPackage?->package?->package_name ?? 'Treatment Package',
+                        'remarks' => $pkgPayment->remarks,
+                        'amount_paid' => round((float) $pkgPayment->amount_paid, 2),
+                        'previous_balance' => round((float) $pkgPayment->previous_balance, 2),
+                        'remaining_balance' => round((float) ($pkgPayment->patientPackage?->remaining_balance ?? $pkgPayment->new_balance), 2),
+                    ];
+                }
+
+                $remainingServiceBalance = round((float) Invoice::where('tenant_id', $tenantId)
+                    ->where('patient_id', $patient->id)
+                    ->whereNotIn('invoice_status', ['void', 'voided'])
+                    ->sum('balance_due'), 2);
+
+                $remainingPackageBalance = round((float) PatientPackage::where('tenant_id', $tenantId)
+                    ->where('patient_id', $patient->id)
+                    ->where('status', 'ACTIVE')
+                    ->sum('remaining_balance'), 2);
+
+                $receiptNumber = ! empty($paymentNumbers)
+                    ? $paymentNumbers[0]
+                    : $this->sequenceService->nextNumber($tenantId, 'payment');
+
+                $receipt = $receiptBuilder->build($serviceAllocations, $packageAllocations, [
+                    'receipt_number' => $receiptNumber,
+                    'payment_number' => $paymentNumbers[0] ?? $receiptNumber,
+                    'invoice_id' => $primaryInvoiceId,
+                    'patient_id' => (int) $patient->id,
+                    'patient_name' => trim("{$patient->first_name} {$patient->last_name}"),
+                    'patient_email' => $patient->email,
+                    'doctor_name' => $user->name ?? 'Authorized Clinic Representative',
+                    'payment_method' => $normalizedServiceMethod,
+                    'reference_number' => $validated['reference_number'] ?? null,
+                    'remaining_service_balance' => $remainingServiceBalance,
+                    'remaining_package_balance' => $remainingPackageBalance,
+                ]);
+
+                return [
+                    'receipt' => $receipt,
+                    'payment_numbers' => $paymentNumbers,
+                ];
+            });
+        } catch (DomainException $e) {
+            return response()->json([
+                'success' => false,
+                'message' => $e->getMessage(),
+            ], 422);
+        }
+
+        return response()->json([
+            'success' => true,
+            'show_receipt' => true,
+            'receipt' => $checkoutResult['receipt'],
+            'payment_numbers' => $checkoutResult['payment_numbers'],
+            'message' => 'Combined payment of ₱' . number_format((float) $checkoutResult['receipt']['total_collected'], 2) . ' recorded successfully.',
+        ], 201);
     }
 
     private function assertInvoiceBranchAccess(?int $resourceBranchId, ?int $patientId = null): void

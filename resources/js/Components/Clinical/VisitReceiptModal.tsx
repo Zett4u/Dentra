@@ -11,15 +11,39 @@ export interface VisitReceiptModalProps {
     clinicName?: string;
     receipt: {
         receipt_number: string;
-        invoice_id?: number;
-        visit_id?: number;
+        payment_number?: string | null;
+        invoice_id?: number | null;
+        visit_id?: number | null;
         receipt_date: string;
         patient_name: string;
+        patient_email?: string | null;
         doctor_name: string;
+        payment_method?: string | null;
+        reference_number?: string | null;
         total_billed: number;
         total_paid: number;
+        total_collected?: number;
         balance_due: number;
+        remaining_service_balance?: number;
+        remaining_package_balance?: number;
         payment_status: string;
+        service_allocations?: Array<{
+            invoice_id?: number;
+            invoice_number?: string;
+            tooth_number?: string | null;
+            procedure_name: string;
+            net_fee: number;
+            paid_amount: number;
+            remaining_balance: number;
+        }>;
+        package_allocations?: Array<{
+            patient_package_id: number;
+            package_name: string;
+            remarks?: string | null;
+            amount_paid: number;
+            previous_balance?: number;
+            remaining_balance: number;
+        }>;
         items: Array<{
             tooth_number: string | null;
             procedure_name: string;
@@ -28,6 +52,7 @@ export interface VisitReceiptModalProps {
             net_fee: number;
             paid_amount: number;
             balance: number;
+            allocation_type?: 'service' | 'package';
         }>;
     } | null;
     followUpInfo?: {
@@ -68,15 +93,19 @@ export const VisitReceiptModal: React.FC<VisitReceiptModalProps> = ({
 
     const handleEmailReceipt = async () => {
         const targetVisitId = receipt?.visit_id || visitId;
-        if (!targetVisitId) {
-            setEmailStatus({ ok: false, message: 'Encounter visit ID not available.' });
+        const targetInvoiceId = receipt?.invoice_id;
+        if (!targetVisitId && !targetInvoiceId) {
+            setEmailStatus({ ok: false, message: 'Receipt email target is not available for this standalone transaction.' });
             return;
         }
 
         setIsSendingEmail(true);
         setEmailStatus(null);
         try {
-            const res = await axios.post(`/app/clinical/encounters/${targetVisitId}/receipt/send`);
+            const endpoint = targetVisitId
+                ? `/app/clinical/encounters/${targetVisitId}/receipt/send`
+                : `/app/billing/invoices/${targetInvoiceId}/email-receipt`;
+            const res = await axios.post(endpoint);
             setEmailStatus({
                 ok: true,
                 message: res.data?.message || 'Official receipt emailed to registered patient.',
@@ -127,6 +156,9 @@ export const VisitReceiptModal: React.FC<VisitReceiptModalProps> = ({
                         <div>
                             <span className="text-[10px] uppercase font-bold text-slate-500 block">Patient</span>
                             <span className="font-semibold text-slate-900">{receipt?.patient_name || 'Patient'}</span>
+                            {receipt?.patient_email && (
+                                <span className="text-[11px] text-slate-500 block">{receipt.patient_email}</span>
+                            )}
                         </div>
                         <div>
                             <span className="text-[10px] uppercase font-bold text-slate-500 block">Attending Dentist</span>
@@ -152,8 +184,85 @@ export const VisitReceiptModal: React.FC<VisitReceiptModalProps> = ({
                         </div>
                     </div>
 
-                    {/* Procedure Breakdown Table */}
-                    {receipt?.items && receipt.items.length > 0 && (
+                    {/* Distinct Service & Package Allocations (or fallback to combined items) */}
+                    {(receipt?.service_allocations && receipt.service_allocations.length > 0) ||
+                    (receipt?.package_allocations && receipt.package_allocations.length > 0) ? (
+                        <div className="space-y-3">
+                            {receipt.service_allocations && receipt.service_allocations.length > 0 && (
+                                <div className="border border-slate-200 rounded-xl overflow-hidden" data-testid="receipt-service-allocations">
+                                    <div className="px-3 py-1.5 bg-slate-100/80 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-600">
+                                        Service Allocations
+                                    </div>
+                                    <table className="w-full text-xs border-collapse">
+                                        <thead className="bg-slate-50 border-b border-slate-200 text-slate-700 font-bold text-[11px] uppercase">
+                                            <tr>
+                                                <th className="py-2 px-3 text-left">Service / Procedure</th>
+                                                <th className="py-2 px-3 text-right">Fee</th>
+                                                <th className="py-2 px-3 text-right">Paid</th>
+                                                <th className="py-2 px-3 text-right">Balance</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-slate-150">
+                                            {receipt.service_allocations.map((svc, idx) => (
+                                                <tr key={idx} className="hover:bg-slate-50/50">
+                                                    <td className="py-2 px-3">
+                                                        <div className="font-medium text-slate-800">
+                                                            {svc.tooth_number ? `[T#${svc.tooth_number}] ` : ''}
+                                                            {svc.procedure_name}
+                                                        </div>
+                                                    </td>
+                                                    <td className="py-2 px-3 text-right font-sans tabular-nums text-slate-700">
+                                                        {formatPeso(svc.net_fee)}
+                                                    </td>
+                                                    <td className="py-2 px-3 text-right font-sans tabular-nums text-emerald-700 font-semibold">
+                                                        {formatPeso(svc.paid_amount)}
+                                                    </td>
+                                                    <td className="py-2 px-3 text-right font-sans tabular-nums text-slate-600">
+                                                        {formatPeso(svc.remaining_balance)}
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            )}
+
+                            {receipt.package_allocations && receipt.package_allocations.length > 0 && (
+                                <div className="border border-indigo-200 rounded-xl overflow-hidden" data-testid="receipt-package-allocations">
+                                    <div className="px-3 py-1.5 bg-indigo-50/80 border-b border-indigo-200 text-[10px] font-bold uppercase tracking-wider text-indigo-800">
+                                        Package Allocations
+                                    </div>
+                                    <table className="w-full text-xs border-collapse">
+                                        <thead className="bg-slate-50 border-b border-slate-200 text-slate-700 font-bold text-[11px] uppercase">
+                                            <tr>
+                                                <th className="py-2 px-3 text-left">Package</th>
+                                                <th className="py-2 px-3 text-right">Paid</th>
+                                                <th className="py-2 px-3 text-right">Remaining</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-slate-150">
+                                            {receipt.package_allocations.map((pkg, idx) => (
+                                                <tr key={idx} className="hover:bg-slate-50/50">
+                                                    <td className="py-2 px-3">
+                                                        <div className="font-medium text-slate-800">{pkg.package_name}</div>
+                                                        {pkg.remarks && (
+                                                            <div className="text-[11px] text-slate-500">{pkg.remarks}</div>
+                                                        )}
+                                                    </td>
+                                                    <td className="py-2 px-3 text-right font-sans tabular-nums text-emerald-700 font-semibold">
+                                                        {formatPeso(pkg.amount_paid)}
+                                                    </td>
+                                                    <td className="py-2 px-3 text-right font-sans tabular-nums text-slate-600">
+                                                        {formatPeso(pkg.remaining_balance)}
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            )}
+                        </div>
+                    ) : receipt?.items && receipt.items.length > 0 ? (
                         <div className="border border-slate-200 rounded-xl overflow-hidden">
                             <table className="w-full text-xs border-collapse">
                                 <thead className="bg-slate-50 border-b border-slate-200 text-slate-700 font-bold text-[11px] uppercase">
@@ -183,7 +292,7 @@ export const VisitReceiptModal: React.FC<VisitReceiptModalProps> = ({
                                 </tbody>
                             </table>
                         </div>
-                    )}
+                    ) : null}
 
                     {/* Financial Summary */}
                     <div className="print-totals-block print-avoid-break space-y-1.5 pt-2 border-t border-slate-200 text-xs">
@@ -201,9 +310,25 @@ export const VisitReceiptModal: React.FC<VisitReceiptModalProps> = ({
                         </div>
                         <div className="flex justify-between font-bold text-slate-900 text-sm">
                             <span>Amount Paid Today:</span>
-                            <span className="font-sans tabular-nums text-emerald-700">{formatPeso(receipt?.total_paid ?? 0)}</span>
+                            <span className="font-sans tabular-nums text-emerald-700" data-testid="receipt-total-collected">
+                                {formatPeso(receipt?.total_collected ?? receipt?.total_paid ?? 0)}
+                            </span>
                         </div>
-                        {(receipt?.balance_due ?? 0) > 0 && (
+                        {(receipt?.remaining_service_balance ?? 0) > 0 && (
+                            <div className="flex justify-between font-semibold text-rose-600 pt-1 border-t border-dashed border-slate-200">
+                                <span>Remaining Service Balance:</span>
+                                <span className="font-sans tabular-nums">{formatPeso(receipt?.remaining_service_balance ?? 0)}</span>
+                            </div>
+                        )}
+                        {(receipt?.remaining_package_balance ?? 0) > 0 && (
+                            <div className="flex justify-between font-semibold text-indigo-700 pt-1 border-t border-dashed border-slate-200">
+                                <span>Remaining Package Balance:</span>
+                                <span className="font-sans tabular-nums">{formatPeso(receipt?.remaining_package_balance ?? 0)}</span>
+                            </div>
+                        )}
+                        {(receipt?.balance_due ?? 0) > 0 &&
+                         receipt?.remaining_service_balance === undefined &&
+                         receipt?.remaining_package_balance === undefined && (
                             <div className="flex justify-between font-semibold text-rose-600 pt-1 border-t border-dashed border-slate-200">
                                 <span>Remaining Balance Due:</span>
                                 <span className="font-sans tabular-nums">{formatPeso(receipt?.balance_due ?? 0)}</span>

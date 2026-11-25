@@ -213,10 +213,23 @@ class PatientAppointmentConfirmationController extends Controller
                     ], 422);
                 }
 
+                if (! in_array($appointment->status, [
+                    AppointmentLifecycleService::STATUS_PENDING_CONFIRMATION,
+                    AppointmentLifecycleService::STATUS_CONFIRMED,
+                    AppointmentLifecycleService::STATUS_NEEDS_RESCHEDULE,
+                ], true)) {
+                    return response()->json([
+                        'success' => false,
+                        'error' => 'APPOINTMENT_INVALID_STATE',
+                        'message' => "Appointments with status '{$appointment->status}' cannot be confirmed online.",
+                    ], 422);
+                }
+
+                $branchTimezone = $appointment->branch?->getTimezone()
+                    ?? $appointment->tenant?->timezone
+                    ?? 'Asia/Manila';
+
                 if ($appointment->scheduled_start_at) {
-                    $branchTimezone = $appointment->branch?->getTimezone()
-                        ?? $appointment->tenant?->timezone
-                        ?? 'Asia/Manila';
                     $rawStart = $appointment->getRawOriginal('scheduled_start_at');
                     $scheduledStartInBranchTz = is_string($rawStart) && $rawStart !== ''
                         ? CarbonImmutable::parse($rawStart, $branchTimezone)
@@ -227,6 +240,18 @@ class PatientAppointmentConfirmationController extends Controller
                             'success' => false,
                             'error' => 'APPOINTMENT_ALREADY_STARTED',
                             'message' => 'This appointment has already passed its scheduled start time and can no longer be confirmed online.',
+                        ], 410);
+                    }
+                } else {
+                    $apptDayStr = $appointment->appointment_day instanceof \DateTimeInterface
+                        ? $appointment->appointment_day->format('Y-m-d')
+                        : (string) $appointment->appointment_day;
+                    $todayInBranchTz = CarbonImmutable::now($branchTimezone)->toDateString();
+                    if ($apptDayStr !== '' && $apptDayStr < $todayInBranchTz) {
+                        return response()->json([
+                            'success' => false,
+                            'error' => 'APPOINTMENT_ALREADY_PASSED',
+                            'message' => 'This appointment date has already passed and can no longer be confirmed online.',
                         ], 410);
                     }
                 }

@@ -147,7 +147,7 @@ describe('Mobile Clinical Workspace Refinements', () => {
 
         // Verify standardized labels are accessible
         expect(clinicalTab).toHaveTextContent('Workspace');
-        expect(timelineTab).toHaveTextContent('History');
+        expect(timelineTab).toHaveTextContent('Clinical Notes & Files');
 
         // Initially on clinical tab
         expect(clinicalTab).toHaveAttribute('aria-selected', 'true');
@@ -521,7 +521,7 @@ describe('Mobile Clinical Workspace Refinements', () => {
 
         // 3. The newly added row is placed at the upper top (card index 0) above the completed row (card index 1)
         expect(screen.getByTestId('ledger-mobile-line1-0')).toHaveTextContent('Consultation');
-        expect(screen.getByTestId('ledger-mobile-line1-0')).toHaveTextContent('PENDING');
+        expect(screen.getByTestId('ledger-mobile-line1-0')).toHaveTextContent('IN PROGRESS');
         expect(screen.getByTestId('ledger-mobile-line1-1')).toHaveTextContent('Completed Filling');
         expect(screen.getByTestId('ledger-mobile-line1-1')).toHaveTextContent('COMPLETED');
     });

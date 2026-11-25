@@ -3,7 +3,7 @@ import axios from 'axios';
 import { ChevronDown } from 'lucide-react';
 import { extractAxiosError } from '@/lib/httpErrors';
 import { getCsrfToken } from '@/lib/csrf';
-import { Modal } from '@/Components/ui/Modal';
+import { Modal, ConfirmModal } from '@/Components/ui/Modal';
 import { ClinicalNotesAndDocsHistory } from '@/Components/Clinical/ClinicalNotesAndDocsHistory';
 
 export interface ClinicalAttachmentItem {
@@ -47,6 +47,7 @@ export interface NotesAndDocsPanelProps {
     isReadOnly?: boolean;
     onNotesSaved?: (notes: { subjective: string; objective: string; assessment: string; plan: string }) => void;
     onAttachmentsChanged?: (attachments: ClinicalAttachmentItem[]) => void;
+    onDirtyChange?: (dirty: boolean) => void;
     onOpenHistory?: () => void;
 }
 
@@ -102,6 +103,7 @@ export const NotesAndDocsPanel = forwardRef<NotesAndDocsHandle, NotesAndDocsPane
     isReadOnly = false,
     onNotesSaved,
     onAttachmentsChanged,
+    onDirtyChange,
     onOpenHistory,
 }, ref) => {
     // ----------------------------------------------------
@@ -119,19 +121,25 @@ export const NotesAndDocsPanel = forwardRef<NotesAndDocsHandle, NotesAndDocsPane
     const isInputDisabled = Boolean(isReadOnly || isLocked);
     const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const latestNotesTextRef = useRef<string>(notesText);
+    const noteVersionRef = useRef<number | undefined>(initialNotes?.version);
+    const [pendingDeleteAttachmentId, setPendingDeleteAttachmentId] = useState<number | null>(null);
+    const [isDeletingAttachment, setIsDeletingAttachment] = useState(false);
 
     useEffect(() => {
         latestNotesTextRef.current = notesText;
     }, [notesText]);
 
-    // Keep initial notes in sync if prop changes
+    // Keep initial notes in sync if prop changes and user does not have unsaved local edits
     useEffect(() => {
-        if (initialNotes) {
+        if (initialNotes?.version !== undefined) {
+            noteVersionRef.current = initialNotes.version;
+        }
+        if (initialNotes && saveStatus !== 'dirty') {
             const formatted = initializeNotesText(initialNotes);
             setNotesText(formatted);
             latestNotesTextRef.current = formatted;
         }
-    }, [initialNotes]);
+    }, [initialNotes, saveStatus]);
 
     const persistNotesPayload = useCallback(async (textToSave: string): Promise<boolean> => {
         if (isInputDisabled) return true;
@@ -149,6 +157,8 @@ export const NotesAndDocsPanel = forwardRef<NotesAndDocsHandle, NotesAndDocsPane
                 ...parsed,
                 notes_raw: textToSave,
                 visit_id: visitId || undefined,
+                activity_date: activityDate,
+                version: noteVersionRef.current,
             }, {
                 headers: {
                     Accept: 'application/json',
@@ -157,7 +167,11 @@ export const NotesAndDocsPanel = forwardRef<NotesAndDocsHandle, NotesAndDocsPane
             });
 
             if (res.data?.success) {
+                if (typeof res.data.version === 'number') {
+                    noteVersionRef.current = res.data.version;
+                }
                 setSaveStatus('saved');
+                onDirtyChange?.(false);
                 onNotesSaved?.(parsed);
                 return true;
             } else {
@@ -170,7 +184,7 @@ export const NotesAndDocsPanel = forwardRef<NotesAndDocsHandle, NotesAndDocsPane
             setSaveError(extractAxiosError(err, 'Network error saving clinical notes.'));
             return false;
         }
-    }, [context, visitId, patientId, isInputDisabled, onNotesSaved]);
+    }, [context, visitId, patientId, isInputDisabled, onDirtyChange, onNotesSaved]);
 
     // Expose imperative handle for toolbar Save / Finalize / History
     useImperativeHandle(ref, () => ({
@@ -194,6 +208,7 @@ export const NotesAndDocsPanel = forwardRef<NotesAndDocsHandle, NotesAndDocsPane
         const val = e.target.value;
         setNotesText(val);
         setSaveStatus('dirty');
+        onDirtyChange?.(true);
 
         if (debounceTimerRef.current) {
             clearTimeout(debounceTimerRef.current);
@@ -252,6 +267,7 @@ export const NotesAndDocsPanel = forwardRef<NotesAndDocsHandle, NotesAndDocsPane
     const [activeLightbox, setActiveLightbox] = useState<ClinicalAttachmentItem | null>(null);
     const [isMobileAttachmentCollapsed, setIsMobileAttachmentCollapsed] = useState<boolean>(true);
     const [isMobileNotesCollapsed, setIsMobileNotesCollapsed] = useState<boolean>(true);
+    const [activityDate, setActivityDate] = useState<string>(() => new Date().toLocaleDateString('en-CA'));
 
     useEffect(() => {
         setAttachments(initialAttachments);
@@ -277,8 +293,12 @@ export const NotesAndDocsPanel = forwardRef<NotesAndDocsHandle, NotesAndDocsPane
         if (visitId) {
             formData.append('visit_id', String(visitId));
         }
+        if (activityDate) {
+            formData.append('activity_date', activityDate);
+        }
 
-        const endpoint = (context === 'dcc' || visitId)
+        const isDocumentCategory = ['consent', 'lab_result', 'prescription', 'pdf'].includes(uploadType) || selectedFile.type === 'application/pdf';
+        const endpoint = ((context === 'dcc' || visitId) && !isDocumentCategory)
             ? `/app/clinical/encounters/${visitId}/attachments`
             : `/app/patients/${patientId}/documents`;
 
@@ -321,8 +341,15 @@ export const NotesAndDocsPanel = forwardRef<NotesAndDocsHandle, NotesAndDocsPane
         }
     };
 
-    const handleDeleteAttachment = async (attachmentId: number) => {
+    const handleDeleteAttachment = (attachmentId: number) => {
         if (isInputDisabled) return;
+        setPendingDeleteAttachmentId(attachmentId);
+    };
+
+    const confirmDeleteAttachment = async () => {
+        if (isInputDisabled || !pendingDeleteAttachmentId) return;
+        const attachmentId = pendingDeleteAttachmentId;
+        setIsDeletingAttachment(true);
         const endpoint = (context === 'dcc' || visitId)
             ? `/app/clinical/encounters/${visitId}/attachments/${attachmentId}`
             : `/app/patients/${patientId}/documents/${attachmentId}`;
@@ -341,8 +368,11 @@ export const NotesAndDocsPanel = forwardRef<NotesAndDocsHandle, NotesAndDocsPane
             if (activeLightbox?.id === attachmentId) {
                 setActiveLightbox(null);
             }
+            setPendingDeleteAttachmentId(null);
         } catch (err: unknown) {
             setUploadError(extractAxiosError(err, 'Failed to delete attachment.'));
+        } finally {
+            setIsDeletingAttachment(false);
         }
     };
 
@@ -355,7 +385,7 @@ export const NotesAndDocsPanel = forwardRef<NotesAndDocsHandle, NotesAndDocsPane
                 {/* Header (Collapsible on Mobile) */}
                 <div
                     data-testid="attachment-header-bar"
-                    className="px-4 sm:px-5 py-3 sm:py-3.5 bg-slate-50/70 border-b border-slate-200 flex items-center justify-between gap-2 cursor-pointer md:cursor-default select-none"
+                    className="px-4 sm:px-5 py-3 sm:py-3.5 bg-slate-50/70 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 cursor-pointer md:cursor-default select-none"
                     onClick={() => {
                         if (typeof window !== 'undefined' && window.innerWidth < 768) {
                             setIsMobileAttachmentCollapsed(prev => !prev);
@@ -370,7 +400,23 @@ export const NotesAndDocsPanel = forwardRef<NotesAndDocsHandle, NotesAndDocsPane
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
-                        <div className="hidden sm:flex items-center gap-1.5 text-xs text-emerald-700 font-medium">
+                        {!isInputDisabled && (
+                            <label
+                                className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600"
+                                onClick={(e) => e.stopPropagation()}
+                            >
+                                <span className="hidden sm:inline">Activity Date:</span>
+                                <input
+                                    type="date"
+                                    aria-label="Notes and files activity date"
+                                    data-testid="notes-docs-activity-date"
+                                    value={activityDate}
+                                    onChange={(e) => setActivityDate(e.target.value)}
+                                    className="rounded-lg border border-slate-300 bg-white px-2 py-0.5 text-xs text-slate-800"
+                                />
+                            </label>
+                        )}
+                        <div className="hidden xl:flex items-center gap-1.5 text-xs text-emerald-700 font-medium">
                             <i className="bi bi-shield-check text-emerald-600 text-sm" />
                             <span>X-Rays &amp; Intraoral</span>
                         </div>
@@ -395,7 +441,12 @@ export const NotesAndDocsPanel = forwardRef<NotesAndDocsHandle, NotesAndDocsPane
 
                 {/* Form & Body */}
                 <div className={`${isMobileAttachmentCollapsed ? 'hidden md:block' : 'block'} p-4 sm:p-5 space-y-4`}>
-                    {!isInputDisabled && (
+                    {!isInputDisabled && attachments.length >= 5 && (
+                        <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800 font-medium">
+                            Maximum of 5 clinical attachments per visit reached ({attachments.length}/5). Delete an existing attachment to upload a new one.
+                        </div>
+                    )}
+                    {!isInputDisabled && attachments.length < 5 && (
                         <form onSubmit={handleUploadAttachment} className="p-4 bg-slate-50/60 border border-slate-200 rounded-xl space-y-3">
                             <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
                                 <div className="sm:col-span-5">
@@ -681,6 +732,18 @@ export const NotesAndDocsPanel = forwardRef<NotesAndDocsHandle, NotesAndDocsPane
                     isReadOnly={isReadOnly}
                 />
             </Modal>
+
+            <ConfirmModal
+                isOpen={Boolean(pendingDeleteAttachmentId)}
+                onClose={() => !isDeletingAttachment && setPendingDeleteAttachmentId(null)}
+                onConfirm={() => void confirmDeleteAttachment()}
+                title="Delete Attachment?"
+                message="This will permanently remove the selected clinical attachment."
+                confirmLabel="Delete Attachment"
+                variant="danger"
+                isLoading={isDeletingAttachment}
+                confirmTestId="btn-confirm-delete-attachment"
+            />
         </div>
     );
 });

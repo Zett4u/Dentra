@@ -40,6 +40,7 @@ interface CreateAppointmentModalProps {
     defaultSlot?: string;
     branchName?: string;
     rescheduleAppointment?: CalendarEventProps | null;
+    rescheduleTicketId?: number | null;
     duplicateFrom?: CalendarEventProps | null;
     onAppointmentCreated?: (appointment: Record<string, unknown>, isReschedule?: boolean) => void;
 }
@@ -71,6 +72,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
     defaultSlot,
     branchName,
     rescheduleAppointment,
+    rescheduleTicketId,
     duplicateFrom,
     onAppointmentCreated,
 }) => {
@@ -559,6 +561,8 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                     purpose: purpose.trim() || null,
                     notes: notes || null,
                     requires_confirmation: !isReschedule ? requiresConfirmation : undefined,
+                    status: !isReschedule && rescheduleTicketId ? 'needs_reschedule' : undefined,
+                    reschedule_ticket_id: !isReschedule && rescheduleTicketId ? rescheduleTicketId : undefined,
                     expected_revision: isReschedule ? (rescheduleAppointment?.revision || 1) : undefined,
                 }),
             });

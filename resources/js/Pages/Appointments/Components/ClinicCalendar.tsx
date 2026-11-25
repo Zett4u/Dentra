@@ -28,6 +28,11 @@ interface ClinicCalendarProps {
     initialView: CalendarViewType;
     events: CalendarEventProps[];
     branchName?: string;
+    slotMinTime?: string;
+    slotMaxTime?: string;
+    slotDuration?: string;
+    businessHoursStart?: string;
+    businessHoursEnd?: string;
     canEdit?: boolean;
     onDateSelect: (dateStr: string) => void;
     onDrillToDay?: (dateStr: string) => void;
@@ -65,6 +70,11 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
             initialView,
             events,
             branchName,
+            slotMinTime = '08:00:00',
+            slotMaxTime = '18:00:00',
+            slotDuration = '01:00:00',
+            businessHoursStart = '08:00',
+            businessHoursEnd = '18:00',
             canEdit = true,
             onDateSelect,
             onDrillToDay,
@@ -321,9 +331,9 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                     dayMaxEvents={3}
                     allDaySlot={true}
                     allDayText="Open Time"
-                    slotMinTime="08:00:00"
-                    slotMaxTime="18:00:00"
-                    slotDuration="01:00:00"
+                    slotMinTime={slotMinTime}
+                    slotMaxTime={slotMaxTime}
+                    slotDuration={slotDuration}
                     slotMinHeight={64}
                     eventMinHeight={52}
                     slotHeaderSticky={true}
@@ -431,8 +441,8 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                     eventResizableFromStart={false}
                     businessHours={{
                         daysOfWeek: [1, 2, 3, 4, 5, 6],
-                        startTime: '08:00',
-                        endTime: '18:00',
+                        startTime: businessHoursStart,
+                        endTime: businessHoursEnd,
                     }}
                     eventAllow={(dropInfo) => {
                         return dropInfo.start.getTime() >= Date.now() - 60000;

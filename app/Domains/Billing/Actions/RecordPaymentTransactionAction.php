@@ -5,6 +5,7 @@ namespace App\Domains\Billing\Actions;
 use App\Context\TenantContext;
 use App\Domains\Billing\Services\TenantSequenceService;
 use App\Models\Invoice;
+use App\Models\InvoiceItem;
 use App\Models\LedgerEditLog;
 use App\Models\PaymentTransaction;
 use App\Models\User;
@@ -63,8 +64,8 @@ class RecordPaymentTransactionAction
                 throw new DomainException('This invoice is already fully paid.');
             }
 
-            $currentBalance = (float) $lockedInvoice->balance_due;
-            if ($amount > $currentBalance + 0.001) {
+            $currentBalance = round((float) $lockedInvoice->balance_due, 2);
+            if ($amount > $currentBalance) {
                 throw new DomainException(sprintf(
                     'Payment amount (₱%s) exceeds outstanding balance (₱%s).',
                     number_format($amount, 2),
@@ -101,7 +102,9 @@ class RecordPaymentTransactionAction
             }
 
             // Invariant: Anti-duplicate check to reject rapid double-clicks or repeated submissions on same invoice
-            $recentDuplicate = PaymentTransaction::where('invoice_id', $lockedInvoice->id)
+            $recentDuplicate = PaymentTransaction::where('tenant_id', $tenantId)
+                ->where('invoice_id', $lockedInvoice->id)
+                ->where('action', 'payment')
                 ->where('recorded_by_user_id', $actor->id)
                 ->where('amount', $amount)
                 ->where('created_at', '>=', now()->subSeconds(15))
@@ -152,7 +155,15 @@ class RecordPaymentTransactionAction
             ]);
 
             // Sync payment settlement back to linked Digital Index Card (VisitTreatmentLedger) rows
-            if ($lockedInvoice->visit_id) {
+            // only when this invoice contains clinical service items (never for package-only invoices).
+            $hasServiceItems = $lockedInvoice->visit_id
+                ? InvoiceItem::where('tenant_id', $tenantId)
+                    ->where('invoice_id', $lockedInvoice->id)
+                    ->where('source_type', 'service')
+                    ->exists()
+                : false;
+
+            if ($lockedInvoice->visit_id && $hasServiceItems) {
                 $remainingToApply = $amount;
                 $ledgerRows = VisitTreatmentLedger::where('tenant_id', $tenantId)
                     ->where('visit_id', $lockedInvoice->visit_id)
@@ -167,7 +178,9 @@ class RecordPaymentTransactionAction
                     if ($remainingToApply <= 0.001) {
                         break;
                     }
-                    $rowNet = max(0.0, round((float) $row->fee - (float) $row->discount_amount, 2));
+                    $rowFee = round((float) $row->fee, 2);
+                    $rowDisc = min($rowFee, max(0.0, round((float) $row->discount_amount, 2)));
+                    $rowNet = max(0.0, round($rowFee - $rowDisc, 2));
                     $rowPaid = (float) $row->paid_amount;
                     $rowOutstanding = max(0.0, round($rowNet - $rowPaid, 2));
                     if ($rowOutstanding <= 0.0) {
@@ -196,6 +209,24 @@ class RecordPaymentTransactionAction
 
                     $remainingToApply = round($remainingToApply - $applied, 2);
                 }
+
+                $visitNet = 0.0;
+                $visitPaid = 0.0;
+                foreach ($ledgerRows as $r) {
+                    $rf = round((float) $r->fee, 2);
+                    $rd = min($rf, max(0.0, round((float) $r->discount_amount, 2)));
+                    $visitNet += max(0.0, round($rf - $rd, 2));
+                    $visitPaid += round((float) $r->paid_amount, 2);
+                }
+                $visitNet = round($visitNet, 2);
+                $visitPaid = round($visitPaid, 2);
+
+                \App\Models\PatientVisit::where('tenant_id', $tenantId)
+                    ->where('id', $lockedInvoice->visit_id)
+                    ->update([
+                        'total_paid' => $visitPaid,
+                        'balance_due' => max(0.0, round($visitNet - $visitPaid, 2)),
+                    ]);
             }
 
             app(SecurityAuditService::class)->logSecurityEvent(

@@ -446,7 +446,7 @@ class FollowUpCenterController extends Controller
                 'patient_phone' => null,
                 'dentist_user_id' => (int) ($assignedDoc?->id ?? 0),
                 'dentist_name' => $assignedDoc ? User::formatDoctorName($assignedDoc) : 'Unassigned',
-                'scheduling_type' => 'fixed_slot',
+                'scheduling_type' => 'fixed_one_hour',
                 'appointment_day' => 'Availability Submitted',
                 'time_label' => 'Awaiting Slot',
                 'status' => 'ready_to_schedule',
@@ -866,7 +866,7 @@ class FollowUpCenterController extends Controller
             return response()->json(['message' => 'Subscription is in read-only mode.', 'error' => 'SUBSCRIPTION_EXPIRED_READ_ONLY'], 403);
         }
 
-        $this->resolveAuthorizedRole($user, $tenantId, $branchId, $tenantCtx, $branchCtx);
+        $this->resolveAuthorizedRole($user, $tenantId, $branchId, $tenantCtx, $branchCtx, ['appointments.manage_status', 'reminders.manage', 'clinical_records.write']);
 
         if (! $request->has('recommended_due_date') && $request->has('due_date')) {
             $request->merge(['recommended_due_date' => $request->input('due_date')]);
@@ -1022,7 +1022,7 @@ class FollowUpCenterController extends Controller
             return response()->json(['message' => 'Subscription is in read-only mode.', 'error' => 'SUBSCRIPTION_EXPIRED_READ_ONLY'], 403);
         }
 
-        $this->resolveAuthorizedRole($user, $tenantId, $branchId, $tenantCtx, $branchCtx);
+        $this->resolveAuthorizedRole($user, $tenantId, $branchId, $tenantCtx, $branchCtx, ['appointments.manage_status', 'reminders.manage', 'clinical_records.write']);
 
         if (! $request->has('responsible_user_id') && $request->has('assigned_to_user_id')) {
             $request->merge(['responsible_user_id' => $request->input('assigned_to_user_id')]);
@@ -1174,7 +1174,7 @@ class FollowUpCenterController extends Controller
             return response()->json(['message' => 'Subscription is in read-only mode.', 'error' => 'SUBSCRIPTION_EXPIRED_READ_ONLY'], 403);
         }
 
-        $this->resolveAuthorizedRole($user, $tenantId, $branchId, $tenantCtx, $branchCtx);
+        $this->resolveAuthorizedRole($user, $tenantId, $branchId, $tenantCtx, $branchCtx, ['appointments.manage_status', 'reminders.manage', 'clinical_records.write']);
 
         // DB-06: Lock row inside transaction, capture real $fromStatus, and dispatch before incrementing reminder_count
         // so TransactionalEmailService's ($followUp->reminder_count + 1) idempotency key does not double-increment.
@@ -1246,7 +1246,7 @@ class FollowUpCenterController extends Controller
             return response()->json(['message' => 'Subscription is in read-only mode.', 'error' => 'SUBSCRIPTION_EXPIRED_READ_ONLY'], 403);
         }
 
-        $actorRole = $this->resolveAuthorizedRole($user, $tenantId, $branchId, $tenantCtx, $branchCtx);
+        $actorRole = $this->resolveAuthorizedRole($user, $tenantId, $branchId, $tenantCtx, $branchCtx, ['appointments.manage_status', 'reminders.manage', 'billing.process_payment', 'clinical_records.write']);
         $isLockedDoctor = $actorRole === 'doctor' && ! (bool) \App\Models\DentistProfile::where('tenant_id', $tenantId)
             ->where('user_id', $user->id)
             ->where('status', 'active')
@@ -1328,7 +1328,7 @@ class FollowUpCenterController extends Controller
             ], 403);
         }
 
-        $actorRole = $this->resolveAuthorizedRole($user, $tenantId, $branchId, $tenantCtx, $branchCtx);
+        $actorRole = $this->resolveAuthorizedRole($user, $tenantId, $branchId, $tenantCtx, $branchCtx, ['appointments.manage_status', 'reminders.manage']);
 
         if (! $request->boolean('confirm_bulk')) {
             return response()->json([
@@ -1539,7 +1539,7 @@ class FollowUpCenterController extends Controller
             ], 403);
         }
 
-        $actorRole = $this->resolveAuthorizedRole($user, $tenantId, $branchId, $tenantCtx, $branchCtx);
+        $actorRole = $this->resolveAuthorizedRole($user, $tenantId, $branchId, $tenantCtx, $branchCtx, ['appointments.manage_status', 'reminders.manage']);
 
         $validated = $request->validate([
             'patient_id' => ['required', 'integer'],
@@ -1686,7 +1686,7 @@ class FollowUpCenterController extends Controller
             return response()->json(['message' => 'Subscription is in read-only mode.', 'error' => 'SUBSCRIPTION_EXPIRED_READ_ONLY'], 403);
         }
 
-        $actorRole = $this->resolveAuthorizedRole($user, $tenantId, $branchId, $tenantCtx, $branchCtx);
+        $actorRole = $this->resolveAuthorizedRole($user, $tenantId, $branchId, $tenantCtx, $branchCtx, ['appointments.manage_status', 'reminders.manage']);
 
         $invitation = PatientAvailabilityInvitation::where('tenant_id', $tenantId)
             ->where('branch_id', $branchId)
@@ -1750,7 +1750,7 @@ class FollowUpCenterController extends Controller
             return response()->json(['message' => 'Subscription is in read-only mode.', 'error' => 'SUBSCRIPTION_EXPIRED_READ_ONLY'], 403);
         }
 
-        $actorRole = $this->resolveAuthorizedRole($user, $tenantId, $branchId, $tenantCtx, $branchCtx);
+        $actorRole = $this->resolveAuthorizedRole($user, $tenantId, $branchId, $tenantCtx, $branchCtx, ['billing.write', 'billing.process_payment']);
 
         $validated = $request->validate([
             'patient_id' => ['required', 'integer'],
@@ -1855,7 +1855,7 @@ class FollowUpCenterController extends Controller
             ], 403);
         }
 
-        $actorRole = $this->resolveAuthorizedRole($user, $tenantId, $branchId, $tenantCtx, $branchCtx);
+        $actorRole = $this->resolveAuthorizedRole($user, $tenantId, $branchId, $tenantCtx, $branchCtx, ['appointments.manage_status', 'reminders.manage']);
 
         if (! $request->boolean('confirm_bulk')) {
             return response()->json([
@@ -2034,7 +2034,7 @@ class FollowUpCenterController extends Controller
             ], 403);
         }
 
-        $actorRole = $this->resolveAuthorizedRole($user, $tenantId, $branchId, $tenantCtx, $branchCtx);
+        $actorRole = $this->resolveAuthorizedRole($user, $tenantId, $branchId, $tenantCtx, $branchCtx, ['appointments.manage_status', 'reminders.manage']);
 
         if (! $request->boolean('confirm_bulk')) {
             return response()->json([
@@ -2257,7 +2257,7 @@ class FollowUpCenterController extends Controller
             ], 403);
         }
 
-        $actorRole = $this->resolveAuthorizedRole($user, $tenantId, $branchId, $tenantCtx, $branchCtx);
+        $actorRole = $this->resolveAuthorizedRole($user, $tenantId, $branchId, $tenantCtx, $branchCtx, ['billing.write', 'billing.process_payment']);
 
         if (! $request->boolean('confirm_bulk')) {
             return response()->json([
@@ -2584,7 +2584,8 @@ class FollowUpCenterController extends Controller
         int $tenantId,
         int $branchId,
         TenantContext $tenantCtx,
-        ?BranchContext $branchCtx
+        ?BranchContext $branchCtx,
+        array $anyRequiredCapabilities = ['appointments.view', 'reminders.view', 'clinical_records.read']
     ): string {
         if (! $user) {
             abort(403, 'UNAUTHENTICATED');
@@ -2613,6 +2614,20 @@ class FollowUpCenterController extends Controller
         if (! in_array($effectiveRole, ['org_owner', 'admin', 'branch_admin', 'doctor', 'staff'], true)
             && ! in_array($tenantRole, ['org_owner', 'admin', 'branch_admin', 'doctor', 'staff'], true)) {
             abort(403, 'UNAUTHORIZED_ROLE');
+        }
+
+        if (! empty($anyRequiredCapabilities)) {
+            $resolver = app(\App\Domains\Subscription\Contracts\CapabilityResolver::class);
+            $hasAnyCapability = false;
+            foreach ($anyRequiredCapabilities as $cap) {
+                if ($resolver->can($user, (string) $cap, $tenantCtx, $branchCtx)) {
+                    $hasAnyCapability = true;
+                    break;
+                }
+            }
+            if (! $hasAnyCapability) {
+                abort(403, 'UNAUTHORIZED_CAPABILITY: Required follow-up or communication capability is missing or revoked.');
+            }
         }
 
         return in_array($tenantRole, ['org_owner', 'admin'], true) ? $tenantRole : $effectiveRole;

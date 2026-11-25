@@ -211,11 +211,11 @@ class CreateOpenTimeAppointmentAction
                 ], 422));
             }
 
-            // Invariant: Duplicate Patient-Day Check (Single active encounter per patient per day)
+            // Invariant: Duplicate Patient-Day Check (Single open/in-flight encounter per patient per day)
             $existingPatientAppt = Appointment::where('tenant_id', $tenantId)
                 ->where('patient_id', $patientId)
                 ->where('appointment_day', $appointmentDay)
-                ->active()
+                ->openOrInFlight()
                 ->lockForUpdate()
                 ->first();
 

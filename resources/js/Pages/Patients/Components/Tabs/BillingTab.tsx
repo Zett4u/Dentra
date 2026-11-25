@@ -9,6 +9,7 @@ import { InputField, SelectField } from '@/Components/ui/InputField';
 import { formatPeso } from '@/lib/formatPeso';
 import { extractAxiosError } from '@/lib/httpErrors';
 import { CreditCard, FileText, Mail, Ban } from 'lucide-react';
+import { VisitReceiptModal, type VisitReceiptModalProps } from '@/Components/Clinical/VisitReceiptModal';
 
 export interface BillingTabProps {
     patient: PatientProfileRecord;
@@ -53,6 +54,90 @@ export const BillingTab: React.FC<BillingTabProps> = ({
     // Selected Invoice for Details Modal
     const [detailInvoice, setDetailInvoice] = useState<PatientProfileBillingRow | null>(null);
 
+    // Receipt & Combined Checkout Modal State
+    const [activeReceipt, setActiveReceipt] = useState<VisitReceiptModalProps['receipt']>(null);
+    const [isCombinedOpen, setIsCombinedOpen] = useState(false);
+    const [isLoadingPackages, setIsLoadingPackages] = useState(false);
+    const [activePackages, setActivePackages] = useState<Array<{ id: number; package_name: string; remaining_balance: number }>>([]);
+    const [serviceAllocInputs, setServiceAllocInputs] = useState<Record<number, string>>({});
+    const [packageAllocInputs, setPackageAllocInputs] = useState<Record<number, string>>({});
+    const [combinedMethod, setCombinedMethod] = useState<string>('cash');
+    const [combinedRef, setCombinedRef] = useState<string>('');
+    const [isSubmittingCombined, setIsSubmittingCombined] = useState(false);
+
+    const openCombinedCheckout = async () => {
+        setActionError(null);
+        setServiceAllocInputs({});
+        setPackageAllocInputs({});
+        setCombinedMethod('cash');
+        setCombinedRef('');
+        setIsCombinedOpen(true);
+        setIsLoadingPackages(true);
+        try {
+            const res = await axios.get(`/app/patients/${patient.id}/packages`);
+            const list: Array<{ id: number; remaining_balance: number | string; status: string; package?: { package_name?: string } }> = [];
+            if (res.data?.active_package) list.push(res.data.active_package);
+            if (Array.isArray(res.data?.package_history)) {
+                for (const p of res.data.package_history) {
+                    if (p.status === 'ACTIVE' && Number(p.remaining_balance) > 0 && !list.some((x) => x.id === p.id)) {
+                        list.push(p);
+                    }
+                }
+            }
+            setActivePackages(
+                list
+                    .filter((p) => Number(p.remaining_balance) > 0)
+                    .map((p) => ({
+                        id: p.id,
+                        package_name: p.package?.package_name || `Package #${p.id}`,
+                        remaining_balance: Number(p.remaining_balance),
+                    }))
+            );
+        } catch {
+            setActivePackages([]);
+        } finally {
+            setIsLoadingPackages(false);
+        }
+    };
+
+    const handleCombinedCheckoutSubmit = async (e: React.FormEvent) => {
+        e.preventDefault();
+        setIsSubmittingCombined(true);
+        setActionError(null);
+
+        const serviceAllocations = Object.entries(serviceAllocInputs)
+            .map(([id, amt]) => ({ invoice_id: Number(id), amount: parseFloat(amt) || 0 }))
+            .filter((x) => x.amount > 0);
+        const packageAllocations = Object.entries(packageAllocInputs)
+            .map(([id, amt]) => ({ patient_package_id: Number(id), amount: parseFloat(amt) || 0, remarks: 'Combined Checkout' }))
+            .filter((x) => x.amount > 0);
+
+        const idempotencyKey = `combined-${patient.id}-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
+
+        try {
+            const res = await axios.post(`/app/patients/${patient.id}/checkout`, {
+                service_allocations: serviceAllocations,
+                package_allocations: packageAllocations,
+                payment_method: combinedMethod,
+                reference_number: combinedRef || undefined,
+                idempotency_key: idempotencyKey,
+            }, {
+                headers: { 'Idempotency-Key': idempotencyKey },
+            });
+
+            setIsCombinedOpen(false);
+            setActionNotice(res.data?.message || 'Combined payment recorded successfully.');
+            if (res.data?.show_receipt && res.data?.receipt) {
+                setActiveReceipt(res.data.receipt);
+            }
+            onRefreshPatient?.();
+        } catch (err: unknown) {
+            setActionError(extractAxiosError(err, 'Error processing combined checkout.'));
+        } finally {
+            setIsSubmittingCombined(false);
+        }
+    };
+
 
     const handleOpenPaymentModal = (invoice: PatientProfileBillingRow) => {
         setPaymentModalInvoice(invoice);
@@ -85,12 +170,15 @@ export const BillingTab: React.FC<BillingTabProps> = ({
                 },
             });
 
-            const paymentNumber = res.data?.transaction?.payment_number;
+            const paymentNumber = res.data?.payment?.payment_number || res.data?.transaction?.payment_number;
             setActionNotice(
                 res.data?.message ||
                 `Payment of ${formatPeso(parseFloat(paymentAmount))} recorded successfully! Reference: ${paymentNumber || 'Done'}`
             );
             setPaymentModalInvoice(null);
+            if (res.data?.show_receipt && res.data?.receipt) {
+                setActiveReceipt(res.data.receipt);
+            }
             onRefreshPatient?.();
         } catch (err: unknown) {
             setActionError(extractAxiosError(err, 'Error recording payment.'));
@@ -328,6 +416,24 @@ export const BillingTab: React.FC<BillingTabProps> = ({
                         className="text-rose-700 hover:text-rose-900"
                     >
                         <i className="bi bi-x" />
+                    </button>
+                </div>
+            )}
+
+            {/* Combined Checkout Bar */}
+            {!isReadOnly && (
+                <div className="flex flex-wrap items-center justify-between gap-2 bg-white px-4 py-3 rounded-2xl border border-slate-200 shadow-2xs">
+                    <div className="text-xs text-slate-600">
+                        Need to settle multiple service invoices and/or package installments together?
+                    </div>
+                    <button
+                        type="button"
+                        data-testid="btn-open-combined-checkout"
+                        onClick={openCombinedCheckout}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition cursor-pointer"
+                    >
+                        <CreditCard className="w-3.5 h-3.5" />
+                        <span>Combined Checkout</span>
                     </button>
                 </div>
             )}
@@ -759,6 +865,158 @@ export const BillingTab: React.FC<BillingTabProps> = ({
                     </div>
                 )}
             </Modal>
+
+            {/* Combined Multi-Service + Multi-Package Checkout Modal */}
+            <Modal
+                isOpen={isCombinedOpen}
+                onClose={() => setIsCombinedOpen(false)}
+                title="Combined Checkout (Services & Packages)"
+                subtitle="Allocate partial or full payments across multiple invoices and packages in one receipt"
+                size="lg"
+            >
+                <form id="combined-checkout-form" onSubmit={handleCombinedCheckoutSubmit} className="space-y-4">
+                    {actionError && (
+                        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs font-semibold">
+                            {actionError}
+                        </div>
+                    )}
+
+                    <div className="space-y-2">
+                        <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                            Outstanding Service Invoices
+                        </div>
+                        {billingRows.filter((inv) => inv.balance_due > 0 && inv.invoice_status !== 'void').length === 0 ? (
+                            <p className="text-xs text-slate-400">No unpaid service invoices.</p>
+                        ) : (
+                            <div className="space-y-2 max-h-44 overflow-y-auto pr-1">
+                                {billingRows
+                                    .filter((inv) => inv.balance_due > 0 && inv.invoice_status !== 'void')
+                                    .map((inv) => (
+                                        <div key={inv.id} className="flex items-center justify-between gap-3 p-2.5 rounded-xl border border-slate-200 bg-slate-50/60 text-xs">
+                                            <div>
+                                                <div className="font-bold text-slate-800">#{inv.invoice_number}</div>
+                                                <div className="text-[11px] text-slate-500">Balance: {formatPeso(inv.balance_due)}</div>
+                                            </div>
+                                            <div className="flex items-center gap-1.5">
+                                                <input
+                                                    type="number"
+                                                    step="0.01"
+                                                    min="0"
+                                                    max={inv.balance_due}
+                                                    placeholder="0.00"
+                                                    data-testid={`combined-service-amount-${inv.id}`}
+                                                    value={serviceAllocInputs[inv.id] ?? ''}
+                                                    onChange={(e) => setServiceAllocInputs((prev) => ({ ...prev, [inv.id]: e.target.value }))}
+                                                    className="w-28 rounded-lg border border-slate-300 px-2 py-1 text-right font-mono text-xs"
+                                                />
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setServiceAllocInputs((prev) => ({ ...prev, [inv.id]: String(inv.balance_due) }))}
+                                                    className="px-2 py-1 rounded-lg bg-slate-200 hover:bg-slate-300 text-[10px] font-bold text-slate-700 cursor-pointer"
+                                                >
+                                                    Full
+                                                </button>
+                                            </div>
+                                        </div>
+                                    ))}
+                            </div>
+                        )}
+                    </div>
+
+                    <div className="space-y-2">
+                        <div className="text-xs font-bold uppercase tracking-wider text-indigo-700">
+                            Active Package Balances
+                        </div>
+                        {isLoadingPackages ? (
+                            <p className="text-xs text-slate-400">Loading active packages...</p>
+                        ) : activePackages.length === 0 ? (
+                            <p className="text-xs text-slate-400">No active packages with remaining balance.</p>
+                        ) : (
+                            <div className="space-y-2 max-h-44 overflow-y-auto pr-1">
+                                {activePackages.map((pkg) => (
+                                    <div key={pkg.id} className="flex items-center justify-between gap-3 p-2.5 rounded-xl border border-indigo-200 bg-indigo-50/40 text-xs">
+                                        <div>
+                                            <div className="font-bold text-slate-800">{pkg.package_name}</div>
+                                            <div className="text-[11px] text-indigo-700">Remaining: {formatPeso(pkg.remaining_balance)}</div>
+                                        </div>
+                                        <div className="flex items-center gap-1.5">
+                                            <input
+                                                type="number"
+                                                step="0.01"
+                                                min="0"
+                                                max={pkg.remaining_balance}
+                                                placeholder="0.00"
+                                                data-testid={`combined-package-amount-${pkg.id}`}
+                                                value={packageAllocInputs[pkg.id] ?? ''}
+                                                onChange={(e) => setPackageAllocInputs((prev) => ({ ...prev, [pkg.id]: e.target.value }))}
+                                                className="w-28 rounded-lg border border-indigo-300 px-2 py-1 text-right font-mono text-xs"
+                                            />
+                                            <button
+                                                type="button"
+                                                onClick={() => setPackageAllocInputs((prev) => ({ ...prev, [pkg.id]: String(pkg.remaining_balance) }))}
+                                                className="px-2 py-1 rounded-lg bg-indigo-100 hover:bg-indigo-200 text-[10px] font-bold text-indigo-800 cursor-pointer"
+                                            >
+                                                Full
+                                            </button>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100">
+                        <SelectField
+                            id="combined-payment-method"
+                            label="Payment Method"
+                            value={combinedMethod}
+                            onChange={(e) => setCombinedMethod(e.target.value)}
+                            options={[
+                                { value: 'cash', label: 'Cash' },
+                                { value: 'gcash', label: 'GCash' },
+                                { value: 'maya', label: 'Maya' },
+                                { value: 'card', label: 'Credit / Debit Card' },
+                                { value: 'bank_transfer', label: 'Bank Transfer' },
+                                { value: 'check', label: 'Check' },
+                                { value: 'other', label: 'Other' },
+                            ]}
+                        />
+                        <InputField
+                            id="combined-reference-number"
+                            label="Reference / Transaction #"
+                            type="text"
+                            value={combinedRef}
+                            onChange={(e) => setCombinedRef(e.target.value)}
+                            placeholder="Optional e-wallet or card ref"
+                        />
+                    </div>
+
+                    <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                        <button
+                            type="button"
+                            onClick={() => setIsCombinedOpen(false)}
+                            disabled={isSubmittingCombined}
+                            className="px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                            Cancel
+                        </button>
+                        <button
+                            type="submit"
+                            data-testid="btn-submit-combined-checkout"
+                            disabled={isSubmittingCombined}
+                            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs disabled:opacity-50 cursor-pointer"
+                        >
+                            {isSubmittingCombined ? 'Processing...' : 'Complete Combined Payment'}
+                        </button>
+                    </div>
+                </form>
+            </Modal>
+
+            <VisitReceiptModal
+                isOpen={Boolean(activeReceipt)}
+                onClose={() => setActiveReceipt(null)}
+                receipt={activeReceipt}
+            />
         </div>
     );
 };

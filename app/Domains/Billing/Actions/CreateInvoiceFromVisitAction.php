@@ -50,9 +50,9 @@ class CreateInvoiceFromVisitAction
             $totalPaid = 0.0;
 
             foreach ($ledgerRows as $row) {
-                $f = (float) $row->fee;
-                $d = (float) $row->discount_amount;
-                $p = (float) $row->paid_amount;
+                $f = round((float) $row->fee, 2);
+                $d = min($f, max(0.0, round((float) $row->discount_amount, 2)));
+                $p = round((float) $row->paid_amount, 2);
 
                 $subtotal += $f;
                 $totalDiscount += $d;
@@ -73,10 +73,11 @@ class CreateInvoiceFromVisitAction
                 $paymentStatus = 'partial';
             }
 
-            // Check if a non-void invoice already exists for this visit (DB-10: never silently un-void a voided invoice)
+            // Check if a non-void clinical invoice already exists for this visit (DB-10: never silently un-void a voided invoice)
             $invoice = Invoice::where('tenant_id', $tenantId)
                 ->where('visit_id', $visit->id)
                 ->whereNotIn('invoice_status', ['void', 'voided'])
+                ->whereHas('items', fn ($q) => $q->where('source_type', 'service'))
                 ->orderByDesc('id')
                 ->lockForUpdate()
                 ->first();

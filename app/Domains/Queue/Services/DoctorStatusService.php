@@ -86,7 +86,7 @@ class DoctorStatusService
 
             $tenant = Tenant::withoutGlobalScopes()->find($tenantId);
             $branch = Branch::withoutGlobalScopes()->find($branchId);
-            $effectiveMode = ($branch?->operations_mode && $branch->operations_mode !== 'inherited') ? $branch->operations_mode : ($tenant?->operations_mode ?? 'solo_practice');
+            $effectiveMode = ($branch?->operations_mode && $branch->operations_mode !== 'inherited') ? $branch->operations_mode : ($tenant?->operations_mode ?? 'team_based');
             $isSoloPractice = ($effectiveMode === 'solo_practice');
 
             $profile = DentistProfile::withoutGlobalScopes()
@@ -99,6 +99,16 @@ class DoctorStatusService
 
             if (! $profile) {
                 if ($isSoloPractice) {
+                    $targetMembershipRole = strtolower((string) TenantMembership::withoutGlobalScopes()
+                        ->where('tenant_id', $tenantId)
+                        ->where('user_id', $dentistUserId)
+                        ->where('status', 'active')
+                        ->value('role'));
+
+                    if (! in_array($targetMembershipRole, ['org_owner', 'admin', 'branch_admin', 'doctor'], true)) {
+                        throw new DomainException('Non-practitioner staff cannot be assigned a solo-practice dentist profile.');
+                    }
+
                     $profile = DentistProfile::ensureSoloPracticeProfile($tenantId, $dentistUserId, $branchId);
                 } else {
                     throw new DomainException('Verified active dentist profile not found.');
@@ -164,13 +174,31 @@ class DoctorStatusService
 
                 foreach ($currentTickets as $ticket) {
                     if ($ticket->visit_id) {
-                        PatientVisit::withoutGlobalScopes()
+                        $visit = PatientVisit::withoutGlobalScopes()
                             ->where('tenant_id', $tenantId)
                             ->where('id', $ticket->visit_id)
-                            ->update([
+                            ->lockForUpdate()
+                            ->first();
+                        if ($visit && $visit->status === 'open') {
+                            $visit->update([
                                 'status' => 'interrupted',
-                                'notes' => trim(($ticket->notes ?? '')." [Interrupted: Doctor transitioned to {$newStatus}]"),
+                                'notes' => trim(($visit->notes ?? '')." [Interrupted: Doctor transitioned to {$newStatus}]"),
                             ]);
+                        }
+                    }
+
+                    if ($ticket->appointment_id) {
+                        $appt = \App\Models\Appointment::withoutGlobalScopes()
+                            ->where('tenant_id', $tenantId)
+                            ->where('id', $ticket->appointment_id)
+                            ->lockForUpdate()
+                            ->first();
+                        if ($appt && $appt->status === 'seated') {
+                            $appt->update([
+                                'status' => 'checked_in',
+                                'revision' => (int) $appt->revision + 1,
+                            ]);
+                        }
                     }
 
                     $ticket->update([
@@ -184,7 +212,7 @@ class DoctorStatusService
                     $this->calendarChangePublisher->record(
                         tenantId: $tenantId,
                         branchId: $branchId,
-                        changeType: CalendarChangePublisher::QUEUE_TICKET_CALLED,
+                        changeType: CalendarChangePublisher::QUEUE_STATUS_CHANGED,
                         appointmentId: $ticket->appointment_id,
                         revision: $ticket->revision,
                         changeDate: $today,

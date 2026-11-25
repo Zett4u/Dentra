@@ -117,6 +117,11 @@ class Appointment extends Model
         return $query->whereNotIn('status', ['cancelled', 'no_show']);
     }
 
+    public function scopeOpenOrInFlight(Builder $query): Builder
+    {
+        return $query->whereNotIn('status', ['cancelled', 'no_show', 'completed']);
+    }
+
     public function scopeForDentist(Builder $query, int $dentistUserId): Builder
     {
         return $query->where('dentist_user_id', $dentistUserId);

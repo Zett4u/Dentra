@@ -23,8 +23,8 @@ use Illuminate\Support\Facades\DB;
 
 class RescheduleAppointmentAction
 {
-    /** Statuses that cannot be rescheduled (only completed appointments are locked). */
-    public const NON_RESCHEDULABLE_STATUSES = ['completed'];
+    /** Statuses that cannot be rescheduled (completed, checked-in, or seated encounters). */
+    public const NON_RESCHEDULABLE_STATUSES = ['completed', 'checked_in', 'seated'];
 
     public function __construct(
         private readonly CapabilityResolver $capabilityResolver,
@@ -227,6 +227,10 @@ class RescheduleAppointmentAction
                 $this->fail(422, 'Dentist credential check failed under lock.', 'DENTIST_NOT_VERIFIED');
             }
 
+            if (is_array($lockedProfile->leave_dates) && in_array($appointmentDay, $lockedProfile->leave_dates, true)) {
+                $this->fail(422, 'Selected dentist is on scheduled leave on that date.', 'DENTIST_ON_LEAVE');
+            }
+
             // Bounded idempotency: a retried identical request returns the current state, never re-executes.
             if ($idempotencyKey !== null) {
                 $existingKey = DB::table('appointment_idempotency_keys')
@@ -277,12 +281,12 @@ class RescheduleAppointmentAction
                 }
             }
 
-            // Invariant A: one active appointment per patient per day (excluding self)
+            // Invariant A: one open/in-flight appointment per patient per day (excluding self)
             $existingPatientAppt = Appointment::where('tenant_id', $tenantId)
                 ->where('patient_id', $patientId)
                 ->where('appointment_day', $appointmentDay)
                 ->where('id', '!=', $locked->id)
-                ->active()
+                ->openOrInFlight()
                 ->lockForUpdate()
                 ->first();
 
@@ -330,15 +334,14 @@ class RescheduleAppointmentAction
             // S1-07.4: Invalidate older confirmation/reschedule links so stale links cannot confirm obsolete schedules
             $this->tokenService->revokeActiveTokens((int) $locked->id);
 
-            // If confirmation is required on reschedule (or was already pending confirmation / missed no-show / cancelled):
-            $requiresConfirmation = ($data['requires_confirmation'] ?? false)
-                || ($locked->status === 'pending_confirmation')
-                || ($locked->status === 'no_show')
-                || ($locked->status === 'cancelled');
-            if ($requiresConfirmation) {
+            // If confirmation is explicitly requested or appointment was pending_confirmation, keep pending_confirmation;
+            // missed no_show / cancelled appointments transition to needs_reschedule upon successful reschedule.
+            $explicitRequiresConfirmation = (bool) ($data['requires_confirmation'] ?? false);
+            $requiresConfirmation = $explicitRequiresConfirmation || ($locked->status === 'pending_confirmation');
+            if (in_array($locked->status, ['no_show', 'cancelled'], true) && ! $explicitRequiresConfirmation) {
+                $updates['status'] = 'needs_reschedule';
+            } elseif ($requiresConfirmation) {
                 $updates['status'] = 'pending_confirmation';
-            } elseif (in_array($locked->status, ['cancelled', 'no_show'], true)) {
-                $updates['status'] = 'confirmed';
             }
 
             $locked->update($updates);
@@ -368,6 +371,7 @@ class RescheduleAppointmentAction
                     'idempotency_key' => $idempotencyKey,
                     'appointment_id' => $locked->id,
                     'request_hash' => $requestHash,
+                    'created_at' => now(),
                 ]);
             }
 

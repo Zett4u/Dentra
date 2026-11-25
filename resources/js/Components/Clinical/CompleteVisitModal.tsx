@@ -231,7 +231,9 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
                                             <span className="font-medium text-slate-800 truncate">{row.finding || 'Procedure'}</span>
                                         </div>
                                         <div className="flex items-center gap-3 font-mono shrink-0">
-                                            <span className="text-slate-600">₱{(row.net_fee ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                                            <span className="text-slate-600">
+                                                ₱{Math.max(0, (Number(row.fee) || 0) - (Number(row.discount_amount) || 0)).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                            </span>
                                             {row.paid_amount > 0 && (
                                                 <span className="text-emerald-700 font-semibold">(Paid: ₱{row.paid_amount.toFixed(2)})</span>
                                             )}

@@ -4,14 +4,20 @@ namespace App\Http\Controllers\Web;
 
 use App\Context\BranchContext;
 use App\Context\TenantContext;
+use App\Domains\Billing\Services\TenantSequenceService;
 use App\Domains\Clinical\Support\ClinicalPlanGate;
 use App\Domains\Clinical\Support\LedgerEditLogPresenter;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Http\Controllers\Controller;
+use App\Models\Branch;
 use App\Models\BranchMembership;
+use App\Models\Invoice;
+use App\Models\InvoiceItem;
 use App\Models\LedgerEditLog;
 use App\Models\PatientVisit;
+use App\Models\PaymentTransaction;
+use App\Models\Tenant;
 use App\Models\VisitTreatmentLedger;
 use App\Services\Audit\SecurityAuditService;
 use Illuminate\Http\JsonResponse;
@@ -59,18 +65,24 @@ class ClinicalLedgerController extends Controller
         $actorRole = $tenantContext->getRole() ?: $actor?->role;
         $capabilityResolver = app(CapabilityResolver::class);
 
-        $tenantOperationsMode = $tenantContext->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'solo_practice';
+        $tenantOperationsMode = $tenantContext->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'team_based';
         $branchOperationsMode = $branchContext->getOperationsMode() ?? Branch::withoutGlobalScopes()->find($branchId)?->operations_mode ?? 'inherited';
         $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
         $isSoloPractice = ($effectiveMode === 'solo_practice');
         $isSoloPracticeAdmin = $isSoloPractice && in_array($actorRole, ['org_owner', 'admin', 'branch_admin'], true);
 
-        $canReadLedger = $actor && (
+        $patientVisit->loadMissing('patient');
+
+        $canReadClinical = $actor && (
             $isSoloPracticeAdmin
             || $actor->isVerifiedDentist($tenantId)
-            || $capabilityResolver->can($actor, 'clinical_records.read', $tenantContext, $branchContext)
-            || $capabilityResolver->can($actor, 'clinical_records.read_limited', $tenantContext, $branchContext)
-            || ($actorRole !== 'doctor' && $capabilityResolver->can($actor, 'billing.process_payment', $tenantContext, $branchContext))
+            || $capabilityResolver->can($actor, 'clinical_records.read', $tenantContext, $branchContext, $patientVisit->patient)
+        );
+
+        $canReadLedger = $actor && (
+            $canReadClinical
+            || $capabilityResolver->can($actor, 'clinical_records.read_limited', $tenantContext, $branchContext, $patientVisit->patient)
+            || ($actorRole !== 'doctor' && $capabilityResolver->can($actor, 'billing.process_payment', $tenantContext, $branchContext, $patientVisit->patient))
         );
         if (! $canReadLedger) {
             abort(403, 'UNAUTHORIZED_CLINICAL_ACCESS: Caller is not authorized to view clinical treatment ledger.');
@@ -92,12 +104,43 @@ class ClinicalLedgerController extends Controller
             ])
             ->values();
 
+        $sumRowMetrics = static function ($collection): array {
+            $feeSum = 0.0;
+            $discSum = 0.0;
+            $netSum = 0.0;
+            $paidSum = 0.0;
+            $balSum = 0.0;
+
+            foreach ($collection as $r) {
+                $f = round((float) $r->fee, 2);
+                $d = min($f, max(0.0, round((float) $r->discount_amount, 2)));
+                $n = max(0.0, round($f - $d, 2));
+                $p = round((float) $r->paid_amount, 2);
+                $b = max(0.0, round($n - $p, 2));
+
+                $feeSum += $f;
+                $discSum += $d;
+                $netSum += $n;
+                $paidSum += $p;
+                $balSum += $b;
+            }
+
+            return [
+                'fee' => round($feeSum, 2),
+                'discount' => round($discSum, 2),
+                'net' => round($netSum, 2),
+                'paid' => round($paidSum, 2),
+                'balance' => round($balSum, 2),
+            ];
+        };
+
         // Calculate current visit totals
-        $visitFee = $currentRows->sum('fee');
-        $visitDiscount = $currentRows->sum('discount_amount');
-        $visitNet = max(0, $visitFee - $visitDiscount);
-        $visitPaid = $currentRows->sum('paid_amount');
-        $visitBalance = max(0, $visitNet - $visitPaid);
+        $visitTotals = $sumRowMetrics($currentRows);
+        $visitFee = $visitTotals['fee'];
+        $visitDiscount = $visitTotals['discount'];
+        $visitNet = $visitTotals['net'];
+        $visitPaid = $visitTotals['paid'];
+        $visitBalance = $visitTotals['balance'];
 
         // Patient lifetime ledger rows (excluding deleted and current visit)
         $patientHistoryRows = $allActiveRows
@@ -113,11 +156,12 @@ class ClinicalLedgerController extends Controller
             ->values();
 
         // Patient lifetime running totals
-        $lifetimeFee = $allActiveRows->sum('fee');
-        $lifetimeDiscount = $allActiveRows->sum('discount_amount');
-        $lifetimeNet = max(0, $lifetimeFee - $lifetimeDiscount);
-        $lifetimePaid = $allActiveRows->sum('paid_amount');
-        $runningBalance = max(0, $lifetimeNet - $lifetimePaid);
+        $lifetimeTotals = $sumRowMetrics($allActiveRows);
+        $lifetimeFee = $lifetimeTotals['fee'];
+        $lifetimeDiscount = $lifetimeTotals['discount'];
+        $lifetimeNet = $lifetimeTotals['net'];
+        $lifetimePaid = $lifetimeTotals['paid'];
+        $runningBalance = $lifetimeTotals['balance'];
 
         $editLogs = LedgerEditLog::where('tenant_id', $tenantId)
             ->where('patient_id', $patientVisit->patient_id)
@@ -125,14 +169,14 @@ class ClinicalLedgerController extends Controller
             ->orderByDesc('id')
             ->limit(50)
             ->get()
-            ->map(static fn (LedgerEditLog $log) => LedgerEditLogPresenter::format($log))
+            ->map(static fn (LedgerEditLog $log) => LedgerEditLogPresenter::format($log, $canReadClinical))
             ->values()
             ->all();
 
         return response()->json([
             'success' => true,
             'visit_id' => $patientVisit->id,
-            'rows' => $currentRows->map(fn ($r) => $this->transformRow($r)),
+            'rows' => $currentRows->map(fn ($r) => $this->transformRow($r, $canReadClinical)),
             'visit_totals' => [
                 'fee' => round((float) $visitFee, 2),
                 'discount' => round((float) $visitDiscount, 2),
@@ -140,7 +184,7 @@ class ClinicalLedgerController extends Controller
                 'paid' => round((float) $visitPaid, 2),
                 'balance' => round((float) $visitBalance, 2),
             ],
-            'patient_history' => $patientHistoryRows->map(fn ($r) => $this->transformRow($r)),
+            'patient_history' => $patientHistoryRows->map(fn ($r) => $this->transformRow($r, $canReadClinical)),
             'patient_balance_summary' => [
                 'lifetime_fee' => round((float) $lifetimeFee, 2),
                 'lifetime_discount' => round((float) $lifetimeDiscount, 2),
@@ -191,10 +235,15 @@ class ClinicalLedgerController extends Controller
             abort(403, 'Cross-branch clinical encounter access is forbidden.');
         }
 
+        $patientVisit->loadMissing('patient');
+        if ($patientVisit->patient && ($patientVisit->patient->isArchived() || $patientVisit->patient->isDeceased())) {
+            abort(422, 'PATIENT_RECORD_READ_ONLY: Cannot modify treatment ledger for an archived or deceased patient.');
+        }
+
         // Strict Verified Dentist Authority for clinical authoring vs Reception/Admin payment collection
         $capabilityResolver = app(CapabilityResolver::class);
 
-        $tenantOperationsMode = $tenantContext->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'solo_practice';
+        $tenantOperationsMode = $tenantContext->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'team_based';
         $branchOperationsMode = $branchContext->getOperationsMode() ?? Branch::withoutGlobalScopes()->find($branchId)?->operations_mode ?? 'inherited';
         $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
         $isSoloPractice = ($effectiveMode === 'solo_practice');
@@ -218,13 +267,14 @@ class ClinicalLedgerController extends Controller
 
         $validated = $request->validate([
             'edit_reason' => ['nullable', 'string', 'max:255'],
+            'payment_method' => ['nullable', 'string', 'in:cash,card,credit_card,debit_card,gcash,maya,bank_transfer,check,other'],
             'rows' => ['present', 'array'],
             'rows.*.id' => ['nullable', 'integer'],
             'rows.*.ledger_date' => ['required', 'date_format:Y-m-d'],
             'rows.*.tooth_number' => ['nullable', 'string', 'max:30'],
             'rows.*.finding' => ['required', 'string', 'max:500'],
             'rows.*.remarks' => ['nullable', 'string', 'max:500'],
-            'rows.*.status' => ['nullable', 'string', 'in:planned,in_progress,completed,locked,pending,partial,scheduled'],
+            'rows.*.status' => ['nullable', 'string', 'in:planned,in_progress,completed,locked,pending,partial,scheduled,cancelled'],
             'rows.*.fee' => ['required', 'numeric', 'min:0'],
             'rows.*.discount_amount' => ['nullable', 'numeric', 'min:0'],
             'rows.*.paid_amount' => ['nullable', 'numeric', 'min:0'],
@@ -236,6 +286,14 @@ class ClinicalLedgerController extends Controller
         $rowsData = $validated['rows'];
         $rawEditReason = trim((string) ($validated['edit_reason'] ?? ''));
         $editReason = $rawEditReason !== '' ? $rawEditReason : 'Clinical workspace treatment ledger save';
+        $rawMethod = strtolower(trim((string) ($validated['payment_method'] ?? 'cash')));
+        $normalizedPaymentMethod = match ($rawMethod) {
+            'card', 'credit_card', 'debit_card' => 'card',
+            'gcash' => 'gcash',
+            'bank_transfer' => 'bank_transfer',
+            'maya', 'check', 'other' => 'other',
+            default => 'cash',
+        };
 
         // DB-01: Serialize all reads, lock checks, and diffed writes inside a transaction locking the parent visit
         $isPaymentOnlyAction = ! $canClinicalWrite && $canCollectPayment;
@@ -247,6 +305,7 @@ class ClinicalLedgerController extends Controller
             $rowsData,
             $rawEditReason,
             $editReason,
+            $normalizedPaymentMethod,
             $canClinicalWrite,
             $canCollectPayment,
             $isPaymentOnlyAction
@@ -268,6 +327,9 @@ class ClinicalLedgerController extends Controller
                 ->get();
 
             $existingById = $existingRows->keyBy('id');
+
+            $paymentDelta = 0.0;
+            $anyMutationOccurred = false;
 
             // Staff Payment-Only Protection (Legacy V1 Parity)
             if ($isPaymentOnlyAction) {
@@ -295,7 +357,7 @@ class ClinicalLedgerController extends Controller
                         abort(403, 'UNAUTHORIZED_CLINICAL_MODIFICATION: Staff members are restricted to recording payment allocations and cannot modify clinical findings, tooth numbers, or treatment fees.');
                     }
 
-                    $maxPayable = round(max(0.0, (float) $existing->fee - (float) ($existing->discount_amount ?? 0)), 2);
+                    $maxPayable = round(max(0.0, (float) $existing->fee - min((float) $existing->fee, (float) ($existing->discount_amount ?? 0))), 2);
                     $submittedPaid = round((float) ($submitted['paid_amount'] ?? 0), 2);
                     if ($submittedPaid > $maxPayable + 0.001) {
                         abort(422, 'OVERPAYMENT_NOT_ALLOWED: Paid amount cannot exceed net procedure fee.');
@@ -308,8 +370,10 @@ class ClinicalLedgerController extends Controller
                     $oldPaid = round((float) $existing->paid_amount, 2);
 
                     if ($newPaid !== $oldPaid) {
+                        $paymentDelta = round($paymentDelta + ($newPaid - $oldPaid), 2);
                         $existing->paid_amount = $newPaid;
                         $existing->save();
+                        $anyMutationOccurred = true;
 
                         LedgerEditLog::create([
                             'tenant_id' => $tenantId,
@@ -326,228 +390,355 @@ class ClinicalLedgerController extends Controller
                         ]);
                     }
                 }
+            } else {
+                // Prevent overpayment exceeding net procedure fee (fee - clamped discount)
+                foreach ($rowsData as $submitted) {
+                    $rowFee = round((float) ($submitted['fee'] ?? 0), 2);
+                    $rowDisc = min($rowFee, max(0.0, round((float) ($submitted['discount_amount'] ?? 0), 2)));
+                    $rowNet = round(max(0.0, $rowFee - $rowDisc), 2);
+                    $rowPaid = round((float) ($submitted['paid_amount'] ?? 0), 2);
+                    $priorRow = ! empty($submitted['id']) ? $existingById->get((int) $submitted['id']) : null;
+                    $priorPaid = $priorRow ? round((float) $priorRow->paid_amount, 2) : 0.0;
+                    $isAmendedHistoricalPayment = $priorRow
+                        && in_array($priorRow->status, ['completed', 'locked'], true)
+                        && $rawEditReason !== ''
+                        && $rowPaid <= $priorPaid
+                        && $rowPaid <= $rowFee;
 
-                return;
-            }
-
-            // Prevent overpayment exceeding net procedure fee (fee - discount)
-            foreach ($rowsData as $submitted) {
-                $rowFee = round((float) ($submitted['fee'] ?? 0), 2);
-                $rowDisc = round((float) ($submitted['discount_amount'] ?? 0), 2);
-                $rowNet = round(max(0.0, $rowFee - $rowDisc), 2);
-                $rowPaid = round((float) ($submitted['paid_amount'] ?? 0), 2);
-                $priorRow = ! empty($submitted['id']) ? $existingById->get((int) $submitted['id']) : null;
-                $priorPaid = $priorRow ? round((float) $priorRow->paid_amount, 2) : 0.0;
-                $isAmendedHistoricalPayment = $priorRow
-                    && in_array($priorRow->status, ['completed', 'locked'], true)
-                    && $rawEditReason !== ''
-                    && $rowPaid <= $priorPaid
-                    && $rowPaid <= $rowFee;
-
-                if (! $isAmendedHistoricalPayment && $rowPaid > $rowNet + 0.001) {
-                    abort(422, 'OVERPAYMENT_NOT_ALLOWED: Paid amount cannot exceed net procedure fee.');
+                    if (! $isAmendedHistoricalPayment && $rowPaid > $rowNet + 0.001) {
+                        abort(422, 'OVERPAYMENT_NOT_ALLOWED: Paid amount cannot exceed net procedure fee.');
+                    }
                 }
-            }
 
-            // Lock enforcement on completed/locked rows (both modifications AND deletions/omissions)
-            $submittedById = collect($rowsData)
-                ->filter(static fn (array $r) => ! empty($r['id']))
-                ->keyBy(static fn (array $r) => (int) $r['id']);
+                // Lock enforcement on completed/locked rows (both modifications AND deletions/omissions)
+                $submittedById = collect($rowsData)
+                    ->filter(static fn (array $r) => ! empty($r['id']))
+                    ->keyBy(static fn (array $r) => (int) $r['id']);
 
-            foreach ($existingRows as $oldRow) {
-                if (in_array($oldRow->status, ['completed', 'locked'], true)) {
-                    $matchingSubmitted = $submittedById->get((int) $oldRow->id);
+                foreach ($existingRows as $oldRow) {
+                    if (in_array($oldRow->status, ['completed', 'locked'], true)) {
+                        $matchingSubmitted = $submittedById->get((int) $oldRow->id);
 
-                    if (! $matchingSubmitted) {
-                        if ($rawEditReason === '') {
-                            abort(422, 'COMPLETED_ROW_LOCKED: Completed clinical procedures are locked and cannot be deleted without an explicit amendment reason.');
+                        if (! $matchingSubmitted) {
+                            if ($rawEditReason === '') {
+                                abort(422, 'COMPLETED_ROW_LOCKED: Completed clinical procedures are locked and cannot be deleted without an explicit amendment reason.');
+                            }
+                            continue;
                         }
-                        continue;
-                    }
 
-                    $clinicalChanged = trim((string) $oldRow->finding) !== trim((string) $matchingSubmitted['finding'])
-                        || round((float) $oldRow->fee, 2) !== round((float) $matchingSubmitted['fee'], 2)
-                        || round((float) ($oldRow->discount_amount ?? 0), 2) !== round((float) ($matchingSubmitted['discount_amount'] ?? 0), 2)
-                        || trim((string) ($oldRow->tooth_number ?? '')) !== trim((string) ($matchingSubmitted['tooth_number'] ?? ''));
+                        $submittedStatus = (string) ($matchingSubmitted['status'] ?? $oldRow->status);
+                        $clinicalChanged = trim((string) $oldRow->finding) !== trim((string) $matchingSubmitted['finding'])
+                            || round((float) $oldRow->fee, 2) !== round((float) $matchingSubmitted['fee'], 2)
+                            || round((float) ($oldRow->discount_amount ?? 0), 2) !== round((float) ($matchingSubmitted['discount_amount'] ?? 0), 2)
+                            || trim((string) ($oldRow->tooth_number ?? '')) !== trim((string) ($matchingSubmitted['tooth_number'] ?? ''))
+                            || $submittedStatus !== (string) $oldRow->status;
 
-                    if ($clinicalChanged && ! $isCompleted && $rawEditReason === '') {
-                        abort(422, 'COMPLETED_ROW_LOCKED: Completed clinical procedures are locked. An explicit amendment reason is required to alter finalized treatments.');
+                        if ($clinicalChanged && ! $isCompleted && $rawEditReason === '') {
+                            abort(422, 'COMPLETED_ROW_LOCKED: Completed clinical procedures are locked. An explicit amendment reason is required to alter finalized treatments.');
+                        }
                     }
                 }
-            }
 
-            // If visit is already completed, require an explicit edit reason
-            if ($isCompleted && $canClinicalWrite && $rawEditReason === '') {
-                abort(422, 'AMENDMENT_REASON_REQUIRED: Modifying treatment rows for a finalized encounter requires an audit reason.');
-            }
+                // If visit is already completed, require an explicit edit reason
+                if ($isCompleted && $canClinicalWrite && $rawEditReason === '') {
+                    abort(422, 'AMENDMENT_REASON_REQUIRED: Modifying treatment rows for a finalized encounter requires an audit reason.');
+                }
 
-            // Diff existing rows cleanly in-place (prevents ID churn on unchanged rows and avoids log spam)
-            $retainedIds = [];
-            $anyMutationOccurred = false;
+                // Diff existing rows cleanly in-place (prevents ID churn on unchanged rows and avoids log spam)
+                $retainedIds = [];
 
-            foreach ($rowsData as $index => $item) {
-                $fee = round((float) $item['fee'], 2);
-                $discount = round((float) ($item['discount_amount'] ?? 0), 2);
-                $paid = round((float) ($item['paid_amount'] ?? 0), 2);
-                $docId = ! empty($item['doctor_id']) ? (int) $item['doctor_id'] : ($lockedVisit->doctor_id ?: $actor->id);
-                $toothNumber = ! empty($item['tooth_number']) ? trim((string) $item['tooth_number']) : null;
-                $finding = trim((string) $item['finding']);
-                $remarks = isset($item['remarks']) && trim((string) $item['remarks']) !== '' ? trim((string) $item['remarks']) : null;
-                $status = $item['status'] ?? ($isCompleted ? 'locked' : 'in_progress');
-                $tdy = (bool) ($item['tdy'] ?? false);
-                $sortOrder = isset($item['sort_order']) ? (int) $item['sort_order'] : $index;
-                $ledgerDate = (string) $item['ledger_date'];
+                foreach ($rowsData as $index => $item) {
+                    $fee = round((float) $item['fee'], 2);
+                    $discount = min($fee, max(0.0, round((float) ($item['discount_amount'] ?? 0), 2)));
+                    $paid = round((float) ($item['paid_amount'] ?? 0), 2);
+                    $docId = ! empty($item['doctor_id']) ? (int) $item['doctor_id'] : ($lockedVisit->doctor_id ?: $actor->id);
+                    $toothNumber = ! empty($item['tooth_number']) ? trim((string) $item['tooth_number']) : null;
+                    $finding = trim((string) $item['finding']);
+                    $remarks = isset($item['remarks']) && trim((string) $item['remarks']) !== '' ? trim((string) $item['remarks']) : null;
+                    $status = $item['status'] ?? ($isCompleted ? 'locked' : 'in_progress');
+                    $tdy = (bool) ($item['tdy'] ?? false);
+                    $sortOrder = isset($item['sort_order']) ? (int) $item['sort_order'] : $index;
+                    $ledgerDate = (string) $item['ledger_date'];
 
-                $submittedId = ! empty($item['id']) ? (int) $item['id'] : null;
-                $priorRow = ($submittedId !== null && ! in_array($submittedId, $retainedIds, true))
-                    ? $existingById->get($submittedId)
-                    : null;
+                    $submittedId = ! empty($item['id']) ? (int) $item['id'] : null;
+                    $priorRow = ($submittedId !== null && ! in_array($submittedId, $retainedIds, true))
+                        ? $existingById->get($submittedId)
+                        : null;
 
-                if ($priorRow !== null) {
-                    $retainedIds[] = (int) $priorRow->id;
-                    $existingDate = $priorRow->ledger_date?->format('Y-m-d') ?? '';
-                    $hasChanged = $existingDate !== $ledgerDate
-                        || trim((string) ($priorRow->tooth_number ?? '')) !== (string) ($toothNumber ?? '')
-                        || trim((string) $priorRow->finding) !== $finding
-                        || trim((string) ($priorRow->remarks ?? '')) !== (string) ($remarks ?? '')
-                        || round((float) $priorRow->fee, 2) !== $fee
-                        || round((float) ($priorRow->discount_amount ?? 0), 2) !== $discount
-                        || round((float) ($priorRow->paid_amount ?? 0), 2) !== $paid
-                        || (string) ($priorRow->status ?? 'in_progress') !== (string) $status
-                        || (bool) ($priorRow->tdy ?? false) !== $tdy
-                        || (int) ($priorRow->sort_order ?? 0) !== $sortOrder
-                        || (int) $priorRow->doctor_id !== $docId;
+                    if ($priorRow !== null) {
+                        $retainedIds[] = (int) $priorRow->id;
+                        $existingDate = $priorRow->ledger_date?->format('Y-m-d') ?? '';
+                        $hasChanged = $existingDate !== $ledgerDate
+                            || trim((string) ($priorRow->tooth_number ?? '')) !== (string) ($toothNumber ?? '')
+                            || trim((string) $priorRow->finding) !== $finding
+                            || trim((string) ($priorRow->remarks ?? '')) !== (string) ($remarks ?? '')
+                            || round((float) $priorRow->fee, 2) !== $fee
+                            || round((float) ($priorRow->discount_amount ?? 0), 2) !== $discount
+                            || round((float) ($priorRow->paid_amount ?? 0), 2) !== $paid
+                            || (string) ($priorRow->status ?? 'in_progress') !== (string) $status
+                            || (bool) ($priorRow->tdy ?? false) !== $tdy
+                            || (int) ($priorRow->sort_order ?? 0) !== $sortOrder
+                            || (int) $priorRow->doctor_id !== $docId;
 
-                    if (! $hasChanged) {
+                        if (! $hasChanged) {
+                            continue;
+                        }
+
+                        $oldPaid = round((float) $priorRow->paid_amount, 2);
+                        $paymentDelta = round($paymentDelta + ($paid - $oldPaid), 2);
+
+                        $oldSnapshot = [
+                            'finding' => $priorRow->finding,
+                            'tooth_number' => $priorRow->tooth_number,
+                            'fee' => (float) $priorRow->fee,
+                            'discount_amount' => (float) $priorRow->discount_amount,
+                            'paid_amount' => (float) $priorRow->paid_amount,
+                            'status' => $priorRow->status,
+                            'remarks' => $priorRow->remarks,
+                            'ledger_date' => $existingDate,
+                        ];
+
+                        $priorRow->fill([
+                            'doctor_id' => $docId,
+                            'ledger_date' => $ledgerDate,
+                            'tooth_number' => $toothNumber,
+                            'finding' => $finding,
+                            'remarks' => $remarks,
+                            'fee' => $fee,
+                            'discount_amount' => $discount,
+                            'paid_amount' => $paid,
+                            'status' => $status,
+                            'tdy' => $tdy,
+                            'signed_by_user_id' => $actor->id,
+                            'sort_order' => $sortOrder,
+                        ]);
+                        $priorRow->save();
+
+                        $anyMutationOccurred = true;
+                        LedgerEditLog::create([
+                            'tenant_id' => $tenantId,
+                            'branch_id' => $lockedVisit->branch_id,
+                            'ledger_id' => $priorRow->id,
+                            'visit_id' => $lockedVisit->id,
+                            'patient_id' => $lockedVisit->patient_id,
+                            'doctor_id' => $docId,
+                            'field_changed' => $isCompleted ? 'ledger_rows_upsert' : 'procedure_updated',
+                            'old_value' => json_encode($oldSnapshot),
+                            'new_value' => json_encode($item),
+                            'edit_reason' => $editReason,
+                            'edited_by_user_id' => $actor->id,
+                        ]);
+                    } else {
+                        $paymentDelta = round($paymentDelta + $paid, 2);
+                        $newRow = VisitTreatmentLedger::create([
+                            'tenant_id' => $tenantId,
+                            'branch_id' => $lockedVisit->branch_id,
+                            'patient_id' => $lockedVisit->patient_id,
+                            'doctor_id' => $docId,
+                            'visit_id' => $lockedVisit->id,
+                            'ledger_date' => $ledgerDate,
+                            'tooth_number' => $toothNumber,
+                            'finding' => $finding,
+                            'remarks' => $remarks,
+                            'fee' => $fee,
+                            'discount_amount' => $discount,
+                            'paid_amount' => $paid,
+                            'status' => $status,
+                            'tdy' => $tdy,
+                            'signed_by_user_id' => $actor->id,
+                            'sort_order' => $sortOrder,
+                            'is_deleted' => false,
+                        ]);
+
+                        $anyMutationOccurred = true;
+                        LedgerEditLog::create([
+                            'tenant_id' => $tenantId,
+                            'branch_id' => $lockedVisit->branch_id,
+                            'ledger_id' => $newRow->id,
+                            'visit_id' => $lockedVisit->id,
+                            'patient_id' => $lockedVisit->patient_id,
+                            'doctor_id' => $docId,
+                            'field_changed' => $isCompleted ? 'ledger_rows_upsert' : 'procedure_added',
+                            'old_value' => null,
+                            'new_value' => json_encode($item),
+                            'edit_reason' => $editReason,
+                            'edited_by_user_id' => $actor->id,
+                        ]);
+                    }
+                }
+
+                // Soft-delete only rows actually removed from the submitted payload
+                foreach ($existingRows as $oldRow) {
+                    if (in_array((int) $oldRow->id, $retainedIds, true)) {
                         continue;
                     }
 
-                    $oldSnapshot = [
-                        'finding' => $priorRow->finding,
-                        'tooth_number' => $priorRow->tooth_number,
-                        'fee' => (float) $priorRow->fee,
-                        'discount_amount' => (float) $priorRow->discount_amount,
-                        'paid_amount' => (float) $priorRow->paid_amount,
-                        'status' => $priorRow->status,
-                        'remarks' => $priorRow->remarks,
-                        'ledger_date' => $existingDate,
-                    ];
-
-                    $priorRow->fill([
-                        'doctor_id' => $docId,
-                        'ledger_date' => $ledgerDate,
-                        'tooth_number' => $toothNumber,
-                        'finding' => $finding,
-                        'remarks' => $remarks,
-                        'fee' => $fee,
-                        'discount_amount' => $discount,
-                        'paid_amount' => $paid,
-                        'status' => $status,
-                        'tdy' => $tdy,
-                        'signed_by_user_id' => $actor->id,
-                        'sort_order' => $sortOrder,
-                    ]);
-                    $priorRow->save();
+                    $paymentDelta = round($paymentDelta - round((float) $oldRow->paid_amount, 2), 2);
+                    $oldRow->is_deleted = true;
+                    $oldRow->deleted_at = now();
+                    $oldRow->deleted_by_user_id = $actor->id;
+                    $oldRow->save();
 
                     $anyMutationOccurred = true;
                     LedgerEditLog::create([
                         'tenant_id' => $tenantId,
                         'branch_id' => $lockedVisit->branch_id,
-                        'ledger_id' => $priorRow->id,
+                        'ledger_id' => $oldRow->id,
                         'visit_id' => $lockedVisit->id,
                         'patient_id' => $lockedVisit->patient_id,
-                        'doctor_id' => $docId,
-                        'field_changed' => $isCompleted ? 'ledger_rows_upsert' : 'procedure_updated',
-                        'old_value' => json_encode($oldSnapshot),
-                        'new_value' => json_encode($item),
+                        'doctor_id' => $oldRow->doctor_id ?: ($lockedVisit->doctor_id ?: $actor->id),
+                        'field_changed' => 'procedure_deleted',
+                        'old_value' => json_encode([
+                            'finding' => $oldRow->finding,
+                            'tooth_number' => $oldRow->tooth_number,
+                            'fee' => (float) $oldRow->fee,
+                            'discount_amount' => (float) $oldRow->discount_amount,
+                            'paid_amount' => (float) $oldRow->paid_amount,
+                        ]),
+                        'new_value' => null,
                         'edit_reason' => $editReason,
                         'edited_by_user_id' => $actor->id,
                     ]);
-                } else {
-                    $newRow = VisitTreatmentLedger::create([
-                        'tenant_id' => $tenantId,
-                        'branch_id' => $lockedVisit->branch_id,
-                        'patient_id' => $lockedVisit->patient_id,
-                        'doctor_id' => $docId,
-                        'visit_id' => $lockedVisit->id,
-                        'ledger_date' => $ledgerDate,
-                        'tooth_number' => $toothNumber,
-                        'finding' => $finding,
-                        'remarks' => $remarks,
-                        'fee' => $fee,
-                        'discount_amount' => $discount,
-                        'paid_amount' => $paid,
-                        'status' => $status,
-                        'tdy' => $tdy,
-                        'signed_by_user_id' => $actor->id,
-                        'sort_order' => $sortOrder,
-                        'is_deleted' => false,
-                    ]);
+                }
 
-                    $anyMutationOccurred = true;
+                // If completed visit and rows actually mutated, log replacement audit summary
+                if ($isCompleted && $anyMutationOccurred && $existingRows->isNotEmpty()) {
                     LedgerEditLog::create([
                         'tenant_id' => $tenantId,
                         'branch_id' => $lockedVisit->branch_id,
-                        'ledger_id' => $newRow->id,
+                        'ledger_id' => null,
                         'visit_id' => $lockedVisit->id,
                         'patient_id' => $lockedVisit->patient_id,
-                        'doctor_id' => $docId,
-                        'field_changed' => $isCompleted ? 'ledger_rows_upsert' : 'procedure_added',
-                        'old_value' => null,
-                        'new_value' => json_encode($item),
+                        'doctor_id' => $lockedVisit->doctor_id ?: $actor->id,
+                        'field_changed' => 'rows_replaced',
+                        'old_value' => json_encode($existingRows->toArray()),
+                        'new_value' => json_encode($rowsData),
                         'edit_reason' => $editReason,
                         'edited_by_user_id' => $actor->id,
                     ]);
                 }
             }
 
-            // Soft-delete only rows actually removed from the submitted payload
-            foreach ($existingRows as $oldRow) {
-                if (in_array((int) $oldRow->id, $retainedIds, true)) {
-                    continue;
+            if ($anyMutationOccurred || $paymentDelta > 0.001) {
+                $freshVisitRows = VisitTreatmentLedger::where('visit_id', $lockedVisit->id)
+                    ->where('tenant_id', $tenantId)
+                    ->where('is_deleted', false)
+                    ->orderBy('sort_order')
+                    ->orderBy('id')
+                    ->get();
+
+                $visitSubtotal = 0.0;
+                $visitDiscount = 0.0;
+                $visitNet = 0.0;
+                $visitPaid = 0.0;
+
+                foreach ($freshVisitRows as $r) {
+                    $f = round((float) $r->fee, 2);
+                    $d = min($f, max(0.0, round((float) $r->discount_amount, 2)));
+                    $n = max(0.0, round($f - $d, 2));
+                    $p = round((float) $r->paid_amount, 2);
+
+                    $visitSubtotal += $f;
+                    $visitDiscount += $d;
+                    $visitNet += $n;
+                    $visitPaid += $p;
                 }
 
-                $oldRow->is_deleted = true;
-                $oldRow->deleted_at = now();
-                $oldRow->deleted_by_user_id = $actor->id;
-                $oldRow->save();
+                $visitSubtotal = round($visitSubtotal, 2);
+                $visitDiscount = round($visitDiscount, 2);
+                $visitNet = round($visitNet, 2);
+                $visitPaid = round($visitPaid, 2);
 
-                $anyMutationOccurred = true;
-                LedgerEditLog::create([
-                    'tenant_id' => $tenantId,
-                    'branch_id' => $lockedVisit->branch_id,
-                    'ledger_id' => $oldRow->id,
-                    'visit_id' => $lockedVisit->id,
-                    'patient_id' => $lockedVisit->patient_id,
-                    'doctor_id' => $oldRow->doctor_id ?: ($lockedVisit->doctor_id ?: $actor->id),
-                    'field_changed' => 'procedure_deleted',
-                    'old_value' => json_encode([
-                        'finding' => $oldRow->finding,
-                        'tooth_number' => $oldRow->tooth_number,
-                        'fee' => (float) $oldRow->fee,
-                        'discount_amount' => (float) $oldRow->discount_amount,
-                        'paid_amount' => (float) $oldRow->paid_amount,
-                    ]),
-                    'new_value' => null,
-                    'edit_reason' => $editReason,
-                    'edited_by_user_id' => $actor->id,
-                ]);
-            }
+                $clinicalInvoice = Invoice::where('tenant_id', $tenantId)
+                    ->where('visit_id', $lockedVisit->id)
+                    ->whereNotIn('invoice_status', ['void', 'voided'])
+                    ->whereHas('items', fn ($q) => $q->where('source_type', 'service'))
+                    ->orderByDesc('id')
+                    ->lockForUpdate()
+                    ->first();
 
-            // If completed visit and rows actually mutated, log replacement audit summary
-            if ($isCompleted && $anyMutationOccurred && $existingRows->isNotEmpty()) {
-                LedgerEditLog::create([
-                    'tenant_id' => $tenantId,
-                    'branch_id' => $lockedVisit->branch_id,
-                    'ledger_id' => null,
-                    'visit_id' => $lockedVisit->id,
-                    'patient_id' => $lockedVisit->patient_id,
-                    'doctor_id' => $lockedVisit->doctor_id ?: $actor->id,
-                    'field_changed' => 'rows_replaced',
-                    'old_value' => json_encode($existingRows->toArray()),
-                    'new_value' => json_encode($rowsData),
-                    'edit_reason' => $editReason,
-                    'edited_by_user_id' => $actor->id,
+                if ($clinicalInvoice) {
+                    $pkgItemsTotal = round((float) InvoiceItem::where('tenant_id', $tenantId)
+                        ->where('invoice_id', $clinicalInvoice->id)
+                        ->where('source_type', 'package')
+                        ->sum('line_total'), 2);
+
+                    if (! $isPaymentOnlyAction) {
+                        InvoiceItem::where('tenant_id', $tenantId)
+                            ->where('invoice_id', $clinicalInvoice->id)
+                            ->where('source_type', 'service')
+                            ->delete();
+
+                        foreach ($freshVisitRows as $r) {
+                            $f = round((float) $r->fee, 2);
+                            $d = min($f, max(0.0, round((float) $r->discount_amount, 2)));
+                            $lineTotal = max(0.0, round($f - $d, 2));
+
+                            InvoiceItem::create([
+                                'tenant_id' => $tenantId,
+                                'invoice_id' => $clinicalInvoice->id,
+                                'source_type' => 'service',
+                                'source_id' => $r->id,
+                                'service_name_snapshot' => $r->finding ?: 'General Dental Procedure',
+                                'tooth_number_snapshot' => $r->tooth_number,
+                                'unit_price_snapshot' => $f,
+                                'quantity' => 1,
+                                'discount_amount' => $d,
+                                'line_total' => $lineTotal,
+                            ]);
+                        }
+                    }
+
+                    $newInvoiceSubtotal = round($visitSubtotal + $pkgItemsTotal, 2);
+                    $newInvoiceTotal = max(0.0, round($visitNet + $pkgItemsTotal, 2));
+                    $prevInvoicePaid = round((float) $clinicalInvoice->amount_paid, 2);
+                    $prevPaymentStatus = $clinicalInvoice->payment_status ?: 'unpaid';
+                    $newInvoicePaid = min(
+                        $newInvoiceTotal,
+                        max(0.0, round($prevInvoicePaid + $paymentDelta, 2))
+                    );
+                    $newInvoiceBalance = max(0.0, round($newInvoiceTotal - $newInvoicePaid, 2));
+                    $newPaymentStatus = $newInvoiceTotal <= 0.001
+                        ? 'paid'
+                        : ($newInvoicePaid >= $newInvoiceTotal - 0.001
+                            ? 'paid'
+                            : ($newInvoicePaid > 0.001 ? 'partial' : 'unpaid'));
+
+                    $clinicalInvoice->update([
+                        'subtotal' => $newInvoiceSubtotal,
+                        'discount_amount' => $visitDiscount,
+                        'total_amount' => $newInvoiceTotal,
+                        'amount_paid' => $newInvoicePaid,
+                        'balance_due' => $newInvoiceBalance,
+                        'payment_status' => $newPaymentStatus,
+                    ]);
+
+                    $appliedIncrease = round($newInvoicePaid - $prevInvoicePaid, 2);
+                    if ($appliedIncrease > 0.001) {
+                        $paymentNumber = app(TenantSequenceService::class)->nextNumber($tenantId, 'payment');
+                        PaymentTransaction::create([
+                            'tenant_id' => $tenantId,
+                            'branch_id' => $lockedVisit->branch_id,
+                            'invoice_id' => $clinicalInvoice->id,
+                            'payment_number' => $paymentNumber,
+                            'action' => 'payment',
+                            'amount' => $appliedIncrease,
+                            'payment_method' => $normalizedPaymentMethod,
+                            'reference_number' => null,
+                            'previous_payment_status' => $prevPaymentStatus,
+                            'new_payment_status' => $newPaymentStatus,
+                            'recorded_by_user_id' => $actor->id,
+                            'reason' => $editReason,
+                            'notes' => 'Recorded via Digital Index Card row payment',
+                            'recorded_at' => now(),
+                        ]);
+                    }
+                }
+
+                $lockedVisit->update([
+                    'total_billed' => $visitNet,
+                    'total_paid' => $visitPaid,
+                    'balance_due' => max(0.0, round($visitNet - $visitPaid, 2)),
                 ]);
             }
         });
@@ -571,10 +762,10 @@ class ClinicalLedgerController extends Controller
         return $this->index($request, $patientVisit->id);
     }
 
-    private function transformRow(VisitTreatmentLedger $row): array
+    private function transformRow(VisitTreatmentLedger $row, bool $canReadClinical = true): array
     {
-        $fee = (float) $row->fee;
-        $discount = (float) $row->discount_amount;
+        $fee = round((float) $row->fee, 2);
+        $discount = min($fee, max(0.0, round((float) $row->discount_amount, 2)));
         $net = max(0, $fee - $discount);
         $paid = (float) $row->paid_amount;
         $balance = max(0, $net - $paid);
@@ -583,8 +774,8 @@ class ClinicalLedgerController extends Controller
             'id' => $row->id,
             'visit_id' => $row->visit_id,
             'ledger_date' => $row->ledger_date?->format('Y-m-d') ?: date('Y-m-d'),
-            'tooth_number' => $row->tooth_number,
-            'finding' => $row->finding,
+            'tooth_number' => $canReadClinical ? $row->tooth_number : null,
+            'finding' => $canReadClinical ? $row->finding : '[REDACTED_CLINICAL_PHI]',
             'fee' => round($fee, 2),
             'discount_amount' => round($discount, 2),
             'net_fee' => round($net, 2),
@@ -598,7 +789,7 @@ class ClinicalLedgerController extends Controller
             'status' => $row->status ?? 'in_progress',
             'tdy' => (bool) ($row->tdy ?? false),
             'previous_balance' => round((float) ($row->previous_balance ?? 0), 2),
-            'remarks' => $row->remarks,
+            'remarks' => $canReadClinical ? $row->remarks : null,
             'created_at' => $row->created_at?->toIso8601String(),
         ];
     }

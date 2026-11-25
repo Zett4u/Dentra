@@ -42,8 +42,11 @@ export function formatDoctorLastNameInitial(rawName?: string | null): string {
     return initial ? `${lastName}, ${initial}` : lastName || '—';
 }
 
-export type AutomatedRowStatus = 'PENDING' | 'SCHEDULED' | 'PARTIAL' | 'COMPLETED' | 'LOCKED';
+export type AutomatedRowStatus = 'PENDING' | 'IN_PROGRESS' | 'SCHEDULED' | 'PARTIAL' | 'COMPLETED' | 'CANCELLED' | 'LOCKED';
 
+/**
+ * Derive clinical status strictly from clinical state (never from payment math).
+ */
 export function computeRowStatus(
     row: TreatmentLedgerRow,
     options?: { isReadOnly?: boolean; isEncounterLocked?: boolean }
@@ -51,49 +54,64 @@ export function computeRowStatus(
     displayStatus: AutomatedRowStatus;
     isRowLocked: boolean;
 } {
+    const rawStatus = String(row.status || '').toLowerCase().trim();
+    const isEncounterLocked = Boolean(options?.isEncounterLocked);
+    const isReadOnly = Boolean(options?.isReadOnly);
+
+    if (rawStatus === 'locked') {
+        return { displayStatus: 'LOCKED', isRowLocked: true };
+    }
+
+    if (rawStatus === 'cancelled') {
+        return { displayStatus: 'CANCELLED', isRowLocked: true };
+    }
+
+    if (rawStatus === 'completed' || isEncounterLocked) {
+        return { displayStatus: 'COMPLETED', isRowLocked: isEncounterLocked || isReadOnly };
+    }
+
+    if (rawStatus === 'partial') {
+        return { displayStatus: 'PARTIAL', isRowLocked: isReadOnly };
+    }
+
+    if (rawStatus === 'in_progress') {
+        return { displayStatus: 'IN_PROGRESS', isRowLocked: isReadOnly };
+    }
+
+    if (rawStatus === 'scheduled' || rawStatus === 'planned') {
+        return { displayStatus: 'SCHEDULED', isRowLocked: isReadOnly };
+    }
+
+    return { displayStatus: 'PENDING', isRowLocked: isReadOnly };
+}
+
+export function renderPaymentStatusBadge(row: TreatmentLedgerRow) {
     const fee = Number(row.fee) || 0;
-    const discount = Number(row.discount_amount) || 0;
+    const discount = Math.min(fee, Math.max(0, Number(row.discount_amount) || 0));
     const net = Math.max(0, fee - discount);
     const paid = Number(row.paid_amount) || 0;
     const balance = Math.max(0, net - paid);
 
-    const rawStatus = String(row.status || '').toLowerCase().trim();
-    const isExplicitlyLocked = rawStatus === 'locked';
-    const isCompletedCandidate = rawStatus === 'completed' || Boolean(options?.isEncounterLocked);
-
-    // Payment criteria
-    const isFullyPaid = (fee > 0 && balance <= 0.001) || (fee <= 0 && paid <= 0);
-    const isPartialPayment = (fee > 0 && paid > 0 && balance > 0.001) || rawStatus === 'partial';
-
-    // 1. Fully Paid & Completed (or Explicitly Locked) -> LOCKED & COMPLETED
-    if (isExplicitlyLocked || (isCompletedCandidate && isFullyPaid)) {
-        return {
-            displayStatus: isExplicitlyLocked ? 'LOCKED' : 'COMPLETED',
-            isRowLocked: true,
-        };
+    if (net <= 0) return null;
+    if (balance <= 0.001) {
+        return (
+            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-bold uppercase bg-emerald-50 text-emerald-700 border border-emerald-200">
+                PAID
+            </span>
+        );
     }
-
-    // 2. Partial Payment (even if completed, row is still edited!)
-    if (isPartialPayment) {
-        return {
-            displayStatus: 'PARTIAL',
-            isRowLocked: Boolean(options?.isReadOnly),
-        };
+    if (paid > 0) {
+        return (
+            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-bold uppercase bg-amber-50 text-amber-800 border border-amber-200">
+                PARTIALLY PAID
+            </span>
+        );
     }
-
-    // 3. Explicitly Scheduled / Planned
-    if (rawStatus === 'scheduled' || rawStatus === 'planned') {
-        return {
-            displayStatus: 'SCHEDULED',
-            isRowLocked: Boolean(options?.isReadOnly),
-        };
-    }
-
-    // 4. Default for active / saved draft rows -> PENDING and EDITABLE
-    return {
-        displayStatus: 'PENDING',
-        isRowLocked: Boolean(options?.isReadOnly),
-    };
+    return (
+        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-bold uppercase bg-rose-50 text-rose-700 border border-rose-200">
+            UNPAID
+        </span>
+    );
 }
 
 export function renderLedgerStatusBadge(displayStatus: AutomatedRowStatus) {
@@ -101,7 +119,7 @@ export function renderLedgerStatusBadge(displayStatus: AutomatedRowStatus) {
         case 'COMPLETED':
             return (
                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-600 text-white shadow-2xs">
-                    <i className="bi bi-lock-fill text-[9px]" aria-hidden="true" /> COMPLETED
+                    <i className="bi bi-check-circle-fill text-[9px]" aria-hidden="true" /> COMPLETED
                 </span>
             );
         case 'LOCKED':
@@ -110,10 +128,22 @@ export function renderLedgerStatusBadge(displayStatus: AutomatedRowStatus) {
                     <i className="bi bi-lock-fill text-[9px]" aria-hidden="true" /> LOCKED
                 </span>
             );
+        case 'IN_PROGRESS':
+            return (
+                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-blue-600 text-white shadow-2xs">
+                    IN PROGRESS
+                </span>
+            );
         case 'PARTIAL':
             return (
                 <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-amber-500 text-white shadow-2xs">
                     PARTIAL
+                </span>
+            );
+        case 'CANCELLED':
+            return (
+                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-slate-200 text-slate-600 border border-slate-300">
+                    CANCELLED
                 </span>
             );
         case 'SCHEDULED':
@@ -236,6 +266,8 @@ export interface TreatmentLedgerHandle {
     saveLedger: (reason?: string) => Promise<boolean>;
 }
 
+const EMPTY_LEDGER_ROWS: TreatmentLedgerRow[] = [];
+
 export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedgerProps>(({
     context: _context = 'dcc',
     patientId,
@@ -246,7 +278,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
     isReadOnly = false,
     initialRows,
     initialVisitTotals: _initialVisitTotals,
-    initialPatientHistory = [],
+    initialPatientHistory = EMPTY_LEDGER_ROWS,
     initialBalanceSummary,
     initialEditLogs,
     initialProcedureTemplates,
@@ -312,7 +344,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
     const [isCatalogLoading, setIsCatalogLoading] = useState(false);
     const [, setCatalogError] = useState<string | null>(null);
 
-    const [, setSaveStatus] = useState<'saved' | 'saving' | 'dirty' | 'error'>('saved');
+    const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'dirty' | 'error'>('saved');
     const [, setErrorMessage] = useState<string | null>(null);
 
     useEffect(() => {
@@ -326,6 +358,29 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
             setEditLogs(initialEditLogs);
         }
     }, [initialEditLogs]);
+
+    const lastSyncedRowsKeyRef = useRef<string>('');
+    const lastSyncedHistoryKeyRef = useRef<string>('');
+
+    useEffect(() => {
+        const safeRows = initialRows || EMPTY_LEDGER_ROWS;
+        const key = JSON.stringify(safeRows.map(r => [r.id, r.fee, r.discount_amount, r.paid_amount, r.status, r.finding, r.tooth_number, r.ledger_date]));
+        if (saveStatus !== 'dirty' && key !== lastSyncedRowsKeyRef.current) {
+            lastSyncedRowsKeyRef.current = key;
+            const hydrated = safeRows.map(ensureRowClientKey);
+            setRows(hydrated);
+            rowsRef.current = hydrated;
+        }
+    }, [initialRows, saveStatus]);
+
+    useEffect(() => {
+        const safeHistory = initialPatientHistory || EMPTY_LEDGER_ROWS;
+        const key = JSON.stringify(safeHistory.map(r => [r.id, r.fee, r.discount_amount, r.paid_amount, r.status, r.finding, r.tooth_number, r.ledger_date]));
+        if (key !== lastSyncedHistoryKeyRef.current) {
+            lastSyncedHistoryKeyRef.current = key;
+            setPatientHistory(safeHistory.map(ensureRowClientKey));
+        }
+    }, [initialPatientHistory]);
 
     useEffect(() => {
         if (!isAuditHistoryOpen && !isCatalogModalOpen && !selectedRowForAudit && !rowPaymentTarget && !rowPendingCancellation) return;
@@ -680,16 +735,18 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
     const confirmCancelRow = () => {
         if (!rowPendingCancellation) return;
         const { row } = rowPendingCancellation;
+        const reason = cancellationReason.trim();
         const rowIndex = rows.findIndex(r => (row.id && r.id === row.id) || (row._clientKey && r._clientKey === row._clientKey));
-        if (rowIndex !== -1) {
-            handleRemoveRow(rowIndex);
-        } else {
-            setPatientHistory(prev => prev.filter(r => r.id !== row.id));
-        }
         setRowPendingCancellation(null);
         setCancellationReason('');
-        setSaveStatus('dirty');
-        onDirtyChange?.(true);
+        if (rowIndex !== -1) {
+            handleRemoveRow(rowIndex);
+            void persistLedger(reason);
+        } else {
+            setPatientHistory(prev => prev.filter(r => r.id !== row.id));
+            setSaveStatus('dirty');
+            onDirtyChange?.(true);
+        }
     };
 
     const persistLedger = async (reason = ''): Promise<boolean> => {
@@ -704,8 +761,12 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                 edit_reason: reason || undefined,
                 rows: currentRows.map((r, i) => {
                     const rowComputed = computeRowStatus(r, { isReadOnly, isEncounterLocked: isLocked });
-                    let backendStatus = 'in_progress';
-                    if (rowComputed.displayStatus === 'COMPLETED' || rowComputed.displayStatus === 'LOCKED') {
+                    let backendStatus = r.status || 'in_progress';
+                    if (r.status === 'locked') {
+                        backendStatus = 'locked';
+                    } else if (r.status === 'completed' && saveStatus !== 'dirty') {
+                        backendStatus = 'completed';
+                    } else if (rowComputed.displayStatus === 'COMPLETED' || rowComputed.displayStatus === 'LOCKED') {
                         backendStatus = 'completed';
                     } else if (rowComputed.displayStatus === 'PARTIAL') {
                         backendStatus = 'partial';
@@ -838,8 +899,13 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                     setIsSubmittingRowPayment(false);
                     return;
                 }
-            } else if (rowPaymentTarget.visit_id || visitId) {
+            } else {
                 const targetVisitId = rowPaymentTarget.visit_id || visitId;
+                if (!targetVisitId || targetVisitId <= 0) {
+                    setRowPaymentError('Cannot record payment: no clinical visit is linked to this ledger row.');
+                    setIsSubmittingRowPayment(false);
+                    return;
+                }
                 const rowsForVisit = allPatientRecordRows
                     .filter(r => (r.visit_id === targetVisitId || (!r.visit_id && targetVisitId === visitId)) && r.id !== undefined)
                     .map(r => {
@@ -864,6 +930,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
 
                 const res = await axios.post(`/app/clinical/encounters/${targetVisitId}/ledger`, {
                     edit_reason: rowPaymentRemarks || 'Treatment ledger row payment allocation',
+                    payment_method: rowPaymentMethod,
                     rows: rowsForVisit,
                 });
 
@@ -872,14 +939,6 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                     setIsSubmittingRowPayment(false);
                     return;
                 }
-
-                setRows((prev) =>
-                    prev.map((r) =>
-                        r.id === rowPaymentTarget.id
-                            ? { ...r, paid_amount: (Number(r.paid_amount) || 0) + amt }
-                            : r
-                    )
-                );
 
                 if (res.data?.patient_balance_summary) {
                     setBalanceSummary(res.data.patient_balance_summary);
@@ -970,7 +1029,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                         <input
                             type="text"
                             placeholder="—"
-                            maxLength={10}
+                            maxLength={30}
                             value={row.tooth_number || ''}
                             onChange={(e) => handleUpdateAnyRow(row, 'tooth_number', e.target.value)}
                             className="w-full text-center text-xs font-mono font-bold rounded border border-slate-200 px-1 py-1 bg-white focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
@@ -1006,9 +1065,28 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                     {formatDoctorLastNameInitial(row.signed_by_name || row.doctor_name || currentDoctor?.name)}
                 </td>
 
-                {/* 5. STATUS */}
+                {/* 5. STATUS (Independent Clinical & Payment Statuses) */}
                 <td className="py-2 px-2 text-center w-28 whitespace-nowrap">
-                    {renderLedgerStatusBadge(rowComputed.displayStatus)}
+                    <div className="inline-flex flex-col items-center gap-1">
+                        {canEdit ? (
+                            <select
+                                aria-label="Clinical status"
+                                value={String(row.status || 'pending').toLowerCase()}
+                                onChange={(e) => handleUpdateAnyRow(row, 'status', e.target.value)}
+                                className="rounded-lg border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold uppercase text-slate-700 focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                            >
+                                <option value="pending">Pending</option>
+                                <option value="in_progress">In Progress</option>
+                                <option value="partial">Partial</option>
+                                <option value="completed">Completed</option>
+                                <option value="scheduled">Scheduled</option>
+                                <option value="cancelled">Cancelled</option>
+                            </select>
+                        ) : (
+                            renderLedgerStatusBadge(rowComputed.displayStatus)
+                        )}
+                        {renderPaymentStatusBadge(row)}
+                    </div>
                 </td>
 
                 {/* 6. FEE */}
@@ -1154,7 +1232,10 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                                 {row.finding || 'Untitled Procedure'}
                             </span>
                         </div>
-                        <span className="shrink-0">{renderLedgerStatusBadge(displayStatus)}</span>
+                        <span className="shrink-0 inline-flex items-center gap-1">
+                            {renderLedgerStatusBadge(displayStatus)}
+                            {renderPaymentStatusBadge(row)}
+                        </span>
                     </div>
 
                     {/* Line 2: Date & Attending Doctor + Amount & Expand Chevron */}
@@ -1801,7 +1882,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                             <tfoot>
                                 <tr className="bg-slate-50/90 font-bold border-t border-slate-200 text-xs">
                                     <td colSpan={5} className="py-2.5 px-3 text-slate-700 uppercase tracking-wider text-[11px]">
-                                        Current Visit Totals
+                                        {viewMode === 'index_card' || !visitId ? 'Lifetime Totals' : 'Current Visit Totals'}
                                     </td>
                                     <td className="py-2.5 px-3 text-right font-mono text-slate-900">
                                         {formatPeso(recordLifetimeTotals.fee)}

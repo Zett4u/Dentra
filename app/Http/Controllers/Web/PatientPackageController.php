@@ -175,21 +175,59 @@ class PatientPackageController extends Controller
             default => 'cash',
         };
 
+        $idempotencyKey = $request->input('idempotency_key')
+            ?? $request->header('Idempotency-Key')
+            ?? $request->header('X-Idempotency-Key');
+
         $payment = $action->execute(
             $patientPackageId,
             (float) $validated['amount'],
             (int) $user->id,
             $validated['remarks'],
             $normalizedMethod,
-            isset($validated['visit_id']) ? (int) $validated['visit_id'] : null
+            isset($validated['visit_id']) ? (int) $validated['visit_id'] : null,
+            $idempotencyKey !== null ? (string) $idempotencyKey : null
         );
 
-        $payment->load(['patientPackage.package', 'invoice', 'paymentTransaction', 'recordedBy']);
+        $payment->load(['patientPackage.package', 'patientPackage.patient', 'invoice', 'paymentTransaction', 'recordedBy']);
+
+        $pkg = $payment->patientPackage;
+        $patient = $pkg?->patient;
+        $remainingPkgBal = round((float) ($pkg?->remaining_balance ?? $payment->new_balance ?? 0), 2);
+        $receipt = app(\App\Domains\Billing\Services\PaymentReceiptPayloadBuilder::class)->build(
+            [],
+            [[
+                'patient_package_id' => (int) $payment->patient_package_id,
+                'package_name' => $pkg?->package?->package_name ?? 'Treatment Package',
+                'remarks' => $payment->remarks,
+                'amount_paid' => round((float) $payment->amount_paid, 2),
+                'previous_balance' => round((float) $payment->previous_balance, 2),
+                'remaining_balance' => $remainingPkgBal,
+            ]],
+            [
+                'receipt_number' => $payment->invoice?->invoice_number ?? $payment->paymentTransaction?->payment_number ?? ('PKG-PAY-' . $payment->id),
+                'payment_number' => $payment->paymentTransaction?->payment_number,
+                'invoice_id' => $payment->invoice_id ? (int) $payment->invoice_id : null,
+                'visit_id' => $payment->visit_id ? (int) $payment->visit_id : null,
+                'patient_id' => $pkg?->patient_id ? (int) $pkg->patient_id : null,
+                'patient_name' => $patient ? trim("{$patient->first_name} {$patient->last_name}") : 'Patient',
+                'patient_email' => $patient?->email,
+                'doctor_name' => $payment->recordedBy?->name ?? $user->name ?? 'Authorized Clinic Representative',
+                'payment_method' => $payment->payment_method,
+                'total_billed' => round((float) $payment->amount_paid, 2),
+                'remaining_service_balance' => 0.0,
+                'remaining_package_balance' => $remainingPkgBal,
+                'balance_due' => $remainingPkgBal,
+                'payment_status' => $remainingPkgBal <= 0.001 ? 'PAID IN FULL' : 'PARTIALLY PAID',
+            ]
+        );
 
         return response()->json([
             'message' => 'Package payment recorded successfully.',
             'payment' => $payment,
             'patient_package' => $payment->patientPackage,
+            'show_receipt' => true,
+            'receipt' => $receipt,
         ], 201);
     }
 

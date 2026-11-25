@@ -40,14 +40,24 @@ interface DCCPatient {
 }
 
 interface DCCAppointment {
-    id: number;
+    id: number | null;
+    row_key?: string;
     time: string;
+    appointment_day?: string;
     patient_id: number;
     patient_name: string;
     patient_phone?: string;
     chart_number?: string;
     status: string;
     scheduling_type: string;
+    purpose?: string | null;
+    revision?: number | null;
+    rescheduled_day?: string | null;
+    dentist_user_id?: number | null;
+    dentist_name?: string | null;
+    is_assigned_to_me?: boolean;
+    current_dentist_user_id?: number | null;
+    is_walk_in_ticket?: boolean;
     queue_code: string;
     queue_status: string | null;
     queue_id: number | null;
@@ -163,7 +173,7 @@ interface CommandCenterProps extends SharedInertiaProps {
     isReadOnly?: boolean;
 }
 
-type DCCApptFilter = 'all' | 'serving' | 'walkin' | 'waiting' | 'completed' | 'scheduled' | 'no_show';
+type DCCApptFilter = 'all' | 'confirmed' | 'waiting' | 'walkin' | 'completed' | 'rescheduled' | 'no_show';
 
 interface WalkInSuccessTicket {
     queue_code: string;
@@ -219,6 +229,10 @@ export default function DoctorCommandCenter({
     const [assignToMe, setAssignToMe] = useState(true);
     const [walkInSuccess, setWalkInSuccess] = useState<WalkInSuccessTicket | null>(null);
 
+    // Standalone Clinical Activity Patient Search (no queue ticket created)
+    const [standaloneSearch, setStandaloneSearch] = useState('');
+    const [standalonePatientId, setStandalonePatientId] = useState('');
+
     // Today's Appointments Full Modal List (Legacy V1 Manual Parity)
     const [isTodaysAppointmentsModalOpen, setIsTodaysAppointmentsModalOpen] = useState(false);
     const [modalStatusFilter, setModalStatusFilter] = useState<'all' | 'scheduled' | 'current' | 'completed' | 'walkin' | 'no_show'>('all');
@@ -231,12 +245,19 @@ export default function DoctorCommandCenter({
     const [rescheduleDate, setRescheduleDate] = useState(() => {
         const d = new Date();
         d.setDate(d.getDate() + 1);
-        return d.toISOString().slice(0, 10);
+        return d.toLocaleDateString('en-CA');
     });
-    const [rescheduleType, setRescheduleType] = useState<'fixed_slot' | 'open_time'>('fixed_slot');
+    const [rescheduleType, setRescheduleType] = useState<'fixed_one_hour' | 'open_time'>('fixed_one_hour');
     const [rescheduleSlotStart, setRescheduleSlotStart] = useState('09:00');
-    const [rescheduleSlotEnd, setRescheduleSlotEnd] = useState('09:30');
+    const [rescheduleSlotEnd, setRescheduleSlotEnd] = useState('10:00');
     const [rescheduleReason, setRescheduleReason] = useState('');
+    const [pendingConfirm, setPendingConfirm] = useState<{
+        title: string;
+        message: string;
+        confirmLabel: string;
+        tone: 'danger' | 'warning';
+        onConfirm: () => void;
+    } | null>(null);
 
     // Sync state with props
     useEffect(() => {
@@ -298,9 +319,9 @@ export default function DoctorCommandCenter({
                 only: [
                     'currentPatient',
                     'waitingQueue',
+                    'completedQueue',
                     'availableWalkIns',
                     'appointments',
-                    'stats',
                     'doctor',
                     'todaySchedule',
                     'counters',
@@ -315,7 +336,11 @@ export default function DoctorCommandCenter({
         eventSource.onmessage = (event) => {
             try {
                 const data = JSON.parse(event.data);
-                if (data.type && data.type.startsWith('queue.')) {
+                if (
+                    (typeof data.type === 'string' && data.type.startsWith('queue.')) ||
+                    Boolean(data.change) ||
+                    data.event === 'calendar.changed'
+                ) {
                     handleCalendarChanged();
                 }
             } catch {
@@ -346,9 +371,22 @@ export default function DoctorCommandCenter({
         return fallback;
     };
 
+    const requestConfirmOrRun = (
+        needsConfirm: boolean,
+        config: { title: string; message: string; confirmLabel: string; tone: 'danger' | 'warning' },
+        action: () => void
+    ) => {
+        if (isReadOnly || isActionLoading) return;
+        if (!needsConfirm) {
+            action();
+            return;
+        }
+        setPendingConfirm({ ...config, onConfirm: action });
+    };
+
     // Change Doctor Availability Status
-    const handleStatusChange = async (newStatus: DoctorInfo['queue_status']) => {
-        if (newStatus === doctorStatus) return;
+    const executeStatusChange = async (newStatus: DoctorInfo['queue_status']) => {
+        if (isReadOnly || newStatus === doctorStatus) return;
 
         setIsActionLoading(true);
         setActionMessage(null);
@@ -375,9 +413,23 @@ export default function DoctorCommandCenter({
         }
     };
 
+    const handleStatusChange = (newStatus: DoctorInfo['queue_status']) => {
+        if (isReadOnly || newStatus === doctorStatus) return;
+        requestConfirmOrRun(
+            Boolean(currentPatient && (newStatus === 'idle' || newStatus === 'break_time')),
+            {
+                title: `Switch to ${newStatus === 'break_time' ? 'Break Time' : 'Idle'}?`,
+                message: `You currently have ${currentPatient?.patient_name ?? 'an active patient'} in consultation. Switching status will pause the encounter, return the patient to the waiting queue, and release your chair.`,
+                confirmLabel: 'Confirm Status Change',
+                tone: 'warning',
+            },
+            () => void executeStatusChange(newStatus)
+        );
+    };
+
     // Call Next Patient (Server-Authoritative Legacy V1 3-Tier Priority)
     const handleCallNext = async () => {
-        if (isActionLoading) return;
+        if (isReadOnly || isActionLoading) return;
         setIsActionLoading(true);
         setActionMessage(null);
         setErrorMessage(null);
@@ -408,13 +460,15 @@ export default function DoctorCommandCenter({
         if (urlParams.get('auto_call') === '1' || urlParams.get('auto_call') === 'true') {
             const cleanUrl = window.location.pathname;
             window.history.replaceState({}, '', cleanUrl);
-            void handleCallNext();
+            if (!isReadOnly && !currentPatient && waitingQueue.length > 0) {
+                void handleCallNext();
+            }
         }
     }, []);
 
     // Call specific ticket
-    const handleCallTicket = async (ticketId: number) => {
-        if (isActionLoading) return;
+    const executeCallTicket = async (ticketId: number) => {
+        if (isReadOnly || isActionLoading) return;
         setIsActionLoading(true);
         setActionMessage(null);
         setErrorMessage(null);
@@ -433,6 +487,19 @@ export default function DoctorCommandCenter({
         } finally {
             setIsActionLoading(false);
         }
+    };
+
+    const handleCallTicket = (ticketId: number) => {
+        requestConfirmOrRun(
+            Boolean(currentPatient),
+            {
+                title: 'Call Patient Over Active Consultation?',
+                message: `${currentPatient?.patient_name ?? 'Current patient'} is currently seated. Calling another patient will automatically close the current ticket.`,
+                confirmLabel: 'Call Patient',
+                tone: 'warning',
+            },
+            () => void executeCallTicket(ticketId)
+        );
     };
 
     // Revert Ticket back to Waiting (Legacy V1 doctor_revert_visit.php parity)
@@ -460,8 +527,8 @@ export default function DoctorCommandCenter({
     };
 
     // Mark Ticket as No Show (Legacy V1 doctor_revert_visit.php parity)
-    const handleNoShowTicket = async (ticketId: number) => {
-        if (isActionLoading) return;
+    const executeNoShowTicket = async (ticketId: number) => {
+        if (isReadOnly || isActionLoading) return;
         setIsActionLoading(true);
         setActionMessage(null);
         setErrorMessage(null);
@@ -481,6 +548,19 @@ export default function DoctorCommandCenter({
         } finally {
             setIsActionLoading(false);
         }
+    };
+
+    const handleNoShowTicket = (ticketId: number) => {
+        requestConfirmOrRun(
+            true,
+            {
+                title: 'Mark Patient as No-Show?',
+                message: 'This will cancel the queue ticket, release the chair, and mark the linked appointment as No-Show.',
+                confirmLabel: 'Confirm No-Show',
+                tone: 'danger',
+            },
+            () => void executeNoShowTicket(ticketId)
+        );
     };
 
     // Accept / Claim Unassigned Walk-In
@@ -587,20 +667,20 @@ export default function DoctorCommandCenter({
     };
 
     const openRescheduleModal = (appt: DCCAppointment) => {
-        if (appt.scheduling_type === 'walk_in') return;
+        if (isReadOnly || appt.scheduling_type === 'walk_in' || !appt.id) return;
         setRescheduleTarget(appt);
-        setRescheduleType(appt.scheduling_type === 'open_time' ? 'open_time' : 'fixed_slot');
+        setRescheduleType(appt.scheduling_type === 'open_time' ? 'open_time' : 'fixed_one_hour');
         const tomorrow = new Date();
         tomorrow.setDate(tomorrow.getDate() + 1);
-        setRescheduleDate(tomorrow.toISOString().slice(0, 10));
+        setRescheduleDate(tomorrow.toLocaleDateString('en-CA'));
         setRescheduleSlotStart('09:00');
-        setRescheduleSlotEnd('09:30');
+        setRescheduleSlotEnd('10:00');
         setRescheduleReason('Rescheduled from Doctor Command Center');
     };
 
     const handleSubmitReschedule = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (isActionLoading || !rescheduleTarget) return;
+        if (isReadOnly || isActionLoading || !rescheduleTarget || !rescheduleTarget.id) return;
 
         setIsActionLoading(true);
         setActionMessage(null);
@@ -610,26 +690,29 @@ export default function DoctorCommandCenter({
             const payload =
                 rescheduleType === 'open_time'
                     ? {
-                          scheduling_type: 'open_time',
-                          appointment_day: rescheduleDate,
-                          dentist_user_id: doctor.id,
-                          reason: rescheduleReason || 'Rescheduled from DCC',
-                      }
+                        scheduling_type: 'open_time',
+                        appointment_day: rescheduleDate,
+                        dentist_user_id: doctor.id,
+                        expected_revision: rescheduleTarget.revision ?? 1,
+                        purpose: rescheduleTarget.purpose || 'Rescheduled from Doctor Command Center',
+                        notes: rescheduleReason || 'Rescheduled from DCC',
+                    }
                     : {
-                          scheduling_type: 'fixed_slot',
-                          appointment_day: rescheduleDate,
-                          scheduled_start_at: `${rescheduleDate} ${rescheduleSlotStart}:00`,
-                          scheduled_end_at: `${rescheduleDate} ${rescheduleSlotEnd}:00`,
-                          dentist_user_id: doctor.id,
-                          reason: rescheduleReason || 'Rescheduled from DCC',
-                      };
+                        scheduling_type: 'fixed_one_hour',
+                        appointment_day: rescheduleDate,
+                        selected_slot: rescheduleSlotStart,
+                        dentist_user_id: doctor.id,
+                        expected_revision: rescheduleTarget.revision ?? 1,
+                        purpose: rescheduleTarget.purpose || 'Rescheduled from Doctor Command Center',
+                        notes: rescheduleReason || 'Rescheduled from DCC',
+                    };
 
             const res = await axios.patch(`/app/appointments/${rescheduleTarget.id}/reschedule`, payload);
             if (res.data) {
                 setActionMessage(`Appointment for ${rescheduleTarget.patient_name} rescheduled to ${rescheduleDate}.`);
                 setRescheduleTarget(null);
                 setIsTodaysAppointmentsModalOpen(false);
-                router.reload({ only: ['appointments', 'stats'] });
+                router.reload({ only: ['appointments', 'counters', 'todaySchedule'] });
             }
         } catch (err: unknown) {
             setErrorMessage(extractAxiosError(err, 'Error rescheduling appointment.'));
@@ -659,11 +742,25 @@ export default function DoctorCommandCenter({
         const list = appointments.filter((appt) => {
             const matchesTab = (() => {
                 if (apptFilter === 'all') return true;
-                if (apptFilter === 'serving') return appt.queue_status === 'current';
-                if (apptFilter === 'walkin') return appt.scheduling_type === 'walk_in';
+                if (apptFilter === 'confirmed') {
+                    return (
+                        ['confirmed', 'scheduled', 'pending_confirmation'].includes(appt.status) &&
+                        !appt.queue_status
+                    );
+                }
                 if (apptFilter === 'waiting') return appt.queue_status === 'waiting' || (appt.status === 'checked_in' && appt.queue_status !== 'current');
+                if (apptFilter === 'walkin') {
+                    return (
+                        appt.scheduling_type === 'walk_in' &&
+                        appt.status !== 'completed' &&
+                        appt.queue_status !== 'done' &&
+                        appt.status !== 'needs_reschedule' &&
+                        appt.status !== 'no_show' &&
+                        appt.status !== 'cancelled'
+                    );
+                }
                 if (apptFilter === 'completed') return appt.status === 'completed' || appt.queue_status === 'done';
-                if (apptFilter === 'scheduled') return (appt.status === 'confirmed' || appt.status === 'scheduled') && !appt.queue_status;
+                if (apptFilter === 'rescheduled') return appt.status === 'needs_reschedule';
                 if (apptFilter === 'no_show') return appt.status === 'no_show' || appt.status === 'cancelled';
                 return true;
             })();
@@ -682,15 +779,30 @@ export default function DoctorCommandCenter({
             if (tierA !== tierB) {
                 return tierA - tierB;
             }
+            const ownA = a.is_assigned_to_me === false ? 1 : 0;
+            const ownB = b.is_assigned_to_me === false ? 1 : 0;
+            if (ownA !== ownB) {
+                return ownA - ownB;
+            }
             return 0; // preserve original appointment order within each tier
         });
     }, [appointments, apptFilter, apptSearch]);
 
-    const servingCount = appointments.filter((a) => a.queue_status === 'current').length;
-    const walkinCount = appointments.filter((a) => a.scheduling_type === 'walk_in').length;
+    const walkinCount = appointments.filter(
+        (a) =>
+            a.scheduling_type === 'walk_in' &&
+            a.status !== 'completed' &&
+            a.queue_status !== 'done' &&
+            a.status !== 'needs_reschedule' &&
+            a.status !== 'no_show' &&
+            a.status !== 'cancelled'
+    ).length;
     const waitingCount = appointments.filter((a) => a.queue_status === 'waiting' || (a.status === 'checked_in' && a.queue_status !== 'current')).length;
     const completedCount = appointments.filter((a) => a.status === 'completed' || a.queue_status === 'done').length;
-    const scheduledCount = appointments.filter((a) => (a.status === 'confirmed' || a.status === 'scheduled') && !a.queue_status).length;
+    const confirmedCount = appointments.filter(
+        (a) => ['confirmed', 'scheduled', 'pending_confirmation'].includes(a.status) && !a.queue_status
+    ).length;
+    const rescheduledCount = appointments.filter((a) => a.status === 'needs_reschedule').length;
     const noShowCount = appointments.filter((a) => a.status === 'no_show' || a.status === 'cancelled').length;
 
     const apptTotalPages = Math.max(1, Math.ceil(filteredAppointments.length / apptPageSize));
@@ -745,6 +857,13 @@ export default function DoctorCommandCenter({
                 </StatusBadge>
             );
         }
+        if (appt.status === 'needs_reschedule') {
+            return (
+                <StatusBadge tone="warning" size="sm" dot>
+                    Rescheduled
+                </StatusBadge>
+            );
+        }
         if (appt.status === 'no_show' || appt.status === 'cancelled') {
             return (
                 <StatusBadge tone="danger" size="sm" dot>
@@ -754,7 +873,7 @@ export default function DoctorCommandCenter({
         }
         return (
             <StatusBadge tone="info" size="sm" dot>
-                Scheduled
+                Confirmed
             </StatusBadge>
         );
     };
@@ -767,6 +886,14 @@ export default function DoctorCommandCenter({
                 count: appointments.length,
                 active: apptFilter === 'all',
                 onClick: () => setApptFilter('all'),
+            },
+            {
+                key: 'confirmed',
+                label: 'Confirmed',
+                count: confirmedCount,
+                tone: 'info' as const,
+                active: apptFilter === 'confirmed',
+                onClick: () => setApptFilter('confirmed'),
             },
             {
                 key: 'waiting',
@@ -784,18 +911,6 @@ export default function DoctorCommandCenter({
                 active: apptFilter === 'walkin',
                 onClick: () => setApptFilter('walkin'),
             },
-            ...(servingCount > 0
-                ? [
-                    {
-                        key: 'serving',
-                        label: 'Serving',
-                        count: servingCount,
-                        tone: 'success' as const,
-                        active: apptFilter === 'serving',
-                        onClick: () => setApptFilter('serving'),
-                    },
-                ]
-                : []),
             {
                 key: 'completed',
                 label: 'Done',
@@ -805,12 +920,12 @@ export default function DoctorCommandCenter({
                 onClick: () => setApptFilter('completed'),
             },
             {
-                key: 'scheduled',
-                label: 'Scheduled',
-                count: scheduledCount,
-                tone: 'info' as const,
-                active: apptFilter === 'scheduled',
-                onClick: () => setApptFilter('scheduled'),
+                key: 'rescheduled',
+                label: 'Rescheduled',
+                count: rescheduledCount,
+                tone: 'warning' as const,
+                active: apptFilter === 'rescheduled',
+                onClick: () => setApptFilter('rescheduled'),
             },
             {
                 key: 'no_show',
@@ -821,259 +936,291 @@ export default function DoctorCommandCenter({
                 onClick: () => setApptFilter('no_show'),
             },
         ],
-        [appointments.length, waitingCount, walkinCount, servingCount, completedCount, scheduledCount, noShowCount, apptFilter]
+        [appointments.length, confirmedCount, waitingCount, walkinCount, completedCount, rescheduledCount, noShowCount, apptFilter]
     );
 
     const waitingQueueColumns: DataTableColumn<DCCPatient>[] = [
-            {
-                key: 'pos',
-                header: '#',
-                kind: 'number',
-                align: 'left',
-                className: 'w-10',
-                render: (_w, idx) => (
-                    <span className="font-sans tabular-nums font-bold text-slate-400">{idx + 1}</span>
-                ),
-            },
-            {
-                key: 'patient',
-                header: 'Patient',
-                kind: 'text',
-                render: (w) => (
-                    <div className="font-bold text-slate-900 truncate max-w-[160px]" title={w.patient_name}>
-                        {w.patient_name}
-                    </div>
-                ),
-            },
-            {
-                key: 'type',
-                header: 'Type',
-                kind: 'status',
-                render: (w) => (
-                    <StatusBadge
-                        size="sm"
-                        tone={w.is_walk_in ? 'warning' : 'info'}
+        {
+            key: 'pos',
+            header: '#',
+            kind: 'number',
+            align: 'left',
+            className: 'w-10',
+            render: (_w, idx) => (
+                <span className="font-sans tabular-nums font-bold text-slate-400">{idx + 1}</span>
+            ),
+        },
+        {
+            key: 'patient',
+            header: 'Patient',
+            kind: 'text',
+            render: (w) => (
+                <div className="font-bold text-slate-900 truncate max-w-[160px]" title={w.patient_name}>
+                    {w.patient_name}
+                </div>
+            ),
+        },
+        {
+            key: 'type',
+            header: 'Type',
+            kind: 'status',
+            render: (w) => (
+                <StatusBadge
+                    size="sm"
+                    tone={w.is_walk_in ? 'warning' : 'info'}
+                >
+                    {w.is_walk_in ? 'Walk-in' : w.queue_type === 'open_time' ? 'Open Time' : 'Fixed'}
+                </StatusBadge>
+            ),
+        },
+        {
+            key: 'time',
+            header: 'Time',
+            kind: 'datetime',
+            render: (w) => w.check_in_time || '—',
+        },
+        {
+            key: 'action',
+            header: 'Action',
+            kind: 'actions',
+            render: (w) => (
+                <RowActionsCell>
+                    <button
+                        type="button"
+                        disabled={isReadOnly || isActionLoading}
+                        onClick={() => handleCallTicket(w.id)}
+                        className="px-3 py-1 bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white font-bold rounded-lg text-[11px] transition-colors border border-blue-200 hover:border-transparent cursor-pointer disabled:opacity-50"
                     >
-                        {w.is_walk_in ? 'Walk-in' : w.queue_type === 'open_time' ? 'Open Time' : 'Fixed'}
-                    </StatusBadge>
-                ),
-            },
-            {
-                key: 'time',
-                header: 'Time',
-                kind: 'datetime',
-                render: (w) => w.check_in_time || '—',
-            },
-            {
-                key: 'action',
-                header: 'Action',
-                kind: 'actions',
-                render: (w) => (
-                    <RowActionsCell>
-                        <button
-                            type="button"
-                            disabled={isActionLoading}
-                            onClick={() => handleCallTicket(w.id)}
-                            className="px-3 py-1 bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white font-bold rounded-lg text-[11px] transition-colors border border-blue-200 hover:border-transparent cursor-pointer disabled:opacity-50"
-                        >
-                            Call
-                        </button>
-                    </RowActionsCell>
-                ),
-            },
+                        Call
+                    </button>
+                </RowActionsCell>
+            ),
+        },
     ];
 
     const dccAppointmentColumns: DataTableColumn<DCCAppointment>[] = [
-            {
-                key: 'patient',
-                header: 'Patient',
-                kind: 'text',
-                sortValue: (appt) => appt.patient_name,
-                render: (appt) => (
+        {
+            key: 'patient',
+            header: 'Patient',
+            kind: 'text',
+            sortValue: (appt) => appt.patient_name,
+            render: (appt) => (
+                <div>
                     <div className="font-bold text-slate-900 leading-tight">{appt.patient_name}</div>
-                ),
-            },
-            {
-                key: 'time',
-                header: 'Time',
-                kind: 'datetime',
-                sortValue: (appt) => appt.time,
-                render: (appt) => (
-                    <span className="font-medium text-slate-900 font-sans tabular-nums">{appt.time}</span>
-                ),
-            },
-            {
-                key: 'type',
-                header: 'Type',
-                kind: 'text',
-                render: (appt) => (
-                    <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200 uppercase">
-                        {appt.scheduling_type === 'open_time'
-                            ? 'Open Time'
-                            : appt.scheduling_type === 'walk_in'
-                              ? 'Walk-in'
-                              : 'Fixed'}
-                    </span>
-                ),
-            },
-            {
-                key: 'status',
-                header: 'Status',
-                kind: 'status',
-                render: (appt) => renderDccApptStatusBadge(appt),
-            },
-            {
-                key: 'action',
-                header: 'Action',
-                kind: 'actions',
-                render: (appt) => (
-                    <RowActionsCell>
-                        {appt.queue_status === 'current' && (appt.visit_id || currentPatient?.visit_id) ? (
-                            <Link
-                                href={`/app/clinical/encounters/${appt.visit_id || currentPatient?.visit_id}`}
-                                data-testid={`dcc-appt-workspace-${appt.id}`}
-                                className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-xs transition-colors inline-flex items-center justify-center cursor-pointer"
-                            >
-                                Workspace
-                            </Link>
-                        ) : appt.queue_id && appt.queue_status === 'waiting' ? (
+                    {appt.dentist_name && (
+                        <span
+                            className={`inline-block mt-0.5 text-[10px] font-semibold px-1.5 py-0.2 rounded ${appt.is_assigned_to_me === false
+                                    ? 'bg-slate-100 text-slate-600'
+                                    : 'bg-blue-50 text-blue-700'
+                                }`}
+                        >
+                            {appt.is_assigned_to_me === false ? appt.dentist_name : 'Assigned to You'}
+                        </span>
+                    )}
+                </div>
+            ),
+        },
+        {
+            key: 'time',
+            header: 'Time',
+            kind: 'datetime',
+            sortValue: (appt) => appt.time,
+            render: (appt) => (
+                <span className="font-medium text-slate-900 font-sans tabular-nums">{appt.time}</span>
+            ),
+        },
+        {
+            key: 'type',
+            header: 'Type',
+            kind: 'text',
+            render: (appt) => (
+                <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200 uppercase whitespace-nowrap">
+                    {appt.scheduling_type === 'open_time'
+                        ? 'Open Time'
+                        : appt.scheduling_type === 'walk_in'
+                            ? 'Walk-in'
+                            : 'Fixed'}
+                </span>
+            ),
+        },
+        {
+            key: 'status',
+            header: 'Status',
+            kind: 'status',
+            render: (appt) => renderDccApptStatusBadge(appt),
+        },
+        {
+            key: 'action',
+            header: 'Action',
+            kind: 'actions',
+            render: (appt) => (
+                <RowActionsCell>
+                    {appt.queue_status === 'current' && appt.current_dentist_user_id && appt.current_dentist_user_id !== doctor.id ? (
+                        <Link
+                            href={`/app/patients?patient_id=${appt.patient_id}`}
+                            data-testid={`dcc-appt-view-record-${appt.row_key ?? appt.id}`}
+                            className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition-colors inline-flex items-center justify-center cursor-pointer"
+                        >
+                            View Record
+                        </Link>
+                    ) : appt.queue_status === 'current' && (appt.visit_id || currentPatient?.visit_id) ? (
+                        <Link
+                            href={`/app/clinical/encounters/${appt.visit_id || currentPatient?.visit_id}`}
+                            data-testid={`dcc-appt-workspace-${appt.id}`}
+                            className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-xs transition-colors inline-flex items-center justify-center cursor-pointer"
+                        >
+                            Workspace
+                        </Link>
+                    ) : appt.queue_id && appt.queue_status === 'waiting' ? (
+                        <button
+                            type="button"
+                            disabled={isReadOnly || isActionLoading}
+                            data-testid={`dcc-appt-call-${appt.row_key ?? appt.id}`}
+                            onClick={() => handleCallTicket(appt.queue_id!)}
+                            className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-xs transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                            Call
+                        </button>
+                    ) : appt.status === 'needs_reschedule' ? (
+                        <Link
+                            href={`/app/calendar?date=${encodeURIComponent(appt.rescheduled_day || appt.appointment_day || '')}&view=timeGridDay`}
+                            data-testid={`dcc-appt-calendar-${appt.row_key ?? appt.id}`}
+                            className="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 font-bold rounded-xl text-xs transition-colors inline-flex items-center gap-1.5 justify-center cursor-pointer"
+                        >
+                            <i className="bi bi-calendar3" aria-hidden="true" />
+                            <span>Calendar</span>
+                        </Link>
+                    ) : !appt.queue_id && ['pending_confirmation', 'confirmed', 'scheduled'].includes(appt.status) ? (
+                        <div className="inline-flex items-center gap-1.5">
                             <button
                                 type="button"
-                                disabled={isActionLoading}
-                                data-testid={`dcc-appt-call-${appt.id}`}
-                                onClick={() => handleCallTicket(appt.queue_id!)}
-                                className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-xs transition-colors cursor-pointer"
+                                disabled={isReadOnly || isActionLoading}
+                                data-testid={`dcc-appt-checkin-${appt.id}`}
+                                onClick={() => handleDoctorCheckInScheduled(appt)}
+                                className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs shadow-xs transition-all inline-flex items-center justify-center hover:shadow-sm cursor-pointer disabled:opacity-50"
                             >
-                                Call
+                                Check In
                             </button>
-                        ) : !appt.queue_id && ['scheduled', 'confirmed'].includes(appt.status) ? (
-                            <div className="inline-flex items-center gap-1.5">
-                                <button
-                                    type="button"
-                                    disabled={isActionLoading}
-                                    data-testid={`dcc-appt-checkin-${appt.id}`}
-                                    onClick={() => handleDoctorCheckInScheduled(appt)}
-                                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs shadow-xs transition-all inline-flex items-center justify-center hover:shadow-sm cursor-pointer"
-                                >
-                                    Check In
-                                </button>
-                                <button
-                                    type="button"
-                                    data-testid={`dcc-appt-reschedule-${appt.id}`}
-                                    onClick={() => openRescheduleModal(appt)}
-                                    className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs transition-colors inline-flex items-center justify-center cursor-pointer"
-                                >
-                                    Reschedule
-                                </button>
-                            </div>
-                        ) : appt.status === 'completed' || appt.queue_status === 'done' ? (
-                            <Link
-                                href={`/app/patients?patient_id=${appt.patient_id}`}
-                                data-testid={`dcc-appt-view-record-${appt.id}`}
-                                className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition-colors inline-flex items-center justify-center cursor-pointer"
-                            >
-                                View Record
-                            </Link>
-                        ) : ['no_show', 'cancelled'].includes(appt.status) && appt.scheduling_type !== 'walk_in' ? (
                             <button
                                 type="button"
+                                disabled={isReadOnly || isActionLoading}
                                 data-testid={`dcc-appt-reschedule-${appt.id}`}
                                 onClick={() => openRescheduleModal(appt)}
-                                className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold rounded-xl text-xs transition-colors inline-flex items-center justify-center cursor-pointer"
+                                className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs transition-colors inline-flex items-center justify-center cursor-pointer disabled:opacity-50"
                             >
                                 Reschedule
                             </button>
-                        ) : (
-                            <Link
-                                href={`/app/patients?patient_id=${appt.patient_id}`}
-                                data-testid={`dcc-appt-view-record-${appt.id}`}
-                                className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition-colors inline-flex items-center justify-center cursor-pointer"
-                            >
-                                View Record
-                            </Link>
-                        )}
-                    </RowActionsCell>
-                ),
-            },
+                        </div>
+                    ) : appt.status === 'completed' || appt.queue_status === 'done' ? (
+                        <Link
+                            href={`/app/patients?patient_id=${appt.patient_id}`}
+                            data-testid={`dcc-appt-view-record-${appt.id}`}
+                            className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition-colors inline-flex items-center justify-center cursor-pointer"
+                        >
+                            View Record
+                        </Link>
+                    ) : ['no_show', 'cancelled'].includes(appt.status) ? (
+                        <Link
+                            href={
+                                appt.id
+                                    ? `/app/calendar?reschedule_id=${appt.id}`
+                                    : `/app/calendar?patient_id=${appt.patient_id}${appt.queue_id ? `&reschedule_ticket_id=${appt.queue_id}` : ''}`
+                            }
+                            data-testid={`dcc-appt-reschedule-${appt.row_key ?? appt.id}`}
+                            className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold rounded-xl text-xs transition-colors inline-flex items-center justify-center cursor-pointer"
+                        >
+                            Reschedule
+                        </Link>
+                    ) : (
+                        <Link
+                            href={`/app/patients?patient_id=${appt.patient_id}`}
+                            data-testid={`dcc-appt-view-record-${appt.id}`}
+                            className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition-colors inline-flex items-center justify-center cursor-pointer"
+                        >
+                            View Record
+                        </Link>
+                    )}
+                </RowActionsCell>
+            ),
+        },
     ];
 
     const walkInColumns: DataTableColumn<WalkInItem>[] = [
-            {
-                key: 'pos',
-                header: '#',
-                kind: 'number',
-                align: 'left',
-                className: 'w-7 px-2',
-                headerClassName: 'w-7 px-2',
-                render: (_wi, idx) => (
-                    <span className="font-sans tabular-nums font-bold text-slate-400">
-                        {(safeWalkInPage - 1) * walkInPageSize + idx + 1}
-                    </span>
-                ),
-            },
-            {
-                key: 'patient',
-                header: 'Patient',
-                kind: 'text',
-                sortValue: (wi) => wi.patient_name,
-                render: (wi) => (
-                    <div className="font-bold text-slate-900 truncate" title={wi.patient_name}>
-                        {wi.patient_name}
-                    </div>
-                ),
-            },
-            {
-                key: 'doctor',
-                header: 'Doctor',
-                kind: 'text',
-                className: 'whitespace-nowrap',
-                headerClassName: 'whitespace-nowrap',
-                render: (wi) => (
-                    <span
-                        className={`text-[11px] font-semibold whitespace-nowrap ${
-                            wi.is_assigned_to_me
-                                ? 'text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200'
-                                : 'text-slate-500'
+        {
+            key: 'pos',
+            header: '#',
+            kind: 'number',
+            align: 'left',
+            className: 'w-7 px-2',
+            headerClassName: 'w-7 px-2',
+            render: (_wi, idx) => (
+                <span className="font-sans tabular-nums font-bold text-slate-400">
+                    {(safeWalkInPage - 1) * walkInPageSize + idx + 1}
+                </span>
+            ),
+        },
+        {
+            key: 'patient',
+            header: 'Patient',
+            kind: 'text',
+            sortValue: (wi) => wi.patient_name,
+            render: (wi) => (
+                <div className="font-bold text-slate-900 truncate" title={wi.patient_name}>
+                    {wi.patient_name}
+                </div>
+            ),
+        },
+        {
+            key: 'doctor',
+            header: 'Doctor',
+            kind: 'text',
+            className: 'whitespace-nowrap',
+            headerClassName: 'whitespace-nowrap',
+            render: (wi) => (
+                <span
+                    className={`text-[11px] font-semibold whitespace-nowrap ${wi.is_assigned_to_me
+                            ? 'text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200'
+                            : 'text-slate-500'
                         }`}
+                >
+                    {wi.assigned_label || (wi.is_assigned_to_me ? 'Assigned to You' : 'Unassigned')}
+                </span>
+            ),
+        },
+        {
+            key: 'check_in',
+            header: 'Check-In',
+            kind: 'datetime',
+            className: 'whitespace-nowrap',
+            headerClassName: 'whitespace-nowrap',
+            sortValue: (wi) => wi.check_in_time ?? '',
+            render: (wi) => (
+                <span className="font-mono text-xs text-slate-600 whitespace-nowrap">
+                    {wi.check_in_time || '—'}
+                </span>
+            ),
+        },
+        {
+            key: 'action',
+            header: 'Action',
+            kind: 'actions',
+            className: 'w-16 whitespace-nowrap',
+            headerClassName: 'w-16 whitespace-nowrap',
+            render: (wi) => (
+                <RowActionsCell>
+                    <button
+                        type="button"
+                        disabled={isReadOnly || isActionLoading}
+                        data-testid={`btn-dcc-claim-walkin-${wi.id}`}
+                        title="Accept / Claim Walk-in"
+                        onClick={() => handleAcceptWalkIn(wi.id)}
+                        className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-[11px] shadow-xs transition-colors hover:shadow-sm cursor-pointer disabled:opacity-50 whitespace-nowrap"
                     >
-                        {wi.assigned_label || (wi.is_assigned_to_me ? 'Assigned to You' : 'Unassigned')}
-                    </span>
-                ),
-            },
-            {
-                key: 'check_in',
-                header: 'Check-In',
-                kind: 'datetime',
-                className: 'whitespace-nowrap',
-                headerClassName: 'whitespace-nowrap',
-                sortValue: (wi) => wi.check_in_time ?? '',
-                render: (wi) => (
-                    <span className="font-mono text-xs text-slate-600 whitespace-nowrap">
-                        {wi.check_in_time || '—'}
-                    </span>
-                ),
-            },
-            {
-                key: 'action',
-                header: 'Action',
-                kind: 'actions',
-                className: 'w-16 whitespace-nowrap',
-                headerClassName: 'w-16 whitespace-nowrap',
-                render: (wi) => (
-                    <RowActionsCell>
-                        <button
-                            type="button"
-                            disabled={isActionLoading}
-                            data-testid={`btn-dcc-claim-walkin-${wi.id}`}
-                            title="Accept / Claim Walk-in"
-                            onClick={() => handleAcceptWalkIn(wi.id)}
-                            className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-[11px] shadow-xs transition-colors hover:shadow-sm cursor-pointer disabled:opacity-50 whitespace-nowrap"
-                        >
-                            {wi.is_assigned_to_me ? 'Accept' : 'Claim'}
-                        </button>
-                    </RowActionsCell>
-                ),
-            },
+                        {wi.is_assigned_to_me ? 'Accept' : 'Claim'}
+                    </button>
+                </RowActionsCell>
+            ),
+        },
     ];
 
     return (
@@ -1156,39 +1303,36 @@ export default function DoctorCommandCenter({
                         <div className="grid grid-cols-3 sm:flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200/60 w-full sm:w-auto">
                             <button
                                 type="button"
-                                disabled={isActionLoading}
+                                disabled={isReadOnly || isActionLoading}
                                 onClick={() => handleStatusChange('available')}
-                                className={`min-h-[44px] sm:min-h-0 px-3 py-2 sm:py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center justify-center ${
-                                    doctorStatus === 'available'
+                                className={`min-h-[44px] sm:min-h-0 px-3 py-2 sm:py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center justify-center disabled:opacity-50 ${doctorStatus === 'available'
                                         ? 'bg-emerald-600 text-white shadow-xs'
                                         : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/50'
-                                }`}
+                                    }`}
                             >
                                 Available
                             </button>
 
                             <button
                                 type="button"
-                                disabled={isActionLoading}
+                                disabled={isReadOnly || isActionLoading}
                                 onClick={() => handleStatusChange('idle')}
-                                className={`min-h-[44px] sm:min-h-0 px-3 py-2 sm:py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center justify-center ${
-                                    doctorStatus === 'idle'
+                                className={`min-h-[44px] sm:min-h-0 px-3 py-2 sm:py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center justify-center disabled:opacity-50 ${doctorStatus === 'idle'
                                         ? 'bg-slate-700 text-white shadow-xs'
                                         : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/50'
-                                }`}
+                                    }`}
                             >
                                 Idle
                             </button>
 
                             <button
                                 type="button"
-                                disabled={isActionLoading}
+                                disabled={isReadOnly || isActionLoading}
                                 onClick={() => handleStatusChange('break_time')}
-                                className={`min-h-[44px] sm:min-h-0 px-3 py-2 sm:py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center justify-center ${
-                                    doctorStatus === 'break_time'
+                                className={`min-h-[44px] sm:min-h-0 px-3 py-2 sm:py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center justify-center disabled:opacity-50 ${doctorStatus === 'break_time'
                                         ? 'bg-amber-600 text-white shadow-xs'
                                         : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/50'
-                                }`}
+                                    }`}
                             >
                                 Break Time
                             </button>
@@ -1237,7 +1381,7 @@ export default function DoctorCommandCenter({
                                             <button
                                                 type="button"
                                                 data-testid="btnDccRevert"
-                                                disabled={isActionLoading}
+                                                disabled={isReadOnly || isActionLoading}
                                                 onClick={() => handleRevertTicket(currentPatient.id)}
                                                 className="px-3.5 py-2.5 min-h-[44px] bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-semibold rounded-xl text-xs transition-colors flex items-center justify-center disabled:opacity-50"
                                             >
@@ -1247,7 +1391,7 @@ export default function DoctorCommandCenter({
                                             <button
                                                 type="button"
                                                 data-testid="btnDccNoShow"
-                                                disabled={isActionLoading}
+                                                disabled={isReadOnly || isActionLoading}
                                                 onClick={() => handleNoShowTicket(currentPatient.id)}
                                                 className="px-3.5 py-2.5 min-h-[44px] bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 font-semibold rounded-xl text-xs transition-colors flex items-center justify-center disabled:opacity-50"
                                             >
@@ -1266,7 +1410,7 @@ export default function DoctorCommandCenter({
 
                                         <button
                                             type="button"
-                                            disabled={isActionLoading || waitingQueue.length === 0}
+                                            disabled={isReadOnly || isActionLoading || waitingQueue.length === 0}
                                             onClick={handleCallNext}
                                             data-testid="btnDccCallNext"
                                             title={`Call Next (${waitingQueue.length})`}
@@ -1277,6 +1421,43 @@ export default function DoctorCommandCenter({
                                     </div>
                                 )}
                             </div>
+                            {!isReadOnly && patientOptions.length > 0 && (
+                                <div className="mt-4 pt-3 border-t border-slate-100 text-left" data-testid="dcc-standalone-launcher">
+                                    <label htmlFor="dccStandaloneSearch" className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+                                        Standalone Clinical Activity (No Queue Ticket)
+                                    </label>
+                                    <div className="flex flex-col sm:flex-row gap-2">
+                                        <input
+                                            id="dccStandaloneSearch"
+                                            type="text"
+                                            value={standaloneSearch}
+                                            onChange={(e) => {
+                                                const q = e.target.value;
+                                                setStandaloneSearch(q);
+                                                const match = patientOptions.find((p) =>
+                                                    `${p.name} ${p.chart_number || ''}`.toLowerCase().includes(q.toLowerCase())
+                                                );
+                                                setStandalonePatientId(match ? String(match.id) : '');
+                                            }}
+                                            placeholder="Search patient name or chart #..."
+                                            data-testid="dcc-standalone-search-input"
+                                            className="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-800 focus:border-blue-500 focus:ring-blue-500"
+                                        />
+                                        <button
+                                            type="button"
+                                            disabled={!standalonePatientId}
+                                            data-testid="btn-dcc-start-standalone"
+                                            onClick={() => {
+                                                if (!standalonePatientId) return;
+                                                router.visit(`/app/clinical/patients/${standalonePatientId}/workspace?mode=new_activity`);
+                                            }}
+                                            className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs whitespace-nowrap disabled:opacity-40 cursor-pointer"
+                                        >
+                                            Open Standalone
+                                        </button>
+                                    </div>
+                                </div>
+                            )}
                         </div>
 
                         {/* Right Half: NEXT IN QUEUE */}
@@ -1355,22 +1536,22 @@ export default function DoctorCommandCenter({
                 <div className="grid grid-cols-12 gap-6">
                     {/* Left Master Column: Today's Appointments (col-span-12 lg:col-span-7 xl:col-span-7) */}
                     <div className="col-span-12 lg:col-span-7 xl:col-span-7 min-w-0 flex flex-col gap-2">
-                        <button
-                            type="button"
-                            onClick={() => setIsTodaysAppointmentsModalOpen(true)}
-                            className="sr-only"
-                            tabIndex={-1}
-                            aria-hidden="true"
-                        >
-                            Full Modal List
-                        </button>
+                        <div className="flex justify-end">
+                            <button
+                                type="button"
+                                onClick={() => setIsTodaysAppointmentsModalOpen(true)}
+                                className="text-xs font-semibold text-blue-600 hover:text-blue-800 hover:underline cursor-pointer"
+                            >
+                                Full Modal List ({appointments.length})
+                            </button>
+                        </div>
                         {!isMobile ? (
                             <DataTable
                                 caption="Doctor Today's Appointments"
                                 columns={dccAppointmentColumns}
                                 data={paginatedAppointments}
-                                getRowKey={(appt) => String(appt.id)}
-                                getRowTestId={(appt) => `dcc-appointment-row-${appt.id}`}
+                                getRowKey={(appt) => appt.row_key ?? String(appt.id)}
+                                getRowTestId={(appt) => `dcc-appointment-row-${appt.row_key ?? appt.id}`}
                                 rowClassName={(appt) =>
                                     appt.queue_status === 'current'
                                         ? 'bg-emerald-50/70 border-l-4 border-l-emerald-500 font-semibold text-emerald-950'
@@ -1455,11 +1636,10 @@ export default function DoctorCommandCenter({
                                         paginatedAppointments.map((appt) => (
                                             <div
                                                 key={`m-dcc-appt-${appt.id}`}
-                                                className={`p-3.5 space-y-2.5 ${
-                                                    appt.queue_status === 'current'
+                                                className={`p-3.5 space-y-2.5 ${appt.queue_status === 'current'
                                                         ? 'bg-emerald-50/70 border-l-4 border-l-emerald-500 font-semibold text-emerald-950'
                                                         : ''
-                                                }`}
+                                                    }`}
                                             >
                                                 <div className="flex items-start justify-between gap-2">
                                                     <div>
@@ -1478,7 +1658,7 @@ export default function DoctorCommandCenter({
                                                         )}
                                                     </div>
                                                     <div className="text-right flex flex-col items-end gap-1">
-                                                        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200 uppercase">
+                                                        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200 uppercase whitespace-nowrap">
                                                             {appt.scheduling_type === 'open_time' ? 'Open Time' : appt.scheduling_type === 'walk_in' ? 'Walk-in' : 'Fixed'}
                                                         </span>
                                                         {renderDccApptStatusBadge(appt)}
@@ -1486,7 +1666,15 @@ export default function DoctorCommandCenter({
                                                 </div>
 
                                                 <div className="pt-2 w-full flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2">
-                                                    {appt.queue_status === 'current' && (appt.visit_id || currentPatient?.visit_id) ? (
+                                                    {appt.queue_status === 'current' && appt.current_dentist_user_id && appt.current_dentist_user_id !== doctor.id ? (
+                                                        <Link
+                                                            href={`/app/patients?patient_id=${appt.patient_id}`}
+                                                            data-testid={`dcc-appt-view-record-${appt.row_key ?? appt.id}`}
+                                                            className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition-colors inline-flex items-center justify-center cursor-pointer"
+                                                        >
+                                                            View Record
+                                                        </Link>
+                                                    ) : appt.queue_status === 'current' && (appt.visit_id || currentPatient?.visit_id) ? (
                                                         <Link
                                                             href={`/app/clinical/encounters/${appt.visit_id || currentPatient?.visit_id}`}
                                                             className="w-full sm:w-auto min-h-[38px] px-4 py-2 bg-[#122a50] hover:bg-[#1b3d6f] active:bg-[#0c1d38] text-white font-bold rounded-xl text-xs shadow-2xs transition-colors flex items-center justify-center cursor-pointer"
@@ -1496,18 +1684,27 @@ export default function DoctorCommandCenter({
                                                     ) : appt.queue_id && appt.queue_status === 'waiting' ? (
                                                         <button
                                                             type="button"
-                                                            disabled={isActionLoading}
+                                                            disabled={isReadOnly || isActionLoading}
                                                             onClick={() => handleCallTicket(appt.queue_id!)}
-                                                            className="w-full sm:w-auto min-h-[38px] px-4 py-2 bg-[#122a50] hover:bg-[#1b3d6f] active:bg-[#0c1d38] text-white font-bold rounded-xl text-xs shadow-2xs transition-colors flex items-center justify-center cursor-pointer"
+                                                            className="w-full sm:w-auto min-h-[38px] px-4 py-2 bg-[#122a50] hover:bg-[#1b3d6f] active:bg-[#0c1d38] text-white font-bold rounded-xl text-xs shadow-2xs transition-colors flex items-center justify-center cursor-pointer disabled:opacity-50"
                                                         >
                                                             Call
                                                         </button>
-                                                    ) : !appt.queue_id && ['scheduled', 'confirmed'].includes(appt.status) ? (
+                                                    ) : appt.status === 'needs_reschedule' ? (
+                                                        <Link
+                                                            href={`/app/calendar?date=${encodeURIComponent(appt.rescheduled_day || appt.appointment_day || '')}&view=timeGridDay`}
+                                                            data-testid={`dcc-appt-calendar-${appt.row_key ?? appt.id}`}
+                                                            className="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 font-bold rounded-xl text-xs transition-colors inline-flex items-center gap-1.5 justify-center cursor-pointer"
+                                                        >
+                                                            <i className="bi bi-calendar3" aria-hidden="true" />
+                                                            <span>Calendar</span>
+                                                        </Link>
+                                                    ) : !appt.queue_id && ['pending_confirmation', 'confirmed', 'scheduled'].includes(appt.status) ? (
                                                         <button
                                                             type="button"
-                                                            disabled={isActionLoading}
+                                                            disabled={isReadOnly || isActionLoading}
                                                             onClick={() => handleDoctorCheckInScheduled(appt)}
-                                                            className="w-full sm:w-auto min-h-[38px] px-4 py-2 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white font-bold rounded-xl text-xs shadow-2xs transition-all flex items-center justify-center hover:shadow-xs cursor-pointer"
+                                                            className="w-full sm:w-auto min-h-[38px] px-4 py-2 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white font-bold rounded-xl text-xs shadow-2xs transition-all flex items-center justify-center hover:shadow-xs cursor-pointer disabled:opacity-50"
                                                         >
                                                             Check In
                                                         </button>
@@ -1518,14 +1715,17 @@ export default function DoctorCommandCenter({
                                                         >
                                                             View Record
                                                         </Link>
-                                                    ) : ['no_show', 'cancelled'].includes(appt.status) && appt.scheduling_type !== 'walk_in' ? (
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => openRescheduleModal(appt)}
+                                                    ) : ['no_show', 'cancelled'].includes(appt.status) ? (
+                                                        <Link
+                                                            href={
+                                                                appt.id
+                                                                    ? `/app/calendar?reschedule_id=${appt.id}`
+                                                                    : `/app/calendar?patient_id=${appt.patient_id}${appt.queue_id ? `&reschedule_ticket_id=${appt.queue_id}` : ''}`
+                                                            }
                                                             className="w-full sm:w-auto min-h-[38px] px-4 py-2 bg-amber-50 hover:bg-amber-100 active:bg-amber-200 text-amber-800 border border-amber-200 font-bold rounded-xl text-xs transition-colors flex items-center justify-center cursor-pointer"
                                                         >
                                                             Reschedule
-                                                        </button>
+                                                        </Link>
                                                     ) : (
                                                         <Link
                                                             href={`/app/patients?patient_id=${appt.patient_id}`}
@@ -1651,11 +1851,10 @@ export default function DoctorCommandCenter({
                                                     </div>
                                                     <div className="text-right">
                                                         <span
-                                                            className={`text-[11px] font-semibold ${
-                                                                wi.is_assigned_to_me
+                                                            className={`text-[11px] font-semibold ${wi.is_assigned_to_me
                                                                     ? 'text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200'
                                                                     : 'text-slate-500'
-                                                            }`}
+                                                                }`}
                                                         >
                                                             {wi.assigned_label || (wi.is_assigned_to_me ? 'Assigned to You' : 'Unassigned')}
                                                         </span>
@@ -1665,10 +1864,10 @@ export default function DoctorCommandCenter({
                                                 <div className="pt-2 w-full flex justify-end">
                                                     <button
                                                         type="button"
-                                                        disabled={isActionLoading}
+                                                        disabled={isReadOnly || isActionLoading}
                                                         title="Accept / Claim Walk-in"
                                                         onClick={() => handleAcceptWalkIn(wi.id)}
-                                                        className="w-full sm:w-auto min-h-[44px] px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs shadow-xs transition-colors flex items-center justify-center cursor-pointer"
+                                                        className="w-full sm:w-auto min-h-[44px] px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs shadow-xs transition-colors flex items-center justify-center cursor-pointer disabled:opacity-50"
                                                     >
                                                         {wi.is_assigned_to_me ? 'Accept' : 'Claim'}
                                                     </button>
@@ -1755,14 +1954,12 @@ export default function DoctorCommandCenter({
                                         aria-checked={assignToMe}
                                         data-testid="toggle-dcc-assign-to-me"
                                         onClick={() => setAssignToMe(!assignToMe)}
-                                        className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 ${
-                                            assignToMe ? 'bg-blue-600' : 'bg-slate-300'
-                                        }`}
+                                        className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 ${assignToMe ? 'bg-blue-600' : 'bg-slate-300'
+                                            }`}
                                     >
                                         <span
-                                            className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
-                                                assignToMe ? 'translate-x-5' : 'translate-x-0'
-                                            }`}
+                                            className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${assignToMe ? 'translate-x-5' : 'translate-x-0'
+                                                }`}
                                         />
                                     </button>
                                 </div>
@@ -1916,11 +2113,10 @@ export default function DoctorCommandCenter({
                                         key={tab}
                                         type="button"
                                         onClick={() => setModalStatusFilter(tab)}
-                                        className={`px-3 py-1.5 rounded-xl font-semibold transition-colors whitespace-nowrap ${
-                                            isActive
+                                        className={`px-3 py-1.5 rounded-xl font-semibold transition-colors whitespace-nowrap ${isActive
                                                 ? 'bg-blue-600 text-white shadow-xs'
                                                 : 'text-slate-600 hover:bg-slate-100'
-                                        }`}
+                                            }`}
                                     >
                                         {labels[tab]}
                                     </button>
@@ -1973,15 +2169,14 @@ export default function DoctorCommandCenter({
                                                     </span>
                                                 </div>
                                                 <span
-                                                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
-                                                        isCurrent
+                                                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${isCurrent
                                                             ? 'bg-cyan-100 text-cyan-800'
                                                             : appt.status === 'completed' || appt.queue_status === 'done'
-                                                            ? 'bg-emerald-100 text-emerald-800'
-                                                            : appt.status === 'no_show'
-                                                            ? 'bg-rose-100 text-rose-800'
-                                                            : 'bg-amber-100 text-amber-800'
-                                                    }`}
+                                                                ? 'bg-emerald-100 text-emerald-800'
+                                                                : appt.status === 'no_show'
+                                                                    ? 'bg-rose-100 text-rose-800'
+                                                                    : 'bg-amber-100 text-amber-800'
+                                                        }`}
                                                 >
                                                     {isCurrent ? 'Current' : appt.status.toUpperCase()}
                                                 </span>
@@ -2000,19 +2195,18 @@ export default function DoctorCommandCenter({
                                                     )}
                                                 </div>
                                                 <span
-                                                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
-                                                        appt.scheduling_type === 'walk_in'
+                                                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${appt.scheduling_type === 'walk_in'
                                                             ? 'bg-purple-100 text-purple-700'
                                                             : appt.scheduling_type === 'open_time'
-                                                            ? 'bg-teal-100 text-teal-700'
-                                                            : 'bg-blue-100 text-blue-700'
-                                                    }`}
+                                                                ? 'bg-teal-100 text-teal-700'
+                                                                : 'bg-blue-100 text-blue-700'
+                                                        }`}
                                                 >
                                                     {appt.scheduling_type === 'walk_in'
                                                         ? 'Walk-in'
                                                         : appt.scheduling_type === 'open_time'
-                                                        ? 'Open Time'
-                                                        : 'Fixed'}
+                                                            ? 'Open Time'
+                                                            : 'Fixed'}
                                                 </span>
                                             </div>
 
@@ -2274,23 +2468,23 @@ export default function DoctorCommandCenter({
                                         <div className="grid grid-cols-2 gap-2">
                                             <button
                                                 type="button"
-                                                onClick={() => setRescheduleType('fixed_slot')}
-                                                className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all ${
-                                                    rescheduleType === 'fixed_slot'
+                                                disabled={rescheduleType !== 'fixed_one_hour'}
+                                                onClick={() => setRescheduleType('fixed_one_hour')}
+                                                className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all disabled:opacity-50 ${rescheduleType === 'fixed_one_hour'
                                                         ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
                                                         : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                                                }`}
+                                                    }`}
                                             >
                                                 Fixed Time Slot
                                             </button>
                                             <button
                                                 type="button"
+                                                disabled={rescheduleType !== 'open_time'}
                                                 onClick={() => setRescheduleType('open_time')}
-                                                className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all ${
-                                                    rescheduleType === 'open_time'
+                                                className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all disabled:opacity-50 ${rescheduleType === 'open_time'
                                                         ? 'bg-teal-600 text-white border-teal-600 shadow-2xs'
                                                         : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                                                }`}
+                                                    }`}
                                             >
                                                 Open Time (Anytime)
                                             </button>
@@ -2298,7 +2492,7 @@ export default function DoctorCommandCenter({
                                     </div>
 
                                     {/* Fixed Slot Time Inputs & Quick Time Chips */}
-                                    {rescheduleType === 'fixed_slot' && (
+                                    {rescheduleType === 'fixed_one_hour' && (
                                         <div className="space-y-2.5 p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
                                             <div className="grid grid-cols-2 gap-3">
                                                 <div>
@@ -2381,6 +2575,42 @@ export default function DoctorCommandCenter({
                                     </button>
                                 </div>
                             </form>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Confirmation Modal for Destructive / Overwrite Queue Actions */}
+            {pendingConfirm && (
+                <div className="fixed inset-0 z-[1200] flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4" role="dialog" aria-modal="true">
+                    <div className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-md w-full p-5 space-y-4">
+                        <div className="space-y-1.5">
+                            <h3 className="font-bold text-slate-900 text-base">{pendingConfirm.title}</h3>
+                            <p className="text-xs text-slate-600 leading-relaxed">{pendingConfirm.message}</p>
+                        </div>
+                        <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                            <button
+                                type="button"
+                                onClick={() => setPendingConfirm(null)}
+                                className="px-4 py-2 min-h-[40px] text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
+                                data-testid="btn-dcc-confirm-action"
+                                onClick={() => {
+                                    const run = pendingConfirm.onConfirm;
+                                    setPendingConfirm(null);
+                                    run();
+                                }}
+                                className={`px-4 py-2 min-h-[40px] text-xs font-bold text-white rounded-xl shadow-xs transition-colors cursor-pointer ${pendingConfirm.tone === 'danger'
+                                        ? 'bg-rose-600 hover:bg-rose-700'
+                                        : 'bg-amber-600 hover:bg-amber-700'
+                                    }`}
+                            >
+                                {pendingConfirm.confirmLabel}
+                            </button>
                         </div>
                     </div>
                 </div>

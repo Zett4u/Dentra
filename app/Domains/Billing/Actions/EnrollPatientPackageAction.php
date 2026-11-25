@@ -45,8 +45,15 @@ class EnrollPatientPackageAction
         ) {
             // Lock the parent patient row first to serialize concurrent enrollments for the same patient (DB-05)
             $patient = Patient::where('tenant_id', $tenantId)
+                ->whereNull('deleted_at')
                 ->lockForUpdate()
                 ->findOrFail($patientId);
+
+            if ($patient->isArchived() || $patient->isDeceased()) {
+                throw ValidationException::withMessages([
+                    'patient_id' => 'Cannot enroll an archived or deceased patient into a clinic package.',
+                ]);
+            }
 
             $package = ClinicPackage::where('tenant_id', $tenantId)->findOrFail($packageId);
 

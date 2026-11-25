@@ -89,7 +89,7 @@ class CompleteClinicalEncounterAction
 
         // 2. Strict Verified Dentist Credential & Branch Membership Governance (waived for authorized clinicians in Solo Practice mode)
         $tenantContext = TenantContext::current();
-        $tenantOperationsMode = $tenantContext?->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'solo_practice';
+        $tenantOperationsMode = $tenantContext?->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'team_based';
         $branchOperationsMode = $branchContext?->getOperationsMode() ?? Branch::withoutGlobalScopes()->find((int) $visit->branch_id)?->operations_mode ?? 'inherited';
         $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
         $isSoloPractice = ($effectiveMode === 'solo_practice');
@@ -107,6 +107,14 @@ class CompleteClinicalEncounterAction
         if ($tenantTracksBranches && ! ($branchContext?->isOrgAdminBypass() ?? false)) {
             if (! $actor->getActiveBranchMembership((int) $visit->tenant_id, (int) $visit->branch_id)) {
                 throw new AccessDeniedHttpException('Doctor is not authorized for this branch encounter.');
+            }
+        }
+
+        $attendingDoctorId = (int) ($visit->treating_doctor_id ?: $visit->doctor_id ?: 0);
+        if ($attendingDoctorId > 0 && (int) $actor->id !== $attendingDoctorId) {
+            $actorRole = strtolower((string) ($actor->getActiveTenantMembership((int) $visit->tenant_id)?->role ?? ''));
+            if (! in_array($actorRole, ['org_owner', 'admin', 'branch_admin'], true)) {
+                throw new AccessDeniedHttpException('Only the attending doctor for this active consultation can complete this encounter.');
             }
         }
 
@@ -137,12 +145,13 @@ class CompleteClinicalEncounterAction
                 ->where('is_deleted', false)
                 ->orderBy('sort_order')
                 ->orderBy('id', 'asc')
+                ->lockForUpdate()
                 ->get();
 
-            $totalFee = (float) $ledgerRows->sum('fee');
-            $totalDiscount = (float) $ledgerRows->sum('discount_amount');
-            $totalBilled = max(0, $totalFee - $totalDiscount);
-            $totalPaid = (float) $ledgerRows->sum('paid_amount');
+            $totalFee = round((float) $ledgerRows->sum(fn ($r) => round((float) $r->fee, 2)), 2);
+            $totalDiscount = round((float) $ledgerRows->sum(fn ($r) => min(round((float) $r->fee, 2), max(0.0, round((float) $r->discount_amount, 2)))), 2);
+            $totalBilled = max(0.0, round($totalFee - $totalDiscount, 2));
+            $totalPaid = round((float) $ledgerRows->sum(fn ($r) => round((float) $r->paid_amount, 2)), 2);
 
             // Apply checkout payment if recorded directly in completion modal
             if (! empty($data['payment_amount']) && (float) $data['payment_amount'] > 0) {
@@ -155,7 +164,9 @@ class CompleteClinicalEncounterAction
                         if ($remainingToApply <= 0) {
                             break;
                         }
-                        $rowNet = max(0, (float) $row->fee - (float) $row->discount_amount);
+                        $rowFee = round((float) $row->fee, 2);
+                        $rowDisc = min($rowFee, max(0.0, round((float) $row->discount_amount, 2)));
+                        $rowNet = max(0.0, round($rowFee - $rowDisc, 2));
                         $rowDue = max(0, $rowNet - (float) $row->paid_amount);
                         if ($rowDue > 0) {
                             $oldPaid = number_format((float) $row->paid_amount, 2, '.', '');
@@ -310,10 +321,19 @@ class CompleteClinicalEncounterAction
                 $endAt = null;
 
                 if ($schedulingType === 'fixed_one_hour') {
+                    $followUpSchedule = \App\Models\DentistSchedule::where('tenant_id', $visit->tenant_id)
+                        ->where('dentist_user_id', $targetDentistId)
+                        ->where(function ($q) use ($visit) {
+                            $q->where('branch_id', $visit->branch_id)->orWhereNull('branch_id');
+                        })
+                        ->orderByRaw('branch_id IS NULL ASC')
+                        ->first();
+                    $followUpDuration = max(15, (int) ($followUpSchedule?->slot_duration_minutes ?? 60));
+
                     $timeStr = ! empty($data['follow_up_time']) ? trim((string) $data['follow_up_time']) : '09:00';
                     $normalizedTime = strlen($timeStr) === 5 ? "{$timeStr}:00" : $timeStr;
                     $startAt = CarbonImmutable::parse("{$followUpDate} {$normalizedTime}", $branchTimezone);
-                    $endAt = $startAt->addHour();
+                    $endAt = $startAt->addMinutes($followUpDuration);
 
                     $hasOverlap = Appointment::withoutGlobalScopes()
                         ->where('tenant_id', $visit->tenant_id)
@@ -443,7 +463,7 @@ class CompleteClinicalEncounterAction
             }
 
             $receiptNumber = $invoice->invoice_number;
-            $showReceipt = ($totalPaid > 0.001);
+            $showReceipt = ($totalPaid > 0.001 || $pkgPaymentAmount > 0.001);
 
             $paymentStatus = 'UNPAID';
             if ($totalPaid >= $totalBilled && $totalBilled > 0) {
@@ -467,11 +487,16 @@ class CompleteClinicalEncounterAction
             $lockedVisit->balance_due = $balanceDue;
             $lockedVisit->save();
 
-            // 8. Release Dental Chair Session (Immediately frees chair in DCC)
+            // 8. Release Dental Chair Session (Scoped to this visit / queue ticket so we never release another patient's chair)
             $chairSession = DentistChairSession::where('tenant_id', $visit->tenant_id)
                 ->where('branch_id', $visit->branch_id)
-                ->where('dentist_user_id', $visit->treating_doctor_id)
                 ->where('status', 'occupied')
+                ->where(function ($q) use ($lockedVisit) {
+                    $q->where('visit_id', $lockedVisit->id);
+                    if ($lockedVisit->queue_ticket_id) {
+                        $q->orWhere('queue_ticket_id', $lockedVisit->queue_ticket_id);
+                    }
+                })
                 ->first();
 
             if ($chairSession) {
@@ -483,34 +508,47 @@ class CompleteClinicalEncounterAction
                 $chairSession->save();
             }
 
-            // 9. Advance Queue Ticket to 'done' (if linked)
+            // 9. Advance Queue Ticket to 'done' (matched by queue_ticket_id or visit_id)
             $today = $nowBranch->toDateString();
-            if ($lockedVisit->queue_ticket_id) {
-                $ticket = QueueTicket::where('tenant_id', $visit->tenant_id)
-                    ->where('id', $lockedVisit->queue_ticket_id)
-                    ->lockForUpdate()
-                    ->first();
+            $ticket = QueueTicket::where('tenant_id', $visit->tenant_id)
+                ->where(function ($q) use ($lockedVisit) {
+                    if ($lockedVisit->queue_ticket_id) {
+                        $q->where('id', $lockedVisit->queue_ticket_id)
+                            ->orWhere('visit_id', $lockedVisit->id);
+                    } else {
+                        $q->where('visit_id', $lockedVisit->id);
+                    }
+                })
+                ->whereIn('status', ['pending', 'waiting', 'current'])
+                ->lockForUpdate()
+                ->first();
 
-                if ($ticket) {
-                    $ticket->status = 'done';
-                    $ticket->completed_time = now();
-                    $ticket->revision += 1;
-                    $ticket->save();
+            if ($ticket) {
+                $ticket->status = 'done';
+                $ticket->completed_time = now();
+                $ticket->revision += 1;
+                $ticket->save();
 
-                    $this->calendarChangePublisher->record(
-                        tenantId: $ticket->tenant_id,
-                        branchId: $ticket->branch_id,
-                        changeType: CalendarChangePublisher::QUEUE_TICKET_COMPLETED,
-                        appointmentId: $ticket->appointment_id,
-                        revision: $ticket->revision,
-                        changeDate: $today,
-                        dentistUserId: $visit->treating_doctor_id,
-                        queueTicketId: $ticket->id
-                    );
+                if ($ticket->walk_in_intake_id) {
+                    \App\Models\WalkInIntake::where('tenant_id', $visit->tenant_id)
+                        ->where('id', $ticket->walk_in_intake_id)
+                        ->whereIn('intake_status', ['pending_intake', 'queued'])
+                        ->update(['intake_status' => 'completed']);
                 }
+
+                $this->calendarChangePublisher->record(
+                    tenantId: $ticket->tenant_id,
+                    branchId: $ticket->branch_id,
+                    changeType: CalendarChangePublisher::QUEUE_TICKET_COMPLETED,
+                    appointmentId: $ticket->appointment_id,
+                    revision: $ticket->revision,
+                    changeDate: $today,
+                    dentistUserId: $visit->treating_doctor_id,
+                    queueTicketId: $ticket->id
+                );
             }
 
-            // 10. Advance Appointment to 'completed' (if linked)
+            // 10. Advance Appointment to 'completed' (if linked and non-terminal)
             $completedApptRevision = 1;
             if ($lockedVisit->appointment_id) {
                 $appt = Appointment::where('tenant_id', $visit->tenant_id)
@@ -518,7 +556,7 @@ class CompleteClinicalEncounterAction
                     ->lockForUpdate()
                     ->first();
 
-                if ($appt && in_array($appt->status, ['checked_in', 'seated', 'confirmed'], true)) {
+                if ($appt && ! in_array($appt->status, ['completed', 'cancelled', 'no_show'], true)) {
                     $fromStatus = (string) $appt->status;
                     $completedApptRevision = (int) $appt->revision + 1;
                     $appt->status = 'completed';
@@ -600,31 +638,39 @@ class CompleteClinicalEncounterAction
                 ]
             );
 
-            // 12. Build Receipt Line Items Payload
-            $receiptItems = [];
+            // 12. Build Receipt Line Items & Allocation Breakdown
+            $serviceAllocations = [];
+            $remainingServiceBalance = 0.0;
             foreach ($ledgerRows as $row) {
-                $net = max(0, (float) $row->fee - (float) $row->discount_amount);
-                $bal = max(0, $net - (float) $row->paid_amount);
-                $receiptItems[] = [
+                $net = max(0, round((float) $row->fee - (float) $row->discount_amount, 2));
+                $paid = round((float) $row->paid_amount, 2);
+                $bal = max(0, round($net - $paid, 2));
+                $remainingServiceBalance = round($remainingServiceBalance + $bal, 2);
+
+                $serviceAllocations[] = [
+                    'invoice_id' => (int) $invoice->id,
+                    'invoice_number' => $invoice->invoice_number,
                     'tooth_number' => $row->tooth_number,
                     'procedure_name' => $row->finding,
-                    'base_fee' => (float) $row->fee,
-                    'discount_amount' => (float) $row->discount_amount,
+                    'base_fee' => round((float) $row->fee, 2),
+                    'discount_amount' => round((float) $row->discount_amount, 2),
                     'net_fee' => $net,
-                    'paid_amount' => (float) $row->paid_amount,
-                    'balance' => $bal,
+                    'paid_amount' => $paid,
+                    'remaining_balance' => $bal,
                 ];
             }
 
+            $packageAllocations = [];
+            $remainingPackageBalance = 0.0;
             if ($packagePaymentRecord && $pkgPaymentAmount > 0) {
-                $receiptItems[] = [
-                    'tooth_number' => null,
-                    'procedure_name' => ($patientPackage?->package?->package_name ?? 'Treatment Package') . ' (Installment)',
-                    'base_fee' => $pkgPaymentAmount,
-                    'discount_amount' => 0.0,
-                    'net_fee' => $pkgPaymentAmount,
-                    'paid_amount' => $pkgPaymentAmount,
-                    'balance' => 0.0,
+                $remainingPackageBalance = round((float) ($patientPackage?->remaining_balance ?? $packagePaymentRecord->new_balance ?? 0), 2);
+                $packageAllocations[] = [
+                    'patient_package_id' => (int) $packagePaymentRecord->patient_package_id,
+                    'package_name' => $patientPackage?->package?->package_name ?? 'Treatment Package',
+                    'remarks' => $packagePaymentRecord->remarks,
+                    'amount_paid' => round($pkgPaymentAmount, 2),
+                    'previous_balance' => round((float) $packagePaymentRecord->previous_balance, 2),
+                    'remaining_balance' => $remainingPackageBalance,
                 ];
             }
 
@@ -632,19 +678,27 @@ class CompleteClinicalEncounterAction
             if ($showReceipt) {
                 $patient = $lockedVisit->patient;
                 $doctor = $lockedVisit->treatingDoctor;
-                $receipt = [
-                    'receipt_number' => $invoice->invoice_number,
-                    'invoice_id' => (int) $invoice->id,
-                    'receipt_date' => $nowBranch->format('M j, Y, g:i A'),
-                    'patient_id' => $lockedVisit->patient_id,
-                    'patient_name' => $patient ? "{$patient->first_name} {$patient->last_name}" : 'Patient',
-                    'doctor_name' => $doctor ? $doctor->name : 'Attending Dentist',
-                    'total_billed' => $totalBilled,
-                    'total_paid' => $totalPaid,
-                    'balance_due' => $balanceDue,
-                    'payment_status' => $paymentStatus,
-                    'items' => $receiptItems,
-                ];
+                $receipt = app(\App\Domains\Billing\Services\PaymentReceiptPayloadBuilder::class)->build(
+                    $serviceAllocations,
+                    $packageAllocations,
+                    [
+                        'receipt_number' => $receiptNumber,
+                        'invoice_id' => (int) $invoice->id,
+                        'visit_id' => (int) $lockedVisit->id,
+                        'receipt_date' => $nowBranch,
+                        'patient_id' => $lockedVisit->patient_id,
+                        'patient_name' => $patient ? "{$patient->first_name} {$patient->last_name}" : 'Patient',
+                        'patient_email' => $patient?->email,
+                        'doctor_name' => $doctor ? $doctor->name : 'Attending Dentist',
+                        'payment_method' => $data['payment_method'] ?? 'cash',
+                        'reference_number' => $data['reference_number'] ?? null,
+                        'total_billed' => $totalBilled,
+                        'remaining_service_balance' => $remainingServiceBalance,
+                        'remaining_package_balance' => $remainingPackageBalance,
+                        'balance_due' => $balanceDue,
+                        'payment_status' => $paymentStatus,
+                    ]
+                );
             }
 
             return [

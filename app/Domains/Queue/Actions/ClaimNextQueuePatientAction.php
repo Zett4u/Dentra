@@ -38,7 +38,7 @@ class ClaimNextQueuePatientAction
         // 1. Fail-closed verification of target practitioner standing and availability
         $tenant = Tenant::withoutGlobalScopes()->find($tenantId);
         $branch = Branch::withoutGlobalScopes()->find($branchId);
-        $effectiveMode = ($branch?->operations_mode && $branch->operations_mode !== 'inherited') ? $branch->operations_mode : ($tenant?->operations_mode ?? 'solo_practice');
+        $effectiveMode = ($branch?->operations_mode && $branch->operations_mode !== 'inherited') ? $branch->operations_mode : ($tenant?->operations_mode ?? 'team_based');
         $isSoloPractice = ($effectiveMode === 'solo_practice');
 
         if (! $isSoloPractice) {
@@ -85,8 +85,18 @@ class ClaimNextQueuePatientAction
                 throw new DomainException("Cannot call patient while on {$formattedStatus}.");
             }
         } else {
+            $membershipRole = strtolower((string) TenantMembership::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('user_id', $dentistUserId)
+                ->where('status', 'active')
+                ->value('role'));
+
+            if (! in_array($membershipRole, ['org_owner', 'admin', 'branch_admin', 'doctor'], true)) {
+                throw new DomainException('Non-practitioner staff cannot claim patients in the queue.');
+            }
+
             // In Solo Practice (All-in-One) mode: Ensure dentist profile exists so chair sessions and ticket links are valid
-            DentistProfile::withoutGlobalScopes()->firstOrCreate(
+            $profile = DentistProfile::withoutGlobalScopes()->firstOrCreate(
                 [
                     'tenant_id' => $tenantId,
                     'user_id' => $dentistUserId,
@@ -102,6 +112,11 @@ class ClaimNextQueuePatientAction
                     'queue_status' => 'available',
                 ]
             );
+
+            if (in_array($profile->queue_status, ['break_time', 'rest_day'], true)) {
+                $formattedStatus = ucfirst(str_replace('_', ' ', $profile->queue_status));
+                throw new DomainException("Cannot call patient while on {$formattedStatus}.");
+            }
         }
 
         return DB::transaction(function () use ($dentistUserId, $tenantId, $branchId) {
@@ -132,16 +147,38 @@ class ClaimNextQueuePatientAction
                     PatientVisit::withoutGlobalScopes()
                         ->where('tenant_id', $tenantId)
                         ->where('id', $previousCurrent->visit_id)
+                        ->where('status', 'open')
                         ->update([
                             'status' => 'completed',
                             'completed_at' => now(),
                         ]);
                 }
 
+                if ($previousCurrent->appointment_id) {
+                    $prevAppt = Appointment::withoutGlobalScopes()
+                        ->where('tenant_id', $tenantId)
+                        ->where('id', $previousCurrent->appointment_id)
+                        ->lockForUpdate()
+                        ->first();
+                    if ($prevAppt && ! in_array($prevAppt->status, ['completed', 'cancelled', 'no_show'], true)) {
+                        $prevAppt->update([
+                            'status' => 'completed',
+                            'revision' => (int) $prevAppt->revision + 1,
+                        ]);
+                    }
+                }
+
+                if ($previousCurrent->walk_in_intake_id) {
+                    \App\Models\WalkInIntake::where('tenant_id', $tenantId)
+                        ->where('id', $previousCurrent->walk_in_intake_id)
+                        ->whereIn('intake_status', ['pending_intake', 'queued'])
+                        ->update(['intake_status' => 'completed']);
+                }
+
                 $this->calendarChangePublisher->record(
                     tenantId: $previousCurrent->tenant_id,
                     branchId: $previousCurrent->branch_id,
-                    changeType: CalendarChangePublisher::QUEUE_TICKET_CALLED,
+                    changeType: CalendarChangePublisher::QUEUE_TICKET_COMPLETED,
                     appointmentId: $previousCurrent->appointment_id,
                     revision: $previousCurrent->revision,
                     changeDate: $today,
@@ -150,11 +187,21 @@ class ClaimNextQueuePatientAction
                 );
             }
 
+            $excludeCurrentlySeated = static function ($q) use ($tenantId, $branchId): void {
+                $q->select(DB::raw(1))
+                    ->from('queue_tickets as qt_curr')
+                    ->whereColumn('qt_curr.patient_id', 'queue_tickets.patient_id')
+                    ->where('qt_curr.tenant_id', $tenantId)
+                    ->where('qt_curr.branch_id', $branchId)
+                    ->where('qt_curr.status', 'current');
+            };
+
             // 3. TIER 1: Own appointment that is currently eligible/due
             $candidate = QueueTicket::where('tenant_id', $tenantId)
                 ->where('branch_id', $branchId)
                 ->where('queue_date', $today)
                 ->where('status', 'waiting')
+                ->whereNotExists($excludeCurrentlySeated)
                 ->where(function ($q) use ($dentistUserId) {
                     $q->where('dentist_user_id', $dentistUserId)
                         ->orWhere('scheduled_dentist_user_id', $dentistUserId);
@@ -182,6 +229,7 @@ class ClaimNextQueuePatientAction
                     ->where('branch_id', $branchId)
                     ->where('queue_date', $today)
                     ->whereIn('status', ['waiting', 'pending'])
+                    ->whereNotExists($excludeCurrentlySeated)
                     ->where(function ($q) use ($dentistUserId) {
                         $q->whereNull('dentist_user_id')
                             ->orWhere('dentist_user_id', '!=', $dentistUserId);
@@ -211,6 +259,7 @@ class ClaimNextQueuePatientAction
                     ->where('branch_id', $branchId)
                     ->where('queue_date', $today)
                     ->whereIn('status', ['waiting', 'pending'])
+                    ->whereNotExists($excludeCurrentlySeated)
                     ->orderByRaw(
                         'CASE WHEN dentist_user_id = ? OR scheduled_dentist_user_id = ? THEN 1 ELSE 2 END ASC',
                         [$dentistUserId, $dentistUserId]
@@ -286,6 +335,20 @@ class ClaimNextQueuePatientAction
             $candidate->visit_id = $visit->id;
             $candidate->revision += 1;
             $candidate->save();
+
+            if ($candidate->appointment_id) {
+                $claimedAppt = Appointment::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('id', $candidate->appointment_id)
+                    ->lockForUpdate()
+                    ->first();
+                if ($claimedAppt && ! in_array($claimedAppt->status, ['seated', 'completed', 'cancelled', 'no_show'], true)) {
+                    $claimedAppt->update([
+                        'status' => 'seated',
+                        'revision' => (int) $claimedAppt->revision + 1,
+                    ]);
+                }
+            }
 
             // 8. Update Dentist Chair Session
             DentistChairSession::updateOrCreate(

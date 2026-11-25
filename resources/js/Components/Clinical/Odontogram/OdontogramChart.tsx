@@ -184,9 +184,6 @@ export const OdontogramChart: React.FC<OdontogramChartProps> = ({
             if (res.data && res.data.success) {
                 setTeethState(res.data.odontogram.teeth);
                 if (syncToLedger) {
-                    const toothStr = sortedSelectedTeeth.join(', ');
-                    const label = procedureName || `${CONDITION_COLORS[selectedCondition]?.label || selectedCondition}${selectedSurfaces.length > 0 ? ` (${selectedSurfaces.join('')})` : ''}`;
-                    onAddRowForSelected?.(toothStr, label, Number(procedureFee) || 0);
                     onLedgerSynced?.();
                 }
                 setIsConditionModalOpen(false);

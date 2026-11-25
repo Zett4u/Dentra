@@ -121,6 +121,7 @@ class StaffDashboardController extends Controller
                     'scheduled_dentist_name' => $qt->scheduledDentist ? User::formatDoctorName($qt->scheduledDentist) : null,
                     'appointment_id' => $qt->appointment_id ? (int) $qt->appointment_id : null,
                     'walk_in_intake_id' => $qt->walk_in_intake_id ? (int) $qt->walk_in_intake_id : null,
+                    'is_no_show' => $qt->status === 'cancelled' && (str_contains(strtolower((string) $qt->cancellation_reason), 'no-show') || str_contains(strtolower((string) $qt->cancellation_reason), 'no show')),
                     'notes' => $qt->notes,
                 ];
             });
@@ -157,6 +158,46 @@ class StaffDashboardController extends Controller
                     'active_ticket_id' => $activeTicket?->id,
                 ];
             });
+
+        $patientIdsForResched = $appointments
+            ->filter(fn ($a) => in_array($a['status'], ['no_show', 'cancelled', 'needs_reschedule'], true))
+            ->pluck('patient_id')
+            ->merge(
+                $queueTickets
+                    ->filter(fn ($qt) => ! empty($qt['is_no_show']) || $qt['status'] === 'cancelled')
+                    ->pluck('patient_id')
+            )
+            ->unique()
+            ->values();
+
+        if ($patientIdsForResched->isNotEmpty()) {
+            $reschedByPatient = Appointment::where('tenant_id', $tenantId)
+                ->where('branch_id', $branchId)
+                ->whereIn('patient_id', $patientIdsForResched)
+                ->where('status', 'needs_reschedule')
+                ->where('appointment_day', '>=', $today)
+                ->orderByDesc('id')
+                ->get(['id', 'patient_id', 'appointment_day'])
+                ->unique('patient_id')
+                ->keyBy('patient_id');
+
+            $appointments = $appointments->map(function ($row) use ($reschedByPatient) {
+                $resched = $reschedByPatient->get($row['patient_id']);
+                if ($resched && in_array($row['status'], ['no_show', 'cancelled', 'needs_reschedule'], true)) {
+                    $row['status'] = 'needs_reschedule';
+                    $row['rescheduled_day'] = $resched->appointment_day?->format('Y-m-d');
+                }
+                return $row;
+            });
+
+            $queueTickets = $queueTickets->map(function ($qt) use ($reschedByPatient) {
+                $resched = $reschedByPatient->get($qt['patient_id']);
+                if ($resched && (! empty($qt['is_no_show']) || $qt['status'] === 'cancelled')) {
+                    $qt['rescheduled_day'] = $resched->appointment_day?->format('Y-m-d');
+                }
+                return $qt;
+            });
+        }
 
         // 4. Fetch Pending Walk-Ins (both unassigned queue tickets and pending walk_in_intakes)
         $unassignedQueueTickets = $queueTickets->where('dentist_user_id', null)->whereIn('status', ['pending', 'waiting'])->values();

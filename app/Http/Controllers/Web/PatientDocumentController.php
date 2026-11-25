@@ -70,11 +70,16 @@ class PatientDocumentController extends Controller
         }
 
         $patientRecord = Patient::withoutGlobalScopes()
+            ->whereNull('deleted_at')
             ->where('id', $patient)
             ->first();
 
         if (! $patientRecord || (int) $patientRecord->tenant_id !== $tenantId) {
             abort(404, 'Patient record not found.');
+        }
+
+        if ($patientRecord->isArchived() || $patientRecord->isDeceased()) {
+            abort(422, 'PATIENT_RECORD_READ_ONLY: Cannot upload documents to an archived or deceased patient record.');
         }
 
         $validated = $request->validate([
@@ -83,6 +88,7 @@ class PatientDocumentController extends Controller
             'caption' => ['nullable', 'string', 'max:255'],
             'description' => ['nullable', 'string', 'max:1000'],
             'visit_id' => ['nullable', 'integer'],
+            'activity_date' => ['nullable', 'date_format:Y-m-d'],
         ]);
 
         $category = (string) ($validated['attachment_type'] ?? 'document');
@@ -144,6 +150,11 @@ class PatientDocumentController extends Controller
             'mime_type' => $mimeType,
         ]);
 
+        if (! empty($validated['activity_date'])) {
+            $attachment->created_at = \Carbon\CarbonImmutable::parse($validated['activity_date'], 'Asia/Manila')->setTimeFrom(now());
+            $attachment->save();
+        }
+
         $this->auditService->logSecurityEvent(
             actorType: 'user',
             actorId: (int) $user->id,
@@ -198,6 +209,7 @@ class PatientDocumentController extends Controller
         $tenantId = (int) $tenantContext->getTenantId();
 
         $patientRecord = Patient::withoutGlobalScopes()
+            ->whereNull('deleted_at')
             ->where('id', $patient)
             ->first();
 
@@ -290,11 +302,16 @@ class PatientDocumentController extends Controller
         }
 
         $patientRecord = Patient::withoutGlobalScopes()
+            ->whereNull('deleted_at')
             ->where('id', $patient)
             ->first();
 
         if (! $patientRecord || (int) $patientRecord->tenant_id !== $tenantId) {
             abort(404, 'Patient record not found.');
+        }
+
+        if ($patientRecord->isArchived() || $patientRecord->isDeceased()) {
+            abort(422, 'PATIENT_RECORD_READ_ONLY: Cannot delete documents from an archived or deceased patient record.');
         }
 
         $attachment = VisitAttachment::withoutGlobalScopes()
@@ -309,12 +326,15 @@ class PatientDocumentController extends Controller
 
         $actorRole = $tenantContext->getRole() ?: $user->role;
         $isTenantAdmin = in_array($actorRole, ['org_owner', 'admin'], true);
-        $isOwner = (int) $attachment->uploaded_by_user_id === (int) $user->id;
 
-        $canEdit = $this->capabilityResolver->can($user, 'patients.edit', $tenantContext, $branchContext, $patientRecord)
-            || $this->capabilityResolver->can($user, 'clinical_records.write', $tenantContext, $branchContext, $patientRecord);
+        if (in_array($attachment->attachment_type, self::CLINICAL_IMAGE_CATEGORIES, true)) {
+            $canDelete = $this->capabilityResolver->can($user, 'clinical_records.write', $tenantContext, $branchContext, $patientRecord);
+        } else {
+            $canDelete = $this->capabilityResolver->can($user, 'patients.edit', $tenantContext, $branchContext, $patientRecord)
+                || $this->capabilityResolver->can($user, 'clinical_records.write', $tenantContext, $branchContext, $patientRecord);
+        }
 
-        if (! $isTenantAdmin && ! $isOwner && ! $canEdit) {
+        if (! $canDelete) {
             abort(403, 'You do not have permission to delete this document.');
         }
 

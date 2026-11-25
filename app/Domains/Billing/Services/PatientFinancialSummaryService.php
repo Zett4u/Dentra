@@ -90,7 +90,7 @@ class PatientFinancialSummaryService
 
             foreach ($pLedger as $row) {
                 $fee = round((float) $row->fee, 2);
-                $discount = round((float) $row->discount_amount, 2);
+                $discount = min($fee, max(0.00, round((float) $row->discount_amount, 2)));
                 $net = round(max(0.00, $fee - $discount), 2);
                 $paid = round((float) $row->paid_amount, 2);
                 $balance = round(max(0.00, $net - $paid), 2);

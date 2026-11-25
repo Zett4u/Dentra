@@ -28,7 +28,7 @@ describe('TreatmentLedger Shared Refactoring & Parity Tests', () => {
             };
             const resCompleted = computeRowStatus(completedRow);
             expect(resCompleted.displayStatus).toBe('COMPLETED');
-            expect(resCompleted.isRowLocked).toBe(true);
+            expect(resCompleted.isRowLocked).toBe(false);
 
             const lockedRow: TreatmentLedgerRow = {
                 ledger_date: '2026-11-20',
@@ -55,7 +55,7 @@ describe('TreatmentLedger Shared Refactoring & Parity Tests', () => {
                 status: 'in_progress',
             };
             const resPartial = computeRowStatus(partialRow);
-            expect(resPartial.displayStatus).toBe('PARTIAL');
+            expect(resPartial.displayStatus).toBe('IN_PROGRESS');
             expect(resPartial.isRowLocked).toBe(false);
 
             const scheduledRow: TreatmentLedgerRow = {
@@ -80,7 +80,7 @@ describe('TreatmentLedger Shared Refactoring & Parity Tests', () => {
                 status: 'in_progress',
             };
             const resPending = computeRowStatus(pendingRow);
-            expect(resPending.displayStatus).toBe('PENDING');
+            expect(resPending.displayStatus).toBe('IN_PROGRESS');
             expect(resPending.isRowLocked).toBe(false);
         });
 

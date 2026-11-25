@@ -165,7 +165,7 @@ class StorePatientRequest extends FormRequest
                                 );
                             }
 
-                            if ($providedHash !== '' && $providedHash !== $duplicateResult['candidate_hash']) {
+                            if ($providedHash === '' || $providedHash !== $duplicateResult['candidate_hash']) {
                                 $validator->errors()->add(
                                     'duplicate',
                                     'Duplicate candidate state has changed. Please review the duplicate warning again.'

@@ -139,7 +139,20 @@ export default function CalendarPage({
     const shouldFetchRangeRef = useRef<boolean>(false);
     const deepLinkedIdRef = useRef<number | null>(null);
 
-    const [currentView, setCurrentView] = useState<CalendarViewType>('dayGridMonth');
+    const [currentView, setCurrentView] = useState<CalendarViewType>(() => {
+        if (typeof window === 'undefined') return 'dayGridMonth';
+        const viewParam = (new URLSearchParams(window.location.search).get('view') || '').toLowerCase();
+        if (viewParam === 'timegridday' || viewParam === 'day') return 'timeGridDay';
+        if (viewParam === 'timegridweek' || viewParam === 'week') return 'timeGridWeek';
+        if (viewParam === 'listweek' || viewParam === 'agenda') return 'listWeek';
+        return 'dayGridMonth';
+    });
+    const [rescheduleTicketId, setRescheduleTicketId] = useState<number | null>(() => {
+        if (typeof window === 'undefined') return null;
+        const raw = new URLSearchParams(window.location.search).get('reschedule_ticket_id');
+        const parsed = raw ? parseInt(raw, 10) : NaN;
+        return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+    });
     const [title, setTitle] = useState<string>('Calendar');
     const [selectedDentistIds, setSelectedDentistIds] = useState<number[]>(
         selectedDentistId > 0 ? [selectedDentistId] : []
@@ -190,6 +203,24 @@ export default function CalendarPage({
         }
         return window.matchMedia('print').matches;
     });
+
+    useEffect(() => {
+        if (typeof window === 'undefined' || effectiveReadOnly) return;
+        const params = new URLSearchParams(window.location.search);
+        const rescheduleIdParam = params.get('reschedule_id');
+        if (!rescheduleIdParam) return;
+        const targetId = parseInt(rescheduleIdParam, 10);
+        if (!Number.isFinite(targetId) || targetId <= 0) return;
+
+        const match = calendarAppointments.find((a) => a.id === targetId);
+        if (match) {
+            setReschedulingAppointment(match as unknown as CalendarEventProps);
+            setIsCreateModalOpen(true);
+            params.delete('reschedule_id');
+            const nextSearch = params.toString();
+            window.history.replaceState({}, '', `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}`);
+        }
+    }, [calendarAppointments, effectiveReadOnly]);
 
     useEffect(() => {
         if (typeof window === 'undefined') return;
@@ -1297,8 +1328,12 @@ export default function CalendarPage({
                         defaultSlot={modalDefaultSlot}
                         branchName={branch.name}
                         rescheduleAppointment={reschedulingAppointment}
+                        rescheduleTicketId={rescheduleTicketId}
                         duplicateFrom={duplicatingAppointment}
-                        onAppointmentCreated={handleAppointmentCreated}
+                        onAppointmentCreated={(created) => {
+                            setRescheduleTicketId(null);
+                            handleAppointmentCreated(created);
+                        }}
                     />
                 )}
 

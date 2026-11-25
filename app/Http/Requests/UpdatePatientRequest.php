@@ -26,6 +26,7 @@ class UpdatePatientRequest extends FormRequest
         $id = $patientParam instanceof Patient ? $patientParam->id : $patientParam;
 
         $patient = Patient::withoutGlobalScopes()
+            ->whereNull('deleted_at')
             ->where('id', $id)
             ->first();
 
@@ -95,6 +96,7 @@ class UpdatePatientRequest extends FormRequest
             'emergency_contact_name' => ['nullable', 'string', 'max:200'],
             'emergency_contact_phone' => ['nullable', 'string', 'max:50'],
             'updated_at' => ['nullable', 'string'],
+            'expected_updated_at' => ['nullable', 'string'],
             'override_duplicate' => ['nullable', 'boolean'],
             'duplicate_override_reason' => ['nullable', 'string', 'max:500'],
             'duplicate_candidate_hash' => ['nullable', 'string', 'max:100'],
@@ -144,9 +146,10 @@ class UpdatePatientRequest extends FormRequest
             $tenantId = $tenantContext?->getTenantId();
 
             // 1. Optimistic Concurrency Precondition Check
-            if ($this->has('updated_at') && ! empty($this->input('updated_at'))) {
+            $concurrencyToken = $this->input('updated_at') ?: $this->input('expected_updated_at');
+            if (! empty($concurrencyToken)) {
                 try {
-                    $expected = Carbon::parse((string) $this->input('updated_at'))->toIso8601String();
+                    $expected = Carbon::parse((string) $concurrencyToken)->toIso8601String();
                     $actual = $patient->updated_at?->toIso8601String();
 
                     if ($actual !== null && $expected !== $actual) {
@@ -242,6 +245,10 @@ class UpdatePatientRequest extends FormRequest
                             $validator->errors()->add(
                                 'duplicate',
                                 'POTENTIAL_DUPLICATE_PATIENT: '.$duplicateResult['match_reason']
+                            );
+                            $validator->errors()->add(
+                                'duplicate_candidate_hash',
+                                $duplicateResult['candidate_hash']
                             );
                         }
                     }

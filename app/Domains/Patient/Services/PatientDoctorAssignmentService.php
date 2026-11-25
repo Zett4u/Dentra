@@ -640,7 +640,7 @@ class PatientDoctorAssignmentService
 
     private function assertNotInService(int $tenantId, int $patientId, ?string $today = null): void
     {
-        $today = $today ?? CarbonImmutable::now('Asia/Manila')->toDateString();
+        $today = $today ?? $this->resolveTodayForBranch($tenantId, BranchContext::current()?->getBranchId(), TenantContext::current());
 
         $chairOccupied = DentistChairSession::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
@@ -672,7 +672,7 @@ class PatientDoctorAssignmentService
 
     private function assertNoActiveFutureAppointments(int $tenantId, int $patientId, ?string $today = null): void
     {
-        $today = $today ?? CarbonImmutable::now('Asia/Manila')->toDateString();
+        $today = $today ?? $this->resolveTodayForBranch($tenantId, BranchContext::current()?->getBranchId(), TenantContext::current());
 
         $activeAppointments = Appointment::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)

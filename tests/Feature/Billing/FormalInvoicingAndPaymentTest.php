@@ -491,4 +491,41 @@ class FormalInvoicingAndPaymentTest extends TestCase
         $this->assertStringStartsWith('INV-' . Carbon::today('Asia/Manila')->format('Ymd'), $invoice->invoice_number);
         $this->assertEquals(2300.00, (float) $invoice->total_amount);
     }
+
+    public function test_p3_pos_settlement_and_void_reconcile_visit_ledger_and_reject_cent_overpay(): void
+    {
+        $visit = $this->createVisitWithLedger();
+
+        /** @var CreateInvoiceFromVisitAction $createAction */
+        $createAction = app(CreateInvoiceFromVisitAction::class);
+        $invoice = $createAction->execute($visit, $this->staffA);
+
+        $this->actingAs($this->staffA)
+            ->postJson("/app/billing/invoices/{$invoice->id}/payments", [
+                'amount' => 2300.01,
+                'payment_method' => 'cash',
+            ])
+            ->assertStatus(422);
+
+        $this->actingAs($this->staffA)
+            ->postJson("/app/billing/invoices/{$invoice->id}/payments", [
+                'amount' => 1000.00,
+                'payment_method' => 'gcash',
+                'idempotency_key' => 'p3-pos-idem-1',
+            ])
+            ->assertOk();
+
+        // Retry with X-Idempotency-Key header is rejected
+        $this->actingAs($this->staffA)
+            ->withHeader('X-Idempotency-Key', 'p3-pos-idem-1')
+            ->postJson("/app/billing/invoices/{$invoice->id}/payments", [
+                'amount' => 1000.00,
+                'payment_method' => 'gcash',
+            ])
+            ->assertStatus(422);
+
+        $freshVisit = PatientVisit::withoutGlobalScopes()->findOrFail($visit->id);
+        $this->assertEquals(1000.00, (float) $freshVisit->total_paid);
+        $this->assertEquals(1300.00, (float) $freshVisit->balance_due);
+    }
 }

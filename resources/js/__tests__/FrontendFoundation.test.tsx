@@ -708,6 +708,30 @@ describe('S1-06.3 Patient Demographic Editing & Duplicate Protection', () => {
         expect(screen.getByRole('dialog', { name: /register new patient \(s1-06\.3\)/i })).toBeInTheDocument();
         expect(screen.getByTestId('submit-patient-registration')).toBeInTheDocument();
     });
+
+    it('never leaks synthetic demo patients into non-synthetic RegistryShell when live prop is absent', () => {
+        render(
+            <RegistryShell
+                {...baseSharedProps}
+                shellMetadata={{
+                    phase: 'S1-06.1',
+                    targetTicket: 'S1-06.1',
+                    isSyntheticShell: false,
+                    persistenceEnabled: true,
+                    notice: 'REAL PERSISTENCE ACTIVE',
+                }}
+                permissions={{
+                    canViewPatients: true,
+                    canCreatePatient: true,
+                    canEditPatient: true,
+                    canViewMedicalAlerts: true,
+                }}
+            />
+        );
+
+        expect(screen.queryByText(/SANTOS-DELA CRUZ, Elena M\./i)).not.toBeInTheDocument();
+        expect(screen.queryByText(/VILLANUEVA, Lucas R\./i)).not.toBeInTheDocument();
+    });
 });
 
 

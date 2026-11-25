@@ -37,8 +37,9 @@ class RecordPackagePaymentAction
     ): PackagePayment {
         $tenantId = (int) TenantContext::require()->getTenantId();
         $branchId = (int) BranchContext::require()->getBranchId();
+        $amount = round($amount, 2);
 
-        if ($amount <= 0) {
+        if ($amount <= 0.0) {
             throw ValidationException::withMessages([
                 'amount' => 'Payment amount must be greater than zero.',
             ]);
@@ -63,15 +64,30 @@ class RecordPackagePaymentAction
                 ]);
             }
 
-            $currentBalance = (float)$patientPackage->remaining_balance;
+            $currentBalance = round((float) $patientPackage->remaining_balance, 2);
             if ($amount > $currentBalance) {
                 throw ValidationException::withMessages([
                     'amount' => "Payment amount (₱" . number_format($amount, 2) . ") cannot exceed remaining balance (₱" . number_format($currentBalance, 2) . ").",
                 ]);
             }
 
+            // Enforce durable idempotency key check across retries (DB-07 parity)
+            $cleanIdempotencyKey = $idempotencyKey !== null ? trim($idempotencyKey) : null;
+            if ($cleanIdempotencyKey !== null && $cleanIdempotencyKey !== '') {
+                $escapedKey = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $cleanIdempotencyKey);
+                $duplicateIdem = PaymentTransaction::where('tenant_id', $tenantId)
+                    ->whereRaw("notes LIKE ? ESCAPE '!'", ["%[idempotency:{$escapedKey}]%"])
+                    ->exists();
+                if ($duplicateIdem) {
+                    throw ValidationException::withMessages([
+                        'idempotency_key' => "Duplicate package payment submission rejected for idempotency key '{$cleanIdempotencyKey}'.",
+                    ]);
+                }
+            }
+
             // Rapid duplicate-submission guard (15-second window)
-            $recentDuplicate = PackagePayment::where('patient_package_id', $patientPackage->id)
+            $recentDuplicate = PackagePayment::where('tenant_id', $tenantId)
+                ->where('patient_package_id', $patientPackage->id)
                 ->where('recorded_by_user_id', $userId)
                 ->where('amount_paid', $amount)
                 ->where('status', '!=', 'voided')
@@ -153,7 +169,7 @@ class RecordPackagePaymentAction
                 'new_payment_status' => 'paid',
                 'recorded_by_user_id' => $userId,
                 'reason' => "Package Installment: {$remarksClean}",
-                'notes' => $idempotencyKey ? "[idempotency:{$idempotencyKey}]" : null,
+                'notes' => ($cleanIdempotencyKey !== null && $cleanIdempotencyKey !== '') ? "[idempotency:{$cleanIdempotencyKey}]" : null,
                 'recorded_at' => now(),
             ]);
 

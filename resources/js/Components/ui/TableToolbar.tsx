@@ -291,7 +291,7 @@ export function TableToolbar({
                 >
                     {/* Preference-style Segmented Control Container */}
                     <div
-                        className="flex w-full md:w-auto md:inline-flex p-1 bg-slate-100/90 rounded-xl gap-1 overflow-x-auto max-w-full dentra-scrollbar-hidden no-scrollbar shrink-0"
+                        className="flex w-full md:w-auto md:inline-flex md:flex-wrap p-1 bg-slate-100/90 rounded-xl gap-1 overflow-x-auto md:overflow-visible max-w-full dentra-scrollbar-hidden no-scrollbar shrink-0"
                         style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
                         role="tablist"
                         aria-label="Status filter preference"

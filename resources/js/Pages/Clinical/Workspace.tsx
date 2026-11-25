@@ -4,7 +4,7 @@ import axios from 'axios';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { Modal, ConfirmModal } from '@/Components/ui/Modal';
 import { AlertBanner } from '@/Components/ui/StateFeedback';
-import { Activity, User, History, Receipt, Package, Search, ChevronDown, FileText, Camera, X, ExternalLink } from 'lucide-react';
+import { Activity, User, Receipt, Package, Search, ChevronDown, FileText, Camera, X, ExternalLink } from 'lucide-react';
 import type { SharedInertiaProps, PatientProfileRecord, PatientProfileBillingRow } from '@/types/inertia';
 import { extractAxiosError } from '@/lib/httpErrors';
 import { formatPeso } from '@/lib/formatPeso';
@@ -226,6 +226,14 @@ export default function Workspace({ encounter }: WorkspaceProps) {
     const [isSavingAlerts, setIsSavingAlerts] = useState<boolean>(false);
     const [isMobileAlertsSheetOpen, setIsMobileAlertsSheetOpen] = useState<boolean>(false);
     const [alertsFeedback, setAlertsFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+    useEffect(() => {
+        setCurrentVisit(visit);
+        setPatientState(patient);
+        setNoteLockedState(Boolean(clinical_note?.is_locked));
+        setAllergiesInput(patient.allergies_text || (patient.allergies || []).join(', '));
+        setMedicalAlertsInput(patient.medical_alerts_text || (patient.medical_alerts || []).join(', '));
+    }, [visit, patient, clinical_note?.is_locked]);
     const [historySearchQuery, setHistorySearchQuery] = useState<string>('');
     const [expandedSoapVisits, setExpandedSoapVisits] = useState<Record<number, boolean>>({});
     const toggleSoap = (id: number) => {
@@ -239,7 +247,18 @@ export default function Workspace({ encounter }: WorkspaceProps) {
     const [latestLedgerRows, setLatestLedgerRows] = useState<TreatmentLedgerRow[]>(ledger?.rows || []);
     const [latestVisitTotals, setLatestVisitTotals] = useState<LedgerTotals>(ledger?.visit_totals || { fee: 0, discount: 0, net: 0, paid: 0, balance: 0 });
     const [latestEditLogs, setLatestEditLogs] = useState<LedgerEditLogItem[]>(ledger?.edit_logs || []);
-    const [completedReceipt, setCompletedReceipt] = useState<any>(null);
+    const [completedReceipt, setCompletedReceipt] = useState<any>(() =>
+        visit.status === 'completed' && visit.receipt_number
+            ? {
+                receipt_number: visit.receipt_number,
+                total_billed: Number(visit.total_billed ?? 0),
+                total_paid: Number(visit.total_paid ?? 0),
+                balance_due: Number(visit.balance_due ?? 0),
+                completed_at: visit.completed_at,
+            }
+            : null
+    );
+    const [shouldAutoCallOnReceiptClose, setShouldAutoCallOnReceiptClose] = useState(false);
     const [followUpInfo, setFollowUpInfo] = useState<any>(null);
     const [isSoapDirty, setIsSoapDirty] = useState(false);
     const [isLedgerDirty, setIsLedgerDirty] = useState(false);
@@ -329,6 +348,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
         }
         setIsCompleteModalOpen(false);
         if (result.show_receipt) {
+            setShouldAutoCallOnReceiptClose(true);
             setIsReceiptModalOpen(true);
         } else {
             router.visit('/app/dcc?auto_call=1');
@@ -680,6 +700,29 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                     </div>
                 </div>
 
+                {/* Historical Completed Encounter Protection Banner */}
+                {isEncounterLocked && (
+                    <div
+                        data-testid="cw-historical-banner"
+                        className="bg-amber-50 border-b border-amber-200 px-3.5 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                    >
+                        <div className="flex items-center gap-2 text-amber-900 font-semibold">
+                            <i className="bi bi-archive-fill text-amber-600" aria-hidden="true" />
+                            <span>Viewing completed historical encounter (read-only). Historical records are preserved.</span>
+                        </div>
+                        {!isReadOnly && (
+                            <button
+                                type="button"
+                                data-testid="btn-cw-new-standalone-activity"
+                                onClick={() => router.visit(`/app/clinical/patients/${patient.id}/workspace?mode=new_activity`)}
+                                className="px-3 py-1.5 rounded-xl bg-[#122a50] hover:bg-[#1e3a8a] text-white font-bold text-xs shadow-2xs cursor-pointer"
+                            >
+                                + New Standalone Activity
+                            </button>
+                        )}
+                    </div>
+                )}
+
                 {/* 2. Workspace Navigation Tabs (Mobile Segmented Rail & Desktop Underline) */}
                 <div className="bg-white border-b border-slate-200">
                     <div className="w-full max-w-full px-3 sm:px-6 lg:px-8">
@@ -688,7 +731,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                 tabs={[
                                     { id: 'overview', label: 'Overview', icon: 'bi-grid-1x2', description: 'Patient clinical summary & vital KPIs' },
                                     { id: 'clinical', label: 'Workspace', icon: 'bi-activity', description: 'Treatment ledger, index card & procedures' },
-                                    { id: 'timeline', label: 'History', icon: 'bi-clock-history', description: 'Consultation history, SOAP records & timeline' },
+                                    { id: 'timeline', label: 'Clinical Notes & Files', icon: 'bi-journal-medical', description: 'Unified SOAP notes, clinical files & timeline' },
                                     { id: 'billing', label: 'Billing', icon: 'bi-receipt', description: 'Patient invoices, balances & payment records' },
                                     ...(canUsePackagesModule ? [{ id: 'packages', label: 'Packages', icon: 'bi-box-seam', description: 'Treatment packages, installments & progress' }] : []),
                                 ]}
@@ -750,7 +793,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                     id="tab-timeline"
                                     aria-selected={activeTab === 'timeline'}
                                     aria-controls="panel-timeline"
-                                    aria-label="History"
+                                    aria-label="Clinical Notes & Files"
                                     data-testid="cw-tab-timeline"
                                     onClick={() => setActiveTab('timeline')}
                                     className={`inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap min-h-[40px] md:min-h-[44px] text-xs font-bold transition-all cursor-pointer ${activeTab === 'timeline'
@@ -758,8 +801,8 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                         : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 rounded-lg px-1.5 py-2 md:py-3 md:px-1 md:rounded-none md:bg-transparent md:border-b-2 md:border-transparent md:text-slate-500 md:hover:text-slate-700 md:hover:border-slate-300 md:hover:bg-transparent'
                                         }`}
                                 >
-                                    <History className="hidden sm:block w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                                    <span>History</span>
+                                    <FileText className="hidden sm:block w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                    <span>Clinical Notes &amp; Files</span>
                                 </button>
 
                                 <button
@@ -831,8 +874,8 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                         <div className="space-y-8">
                             {/* SECTION 1: DIGITAL INDEX CARD & DENTAL CHART */}
                             <section id="cwDigitalIndexCardContainer" aria-label="Digital Index Card" className="space-y-4">
-                                {/* Four Financial Summaries Strip (Legacy V1 Parity: summary_strip.php — hidden on mobile since Overview has canonical totals) */}
-                                <div className="hidden md:block bg-white rounded-2xl border border-slate-200 shadow-xs p-3 sm:p-4" id="dccSummaryStrip" data-testid="dcc-summary-strip">
+                                {/* Four Financial Summaries Strip (2x2 on mobile, 4-column on md+) */}
+                                <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-3 sm:p-4" id="dccSummaryStrip" data-testid="dcc-summary-strip">
                                     <div className="grid grid-cols-2 md:grid-cols-4 gap-2 sm:gap-3 md:gap-0 md:divide-x divide-slate-100 text-center">
                                         <div className="p-2 sm:p-3 rounded-xl bg-slate-50/70 md:bg-transparent border border-slate-100 md:border-0" data-testid="cw-total-fees">
                                             <div className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-0.5 truncate">Total Billed</div>
@@ -855,7 +898,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                         <div className="p-2 sm:p-3 rounded-xl bg-slate-50/70 md:bg-transparent border border-slate-100 md:border-0" data-testid="cw-today-charges">
                                             <div className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-0.5 truncate">Balance Due</div>
                                             <div className="text-base sm:text-lg md:text-xl font-bold font-sans tabular-nums tracking-tight text-rose-600 truncate" id="cwSummaryTodayCharges">
-                                                {formatPeso(latestVisitTotals.net)}
+                                                {formatPeso(latestVisitTotals.balance)}
                                             </div>
                                         </div>
                                     </div>
@@ -897,6 +940,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                     visitId={currentVisit.id}
                                     initialNotes={clinicalNoteDraft}
                                     initialAttachments={attachments || []}
+                                    onDirtyChange={setIsSoapDirty}
                                     historyEncounters={encounter.patient_history?.past_visits?.map(pv => ({
                                         id: pv.id,
                                         visit_date: pv.started_at ? new Date(pv.started_at).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : `Visit #${pv.id}`,
@@ -2154,7 +2198,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                     )
                                 }
                                 onPaymentRecorded={() => {
-                                    // Balance updated on patient package
+                                    router.reload({ only: ['patientPackage', 'currentBalance'] });
                                 }}
                             />
                         ) : (
@@ -2197,7 +2241,12 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                     onPackageAction={handlePackageAction}
                     onRevert={handleRevert}
                     onNoShow={handleNoShow}
-                    onComplete={() => setIsCompleteModalOpen(true)}
+                    onComplete={async () => {
+                        if (hasUnsavedChanges) {
+                            await handleSaveWorkspace();
+                        }
+                        setIsCompleteModalOpen(true);
+                    }}
                     onClose={handleCloseWorkspace}
                     onQuickTag={(field, tag) => {
                         if (activeTab !== 'clinical') {
@@ -2241,7 +2290,10 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                     isOpen={isReceiptModalOpen}
                     onClose={() => {
                         setIsReceiptModalOpen(false);
-                        router.visit('/app/dcc?auto_call=1');
+                        if (shouldAutoCallOnReceiptClose) {
+                            setShouldAutoCallOnReceiptClose(false);
+                            router.visit('/app/dcc?auto_call=1');
+                        }
                     }}
                     visitId={currentVisit.id}
                     clinicName={sharedProps.tenant?.name}

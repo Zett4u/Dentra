@@ -16,9 +16,11 @@ use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\AssignQueueDentistRequest;
 use App\Http\Requests\StoreQueueTicketRequest;
+use App\Models\Branch;
 use App\Models\BranchMembership;
 use App\Models\DentistProfile;
 use App\Models\QueueTicket;
+use App\Models\Tenant;
 use App\Models\TenantMembership;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -70,7 +72,7 @@ class QueueTicketController extends Controller
 
         $tenantContext = TenantContext::current();
         $branchContext = BranchContext::current();
-        $tenantOperationsMode = $tenantContext?->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'solo_practice';
+        $tenantOperationsMode = $tenantContext?->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'team_based';
         $branchOperationsMode = $branchContext?->getOperationsMode() ?? Branch::withoutGlobalScopes()->find($branchId)?->operations_mode ?? 'inherited';
         $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
         $isSoloPractice = ($effectiveMode === 'solo_practice');
@@ -109,7 +111,7 @@ class QueueTicketController extends Controller
         $actorRole = strtolower((string) ($tenantContext?->getRole() ?: ($actor?->role ?? '')));
         $requestedDentistId = $request->input('dentist_user_id');
 
-        $tenantOperationsMode = $tenantContext?->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'solo_practice';
+        $tenantOperationsMode = $tenantContext?->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'team_based';
         $branchOperationsMode = $branchContext?->getOperationsMode() ?? Branch::withoutGlobalScopes()->find($branchId)?->operations_mode ?? 'inherited';
         $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
         $isSoloPractice = ($effectiveMode === 'solo_practice');
@@ -128,21 +130,22 @@ class QueueTicketController extends Controller
             abort(422, 'INVALID_DENTIST: Target practitioner is invalid.');
         }
 
-        // In All-in-One (Solo Practice) mode, ensure actor/practitioner has active membership and a dentist profile so chair sessions function
-        if ($isSoloPractice) {
-            DentistProfile::ensureSoloPracticeProfile($tenantId, $dentistUserId, $branchId);
-
-            return $dentistUserId;
-        }
-
-        $hasTenantMembership = TenantMembership::withoutGlobalScopes()
+        $tenantMembershipRole = strtolower((string) TenantMembership::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->where('user_id', $dentistUserId)
             ->where('status', 'active')
-            ->exists();
+            ->value('role'));
 
-        if (! $hasTenantMembership) {
+        if ($tenantMembershipRole === '') {
             abort(403, 'TENANT_ACCESS_DENIED: Target practitioner does not hold active membership in this clinic.');
+        }
+
+        $allowedPractitionerRoles = $isSoloPractice
+            ? ['org_owner', 'admin', 'branch_admin', 'doctor']
+            : ['doctor', 'org_owner', 'admin', 'branch_admin'];
+
+        if (! in_array($tenantMembershipRole, $allowedPractitionerRoles, true)) {
+            abort(403, 'UNAUTHORIZED_PRACTITIONER: Non-practitioner staff cannot be assigned as attending chair dentist.');
         }
 
         $tenantTracksBranches = BranchMembership::withoutGlobalScopes()
@@ -160,6 +163,13 @@ class QueueTicketController extends Controller
             if (! $hasBranchMembership) {
                 abort(403, 'BRANCH_ACCESS_DENIED: Target practitioner does not hold active membership in the selected branch.');
             }
+        }
+
+        // In All-in-One (Solo Practice) mode, ensure verified active practitioner/admin has a dentist profile so chair sessions function
+        if ($isSoloPractice) {
+            DentistProfile::ensureSoloPracticeProfile($tenantId, $dentistUserId, $branchId);
+
+            return $dentistUserId;
         }
 
         $hasVerifiedProfile = DentistProfile::withoutGlobalScopes()
@@ -491,6 +501,12 @@ class QueueTicketController extends Controller
             abort(403, 'Cross-branch queue ticket modification is forbidden.');
         }
 
+        $actor = $request->user();
+        $actorRole = strtolower((string) (TenantContext::current()?->getRole() ?: ($actor?->role ?? '')));
+        if ($actorRole === 'doctor' && $ticket->dentist_user_id && (int) $ticket->dentist_user_id !== (int) $actor->id) {
+            abort(403, 'UNAUTHORIZED_CHAIR_ACTION: Doctors may only revert or mark no-show on their own assigned queue tickets.');
+        }
+
         try {
             $revertedTicket = $action->execute(
                 ticket: $ticket,
@@ -532,6 +548,12 @@ class QueueTicketController extends Controller
 
         if ((int) $ticket->branch_id !== $branchId) {
             abort(403, 'Cross-branch queue ticket modification is forbidden.');
+        }
+
+        $actor = $request->user();
+        $actorRole = strtolower((string) (TenantContext::current()?->getRole() ?: ($actor?->role ?? '')));
+        if ($actorRole === 'doctor' && $ticket->dentist_user_id && (int) $ticket->dentist_user_id !== (int) $actor->id) {
+            abort(403, 'UNAUTHORIZED_CHAIR_ACTION: Doctors may only revert or mark no-show on their own assigned queue tickets.');
         }
 
         try {

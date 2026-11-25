@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { Link, router } from '@inertiajs/react';
 import type { CalendarEventProps } from '@/Pages/Appointments/Components/AppointmentEvent';
 import { AppointmentQuickView } from '@/Pages/Appointments/Components/AppointmentQuickView';
 import type { PatientProfileRecord, PatientProfileAppointment } from '@/types/inertia';
@@ -105,17 +106,18 @@ export const AppointmentsTab: React.FC<AppointmentsTabProps> = ({
         setActionNotice(null);
         setActionError(null);
         try {
-            const res = await fetch(`/app/appointments/${apptId}/check-in`, {
+            const res = await fetch('/app/queue/tickets', {
                 method: 'POST',
                 headers: getCsrfHeaders(),
+                body: JSON.stringify({ appointment_id: apptId }),
             });
-            const parsed = await safeJson<{ message?: string; queue_ticket?: { ticket_number: string } }>(res);
+            const parsed = await safeJson<{ message?: string; ticket?: { queue_code?: string } }>(res);
             if (!parsed.ok) {
                 throw new Error(parsed.errorMessage || `Failed to check in appointment (${parsed.status})`);
             }
-            const ticketNum = parsed.data?.queue_ticket?.ticket_number;
+            const ticketNum = parsed.data?.ticket?.queue_code;
             setActionNotice(
-                parsed.data?.message || `Patient checked in successfully! Ticket #${ticketNum || 'Issued'}`
+                parsed.data?.message || `Patient checked in successfully! Ticket ${ticketNum || 'Issued'}`
             );
             onRefreshPatient?.();
         } catch (err: unknown) {
@@ -215,10 +217,10 @@ export const AppointmentsTab: React.FC<AppointmentsTabProps> = ({
                         appt.status === 'confirmed'
                             ? 'active'
                             : appt.status === 'scheduled'
-                            ? 'pending'
-                            : appt.status === 'completed'
-                            ? 'active'
-                            : 'archived'
+                                ? 'pending'
+                                : appt.status === 'completed'
+                                    ? 'active'
+                                    : 'archived'
                     }
                 >
                     {appt.status.toUpperCase()}
@@ -230,11 +232,11 @@ export const AppointmentsTab: React.FC<AppointmentsTabProps> = ({
             header: 'Actions',
             kind: 'actions',
             render: (appt) => {
-                const todayStr = new Date().toISOString().slice(0, 10);
+                const todayStr = new Date().toLocaleDateString('en-CA');
                 const isToday = appt.appointment_day === todayStr;
-                const canCheckIn = isToday && (appt.status === 'scheduled' || appt.status === 'confirmed');
-                const canConfirm = appt.status === 'scheduled';
-                const canCancel = appt.status === 'scheduled' || appt.status === 'confirmed';
+                const canCheckIn = isToday && (appt.status === 'confirmed' || appt.status === 'pending_confirmation' || appt.status === 'needs_reschedule');
+                const canConfirm = appt.status === 'pending_confirmation' || appt.status === 'needs_reschedule';
+                const canCancel = appt.status === 'pending_confirmation' || appt.status === 'confirmed' || appt.status === 'needs_reschedule';
 
                 return (
                     <div className="flex items-center gap-1.5 flex-wrap">
@@ -269,6 +271,16 @@ export const AppointmentsTab: React.FC<AppointmentsTabProps> = ({
                                     >
                                         Check In
                                     </button>
+                                )}
+
+                                {['no_show', 'cancelled'].includes(appt.status) && appt.scheduling_type !== 'walk_in' && (
+                                    <Link
+                                        href={`/app/calendar?reschedule_id=${appt.id}`}
+                                        data-testid={`patient-appt-reschedule-${appt.id}`}
+                                        className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200 text-[11px] font-bold transition"
+                                    >
+                                        Reschedule
+                                    </Link>
                                 )}
 
                                 {canCancel && (
@@ -334,11 +346,10 @@ export const AppointmentsTab: React.FC<AppointmentsTabProps> = ({
                             key={filter.id}
                             type="button"
                             onClick={() => setActiveFilter(filter.id)}
-                            className={`flex-1 sm:flex-none text-center px-3 py-1.5 rounded-lg font-bold text-xs transition cursor-pointer min-h-[36px] flex items-center justify-center ${
-                                activeFilter === filter.id
-                                    ? 'bg-white text-[#122a50] shadow-xs'
-                                    : 'text-slate-600 hover:text-slate-900'
-                            }`}
+                            className={`flex-1 sm:flex-none text-center px-3 py-1.5 rounded-lg font-bold text-xs transition cursor-pointer min-h-[36px] flex items-center justify-center ${activeFilter === filter.id
+                                ? 'bg-white text-[#122a50] shadow-xs'
+                                : 'text-slate-600 hover:text-slate-900'
+                                }`}
                         >
                             {filter.label}
                         </button>
@@ -431,10 +442,10 @@ export const AppointmentsTab: React.FC<AppointmentsTabProps> = ({
                                                     appt.status === 'confirmed'
                                                         ? 'active'
                                                         : appt.status === 'scheduled'
-                                                        ? 'pending'
-                                                        : appt.status === 'completed'
-                                                        ? 'active'
-                                                        : 'archived'
+                                                            ? 'pending'
+                                                            : appt.status === 'completed'
+                                                                ? 'active'
+                                                                : 'archived'
                                                 }
                                             >
                                                 {appt.status.toUpperCase()}
@@ -484,6 +495,16 @@ export const AppointmentsTab: React.FC<AppointmentsTabProps> = ({
                                                     </button>
                                                 )}
 
+                                                {['no_show', 'cancelled'].includes(appt.status) && appt.scheduling_type !== 'walk_in' && (
+                                                    <Link
+                                                        href={`/app/calendar?reschedule_id=${appt.id}`}
+                                                        data-testid={`patient-appt-reschedule-${appt.id}`}
+                                                        className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200 text-[11px] font-bold transition"
+                                                    >
+                                                        Reschedule
+                                                    </Link>
+                                                )}
+
                                                 {canCancel && (
                                                     <button
                                                         type="button"
@@ -513,6 +534,10 @@ export const AppointmentsTab: React.FC<AppointmentsTabProps> = ({
                     branchName={patient.primary_branch?.name || 'Main Clinic'}
                     isReadOnly={isReadOnly}
                     onClose={() => setSelectedQuickViewAppt(null)}
+                    onReschedule={(event) => {
+                        setSelectedQuickViewAppt(null);
+                        router.visit(`/app/calendar?reschedule_id=${event.id}`);
+                    }}
                     onStatusChanged={() => onRefreshPatient?.()}
                 />
             )}

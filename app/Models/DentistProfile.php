@@ -209,14 +209,30 @@ class DentistProfile extends Model
         return $this->belongsTo(User::class, 'revoked_by_user_id');
     }
 
+    private function resolveEffectiveOperationsMode(): ?string
+    {
+        $branchId = $this->primary_branch_id ?: \App\Context\BranchContext::current()?->getBranchId();
+        if ($branchId) {
+            $branchMode = Branch::withoutGlobalScopes()
+                ->where('tenant_id', (int) $this->tenant_id)
+                ->where('id', (int) $branchId)
+                ->value('operations_mode');
+            if ($branchMode && $branchMode !== 'inherited') {
+                return (string) $branchMode;
+            }
+        }
+
+        $tenant = Tenant::withoutGlobalScopes()->find((int) $this->tenant_id);
+        return $tenant?->operations_mode;
+    }
+
     public function isSoloPracticeAdminClinician(): bool
     {
         if (self::isSoloLicenseMarker($this->license_number)) {
             return true;
         }
 
-        $tenant = Tenant::withoutGlobalScopes()->find((int) $this->tenant_id);
-        if (! $tenant || $tenant->operations_mode !== 'solo_practice') {
+        if ($this->resolveEffectiveOperationsMode() !== 'solo_practice') {
             return false;
         }
 
@@ -287,8 +303,7 @@ class DentistProfile extends Model
 
         // Invariant 1: A dentist cannot verify their own profile unless they are an org_owner/admin operating in solo_practice mode
         if ($isSelfVerify) {
-            $tenant = Tenant::withoutGlobalScopes()->find((int) $this->tenant_id);
-            if (! $tenant || $tenant->operations_mode !== 'solo_practice') {
+            if ($this->resolveEffectiveOperationsMode() !== 'solo_practice') {
                 throw new DomainException('DENTIST_CANNOT_SELF_VERIFY');
             }
         }
@@ -301,8 +316,7 @@ class DentistProfile extends Model
 
         $dentistMembership = $dentistUser->getActiveTenantMembership((int) $this->tenant_id);
         $allowedTargetRoles = ['doctor'];
-        $tenant = Tenant::withoutGlobalScopes()->find((int) $this->tenant_id);
-        if ($tenant && $tenant->operations_mode === 'solo_practice') {
+        if ($this->resolveEffectiveOperationsMode() === 'solo_practice') {
             $allowedTargetRoles = ['doctor', 'org_owner', 'admin', 'branch_admin'];
         }
         if ($dentistMembership === null || ! in_array($dentistMembership->role, $allowedTargetRoles, true)) {

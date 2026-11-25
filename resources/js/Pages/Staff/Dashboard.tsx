@@ -57,6 +57,8 @@ interface QueueTicketItem {
     scheduled_dentist_name: string | null;
     appointment_id: number | null;
     walk_in_intake_id: number | null;
+    is_no_show?: boolean;
+    rescheduled_day?: string | null;
     notes?: string;
 }
 
@@ -67,6 +69,7 @@ interface AppointmentItem {
     scheduled_end_at: string | null;
     time_display: string;
     status: string;
+    rescheduled_day?: string | null;
     patient_id: number;
     patient_name: string;
     patient_phone?: string;
@@ -118,12 +121,13 @@ interface DashboardProps {
     canManageQueue?: boolean;
 }
 
-type AppointmentFilter = 'all' | 'in_consultation' | 'waiting' | 'walkin' | 'scheduled' | 'pending' | 'completed' | 'no_show';
+type AppointmentFilter = 'all' | 'in_consultation' | 'scheduled' | 'waiting' | 'walkin' | 'completed' | 'rescheduled' | 'no_show';
 
 export default function StaffDashboard({
     metrics,
     queueTickets = [],
     appointments = [],
+    pendingWalkIns,
     dentists = [],
     patientOptions = [],
     branch,
@@ -230,7 +234,7 @@ export default function StaffDashboard({
                 if (!isMounted || isReloading) return;
                 isReloading = true;
                 router.reload({
-                    only: ['metrics', 'queueTickets', 'appointments', 'pendingWalkIns'],
+                    only: ['metrics', 'queueTickets', 'appointments', 'pendingWalkIns', 'dentists'],
                     onFinish: () => {
                         isReloading = false;
                     },
@@ -386,11 +390,40 @@ export default function StaffDashboard({
                 setActionMessage(`Walk-in admitted! Ticket Code: ${res.data.queue_code}`);
                 setSelectedPatientId('');
                 router.reload({ only: ['metrics', 'queueTickets', 'appointments', 'pendingWalkIns'] });
+                return true;
             } else {
                 setErrorMessage(res.data?.message || res.data?.error || 'Failed to admit walk-in ticket.');
+                return false;
             }
         } catch (err: unknown) {
             setErrorMessage(extractAxiosError(err, 'Network error admitting walk-in.'));
+            return false;
+        } finally {
+            setIsSubmitting(false);
+        }
+    };
+
+    const handleAdmitPendingIntake = async (intakeId: number) => {
+        if (isSubmitting || !allowQueueWrites) return;
+        setIsSubmitting(true);
+        setActionMessage(null);
+        setErrorMessage(null);
+
+        try {
+            const res = await axios.post('/app/queue/tickets', {
+                walk_in_intake_id: intakeId,
+                is_walk_in: true,
+                queue_type: 'walk_in',
+            });
+
+            if (res.data && res.data.success) {
+                setActionMessage(`Pending walk-in admitted to queue! Ticket Code: ${res.data.queue_code}`);
+                router.reload({ only: ['metrics', 'queueTickets', 'appointments', 'pendingWalkIns'] });
+            } else {
+                setErrorMessage(res.data?.message || res.data?.error || 'Failed to admit pending walk-in.');
+            }
+        } catch (err: unknown) {
+            setErrorMessage(extractAxiosError(err, 'Network error admitting pending walk-in.'));
         } finally {
             setIsSubmitting(false);
         }
@@ -460,15 +493,15 @@ export default function StaffDashboard({
         }
     };
 
-    const isScheduledStatus = (status: string) => ['scheduled', 'confirmed'].includes(status);
-    const isCheckInEligibleStatus = (status: string) => ['scheduled', 'confirmed', 'pending_confirmation'].includes(status);
+    const isCheckInEligibleStatus = (status: string) => ['pending_confirmation', 'confirmed', 'needs_reschedule', 'scheduled'].includes(status);
 
     const formatAppointmentStatusLabel = (status: string): string => {
         const normalized = (status || '').toLowerCase();
         const statusMap: Record<string, string> = {
             pending_confirmation: 'Pending',
             confirmed: 'Confirmed',
-            scheduled: 'Scheduled',
+            scheduled: 'Confirmed',
+            needs_reschedule: 'Rescheduled',
             checked_in: 'Checked In',
             in_progress: 'In Consultation',
             in_consultation: 'In Consultation',
@@ -495,7 +528,7 @@ export default function StaffDashboard({
                     t.is_walk_in &&
                     !t.appointment_id &&
                     !apptLinkedTicketIds.has(t.id) &&
-                    t.status !== 'cancelled'
+                    (t.status !== 'cancelled' || Boolean(t.is_no_show))
             )
             .map((t) => ({
                 id: -t.id, // negative ID distinguishes standalone walk-in ticket rows
@@ -508,7 +541,12 @@ export default function StaffDashboard({
                         ? 'in_consultation'
                         : t.status === 'done'
                             ? 'completed'
-                            : 'checked_in',
+                            : t.is_no_show && t.rescheduled_day
+                                ? 'needs_reschedule'
+                                : t.is_no_show
+                                    ? 'no_show'
+                                    : 'checked_in',
+                rescheduled_day: t.rescheduled_day ?? null,
                 patient_id: t.patient_id,
                 patient_name: t.patient_name,
                 patient_phone: t.patient_phone,
@@ -528,17 +566,17 @@ export default function StaffDashboard({
         waitingApptsCount,
         inConsultApptsCount,
         walkinApptsCount,
-        pendingApptsCount,
         completedApptsCount,
-        scheduledApptsCount,
+        confirmedApptsCount,
+        rescheduledApptsCount,
         noShowApptsCount,
     } = useMemo(() => {
         let waiting = 0;
         let inConsult = 0;
         let walkin = 0;
-        let pending = 0;
         let completed = 0;
-        let scheduled = 0;
+        let confirmed = 0;
+        let rescheduled = 0;
         let noShow = 0;
         for (const a of unifiedAppointments) {
             const linkedTicket = queueTickets.find(
@@ -550,22 +588,26 @@ export default function StaffDashboard({
                 linkedTicket?.status === 'current' || a.status === 'in_consultation' || a.status === 'in_progress';
             const isWaitingInQueue =
                 !isCurrentlyServing && (a.status === 'checked_in' || a.has_active_ticket);
+            const isActiveWalkIn =
+                (a.scheduling_type === 'walk_in' || Boolean(linkedTicket?.is_walk_in)) &&
+                !isCurrentlyServing &&
+                !['completed', 'needs_reschedule', 'no_show', 'cancelled'].includes(a.status);
 
             if (isCurrentlyServing) inConsult += 1;
             if (isWaitingInQueue) waiting += 1;
-            if (a.scheduling_type === 'walk_in' || linkedTicket?.is_walk_in) walkin += 1;
-            if (a.status === 'pending_confirmation' && !a.has_active_ticket) pending += 1;
+            if (isActiveWalkIn) walkin += 1;
             if (a.status === 'completed') completed += 1;
-            if (isScheduledStatus(a.status) && !a.has_active_ticket) scheduled += 1;
-            if (a.status === 'no_show') noShow += 1;
+            if (['confirmed', 'scheduled', 'pending_confirmation'].includes(a.status) && !a.has_active_ticket) confirmed += 1;
+            if (a.status === 'needs_reschedule') rescheduled += 1;
+            if (a.status === 'no_show' || a.status === 'cancelled') noShow += 1;
         }
         return {
             waitingApptsCount: waiting,
             inConsultApptsCount: inConsult,
             walkinApptsCount: walkin,
-            pendingApptsCount: pending,
             completedApptsCount: completed,
-            scheduledApptsCount: scheduled,
+            confirmedApptsCount: confirmed,
+            rescheduledApptsCount: rescheduled,
             noShowApptsCount: noShow,
         };
     }, [unifiedAppointments, queueTickets]);
@@ -582,16 +624,22 @@ export default function StaffDashboard({
                 linkedTicket?.status === 'current' || appt.status === 'in_consultation' || appt.status === 'in_progress';
             const isWaitingInQueue =
                 !isCurrentlyServing && (appt.status === 'checked_in' || appt.has_active_ticket);
+            const isActiveWalkIn =
+                (appt.scheduling_type === 'walk_in' || Boolean(linkedTicket?.is_walk_in)) &&
+                !isCurrentlyServing &&
+                !['completed', 'needs_reschedule', 'no_show', 'cancelled'].includes(appt.status);
 
             const matchesStatus = (() => {
                 if (apptFilter === 'all') return true;
-                if (apptFilter === 'waiting') return isWaitingInQueue;
                 if (apptFilter === 'in_consultation') return isCurrentlyServing;
-                if (apptFilter === 'walkin') return appt.scheduling_type === 'walk_in' || Boolean(linkedTicket?.is_walk_in);
-                if (apptFilter === 'pending') return appt.status === 'pending_confirmation' && !appt.has_active_ticket;
+                if (apptFilter === 'scheduled') {
+                    return ['confirmed', 'scheduled', 'pending_confirmation'].includes(appt.status) && !appt.has_active_ticket;
+                }
+                if (apptFilter === 'waiting') return isWaitingInQueue;
+                if (apptFilter === 'walkin') return isActiveWalkIn;
                 if (apptFilter === 'completed') return appt.status === 'completed';
-                if (apptFilter === 'scheduled') return isScheduledStatus(appt.status) && !appt.has_active_ticket;
-                if (apptFilter === 'no_show') return appt.status === 'no_show';
+                if (apptFilter === 'rescheduled') return appt.status === 'needs_reschedule';
+                if (apptFilter === 'no_show') return appt.status === 'no_show' || appt.status === 'cancelled';
                 return true;
             })();
             if (!matchesStatus) return false;
@@ -641,6 +689,23 @@ export default function StaffDashboard({
                 onClick: () => setApptFilter('all'),
             },
             {
+                key: 'in_consultation',
+                label: 'In Consult',
+                ariaLabel: 'In Consultation',
+                count: inConsultApptsCount,
+                active: apptFilter === 'in_consultation',
+                tone: 'info',
+                onClick: () => setApptFilter('in_consultation'),
+            },
+            {
+                key: 'scheduled',
+                label: 'Confirmed',
+                count: confirmedApptsCount,
+                active: apptFilter === 'scheduled',
+                tone: 'brand',
+                onClick: () => setApptFilter('scheduled'),
+            },
+            {
                 key: 'waiting',
                 label: 'Waiting',
                 count: waitingApptsCount,
@@ -657,37 +722,20 @@ export default function StaffDashboard({
                 onClick: () => setApptFilter('walkin'),
             },
             {
-                key: 'in_consultation',
-                label: 'In Consult',
-                ariaLabel: 'In Consultation',
-                count: inConsultApptsCount,
-                active: apptFilter === 'in_consultation',
-                tone: 'info',
-                onClick: () => setApptFilter('in_consultation'),
-            },
-            {
-                key: 'scheduled',
-                label: 'Confirmed',
-                count: scheduledApptsCount,
-                active: apptFilter === 'scheduled',
-                tone: 'brand',
-                onClick: () => setApptFilter('scheduled'),
-            },
-            {
-                key: 'pending',
-                label: 'Pending',
-                count: pendingApptsCount,
-                active: apptFilter === 'pending',
-                tone: 'warning',
-                onClick: () => setApptFilter('pending'),
-            },
-            {
                 key: 'completed',
                 label: 'Done',
                 count: completedApptsCount,
                 active: apptFilter === 'completed',
                 tone: 'success',
                 onClick: () => setApptFilter('completed'),
+            },
+            {
+                key: 'rescheduled',
+                label: 'Rescheduled',
+                count: rescheduledApptsCount,
+                active: apptFilter === 'rescheduled',
+                tone: 'warning',
+                onClick: () => setApptFilter('rescheduled'),
             },
             {
                 key: 'no_show',
@@ -700,12 +748,12 @@ export default function StaffDashboard({
         ],
         [
             unifiedAppointments.length,
+            inConsultApptsCount,
+            confirmedApptsCount,
             waitingApptsCount,
             walkinApptsCount,
-            inConsultApptsCount,
-            scheduledApptsCount,
-            pendingApptsCount,
             completedApptsCount,
+            rescheduledApptsCount,
             noShowApptsCount,
             apptFilter,
         ]
@@ -887,6 +935,24 @@ export default function StaffDashboard({
                                     View
                                 </Link>
                             </>
+                        ) : appt.status === 'needs_reschedule' ? (
+                            <>
+                                <Link
+                                    href={`/app/calendar?date=${encodeURIComponent(appt.rescheduled_day || '')}&view=timeGridDay`}
+                                    data-testid={`staff-appt-calendar-${appt.id}`}
+                                    className="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 font-bold rounded-lg text-[11px] transition-colors inline-flex items-center gap-1 whitespace-nowrap"
+                                >
+                                    <i className="bi bi-calendar3" aria-hidden="true" />
+                                    <span>Calendar</span>
+                                </Link>
+                                <Link
+                                    href={`/app/patients?patient_id=${appt.patient_id}`}
+                                    data-testid={`staff-appt-view-${appt.id}`}
+                                    className="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg text-[11px] transition-colors inline-flex items-center whitespace-nowrap"
+                                >
+                                    View
+                                </Link>
+                            </>
                         ) : !appt.has_active_ticket && !ticket && isCheckInEligibleStatus(appt.status) && appt.scheduling_type !== 'walk_in' ? (
                             <>
                                 <button
@@ -901,6 +967,29 @@ export default function StaffDashboard({
                                     href={`/app/patients?patient_id=${appt.patient_id}`}
                                     data-testid={`staff-appt-view-${appt.id}`}
                                     className="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg text-[11px] transition-colors inline-flex items-center whitespace-nowrap"
+                                >
+                                    View
+                                </Link>
+                            </>
+                        ) : ['no_show', 'cancelled'].includes(appt.status) ? (
+                            <>
+                                {allowQueueWrites && (
+                                    <Link
+                                        href={
+                                            appt.id > 0
+                                                ? `/app/calendar?reschedule_id=${appt.id}`
+                                                : `/app/calendar?patient_id=${appt.patient_id}${appt.active_ticket_id ? `&reschedule_ticket_id=${appt.active_ticket_id}` : ''}`
+                                        }
+                                        data-testid={`staff-appt-reschedule-${appt.id}`}
+                                        className="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold rounded-lg text-[11px] transition-colors inline-flex items-center whitespace-nowrap"
+                                    >
+                                        Reschedule
+                                    </Link>
+                                )}
+                                <Link
+                                    href={`/app/patients?patient_id=${appt.patient_id}`}
+                                    data-testid={`staff-appt-view-${appt.id}`}
+                                    className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg text-[11px] transition-colors inline-flex items-center whitespace-nowrap"
                                 >
                                     View
                                 </Link>
@@ -1212,6 +1301,29 @@ export default function StaffDashboard({
                                                                 </button>
                                                             </div>
                                                         )}
+                                                        {appt.status === 'needs_reschedule' && (
+                                                            <Link
+                                                                href={`/app/calendar?date=${encodeURIComponent(appt.rescheduled_day || '')}&view=timeGridDay`}
+                                                                data-testid={`staff-appt-calendar-mobile-${appt.id}`}
+                                                                className="w-full sm:w-auto min-h-[40px] px-3 py-2 bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 font-bold rounded-xl text-xs transition-colors inline-flex items-center justify-center gap-1 whitespace-nowrap"
+                                                            >
+                                                                <i className="bi bi-calendar3" aria-hidden="true" />
+                                                                <span>Calendar</span>
+                                                            </Link>
+                                                        )}
+                                                        {allowQueueWrites && ['no_show', 'cancelled'].includes(appt.status) && (
+                                                            <Link
+                                                                href={
+                                                                    appt.id > 0
+                                                                        ? `/app/calendar?reschedule_id=${appt.id}`
+                                                                        : `/app/calendar?patient_id=${appt.patient_id}`
+                                                                }
+                                                                data-testid={`staff-appt-reschedule-mobile-${appt.id}`}
+                                                                className="w-full sm:w-auto min-h-[40px] px-3 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold rounded-xl text-xs transition-colors inline-flex items-center justify-center whitespace-nowrap"
+                                                            >
+                                                                Reschedule
+                                                            </Link>
+                                                        )}
                                                         <Link
                                                             href={`/app/patients?patient_id=${appt.patient_id}`}
                                                             data-testid={`staff-appt-view-mobile-${appt.id}`}
@@ -1247,8 +1359,43 @@ export default function StaffDashboard({
                         )}
                     </div>
 
-                    {/* Right Column: Dentist Duty & Availability */}
+                    {/* Right Column: Pending Walk-ins + Dentist Duty & Availability */}
                     <div className="w-full xl:w-[260px] 2xl:w-[270px] shrink-0 flex flex-col gap-3.5">
+                        {pendingWalkIns && pendingWalkIns.pendingIntakes.length > 0 && (
+                            <div className="bg-white rounded-2xl border border-amber-200/80 shadow-xs p-4 sm:p-4.5 flex flex-col" data-testid="staff-pending-walkins-card">
+                                <div className="mb-3 pb-2.5 border-b border-amber-100 flex items-center justify-between">
+                                    <h3 className="font-bold text-slate-900 text-xs uppercase tracking-wider">
+                                        Pending Walk-in Intakes
+                                    </h3>
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+                                        {pendingWalkIns.pendingIntakes.length}
+                                    </span>
+                                </div>
+                                <div className="space-y-2">
+                                    {pendingWalkIns.pendingIntakes.map((intake) => (
+                                        <div key={intake.id} className="p-2.5 rounded-xl bg-amber-50/60 border border-amber-200/70 text-xs flex flex-col gap-1.5">
+                                            <div className="font-bold text-slate-900 truncate">{intake.patient_name}</div>
+                                            <div className="text-[11px] text-slate-500">
+                                                {intake.preferred_dentist_name ? `Prefers ${intake.preferred_dentist_name}` : 'First Available Doctor'}
+                                                {intake.arrived_at ? ` · ${intake.arrived_at}` : ''}
+                                            </div>
+                                            {allowQueueWrites && (
+                                                <button
+                                                    type="button"
+                                                    disabled={isSubmitting}
+                                                    data-testid={`staff-admit-intake-${intake.id}`}
+                                                    onClick={() => handleAdmitPendingIntake(intake.id)}
+                                                    className="mt-1 w-full py-1.5 px-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-[11px] transition-colors disabled:opacity-50 cursor-pointer"
+                                                >
+                                                    Admit to Queue
+                                                </button>
+                                            )}
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+
                         {/* Dentist on Duty Status Card */}
                         <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4 sm:p-4.5 flex flex-col">
                             <div className="mb-3 pb-2.5 border-b border-slate-100">
@@ -1603,8 +1750,10 @@ export default function StaffDashboard({
                         ) : (
                             <form
                                 onSubmit={async (e) => {
-                                    await handleAddWalkIn(e);
-                                    setIsWalkInModalOpen(false);
+                                    const ok = await handleAddWalkIn(e);
+                                    if (ok) {
+                                        setIsWalkInModalOpen(false);
+                                    }
                                 }}
                                 className="space-y-4"
                             >

@@ -20,7 +20,9 @@ import { TimelineTab } from '@/Pages/Patients/Components/Tabs/TimelineTab';
 import { ClinicalNotesAndDocsHistory } from '@/Components/Clinical/ClinicalNotesAndDocsHistory';
 import { CreateAppointmentModal } from '@/Pages/Appointments/CreateAppointmentModal';
 import { ClinicalActionToolbar } from '@/Components/Clinical/ClinicalActionToolbar';
-import type { TreatmentLedgerHandle } from '@/Components/Clinical/TreatmentLedger';
+import { CompleteVisitModal } from '@/Components/Clinical/CompleteVisitModal';
+import { VisitReceiptModal, type VisitReceiptModalProps } from '@/Components/Clinical/VisitReceiptModal';
+import type { TreatmentLedgerHandle, TreatmentLedgerRow } from '@/Components/Clinical/TreatmentLedger';
 import type { NotesAndDocsHandle } from '@/Components/Clinical/NotesAndDocsPanel';
 import { getCsrfToken } from '@/lib/csrf';
 import { safeJson } from '@/lib/httpErrors';
@@ -48,10 +50,17 @@ export default function Workspace({
 }: WorkspacePageProps) {
     const page = usePage<WorkspacePageProps>();
     const effectiveAccess = page.props.effectiveAccess;
-    const isReadOnly = Boolean(page.props.subscriptionSummary?.status && ['expired', 'suspended'].includes(page.props.subscriptionSummary.status));
+    const isReadOnly = Boolean(
+        effectiveAccess?.is_read_only
+        || (effectiveAccess != null && !effectiveAccess.is_operational)
+        || (page.props.subscriptionSummary?.status && ['expired', 'suspended', 'cancelled'].includes(page.props.subscriptionSummary.status))
+    );
 
     // Dynamic state for patient record
     const [patient, setPatient] = useState<PatientProfileRecord>(initialPatient);
+    const [isCompleteModalOpen, setIsCompleteModalOpen] = useState(false);
+    const [activeReceipt, setActiveReceipt] = useState<VisitReceiptModalProps['receipt']>(null);
+    const [activeFollowUpInfo, setActiveFollowUpInfo] = useState<VisitReceiptModalProps['followUpInfo']>(null);
 
     // Keep state in sync if prop changes from Inertia visit
     useEffect(() => {
@@ -63,6 +72,7 @@ export default function Workspace({
         const urlParams = new URLSearchParams(window.location.search);
         let tabParam = urlParams.get('tab') as string | null;
         if (tabParam === 'treatment') tabParam = 'ledger';
+        if (tabParam === 'documents') tabParam = 'timeline';
         const validTabs: WorkspaceTabId[] = [
             'overview',
             'appointments',
@@ -76,6 +86,7 @@ export default function Workspace({
         }
         let initTab = initialActiveTab;
         if (initTab === 'treatment') initTab = 'ledger';
+        if (initTab === 'documents') initTab = 'timeline';
         if (initTab && validTabs.includes(initTab as WorkspaceTabId)) {
             return initTab as WorkspaceTabId;
         }
@@ -95,6 +106,7 @@ export default function Workspace({
             const urlParams = new URLSearchParams(window.location.search);
             let tabParam = urlParams.get('tab') as string | null;
             if (tabParam === 'treatment') tabParam = 'ledger';
+            if (tabParam === 'documents') tabParam = 'timeline';
             const validTabs: WorkspaceTabId[] = [
                 'overview',
                 'appointments',
@@ -287,16 +299,17 @@ export default function Workspace({
         }
     };
 
-    // Tab configurations (5 canonical clinical sections: Overview, Workspace, Packages, Invoices, History)
+    // Tab configurations (6 canonical patient profile sections: Overview, Appointments, Workspace, Packages, Invoices, Clinical Notes & Files)
     const tabs: Array<{ id: WorkspaceTabId; label: string; icon: string; count?: number }> = [
         { id: 'overview', label: 'Overview', icon: 'bi-grid-1x2' },
+        { id: 'appointments', label: 'Appointments', icon: 'bi-calendar-event', count: patient.appointments?.length },
         { id: 'ledger', label: 'Workspace', icon: 'bi-activity', count: patient.index_card?.length },
         { id: 'package', label: 'Packages', icon: 'bi-box-seam' },
         { id: 'billing', label: 'Invoices', icon: 'bi-receipt', count: patient.billing?.length },
-        { id: 'timeline', label: 'History', icon: 'bi-clock-history' },
+        { id: 'timeline', label: 'Clinical Notes & Files', icon: 'bi-journal-medical', count: patient.documents?.length },
     ];
 
-    // Mobile Section Configurations grouped by category (5 canonical clinical sections)
+    // Mobile Section Configurations grouped by category
     const mobileSections: Array<PatientSectionItem<WorkspaceTabId>> = [
         {
             id: 'overview',
@@ -304,6 +317,14 @@ export default function Workspace({
             category: 'Patient',
             description: 'Patient clinical summary & vital KPIs',
             icon: 'bi-grid-1x2',
+        },
+        {
+            id: 'appointments',
+            label: 'Appointments',
+            category: 'Patient',
+            description: 'Scheduled visits, confirmations & history',
+            icon: 'bi-calendar-event',
+            count: patient.appointments?.length,
         },
         {
             id: 'ledger',
@@ -315,10 +336,11 @@ export default function Workspace({
         },
         {
             id: 'timeline',
-            label: 'History',
+            label: 'Clinical Notes & Files',
             category: 'Clinical',
-            description: 'Consultation history, SOAP records & timeline',
-            icon: 'bi-clock-history',
+            description: 'Unified SOAP notes, clinical files & timeline',
+            icon: 'bi-journal-medical',
+            count: patient.documents?.length,
         },
         {
             id: 'billing',
@@ -704,6 +726,7 @@ export default function Workspace({
                 id="patientWorkspaceStickyToolbar"
                 testId="patient-workspace-sticky-toolbar"
                 isReadOnly={isReadOnly}
+                isEncounterLocked={!patient.active_visit_id}
                 isSaving={isSavingToolbar}
                 activePackage={patient.active_package}
                 canUsePackages={true}
@@ -712,6 +735,7 @@ export default function Workspace({
                 onAppointment={() => setIsCreateApptModalOpen(true)}
                 onEdit={() => setIsEditDrawerOpen(true)}
                 onAddRow={() => {
+                    if (!patient.active_visit_id) return;
                     if (activeTab !== 'ledger') {
                         handleSwitchTab('ledger');
                     }
@@ -720,6 +744,14 @@ export default function Workspace({
                     }, 100);
                 }}
                 onSave={async () => {
+                    if (!patient.active_visit_id) {
+                        setGlobalNotice('No active clinical encounter to save.');
+                        return;
+                    }
+                    if (!ledgerRef.current && !notesDocsRef.current) {
+                        setGlobalNotice('Switch to the Digital Index Card tab to save clinical ledger or notes changes.');
+                        return;
+                    }
                     setIsSavingToolbar(true);
                     try {
                         let ledgerOk = true;
@@ -734,7 +766,7 @@ export default function Workspace({
                             setGlobalNotice('Treatment ledger and clinical notes saved successfully.');
                             void handleRefreshPatient();
                         } else {
-                            setGlobalNotice('Saved with notices. Please check entries and retry if needed.');
+                            setGlobalNotice('Save failed or had validation errors. Please check entries and retry.');
                         }
                     } finally {
                         setIsSavingToolbar(false);
@@ -745,20 +777,107 @@ export default function Workspace({
                 onRevert={() => handleOpenDoctorAction('transfer')}
                 onNoShow={() => handleOpenDoctorAction(patient.assigned_doctor ? 'release' : 'assign')}
                 onComplete={async () => {
+                    if (!patient.active_visit_id) {
+                        setGlobalNotice('No active clinical encounter to finalize.');
+                        return;
+                    }
                     setIsSavingToolbar(true);
                     try {
+                        let ledgerOk = true;
                         if (ledgerRef.current) {
-                            await ledgerRef.current.saveLedger();
+                            ledgerOk = await ledgerRef.current.saveLedger();
                         }
+                        let notesOk = true;
                         if (notesDocsRef.current) {
-                            await notesDocsRef.current.saveNotes();
+                            notesOk = await notesDocsRef.current.saveNotes();
                         }
-                        setGlobalNotice('Clinical transaction finalized and saved to patient record.');
-                        void handleRefreshPatient();
+                        if (!ledgerOk || !notesOk) {
+                            setGlobalNotice('Please resolve ledger or notes errors before finalizing.');
+                            return;
+                        }
+                        await handleRefreshPatient();
+                        setIsCompleteModalOpen(true);
                     } finally {
                         setIsSavingToolbar(false);
                     }
                 }}
+            />
+
+            {patient.active_visit_id && (() => {
+                const activeVisitRows: TreatmentLedgerRow[] = (patient.index_card ?? [])
+                    .filter((ic) => ic.visit_id === patient.active_visit_id)
+                    .map((ic): TreatmentLedgerRow => {
+                        const fee = Number(ic.fee) || 0;
+                        const discount = Math.min(fee, Math.max(0, Number(ic.discount_amount) || 0));
+                        const netFee = Math.max(0, fee - discount);
+                        const paid = Number(ic.paid_amount) || 0;
+                        return {
+                            id: ic.id,
+                            visit_id: ic.visit_id ?? undefined,
+                            ledger_date: ic.ledger_date,
+                            tooth_number: ic.tooth_number || '',
+                            finding: ic.finding,
+                            fee,
+                            discount_amount: discount,
+                            net_fee: netFee,
+                            paid_amount: paid,
+                            balance: Math.max(0, netFee - paid),
+                            status: (ic.status as TreatmentLedgerRow['status']) || 'in_progress',
+                            doctor_id: patient.assigned_doctor?.id,
+                            doctor_name: ic.doctor_name,
+                        };
+                    });
+
+                const activeVisitTotals = activeVisitRows.reduce(
+                    (acc, r) => ({
+                        fee: acc.fee + r.fee,
+                        discount: acc.discount + (r.discount_amount || 0),
+                        net: acc.net + (r.net_fee || 0),
+                        paid: acc.paid + (r.paid_amount || 0),
+                        balance: acc.balance + (r.balance || 0),
+                    }),
+                    { fee: 0, discount: 0, net: 0, paid: 0, balance: 0 }
+                );
+
+                return (
+                    <CompleteVisitModal
+                        isOpen={isCompleteModalOpen}
+                        onClose={() => setIsCompleteModalOpen(false)}
+                        visitId={patient.active_visit_id}
+                        patient={{
+                            id: patient.id,
+                            name: patient.full_name_formatted,
+                            chart_number: patient.chart_number ?? null,
+                        }}
+                        currentDoctor={{
+                            id: patient.assigned_doctor?.id ?? 0,
+                            name: patient.assigned_doctor?.name ?? 'Attending Doctor',
+                        }}
+                        ledgerRows={activeVisitRows}
+                        visitTotals={activeVisitTotals}
+                        activePackage={patient.active_package}
+                        onCompleteSuccess={(result) => {
+                            setIsCompleteModalOpen(false);
+                            setGlobalNotice(result.message || 'Clinical transaction finalized and saved to patient record.');
+                            if (result.show_receipt && result.receipt) {
+                                setActiveReceipt(result.receipt);
+                                setActiveFollowUpInfo(result.follow_up_appointment || null);
+                            }
+                            void handleRefreshPatient();
+                        }}
+                    />
+                );
+            })()}
+
+            <VisitReceiptModal
+                isOpen={Boolean(activeReceipt)}
+                onClose={() => {
+                    setActiveReceipt(null);
+                    setActiveFollowUpInfo(null);
+                }}
+                visitId={patient.active_visit_id ?? undefined}
+                receipt={activeReceipt}
+                followUpInfo={activeFollowUpInfo}
             />
         </AppShellLayout>
     );

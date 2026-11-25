@@ -138,7 +138,7 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
                                 type="button"
                                 id="dccStickyApptBtn"
                                 data-testid="btnCwAppointment"
-                                disabled={isReadOnly}
+                                disabled={isReadOnly || isCompleted}
                                 onClick={onAppointment}
                                 className="inline-flex h-8.5 items-center justify-center gap-1.5 px-3 sm:px-3.5 rounded-full border border-sky-400 bg-white hover:bg-sky-50 text-sky-600 text-xs font-semibold shadow-2xs shrink-0 transition-colors cursor-pointer disabled:opacity-40"
                                 title="Book new appointment"
@@ -155,7 +155,7 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
                                     type="button"
                                     id="dccStickyPackageBtn"
                                     data-testid="btnCwAddPackage"
-                                    disabled={isReadOnly}
+                                    disabled={isReadOnly || isCompleted}
                                     onClick={() => onPackageAction('enroll')}
                                     className="inline-flex h-8.5 items-center justify-center gap-1.5 px-3 sm:px-3.5 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs shrink-0 transition-colors cursor-pointer disabled:opacity-40"
                                     title="Enroll patient in treatment package"
@@ -168,7 +168,7 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
                                     type="button"
                                     id="dccStickyPaymentBtn"
                                     data-testid="btnCwEnterPayment"
-                                    disabled={isReadOnly}
+                                    disabled={isReadOnly || isCompleted}
                                     onClick={() => onPackageAction('payment')}
                                     className="inline-flex h-8.5 items-center justify-center gap-1.5 px-3 sm:px-3.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs shrink-0 transition-colors cursor-pointer disabled:opacity-40"
                                     title="Enter package installment payment"
@@ -182,9 +182,10 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
                         {/* 3. Edit */}
                         <button
                             type="button"
-                            onClick={onEdit || onAddRow}
+                            disabled={isReadOnly || isCompleted || !onEdit}
+                            onClick={onEdit}
                             data-testid="dock-btn-edit"
-                            className="inline-flex h-8.5 items-center justify-center gap-1 px-2.5 sm:px-3 rounded-full border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 text-xs font-semibold shrink-0 transition-colors shadow-2xs cursor-pointer"
+                            className="inline-flex h-8.5 items-center justify-center gap-1 px-2.5 sm:px-3 rounded-full border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 text-xs font-semibold shrink-0 transition-colors shadow-2xs cursor-pointer disabled:opacity-40"
                             title={context === 'patient_record' ? 'Edit patient details' : 'Edit encounter clinical details'}
                         >
                             <i className="bi bi-pencil text-xs" aria-hidden="true" />
@@ -229,17 +230,17 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
                             <span>{context === 'patient_record' ? (hasAssignedDoctor ? 'Release' : 'Assign') : 'No Show'}</span>
                         </button>
 
-                        {/* 6. History (formerly Notes & Docs) */}
+                        {/* 6. Unified Clinical Notes & Files */}
                         <button
                             type="button"
                             id="dccStickyNotesDocsBtn"
                             data-testid="btnCwNotesDocs"
                             onClick={onHistory || onScrollToNotesAndDocs || onScrollToNotes}
                             className="inline-flex h-8.5 items-center justify-center gap-1 px-2.5 sm:px-3 rounded-full border border-cyan-500 bg-white text-cyan-700 hover:bg-cyan-50 text-xs font-semibold shrink-0 transition-colors shadow-2xs cursor-pointer"
-                            title="View Patient Clinical History & Past Encounters"
+                            title="View unified Clinical Notes & Files timeline"
                         >
-                            <i className="bi bi-clock-history text-xs" aria-hidden="true" />
-                            <span>History</span>
+                            <i className="bi bi-journal-medical text-xs" aria-hidden="true" />
+                            <span>Notes &amp; Files</span>
                         </button>
 
                         <div className="h-4.5 w-px bg-slate-200 mx-0.5 shrink-0" aria-hidden="true" />
@@ -368,7 +369,7 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
                         <button
                             type="button"
                             data-testid="btnCwMobileAppointment"
-                            disabled={isReadOnly}
+                            disabled={isReadOnly || isCompleted}
                             onClick={() => {
                                 setIsMobileMoreOpen(false);
                                 onAppointment();
@@ -390,7 +391,7 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
                         <button
                             type="button"
                             data-testid="dock-btn-mobile-edit"
-                            disabled={isReadOnly}
+                            disabled={isReadOnly || isCompleted}
                             onClick={() => {
                                 setIsMobileMoreOpen(false);
                                 onEdit();
@@ -413,7 +414,7 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
                             <button
                                 type="button"
                                 data-testid="btnCwMobileAddPackage"
-                                disabled={isReadOnly}
+                                disabled={isReadOnly || isCompleted}
                                 onClick={() => {
                                     setIsMobileMoreOpen(false);
                                     onPackageAction('enroll');
@@ -433,7 +434,7 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
                             <button
                                 type="button"
                                 data-testid="btnCwMobileEnterPayment"
-                                disabled={isReadOnly}
+                                disabled={isReadOnly || isCompleted}
                                 onClick={() => {
                                     setIsMobileMoreOpen(false);
                                     onPackageAction('payment');
@@ -462,10 +463,10 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
                         className="w-full flex items-center justify-between px-3.5 py-3 rounded-xl border border-cyan-200 bg-cyan-50 hover:bg-cyan-100 text-cyan-800 text-xs font-semibold cursor-pointer transition-colors"
                     >
                         <div className="flex items-center gap-2.5">
-                            <i className="bi bi-clock-history text-base text-cyan-600" aria-hidden="true" />
+                            <i className="bi bi-journal-medical text-base text-cyan-600" aria-hidden="true" />
                             <div className="text-left">
-                                <div className="font-bold">History</div>
-                                <div className="text-[11px] text-cyan-600/80">View chronological history, SOAP notes &amp; attachments</div>
+                                <div className="font-bold">Clinical Notes &amp; Files</div>
+                                <div className="text-[11px] text-cyan-600/80">View unified SOAP notes, clinical files &amp; timeline</div>
                             </div>
                         </div>
                         <i className="bi bi-chevron-right text-xs text-cyan-400" aria-hidden="true" />

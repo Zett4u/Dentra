@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { getCsrfHeaders } from '@/lib/csrf';
 import { formatPeso } from '@/lib/formatPeso';
 import { extractAxiosError, safeJson } from '@/lib/httpErrors';
+import { VisitReceiptModal, type VisitReceiptModalProps } from '@/Components/Clinical/VisitReceiptModal';
 
 export interface ActivePackageData {
     id: number;
@@ -98,6 +99,7 @@ export function PatientPackageTab({
 }: PatientPackageTabProps) {
     const hasInitialData = initialActivePackage !== undefined || initialAvailablePackages !== undefined;
     const [isLoading, setIsLoading] = useState(!hasInitialData);
+    const [activeReceipt, setActiveReceipt] = useState<VisitReceiptModalProps['receipt']>(null);
     const [loadError, setLoadError] = useState<string | null>(null);
     const [activePackage, setActivePackage] = useState<ActivePackageData | null>(() => initialActivePackage || null);
     const [packageHistory, setPackageHistory] = useState<ActivePackageData[]>(() => initialPackageHistory || []);
@@ -297,6 +299,8 @@ export function PatientPackageTab({
             const parsed = await safeJson<{
                 message?: string;
                 errors?: { amount?: string[] };
+                show_receipt?: boolean;
+                receipt?: VisitReceiptModalProps['receipt'];
             }>(res);
             if (!parsed.ok) {
                 setPayError(
@@ -311,6 +315,9 @@ export function PatientPackageTab({
             setIsPaymentModalOpen(false);
             setPayAmount('');
             setPayRemarks('January');
+            if (parsed.data?.show_receipt && parsed.data?.receipt) {
+                setActiveReceipt(parsed.data.receipt);
+            }
             await fetchPackageDetails();
             onPaymentRecorded?.();
         } catch (err: unknown) {
@@ -925,6 +932,12 @@ export function PatientPackageTab({
                     </div>
                 </div>
             )}
+            <VisitReceiptModal
+                isOpen={Boolean(activeReceipt)}
+                onClose={() => setActiveReceipt(null)}
+                visitId={visitId ?? undefined}
+                receipt={activeReceipt}
+            />
         </div>
     );
 }

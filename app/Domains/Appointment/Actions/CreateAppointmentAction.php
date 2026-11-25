@@ -218,8 +218,18 @@ class CreateAppointmentAction
                 $selectedSlot .= ':00';
             }
 
+            // Resolve Dentist Schedule early so configured slot_duration_minutes drives end time
+            $schedule = DentistSchedule::where('tenant_id', $tenantId)
+                ->where('dentist_user_id', $dentistUserId)
+                ->where(function ($q) use ($branchId) {
+                    $q->where('branch_id', $branchId)->orWhereNull('branch_id');
+                })
+                ->orderByRaw('branch_id IS NULL ASC')
+                ->first();
+
+            $slotDurationMinutes = max(15, (int) ($schedule?->slot_duration_minutes ?? 60));
             $startDt = Carbon::parse("{$appointmentDay} {$selectedSlot}", $timezone);
-            $endDt = $startDt->copy()->addHour();
+            $endDt = $startDt->copy()->addMinutes($slotDurationMinutes);
 
             $scheduledStartAt = $startDt->format('Y-m-d H:i:s');
             $scheduledEndAt = $endDt->format('Y-m-d H:i:s');
@@ -264,20 +274,32 @@ class CreateAppointmentAction
                 }
             }
 
-            // 6b. Dentist Working Shift Validation
-            $schedule = DentistSchedule::where('tenant_id', $tenantId)
-                ->where('dentist_user_id', $dentistUserId)
-                ->where(function ($q) use ($branchId) {
-                    $q->where('branch_id', $branchId)->orWhereNull('branch_id');
-                })
-                ->orderByRaw('branch_id IS NULL ASC')
-                ->first();
-
+            // 6b. Dentist Working Shift & Leave Validation
             $isWorking = $schedule ? $schedule->isWorkingDay($dayCode) : ($dayCode !== 'sun');
             if (! $isWorking) {
                 throw new HttpResponseException(response()->json([
                     'message' => 'Dentist is off-duty on this day.',
                     'error' => 'DENTIST_OFF_DUTY',
+                ], 409));
+            }
+
+            $dentistStartStr = $schedule?->getDayStart($dayCode);
+            $dentistEndStr = $schedule?->getDayEnd($dayCode);
+            if ($dentistStartStr && $dentistEndStr) {
+                $dentistShiftStart = Carbon::parse("{$appointmentDay} {$dentistStartStr}", $timezone);
+                $dentistShiftEnd = Carbon::parse("{$appointmentDay} {$dentistEndStr}", $timezone);
+                if ($startDt->lessThan($dentistShiftStart) || $endDt->greaterThan($dentistShiftEnd)) {
+                    throw new HttpResponseException(response()->json([
+                        'message' => "The selected time is outside the dentist's working shift ({$dentistStartStr} - {$dentistEndStr}).",
+                        'error' => 'OUTSIDE_DENTIST_SHIFT',
+                    ], 409));
+                }
+            }
+
+            if ($dentistProfile && is_array($dentistProfile->leave_dates ?? null) && in_array($appointmentDay, $dentistProfile->leave_dates, true)) {
+                throw new HttpResponseException(response()->json([
+                    'message' => 'Dentist is on scheduled leave on this date.',
+                    'error' => 'DENTIST_ON_LEAVE',
                 ], 409));
             }
 
@@ -318,11 +340,11 @@ class CreateAppointmentAction
                 ], 422));
             }
 
-            // Invariant A: Duplicate Patient-Day Check
+            // Invariant A: Duplicate Patient-Day Check (open or in-flight only; completed does not block)
             $existingPatientAppt = Appointment::where('tenant_id', $tenantId)
                 ->where('patient_id', $patientId)
                 ->where('appointment_day', $appointmentDay)
-                ->active()
+                ->openOrInFlight()
                 ->lockForUpdate()
                 ->first();
 
@@ -362,8 +384,10 @@ class CreateAppointmentAction
                 $notes = null;
             }
 
-            $initialStatus = $data['status'] ?? (($data['requires_confirmation'] ?? false) ? 'pending_confirmation' : 'confirmed');
-            if (! in_array($initialStatus, ['pending_confirmation', 'confirmed'], true)) {
+            $initialStatus = ! empty($data['reschedule_ticket_id'])
+                ? 'needs_reschedule'
+                : ($data['status'] ?? (($data['requires_confirmation'] ?? false) ? 'pending_confirmation' : 'confirmed'));
+            if (! in_array($initialStatus, ['pending_confirmation', 'confirmed', 'needs_reschedule'], true)) {
                 $initialStatus = 'confirmed';
             }
 

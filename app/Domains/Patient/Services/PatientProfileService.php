@@ -172,13 +172,13 @@ class PatientProfileService
                 'visit_date' => ($visit->started_at ?? $visit->created_at)?->format('Y-m-d h:i A') ?? 'N/A',
                 'visit_type' => (string) ($visit->visit_type ?? 'consultation'),
                 'status' => (string) $visit->status,
-                'chief_complaint' => $visit->chief_complaint,
-                'clinical_summary' => $visit->clinical_summary,
+                'chief_complaint' => $canReadClinicalNotes ? $visit->chief_complaint : null,
+                'clinical_summary' => $canReadClinicalNotes ? $visit->clinical_summary : null,
                 'dentist_name' => User::formatDoctorName($doc, 'Assigned Clinician'),
                 'total_billed' => (float) $visit->total_billed,
                 'total_paid' => (float) $visit->total_paid,
                 'balance_due' => (float) $visit->balance_due,
-                'workspace_url' => '/app/clinical/encounters/'.$visit->id,
+                'workspace_url' => $canReadClinicalNotes ? '/app/clinical/encounters/'.$visit->id : null,
                 'clinical_note' => ($canReadClinicalNotes && $visit->clinicalNote) ? [
                     'is_locked' => (bool) $visit->clinicalNote->is_locked,
                     'locked_at' => $visit->clinicalNote->locked_at?->toIso8601String(),
@@ -207,24 +207,27 @@ class PatientProfileService
         ->values()
         ->all();
 
-        $odontogramSummary = PatientToothRecord::where('tenant_id', $tenantId)
-            ->where('patient_id', $patientId)
-            ->where('is_active', true)
-            ->orderBy('tooth_number')
-            ->get()
-            ->map(function (PatientToothRecord $rec) {
-                return [
-                    'id' => (int) $rec->id,
-                    'tooth_number' => (int) $rec->tooth_number,
-                    'surface' => (string) ($rec->surface ?? 'Whole'),
-                    'condition' => (string) $rec->condition,
-                    'severity' => (string) ($rec->severity ?? 'moderate'),
-                    'notes' => $rec->notes,
-                    'recorded_at' => $rec->recorded_at?->format('Y-m-d') ?? $rec->created_at?->format('Y-m-d'),
-                ];
-            })
-            ->values()
-            ->all();
+        $odontogramSummary = $canReadClinicalNotes
+            ? PatientToothRecord::where('tenant_id', $tenantId)
+                ->where('patient_id', $patientId)
+                ->where('is_active', true)
+                ->where('condition', '!=', 'sound')
+                ->orderBy('tooth_number')
+                ->get()
+                ->map(function (PatientToothRecord $rec) {
+                    return [
+                        'id' => (int) $rec->id,
+                        'tooth_number' => (int) $rec->tooth_number,
+                        'surface' => (string) ($rec->surface ?? 'Whole'),
+                        'condition' => (string) $rec->condition,
+                        'severity' => (string) ($rec->severity ?? 'moderate'),
+                        'notes' => $rec->notes,
+                        'recorded_at' => $rec->recorded_at?->format('Y-m-d') ?? $rec->created_at?->format('Y-m-d'),
+                    ];
+                })
+                ->values()
+                ->all()
+            : [];
 
         $ledgerRows = VisitTreatmentLedger::where('tenant_id', $tenantId)
             ->where('patient_id', $patientId)
@@ -248,8 +251,8 @@ class PatientProfileService
                 'id' => (int) $row->id,
                 'visit_id' => $row->visit_id ? (int) $row->visit_id : null,
                 'ledger_date' => $row->ledger_date?->format('Y-m-d') ?? $row->created_at?->format('Y-m-d') ?? 'N/A',
-                'tooth_number' => $row->tooth_number ?: '—',
-                'finding' => (string) $row->finding,
+                'tooth_number' => $canReadClinicalNotes ? ($row->tooth_number ?: '—') : '—',
+                'finding' => $canReadClinicalNotes ? (string) $row->finding : 'Clinical procedure (restricted)',
                 'fee' => $fee,
                 'discount_amount' => $discount,
                 'net_fee' => $net,
@@ -263,7 +266,7 @@ class PatientProfileService
                 'status' => (string) ($row->status ?? 'in_progress'),
                 'tdy' => (bool) ($row->tdy ?? false),
                 'previous_balance' => round((float) ($row->previous_balance ?? 0), 2),
-                'remarks' => $row->remarks,
+                'remarks' => $canReadClinicalNotes ? $row->remarks : null,
                 'created_at' => $row->created_at?->toIso8601String(),
                 'provenance' => 'V2 Clinical Ledger',
             ];
@@ -275,7 +278,7 @@ class PatientProfileService
             ->orderByDesc('id')
             ->limit(50)
             ->get()
-            ->map(static fn (LedgerEditLog $log) => LedgerEditLogPresenter::format($log))
+            ->map(static fn (LedgerEditLog $log) => LedgerEditLogPresenter::format($log, $canReadClinicalNotes))
             ->values()
             ->all();
 

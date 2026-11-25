@@ -426,4 +426,42 @@ class OdontogramTest extends TestCase
 
         $this->assertTrue(in_array($postResponse->getStatusCode(), [403, 404], true));
     }
+
+    public function test_p2_long_surface_names_deduplicate_and_map_to_canonical_surface_conditions(): void
+    {
+        $this->setTenantContext($this->tenantA, $this->branchA, $this->dentistA);
+
+        $response = $this->actingAs($this->dentistA)
+            ->withHeaders([
+                'X-Tenant-ID' => (string) $this->tenantA->id,
+                'X-Branch-ID' => (string) $this->branchA->id,
+            ])
+            ->postJson("/app/clinical/encounters/{$this->visitA->id}/odontogram/conditions", [
+                'tooth_numbers' => [16],
+                'condition' => 'caries',
+                'surfaces' => ['mesial', 'occlusal', 'buccal', 'mesial'],
+            ]);
+
+        $response->assertOk();
+        $response->assertJsonPath('odontogram.teeth.16.surface_conditions.M', 'caries');
+        $response->assertJsonPath('odontogram.teeth.16.surface_conditions.O', 'caries');
+        $response->assertJsonPath('odontogram.teeth.16.surface_conditions.B', 'caries');
+        $response->assertJsonPath('odontogram.teeth.16.surface_conditions.D', 'sound');
+
+        $record = PatientToothRecord::withoutGlobalScopes()->where('patient_id', $this->patientA->id)->where('tooth_number', 16)->first();
+        $this->assertSame('M,O,B', $record?->surface);
+
+        // Completed visit & archived patient are rejected inside SaveToothConditionAction
+        $this->visitA->update(['status' => 'completed', 'completed_at' => now()]);
+        $this->actingAs($this->dentistA)
+            ->withHeaders([
+                'X-Tenant-ID' => (string) $this->tenantA->id,
+                'X-Branch-ID' => (string) $this->branchA->id,
+            ])
+            ->postJson("/app/clinical/encounters/{$this->visitA->id}/odontogram/conditions", [
+                'tooth_numbers' => [16],
+                'condition' => 'restored',
+            ])
+            ->assertStatus(422);
+    }
 }

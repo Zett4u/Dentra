@@ -8,8 +8,10 @@ use App\Domains\Clinical\Support\ClinicalPlanGate;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Http\Controllers\Controller;
+use App\Models\Branch;
 use App\Models\BranchMembership;
 use App\Models\PatientVisit;
+use App\Models\Tenant;
 use App\Models\User;
 use App\Models\VisitAttachment;
 use App\Services\Audit\SecurityAuditService;
@@ -171,7 +173,7 @@ class ClinicalAttachmentController extends Controller
         $actor = $request->user();
         $capabilityResolver = app(CapabilityResolver::class);
 
-        $tenantOperationsMode = $tenantContext->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'solo_practice';
+        $tenantOperationsMode = $tenantContext->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'team_based';
         $branchOperationsMode = $branchContext->getOperationsMode() ?? Branch::withoutGlobalScopes()->find($branchId)?->operations_mode ?? 'inherited';
         $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
         $isSoloPractice = ($effectiveMode === 'solo_practice');
@@ -314,14 +316,15 @@ class ClinicalAttachmentController extends Controller
 
         $actor = $request->user();
 
-        $tenantOperationsMode = $tenantContext->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'solo_practice';
+        $tenantOperationsMode = $tenantContext->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'team_based';
         $branchOperationsMode = $branchContext->getOperationsMode() ?? Branch::withoutGlobalScopes()->find($branchId)?->operations_mode ?? 'inherited';
         $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
         $isSoloPractice = ($effectiveMode === 'solo_practice');
         $actorRole = $tenantContext->getRole() ?: $actor->role;
         $isSoloPracticeAdmin = $isSoloPractice && in_array($actorRole, ['org_owner', 'admin', 'branch_admin'], true);
 
-        if (! $isSoloPracticeAdmin && (! $actor || ! $actor->isVerifiedDentist($tenantId))) {
+        $capabilityResolver = app(CapabilityResolver::class);
+        if (! $isSoloPracticeAdmin && (! $actor || ! $actor->isVerifiedDentist($tenantId) || ! $capabilityResolver->can($actor, 'clinical_records.write', $tenantContext, $branchContext))) {
             abort(403, "UNAUTHORIZED_CLINICAL_ATTACHMENT: Only a verified dentist may {$verb} clinical attachments.");
         }
 

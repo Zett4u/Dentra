@@ -42,7 +42,8 @@ class StoreAppointmentRequest extends FormRequest
             'selected_slot' => ['nullable', 'string', 'max:10'],
             'notes' => ['nullable', 'string', 'max:1000'],
             'requires_confirmation' => ['nullable', 'boolean'],
-            'status' => ['nullable', 'string', 'in:confirmed,pending_confirmation'],
+            'status' => ['nullable', 'string', 'in:confirmed,pending_confirmation,needs_reschedule'],
+            'reschedule_ticket_id' => ['nullable', 'integer', 'min:1'],
         ];
     }
 }

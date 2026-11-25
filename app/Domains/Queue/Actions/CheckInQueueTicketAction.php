@@ -146,8 +146,8 @@ class CheckInQueueTicketAction
                     throw new DomainException('Appointment not found or belongs to another branch.');
                 }
 
-                if ($appointment->status === 'cancelled') {
-                    throw new DomainException('Cannot check in a cancelled appointment.');
+                if (in_array($appointment->status, ['cancelled', 'completed', 'no_show', 'seated'], true)) {
+                    throw new DomainException("Cannot check in an appointment with status '{$appointment->status}'.");
                 }
 
                 $scheduledDentistUserId = (int) $appointment->dentist_user_id;
@@ -167,7 +167,7 @@ class CheckInQueueTicketAction
             if ($dentistUserId) {
                 $tenant = Tenant::withoutGlobalScopes()->find($tenantId);
                 $branch = Branch::withoutGlobalScopes()->find($branchId);
-                $effectiveMode = ($branch?->operations_mode && $branch->operations_mode !== 'inherited') ? $branch->operations_mode : ($tenant?->operations_mode ?? 'solo_practice');
+                $effectiveMode = ($branch?->operations_mode && $branch->operations_mode !== 'inherited') ? $branch->operations_mode : ($tenant?->operations_mode ?? 'team_based');
                 $isSoloPractice = ($effectiveMode === 'solo_practice');
 
                 $dentistProfile = DentistProfile::withoutGlobalScopes()
@@ -234,6 +234,27 @@ class CheckInQueueTicketAction
                         dentistUserId: $activeTicket->dentist_user_id,
                         queueTicketId: $activeTicket->id
                     );
+                }
+
+                if ($appointment && $appointment->status !== 'checked_in') {
+                    $oldStatus = $appointment->status;
+                    $appointment->update([
+                        'status' => 'checked_in',
+                        'revision' => $appointment->revision + 1,
+                    ]);
+
+                    AppointmentStatusHistory::create([
+                        'tenant_id' => $tenantId,
+                        'branch_id' => $branchId,
+                        'appointment_id' => $appointment->id,
+                        'from_status' => $oldStatus,
+                        'to_status' => 'checked_in',
+                        'actor_user_id' => $actor->id,
+                        'revision' => $appointment->revision,
+                        'reason_code' => 'PATIENT_ARRIVED',
+                        'notes' => 'Patient checked in at front desk; linked to existing queue ticket '.$activeTicket->queue_code,
+                        'created_at' => now(),
+                    ]);
                 }
 
                 return [

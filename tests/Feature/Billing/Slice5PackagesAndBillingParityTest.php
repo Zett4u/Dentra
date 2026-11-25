@@ -992,5 +992,112 @@ class Slice5PackagesAndBillingParityTest extends TestCase
         ]);
         $reVoidRes->assertStatus(422);
     }
+
+    public function test_p3_package_payment_enforces_idempotency_key_and_archived_patient_cannot_enroll(): void
+    {
+        $pkg = ClinicPackage::create([
+            'tenant_id' => $this->tenantA->id,
+            'package_name' => 'Braces Ortho P3',
+            'contract_amount' => 15000.00,
+            'status' => 'ACTIVE',
+        ]);
+
+        $patientPkg = PatientPackage::create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA->id,
+            'patient_id' => $this->patientA->id,
+            'package_id' => $pkg->id,
+            'contract_amount' => 15000.00,
+            'total_payable' => 15000.00,
+            'discount_amount' => 0.00,
+            'remaining_balance' => 15000.00,
+            'amount_paid' => 0.00,
+            'status' => 'ACTIVE',
+            'enrolled_at' => now(),
+            'enrolled_by_user_id' => $this->staffA->id,
+        ]);
+
+        $this->actingAs($this->staffA)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->withHeader('X-Branch-Id', (string) $this->branchA->id)
+            ->postJson("/app/patients/packages/{$patientPkg->id}/payments", [
+                'amount' => 3000.00,
+                'remarks' => 'First installment',
+                'payment_method' => 'cash',
+                'idempotency_key' => 'p3-pkg-idem-1',
+            ])
+            ->assertStatus(201);
+
+        // Retrying with different amount under same idempotency key is rejected (even with whitespace padding)
+        $this->actingAs($this->staffA)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->withHeader('X-Branch-Id', (string) $this->branchA->id)
+            ->postJson("/app/patients/packages/{$patientPkg->id}/payments", [
+                'amount' => 2000.00,
+                'remarks' => 'Duplicate retry',
+                'payment_method' => 'cash',
+                'idempotency_key' => ' p3-pkg-idem-1 ',
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['idempotency_key']);
+
+        // Voiding a visit-linked package-only invoice must NOT reset clinical VisitTreatmentLedger paid_amount
+        $visit = PatientVisit::create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA->id,
+            'patient_id' => $this->patientA->id,
+            'doctor_id' => $this->doctorA->id,
+            'treating_doctor_id' => $this->doctorA->id,
+            'status' => 'completed',
+            'total_billed' => 1200.00,
+            'total_paid' => 1200.00,
+            'balance_due' => 0.00,
+            'started_at' => now(),
+            'completed_at' => now(),
+        ]);
+        $ledgerRow = \App\Models\VisitTreatmentLedger::create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA->id,
+            'visit_id' => $visit->id,
+            'patient_id' => $this->patientA->id,
+            'doctor_id' => $this->doctorA->id,
+            'ledger_date' => now()->toDateString(),
+            'finding' => 'Cleaning',
+            'fee' => 1200.00,
+            'discount_amount' => 0.00,
+            'paid_amount' => 1200.00,
+            'status' => 'completed',
+            'is_deleted' => false,
+        ]);
+        $visitLinkedPkgRes = $this->actingAs($this->staffA)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->withHeader('X-Branch-Id', (string) $this->branchA->id)
+            ->postJson("/app/patients/packages/{$patientPkg->id}/payments", [
+                'amount' => 1500.00,
+                'remarks' => 'Installment during visit',
+                'payment_method' => 'cash',
+                'visit_id' => $visit->id,
+                'idempotency_key' => 'p3-pkg-idem-visit-1',
+            ])
+            ->assertStatus(201);
+        $pkgInvId = $visitLinkedPkgRes->json('payment.invoice_id');
+        $this->actingAs($this->adminA)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->withHeader('X-Branch-Id', (string) $this->branchA->id)
+            ->postJson("/app/billing/invoices/{$pkgInvId}/void", ['reason' => 'Package refund only'])
+            ->assertOk();
+        $this->assertEquals(1200.00, (float) $ledgerRow->fresh()->paid_amount);
+        $this->assertEquals(1200.00, (float) $visit->fresh()->total_paid);
+
+        // Archived patient cannot enroll in a package
+        $this->patientA->update(['status' => 'archived']);
+        $this->actingAs($this->staffA)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->withHeader('X-Branch-Id', (string) $this->branchA->id)
+            ->postJson("/app/patients/{$this->patientA->id}/packages/enroll", [
+                'package_id' => $pkg->id,
+            ])
+            ->assertStatus(422);
+    }
 }
 

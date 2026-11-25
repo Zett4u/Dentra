@@ -35,7 +35,7 @@ class AssignAlternateDentistAction
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            if (in_array($ticket->status, ['done', 'cancelled'], true)) {
+            if (in_array($ticket->status, ['current', 'done', 'cancelled'], true)) {
                 throw new DomainException("Cannot reassign a {$ticket->status} queue ticket.");
             }
 
@@ -44,7 +44,7 @@ class AssignAlternateDentistAction
             if ($newDentistUserId) {
                 $tenant = Tenant::withoutGlobalScopes()->find($ticket->tenant_id);
                 $branch = Branch::withoutGlobalScopes()->find($ticket->branch_id);
-                $effectiveMode = ($branch?->operations_mode && $branch->operations_mode !== 'inherited') ? $branch->operations_mode : ($tenant?->operations_mode ?? 'solo_practice');
+                $effectiveMode = ($branch?->operations_mode && $branch->operations_mode !== 'inherited') ? $branch->operations_mode : ($tenant?->operations_mode ?? 'team_based');
                 $isSoloPractice = ($effectiveMode === 'solo_practice');
 
                 // Validate new dentist profile
@@ -77,15 +77,21 @@ class AssignAlternateDentistAction
                     }
                 }
 
-                // Validate branch authorization
-                $branchMember = BranchMembership::where('tenant_id', $ticket->tenant_id)
-                    ->where('branch_id', $ticket->branch_id)
-                    ->where('user_id', $newDentistUserId)
-                    ->where('status', 'active')
+                // Validate branch authorization when tenant tracks branches
+                $tenantTracksBranches = BranchMembership::withoutGlobalScopes()
+                    ->where('tenant_id', $ticket->tenant_id)
                     ->exists();
 
-                if (! $branchMember) {
-                    throw new DomainException('Selected alternate dentist is not authorized for this branch.');
+                if ($tenantTracksBranches) {
+                    $branchMember = BranchMembership::where('tenant_id', $ticket->tenant_id)
+                        ->where('branch_id', $ticket->branch_id)
+                        ->where('user_id', $newDentistUserId)
+                        ->where('status', 'active')
+                        ->exists();
+
+                    if (! $branchMember) {
+                        throw new DomainException('Selected alternate dentist is not authorized for this branch.');
+                    }
                 }
 
                 if (($profile->queue_status ?? 'available') === 'rest_day') {

@@ -2,6 +2,9 @@
 
 namespace App\Domains\Billing\Services;
 
+use App\Models\Tenant;
+use App\Support\ClinicTimezone;
+use App\Context\BranchContext;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
@@ -12,7 +15,7 @@ class TenantSequenceService
      * Format: {PREFIX}-{YYYYMMDD}-{0001}
      * BIR / Auditing Requirement: Non-colliding, tenant-scoped, deterministic sequencing.
      */
-    public function nextNumber(int $tenantId, string $type = 'invoice'): string
+    public function nextNumber(int $tenantId, string $type = 'invoice', ?string $timezone = null): string
     {
         $prefix = match ($type) {
             'invoice' => 'INV',
@@ -20,7 +23,10 @@ class TenantSequenceService
             default => strtoupper(substr($type, 0, 3)),
         };
 
-        $dateKey = CarbonImmutable::now('Asia/Manila')->format('Ymd');
+        $resolvedTz = ($timezone && ClinicTimezone::isValid($timezone))
+            ? $timezone
+            : ClinicTimezone::resolve(BranchContext::current()?->getBranch(), $tenantId);
+        $dateKey = CarbonImmutable::now($resolvedTz)->format('Ymd');
 
         return DB::transaction(function () use ($tenantId, $type, $dateKey, $prefix) {
             // Atomically seed the daily counter row before locking to eliminate first-of-day PK races.

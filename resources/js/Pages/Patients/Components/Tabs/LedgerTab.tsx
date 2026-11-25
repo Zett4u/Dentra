@@ -1,7 +1,10 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
+import axios from 'axios';
+import { usePage } from '@inertiajs/react';
 import { TreatmentLedger, type TreatmentLedgerRow, type TreatmentLedgerHandle } from '@/Components/Clinical/TreatmentLedger';
 import { NotesAndDocsPanel, type NotesAndDocsHandle } from '@/Components/Clinical/NotesAndDocsPanel';
-import type { PatientProfileRecord } from '@/types/inertia';
+import { extractAxiosError } from '@/lib/httpErrors';
+import type { PatientProfileRecord, SharedInertiaProps } from '@/types/inertia';
 
 export interface LedgerTabProps {
     patient: PatientProfileRecord & {
@@ -22,6 +25,28 @@ export const LedgerTab: React.FC<LedgerTabProps> = ({
     notesDocsRef,
     onOpenHistory,
 }) => {
+    const page = usePage<SharedInertiaProps>();
+    const authUser = page.props.auth?.user;
+    const [activityDate, setActivityDate] = useState<string>(() => new Date().toLocaleDateString('en-CA'));
+    const [isStartingActivity, setIsStartingActivity] = useState(false);
+    const [activityError, setActivityError] = useState<string | null>(null);
+
+    const handleStartStandaloneActivity = async () => {
+        if (isReadOnly || isStartingActivity) return;
+        setIsStartingActivity(true);
+        setActivityError(null);
+        try {
+            await axios.post(`/app/patients/${patient.id}/clinical-activities`, {
+                activity_date: activityDate,
+                chief_complaint: 'Standalone clinical activity',
+            });
+            onRefreshPatient?.();
+        } catch (err: unknown) {
+            setActivityError(extractAxiosError(err, 'Unable to start standalone clinical activity.'));
+        } finally {
+            setIsStartingActivity(false);
+        }
+    };
     // Prepare canonical ledger rows
     const allRows: TreatmentLedgerRow[] = useMemo(() => {
         if (patient.raw_ledger_rows && patient.raw_ledger_rows.length > 0) {
@@ -41,7 +66,7 @@ export const LedgerTab: React.FC<LedgerTabProps> = ({
                 paid_amount: ic.paid_amount,
                 balance: ic.balance,
                 doctor_name: ic.doctor_name,
-                status: ic.balance <= 0.001 ? 'completed' : ic.paid_amount > 0 ? 'partial' : 'pending',
+                status: ic.status || (ic.balance <= 0.001 ? 'completed' : ic.paid_amount > 0 ? 'partial' : 'pending'),
                 source: 'v2_cloud',
             }));
         }
@@ -86,28 +111,63 @@ export const LedgerTab: React.FC<LedgerTabProps> = ({
                 </div>
             )}
 
+            {/* Standalone Clinical Activity Launcher (no appointment or queue ticket required) */}
+            {!patient.active_visit_id && !isReadOnly && (
+                <div className="p-4 rounded-2xl bg-cyan-50/70 border border-cyan-200 flex flex-wrap items-center justify-between gap-3" data-testid="pr-standalone-activity-banner">
+                    <div className="text-xs text-cyan-950">
+                        <div className="font-bold">No active appointment or queue encounter</div>
+                        <div className="text-[11px] text-cyan-800">
+                            Start a dated standalone clinical activity to add treatment ledger entries without creating an appointment or queue ticket, or add standalone notes &amp; files below.
+                        </div>
+                        {activityError && (
+                            <div className="mt-1 text-rose-700 font-semibold">{activityError}</div>
+                        )}
+                    </div>
+                    <div className="flex items-center gap-2">
+                        <input
+                            type="date"
+                            aria-label="Standalone activity date"
+                            value={activityDate}
+                            onChange={(e) => setActivityDate(e.target.value)}
+                            data-testid="pr-standalone-activity-date"
+                            className="rounded-xl border border-cyan-300 bg-white px-2.5 py-1.5 text-xs text-slate-800"
+                        />
+                        <button
+                            type="button"
+                            disabled={isStartingActivity}
+                            onClick={handleStartStandaloneActivity}
+                            data-testid="btn-pr-start-standalone-activity"
+                            className="px-3.5 py-2 rounded-xl bg-[#122a50] hover:bg-[#1e3a8a] text-white font-bold text-xs shadow-xs disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                        >
+                            {isStartingActivity ? 'Starting...' : '+ New Standalone Activity'}
+                        </button>
+                    </div>
+                </div>
+            )}
+
             {/* Shared Canonical Treatment Ledger & Digital Index Card (DCC Source of Truth) */}
             <TreatmentLedger
                 ref={ledgerRef}
                 context="patient_record"
                 patientId={patient.id}
-                visitId={patient.latest_visit_id ?? 0}
+                visitId={patient.active_visit_id ?? 0}
                 patientName={patient.full_name_formatted}
                 patientReference={patient.chart_number}
-                isLocked={false}
+                isLocked={!patient.active_visit_id}
                 isReadOnly={isReadOnly}
-                initialRows={allRows}
+                initialRows={patient.active_visit_id ? allRows.filter((r) => r.visit_id === patient.active_visit_id) : []}
+                initialPatientHistory={allRows}
                 initialVisitTotals={totals}
+                initialEditLogs={patient.ledger_edit_logs ?? patient.edit_logs ?? []}
                 viewMode="index_card"
                 activePackage={patient.active_package}
                 currentDoctor={
-                    patient.assigned_doctor
-                        ? { id: patient.assigned_doctor.id, name: patient.assigned_doctor.name }
-                        : { id: 0, name: 'Clinic Dentist' }
+                    authUser
+                        ? { id: authUser.id, name: authUser.name }
+                        : patient.assigned_doctor
+                            ? { id: patient.assigned_doctor.id, name: patient.assigned_doctor.name }
+                            : { id: 0, name: 'Clinic Dentist' }
                 }
-                onLedgerUpdated={() => {
-                    onRefreshPatient?.();
-                }}
             />
 
             {/* Photos & Clinical Attachments + Clinical SOAP & Consultation Notes */}
@@ -117,7 +177,7 @@ export const LedgerTab: React.FC<LedgerTabProps> = ({
                     context="patient_record"
                     patientId={patient.id}
                     patientName={patient.full_name_formatted}
-                    visitId={patient.latest_visit_id ?? null}
+                    visitId={patient.active_visit_id ?? null}
                     initialNotes={patient.latest_clinical_note}
                     initialAttachments={
                         patient.documents?.map((d) => ({
