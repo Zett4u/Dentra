@@ -41,6 +41,8 @@ class ExternalIdentityService
                 throw new \DomainException('PATIENT_PORTAL_SEPARATED_FROM_STAFF_SSO');
             }
 
+            $identity->user->markAsCentralManaged();
+
             return [
                 'user' => $identity->user,
                 'is_new' => false,
@@ -70,8 +72,9 @@ class ExternalIdentityService
                 'last_name' => $lastName,
                 'role' => 'staff',
                 'status' => 'active',
-                'password' => Hash::make(Str::random(40)),
+                'password' => null,
             ]);
+            $user->auth_origin = User::AUTH_ORIGIN_CENTRAL_SSO;
             $user->setEmailAddress($email);
             $user->save();
 
@@ -93,8 +96,10 @@ class ExternalIdentityService
                     context: [
                         'issuer' => 'xoftware_x',
                         'subject' => $sub,
+                        'subject_user_id' => (int) $user->id,
                         'email_masked' => TransactionalEmailService::maskEmail($email),
-                    ]
+                    ],
+                    subjectUserId: (int) $user->id
                 );
             } catch (\Throwable) {
                 // Non-blocking fallback

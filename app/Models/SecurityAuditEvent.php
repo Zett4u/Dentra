@@ -14,6 +14,7 @@ class SecurityAuditEvent extends Model
         'branch_id',
         'actor_type',
         'actor_id',
+        'subject_user_id',
         'action',
         'resource_type',
         'resource_id',
@@ -31,6 +32,11 @@ class SecurityAuditEvent extends Model
     public function actor(): BelongsTo
     {
         return $this->belongsTo(User::class, 'actor_id');
+    }
+
+    public function subjectUser(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'subject_user_id');
     }
 }
 

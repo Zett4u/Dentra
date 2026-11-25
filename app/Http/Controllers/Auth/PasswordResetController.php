@@ -59,6 +59,43 @@ class PasswordResetController extends Controller
             ]);
         }
 
+        // LOW-02 + Central Identity Integrity: Revalidate hybrid-auth eligibility at token redemption
+        // so previously issued tokens cannot reactivate suspended/inactive accounts or grant local passwords
+        // to Central-managed accounts (including accounts with missing/deleted ExternalIdentity links).
+        $hasEligibleWorkforceMembership = $user->tenantMemberships()
+            ->where('status', 'active')
+            ->whereNull('revoked_at')
+            ->whereIn('role', ['admin', 'branch_admin', 'doctor', 'staff'])
+            ->whereHas('tenant', fn ($q) => $q->whereNotIn('status', ['closed']))
+            ->exists();
+
+        if (
+            $user->hasCentralManagedIdentity()
+            || ($user->status ?? 'active') !== 'active'
+            || ! $hasEligibleWorkforceMembership
+        ) {
+            Password::broker()->deleteToken($user);
+
+            app(SecurityAuditService::class)->logSecurityEvent(
+                actorType: 'user',
+                actorId: (int) $user->id,
+                action: 'auth.password_reset.rejected',
+                tenantId: null,
+                resourceType: 'user',
+                resourceId: (string) $user->id,
+                context: [
+                    'central_managed' => $user->hasCentralManagedIdentity(),
+                    'role' => $user->role,
+                    'user_status' => $user->status,
+                    'ip' => $request->ip(),
+                ]
+            );
+
+            return back()->withErrors([
+                'email' => 'This password reset token is invalid or has expired. Please request a new link.',
+            ]);
+        }
+
         // Update password and invalidate previous tokens/sessions
         $user->forceFill([
             'password' => Hash::make($newPassword),

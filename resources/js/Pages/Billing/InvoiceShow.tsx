@@ -53,10 +53,13 @@ export interface InvoiceData {
     clinic_tin?: string | null;
     tax_status?: 'vat' | 'non_vat' | string | null;
     subtotal: number;
-    discount_amount?: number;
+    discount_amount?: number | null;
     tax: number;
+    tax_amount?: number | null;
     total: number;
+    total_amount?: number | null;
     total_paid: number;
+    amount_paid?: number | null;
     balance_due: number;
     payment_status: 'paid' | 'unpaid' | 'partial' | 'partially_paid' | string;
     invoice_status: string;
@@ -65,6 +68,53 @@ export interface InvoiceData {
     notes?: string | null;
     items: InvoiceItem[];
     payments: InvoicePayment[];
+}
+
+export interface ResolvedInvoiceFinancials {
+    subtotal: number;
+    discountAmount: number;
+    tax: number;
+    total: number;
+    totalPaid: number;
+    balanceDue: number;
+}
+
+function toFiniteNumber(value: unknown): number | null {
+    if (value === null || value === undefined || value === '') {
+        return null;
+    }
+
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+}
+
+/**
+ * Normalize invoice financial totals across canonical backend serializer fields
+ * (`total`, `total_amount`, `total_paid`, `amount_paid`, `balance_due`, `tax`, `tax_amount`)
+ * without overriding backend-authoritative values when explicitly supplied.
+ */
+export function resolveInvoiceFinancials(invoice: Partial<InvoiceData> | null | undefined): ResolvedInvoiceFinancials {
+    const subtotal = toFiniteNumber(invoice?.subtotal) ?? 0;
+    const tax = toFiniteNumber(invoice?.tax_amount) ?? toFiniteNumber(invoice?.tax) ?? 0;
+    const total = toFiniteNumber(invoice?.total_amount) ?? toFiniteNumber(invoice?.total) ?? 0;
+    const totalPaid = toFiniteNumber(invoice?.amount_paid) ?? toFiniteNumber(invoice?.total_paid) ?? 0;
+    const explicitBalance = toFiniteNumber(invoice?.balance_due);
+    const balanceDue = explicitBalance !== null ? explicitBalance : Math.max(0, total - totalPaid);
+
+    const explicitDiscount = toFiniteNumber(invoice?.discount_amount);
+    const itemDiscounts = Array.isArray(invoice?.items)
+        ? invoice.items.reduce((sum, item) => sum + (toFiniteNumber(item?.discount_amount) ?? 0), 0)
+        : 0;
+    const discountAmount = explicitDiscount !== null && explicitDiscount > 0 ? explicitDiscount : itemDiscounts;
+
+    return {
+        subtotal,
+        discountAmount,
+        tax,
+        total,
+        totalPaid,
+        balanceDue,
+    };
 }
 
 interface InvoiceShowProps {
@@ -107,7 +157,7 @@ export default function InvoiceShow({
     const [voidActionType, setVoidActionType] = useState<'void' | 'refund'>('void');
     const [isVoiding, setIsVoiding] = useState(false);
 
-    const [amount, setAmount] = useState<string>(String(initialInvoice.balance_due || 0));
+    const [amount, setAmount] = useState<string>(() => String(resolveInvoiceFinancials(initialInvoice).balanceDue));
     const [paymentMethod, setPaymentMethod] = useState<'cash' | 'card' | 'gcash' | 'bank_transfer' | 'other'>('cash');
     const [referenceNumber, setReferenceNumber] = useState('');
     const [notes, setNotes] = useState('');
@@ -120,9 +170,14 @@ export default function InvoiceShow({
     const resolvedUser = auth?.user ?? sharedProps.auth?.user ?? null;
 
     const isVoided = ['void', 'voided'].includes((invoice.invoice_status || '').toLowerCase());
-    const safeTotal = Number(invoice.total_amount ?? invoice.total ?? 0);
-    const safePaid = Number(invoice.amount_paid ?? invoice.total_paid ?? 0);
-    const safeBalance = Number(invoice.balance_due ?? 0);
+    const {
+        subtotal: safeSubtotal,
+        discountAmount: totalDiscounts,
+        tax: safeTax,
+        total: safeTotal,
+        totalPaid: safePaid,
+        balanceDue: safeBalance,
+    } = resolveInvoiceFinancials(invoice);
     const isFullyPaid =
         !isVoided &&
         safeTotal > 0 &&
@@ -134,11 +189,7 @@ export default function InvoiceShow({
         !isFullyPaid &&
         safePaid > 0 &&
         (invoice.payment_status === 'partial' || invoice.payment_status === 'partially_paid' || safePaid < safeTotal);
-    const totalDiscounts =
-        typeof invoice.discount_amount === 'number' && invoice.discount_amount > 0
-            ? invoice.discount_amount
-            : invoice.items.reduce((sum, item) => sum + (Number(item.discount_amount) || 0), 0);
-    const isVatable = (invoice.tax_status || '').toLowerCase() === 'vat' || Number(invoice.tax) > 0;
+    const isVatable = (invoice.tax_status || '').toLowerCase() === 'vat' || safeTax > 0;
 
     useEffect(() => {
         if (!isPaymentModalOpen && !isVoidModalOpen) return;
@@ -170,7 +221,7 @@ export default function InvoiceShow({
 
             if (res.data?.success) {
                 setInvoice(res.data.invoice);
-                setAmount(String(res.data.invoice?.balance_due ?? 0));
+                setAmount(String(resolveInvoiceFinancials(res.data.invoice).balanceDue));
                 setActionMessage(res.data.message || 'Payment recorded successfully.');
                 setIsPaymentModalOpen(false);
                 setReferenceNumber('');
@@ -256,7 +307,7 @@ export default function InvoiceShow({
                                     type="button"
                                     data-testid="open-payment-modal-btn"
                                     onClick={() => {
-                                        setAmount(String(invoice.balance_due));
+                                        setAmount(String(safeBalance));
                                         setIsPaymentModalOpen(true);
                                     }}
                                     className="inline-flex items-center justify-center gap-1.5 px-4 py-2 min-h-[44px] md:min-h-9 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-xs transition cursor-pointer"
@@ -292,7 +343,7 @@ export default function InvoiceShow({
                                     type="button"
                                     data-testid="btn-void-invoice"
                                     onClick={() => {
-                                        setVoidActionType(invoice.total_paid > 0 ? 'refund' : 'void');
+                                        setVoidActionType(safePaid > 0 ? 'refund' : 'void');
                                         setVoidReason('');
                                         setIsVoidModalOpen(true);
                                     }}
@@ -337,12 +388,12 @@ export default function InvoiceShow({
                     seniorPwdId={invoice.senior_pwd_id}
                     doctorName={invoice.doctor_name}
                     cashierName={resolvedUser?.name}
-                    subtotal={invoice.subtotal}
+                    subtotal={safeSubtotal}
                     discountAmount={totalDiscounts}
-                    taxAmount={invoice.tax}
-                    total={invoice.total}
-                    totalPaid={invoice.total_paid}
-                    balanceDue={invoice.balance_due}
+                    taxAmount={safeTax}
+                    total={safeTotal}
+                    totalPaid={safePaid}
+                    balanceDue={safeBalance}
                     notes={invoice.notes}
                     items={invoice.items}
                     payments={invoice.payments}
@@ -366,14 +417,14 @@ export default function InvoiceShow({
                     <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs">
                         <span className="text-xs uppercase font-bold text-slate-400 block tracking-wider">Total Billed</span>
                         <span data-testid="invoice-total" className="text-2xl font-black font-sans tabular-nums tracking-tight text-slate-900 mt-1 block">
-                            {formatPeso(invoice.total)}
+                            {formatPeso(safeTotal)}
                         </span>
                     </div>
 
                     <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs">
                         <span className="text-xs uppercase font-bold text-slate-400 block tracking-wider">Total Paid</span>
                         <span data-testid="invoice-total-paid" className="text-2xl font-black font-sans tabular-nums tracking-tight text-emerald-600 mt-1 block">
-                            {formatPeso(invoice.total_paid)}
+                            {formatPeso(safePaid)}
                         </span>
                     </div>
 
@@ -385,7 +436,7 @@ export default function InvoiceShow({
                                 isVoided || isFullyPaid ? 'text-slate-400' : 'text-rose-600'
                             }`}
                         >
-                            {formatPeso(invoice.balance_due)}
+                            {formatPeso(safeBalance)}
                         </span>
                     </div>
                 </div>
@@ -402,12 +453,12 @@ export default function InvoiceShow({
                                 {isVatable ? 'VATable Sales' : 'VAT-Exempt Sales'}
                             </span>
                             <span className="font-sans tabular-nums font-bold text-slate-900">
-                                {formatPeso(isVatable ? Math.max(0, invoice.total - invoice.tax) : invoice.total)}
+                                {formatPeso(isVatable ? Math.max(0, safeTotal - safeTax) : safeTotal)}
                             </span>
                         </div>
                         <div>
                             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">12% VAT</span>
-                            <span className="font-sans tabular-nums font-semibold text-slate-700">{formatPeso(invoice.tax)}</span>
+                            <span className="font-sans tabular-nums font-semibold text-slate-700">{formatPeso(safeTax)}</span>
                         </div>
                         <div>
                             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Discounts</span>
@@ -638,7 +689,7 @@ export default function InvoiceShow({
                                     type="number"
                                     step="0.01"
                                     min="0.01"
-                                    max={invoice.balance_due}
+                                    max={safeBalance}
                                     value={amount}
                                     onChange={(e) => setAmount(e.target.value)}
                                     data-testid="payment-amount-input"
@@ -646,7 +697,7 @@ export default function InvoiceShow({
                                     required
                                 />
                                 <span className="text-[11px] text-slate-400 mt-1 block">
-                                    Outstanding balance: {formatPeso(invoice.balance_due)}
+                                    Outstanding balance: {formatPeso(safeBalance)}
                                 </span>
                             </div>
 
@@ -730,7 +781,7 @@ export default function InvoiceShow({
 
                         <form onSubmit={handleVoidInvoice} className="space-y-4 text-xs">
                             <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 text-xs">
-                                <strong>Warning:</strong> Voiding an official invoice is an irreversible governance action. {invoice.total_paid > 0 && 'Any recorded payments will be flagged for refund.'}
+                                <strong>Warning:</strong> Voiding an official invoice is an irreversible governance action. {safePaid > 0 && 'Any recorded payments will be flagged for refund.'}
                             </div>
 
                             <div>

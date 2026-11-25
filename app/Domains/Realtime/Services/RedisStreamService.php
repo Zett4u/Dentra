@@ -4,6 +4,7 @@ namespace App\Domains\Realtime\Services;
 
 use App\Domains\Realtime\Contracts\RedisStreamServiceInterface;
 use App\Models\SseEvent;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Redis;
 use Throwable;
@@ -12,6 +13,22 @@ class RedisStreamService implements RedisStreamServiceInterface
 {
     public const STREAM_MAXLEN = 1000;
     public const STREAM_TTL_SECONDS = 300;
+    public const FALLBACK_LOG_COOLDOWN_SECONDS = 300;
+
+    /**
+     * In-process timestamp tracker for fallback log throttling when file cache is unavailable.
+     *
+     * @var array<string, int>
+     */
+    private static array $fallbackLoggedAt = [];
+
+    /**
+     * Reset in-process fallback log throttle state (for automated tests).
+     */
+    public static function resetFallbackLogThrottle(): void
+    {
+        self::$fallbackLoggedAt = [];
+    }
 
     /**
      * Publish an event to the tenant's Redis stream with MAXLEN and TTL (EXPIRE).
@@ -52,10 +69,12 @@ class RedisStreamService implements RedisStreamServiceInterface
 
             return is_string($redisMessageId) ? $redisMessageId : (string) $event->id;
         } catch (Throwable $e) {
-            Log::warning("Redis stream publish failed for tenant {$tenantId}: " . $e->getMessage(), [
-                'event_id' => $event->id,
-                'error' => $e->getMessage(),
-            ]);
+            if ($this->shouldLogFallback('publish', $tenantId, $e->getMessage())) {
+                Log::warning("Redis stream publish failed for tenant {$tenantId}: ".$e->getMessage(), [
+                    'event_id' => $event->id,
+                    'error' => $e->getMessage(),
+                ]);
+            }
 
             return null;
         }
@@ -113,9 +132,39 @@ class RedisStreamService implements RedisStreamServiceInterface
 
             return array_slice($matchedEvents, 0, $limit);
         } catch (Throwable $e) {
-            Log::info("Redis stream read fallback to MySQL for tenant {$tenantId}: " . $e->getMessage());
+            if ($this->shouldLogFallback('read', $tenantId, $e->getMessage())) {
+                Log::info("Redis stream read fallback to MySQL for tenant {$tenantId}: ".$e->getMessage());
+            }
+
             return null;
         }
+    }
+
+    /**
+     * Rate-limit repeated identical fallback logs (e.g. missing phpredis or transient outage)
+     * across both long-lived workers and short-lived PHP-FPM/CLI requests without hiding genuine errors.
+     */
+    private function shouldLogFallback(string $operation, int $tenantId, string $errorMessage): bool
+    {
+        $key = 'redis_stream_fallback_log:'.sha1("{$operation}:{$tenantId}:{$errorMessage}");
+        $now = time();
+
+        if (isset(self::$fallbackLoggedAt[$key]) && ($now - self::$fallbackLoggedAt[$key]) < self::FALLBACK_LOG_COOLDOWN_SECONDS) {
+            return false;
+        }
+
+        self::$fallbackLoggedAt[$key] = $now;
+
+        try {
+            $store = config('cache.stores.file') ? Cache::store('file') : Cache::store();
+            if (! $store->add($key, $now, self::FALLBACK_LOG_COOLDOWN_SECONDS)) {
+                return false;
+            }
+        } catch (Throwable) {
+            // Fall back cleanly to in-process cooldown if file cache is unavailable
+        }
+
+        return true;
     }
 
     public function getStreamKey(int $tenantId): string

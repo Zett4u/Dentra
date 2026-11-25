@@ -1751,45 +1751,103 @@ class FrontendFoundationController extends Controller
         $rawToken = trim($validated['token']);
         $tokenHash = hash('sha256', $rawToken);
 
-        $invitation = WorkforceInvitation::with(['tenant'])
-            ->where('token_hash', $tokenHash)
-            ->first();
+        $outcome = DB::transaction(function () use ($tokenHash, $validated) {
+            $invitation = WorkforceInvitation::with(['tenant'])
+                ->where('token_hash', $tokenHash)
+                ->lockForUpdate()
+                ->first();
 
-        if (! $invitation) {
-            return redirect()->route('login', ['error' => 'INVITATION_NOT_FOUND'])
-                ->with('error_description', 'Invalid or expired invitation token.');
-        }
+            if (! $invitation) {
+                return [
+                    'error' => 'INVITATION_NOT_FOUND',
+                    'error_description' => 'Invalid or expired invitation token.',
+                ];
+            }
 
-        if ($invitation->status === 'revoked') {
-            return redirect()->route('login', ['error' => 'INVITATION_REVOKED'])
-                ->with('error_description', 'This workforce invitation has been revoked by the clinic administrator.');
-        }
+            if ($invitation->status === 'revoked') {
+                return [
+                    'error' => 'INVITATION_REVOKED',
+                    'error_description' => 'This workforce invitation has been revoked by the clinic administrator.',
+                ];
+            }
 
-        if ($invitation->status === 'accepted') {
-            return redirect()->route('login', ['error' => 'INVITATION_ACCEPTED'])
-                ->with('error_description', 'This invitation has already been accepted. Please sign in below.');
-        }
+            if ($invitation->status === 'accepted') {
+                return [
+                    'error' => 'INVITATION_ACCEPTED',
+                    'error_description' => 'This invitation has already been accepted. Please sign in below.',
+                ];
+            }
 
-        if ($invitation->isExpired()) {
-            $invitation->update(['status' => 'expired']);
+            if ($invitation->status === 'expired' || $invitation->isExpired()) {
+                if ($invitation->status !== 'expired') {
+                    $invitation->update(['status' => 'expired']);
+                }
 
-            return redirect()->route('login', ['error' => 'INVITATION_EXPIRED'])
-                ->with('error_description', 'This workforce invitation has expired. Please request a new invitation.');
-        }
+                return [
+                    'error' => 'INVITATION_EXPIRED',
+                    'error_description' => 'This workforce invitation has expired. Please request a new invitation.',
+                ];
+            }
 
-        if (! $invitation->tenant || in_array((string) $invitation->tenant->status, ['closed', 'suspended'], true)) {
-            return redirect()->route('login', ['error' => 'UNAUTHORIZED_TENANT'])
-                ->with('error_description', 'The clinic organization is no longer active.');
-        }
+            if ($invitation->status !== 'pending') {
+                return [
+                    'error' => 'INVITATION_UNAVAILABLE',
+                    'error_description' => 'This workforce invitation is no longer available.',
+                ];
+            }
 
-        $tenantId = (int) $invitation->tenant_id;
-        $invitedEmail = WorkforceInvitation::normalizeEmail((string) $invitation->email);
-        $emailHmac = WorkforceInvitation::computeEmailHmac($invitedEmail);
+            if (! $invitation->tenant || in_array((string) $invitation->tenant->status, ['closed', 'suspended'], true)) {
+                return [
+                    'error' => 'UNAUTHORIZED_TENANT',
+                    'error_description' => 'The clinic organization is no longer active.',
+                ];
+            }
 
-        [$user, $primaryBranch] = DB::transaction(function () use ($invitation, $tenantId, $invitedEmail, $emailHmac, $validated) {
+            if (! in_array((string) $invitation->role, ['admin', 'branch_admin', 'doctor', 'staff'], true)) {
+                return [
+                    'error' => 'UNAUTHORIZED_ROLE',
+                    'error_description' => 'This invitation role is not eligible for local credential activation.',
+                ];
+            }
+
+            $tenantId = (int) $invitation->tenant_id;
+            $invitedEmail = WorkforceInvitation::normalizeEmail((string) $invitation->email);
+            $emailHmac = WorkforceInvitation::computeEmailHmac($invitedEmail);
+
             $user = User::withoutGlobalScopes()->where('email_lookup_hmac', $emailHmac)->lockForUpdate()->first();
 
-            if (! $user) {
+            if ($user) {
+                if ($user->hasCentralManagedIdentity()) {
+                    return [
+                        'error' => 'CENTRAL_SSO_REQUIRED',
+                        'error_description' => 'This account authenticates through Xoftware X Single Sign-On. Sign in via SSO to accept your clinic invitation.',
+                    ];
+                }
+
+                if (($user->status ?? 'active') !== 'active') {
+                    return [
+                        'error' => 'USER_ACCOUNT_INACTIVE',
+                        'error_description' => 'Your account is currently inactive. Please contact your clinic administrator.',
+                    ];
+                }
+
+                $existingMem = TenantMembership::where('tenant_id', $tenantId)
+                    ->where('user_id', $user->id)
+                    ->lockForUpdate()
+                    ->first();
+                if ($existingMem && $existingMem->status === 'suspended') {
+                    return [
+                        'error' => 'MEMBERSHIP_SUSPENDED',
+                        'error_description' => 'Your membership in this clinic is suspended. Please contact your clinic administrator.',
+                    ];
+                }
+
+                $user->update([
+                    'first_name' => trim($validated['first_name']),
+                    'last_name' => trim($validated['last_name']),
+                    'password' => Hash::make($validated['password']),
+                ]);
+            } else {
                 $user = new User([
                     'first_name' => trim($validated['first_name']),
                     'last_name' => trim($validated['last_name']),
@@ -1797,15 +1855,11 @@ class FrontendFoundationController extends Controller
                     'status' => 'active',
                     'password' => Hash::make($validated['password']),
                 ]);
+                if (\Illuminate\Support\Facades\Schema::hasColumn('users', 'auth_origin')) {
+                    $user->auth_origin = User::AUTH_ORIGIN_INVITED_LOCAL;
+                }
                 $user->setEmailAddress($invitedEmail);
                 $user->save();
-            } else {
-                $user->update([
-                    'first_name' => trim($validated['first_name']),
-                    'last_name' => trim($validated['last_name']),
-                    'password' => Hash::make($validated['password']),
-                    'status' => 'active',
-                ]);
             }
 
             // Create/update TenantMembership
@@ -1866,8 +1920,23 @@ class FrontendFoundationController extends Controller
                 'accepted_by_user_id' => $user->id,
             ]);
 
-            return [$user, $primaryBranch];
+            return [
+                'user' => $user,
+                'primaryBranch' => $primaryBranch,
+                'tenantId' => $tenantId,
+                'invitation' => $invitation,
+            ];
         });
+
+        if (isset($outcome['error'])) {
+            return redirect()->route('login', ['error' => $outcome['error']])
+                ->with('error_description', $outcome['error_description']);
+        }
+
+        $user = $outcome['user'];
+        $primaryBranch = $outcome['primaryBranch'];
+        $tenantId = $outcome['tenantId'];
+        $invitation = $outcome['invitation'];
 
         $this->capabilityResolver->invalidateUser((int) $user->id);
 
@@ -2428,11 +2497,7 @@ class FrontendFoundationController extends Controller
 
         $targetUser = User::withoutGlobalScopes()->findOrFail($userId);
 
-        // Check if user is an OIDC-only account
-        $hasExternal = \Illuminate\Support\Facades\DB::table('external_identities')->where('user_id', $targetUser->id)->exists();
-        $hasLocalPassword = ! empty($targetUser->password);
-
-        if ($hasExternal && ! $hasLocalPassword) {
+        if ($targetUser->hasCentralManagedIdentity()) {
             return response()->json([
                 'success' => false,
                 'is_oidc_only' => true,

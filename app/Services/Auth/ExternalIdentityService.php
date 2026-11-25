@@ -6,8 +6,10 @@ use App\Exceptions\AccountLinkingRequiredException;
 use App\Exceptions\ExternalIdentityAlreadyLinkedException;
 use App\Models\ExternalIdentity;
 use App\Models\User;
+use App\Services\Audit\SecurityAuditService;
 use App\Services\Crypto\CryptoService;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
@@ -148,33 +150,90 @@ class ExternalIdentityService
                 );
             }
 
-            return ExternalIdentity::create([
+            $identity = ExternalIdentity::create([
                 'user_id' => $user->id,
                 'issuer' => $issuer,
                 'subject' => $subject,
                 'linked_at' => now(),
             ]);
+
+            $user->markAsCentralManaged();
+
+            $actingUser = Auth::user();
+            app(SecurityAuditService::class)->logSecurityEvent(
+                actorType: $actingUser ? 'user' : 'system',
+                actorId: $actingUser ? (int) $actingUser->id : null,
+                action: 'external_identity.linked',
+                tenantId: null,
+                resourceType: 'external_identity',
+                resourceId: (string) $identity->id,
+                context: [
+                    'issuer' => $issuer,
+                    'subject_user_id' => (int) $user->id,
+                ],
+                subjectUserId: (int) $user->id,
+                strict: true
+            );
+
+            return $identity;
         });
     }
 
     /**
-     * Explicitly unlink an external identity from an authenticated user account.
+     * Explicitly unlink an external identity from a user account while preserving
+     * permanent Central-managed identity-origin classification and atomic audit logging.
      *
      * @throws InvalidArgumentException If user is unpersisted or cannot unlink.
      */
-    public function unlinkAccount(User $user, string $issuer, string $subject): bool
+    public function unlinkAccount(User $user, string $issuer, string $subject, ?User $actor = null): bool
     {
         if (! $user->exists || ! $user->id) {
             throw new InvalidArgumentException('An authenticated user is required to unlink an external identity.');
         }
 
-        return DB::transaction(function () use ($user, $issuer, $subject) {
-            $deleted = ExternalIdentity::where('user_id', $user->id)
+        return DB::transaction(function () use ($user, $issuer, $subject, $actor) {
+            $identities = ExternalIdentity::where('user_id', $user->id)
                 ->where('issuer', $issuer)
                 ->where('subject', $subject)
-                ->delete();
+                ->lockForUpdate()
+                ->get();
 
-            return $deleted > 0;
+            if ($identities->isEmpty()) {
+                return false;
+            }
+
+            // Ensure account remains permanently Central-managed before removing links
+            $user->markAsCentralManaged();
+
+            $actingUser = $actor ?? Auth::user();
+            $actorType = $actingUser ? 'user' : 'system';
+            $actorId = $actingUser ? (int) $actingUser->id : null;
+            $auditService = app(SecurityAuditService::class);
+
+            foreach ($identities as $identity) {
+                $identityId = (string) $identity->id;
+                $identityIssuer = (string) $identity->issuer;
+
+                // Delete quietly and log strictly inside the transaction so audit failure rolls back the unlink.
+                $identity->deleteQuietly();
+
+                $auditService->logSecurityEvent(
+                    actorType: $actorType,
+                    actorId: $actorId,
+                    action: 'external_identity.deleted',
+                    tenantId: null,
+                    resourceType: 'external_identity',
+                    resourceId: $identityId,
+                    context: [
+                        'issuer' => $identityIssuer,
+                        'subject_user_id' => (int) $user->id,
+                    ],
+                    subjectUserId: (int) $user->id,
+                    strict: true
+                );
+            }
+
+            return true;
         });
     }
 

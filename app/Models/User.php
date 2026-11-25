@@ -51,8 +51,33 @@ class User extends Authenticatable
         'deleted_at' => 'datetime',
     ];
 
+    public const AUTH_ORIGIN_CENTRAL_SSO = 'central_sso';
+    public const AUTH_ORIGIN_INVITED_LOCAL = 'invited_local';
+
     protected static function booted(): void
     {
+        static::creating(function (User $user): void {
+            if (
+                $user->auth_origin === null
+                && (
+                    (bool) $user->is_platform_operator
+                    || in_array((string) $user->role, ['system', 'platform_operator', 'org_owner', 'patient'], true)
+                )
+            ) {
+                $user->auth_origin = self::AUTH_ORIGIN_CENTRAL_SSO;
+            }
+        });
+
+        static::updating(function (User $user): void {
+            if (
+                $user->getOriginal('auth_origin') === self::AUTH_ORIGIN_CENTRAL_SSO
+                && $user->isDirty('auth_origin')
+                && $user->auth_origin !== self::AUTH_ORIGIN_CENTRAL_SSO
+            ) {
+                throw new \DomainException('CENTRAL_IDENTITY_ORIGIN_IMMUTABLE');
+            }
+        });
+
         static::saved(function (User $user): void {
             if (app()->bound(CapabilityResolver::class)) {
                 app(CapabilityResolver::class)->invalidateUser((int) $user->id);
@@ -253,6 +278,69 @@ class User extends Authenticatable
             ->where('branch_id', $branchId)
             ->where('status', 'active')
             ->first();
+    }
+
+    public function markAsCentralManaged(): self
+    {
+        if (\Illuminate\Support\Facades\Schema::hasColumn('users', 'auth_origin')) {
+            if ($this->exists) {
+                \Illuminate\Support\Facades\DB::table('users')
+                    ->where('id', $this->id)
+                    ->update(['auth_origin' => self::AUTH_ORIGIN_CENTRAL_SSO]);
+            }
+            $this->auth_origin = self::AUTH_ORIGIN_CENTRAL_SSO;
+        }
+
+        return $this;
+    }
+
+    /**
+     * Determine whether this account is Central-managed (durable auth_origin marker, active OIDC link,
+     * historical OIDC/external identity audit origin, clinic owner, platform operator, or isolated patient portal role)
+     * and must never authenticate or reset credentials via local workforce password flows.
+     */
+    public function hasCentralManagedIdentity(): bool
+    {
+        if (
+            $this->auth_origin === self::AUTH_ORIGIN_CENTRAL_SSO
+            || (bool) $this->is_platform_operator
+            || in_array((string) $this->role, ['system', 'platform_operator', 'org_owner', 'patient'], true)
+            || $this->externalIdentities()->exists()
+            || $this->tenantMemberships()
+                ->where('role', 'org_owner')
+                ->where('status', 'active')
+                ->whereNull('revoked_at')
+                ->exists()
+        ) {
+            return true;
+        }
+
+        // Fail-closed: an unclassified passwordless account is never treated as native local.
+        if ($this->auth_origin === null && empty($this->password)) {
+            return true;
+        }
+
+        $hasSubjectColumn = \Illuminate\Support\Facades\Schema::hasColumn('security_audit_events', 'subject_user_id');
+
+        return \Illuminate\Support\Facades\DB::table('security_audit_events')
+            ->whereIn('action', [
+                'external_identity.linked',
+                'external_identity.deleted',
+                'oauth.callback.succeeded',
+                'oauth.exchange_code.succeeded',
+            ])
+            ->where(function ($query) use ($hasSubjectColumn) {
+                if ($hasSubjectColumn) {
+                    $query->where('subject_user_id', (int) $this->id)
+                        ->orWhere(function ($legacy) {
+                            $legacy->whereNull('subject_user_id')
+                                ->where('actor_id', (int) $this->id);
+                        });
+                } else {
+                    $query->where('actor_id', (int) $this->id);
+                }
+            })
+            ->exists();
     }
 
     /**

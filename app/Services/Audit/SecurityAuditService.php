@@ -89,14 +89,21 @@ class SecurityAuditService
         ?int $tenantId,
         ?string $resourceType = null,
         mixed $resourceId = null,
-        array $context = []
+        array $context = [],
+        ?int $subjectUserId = null,
+        bool $strict = false
     ): array {
         $sanitizedContext = $this->scrubPhi($context);
+        $resolvedSubjectUserId = $subjectUserId
+            ?? (isset($context['subject_user_id']) && is_numeric($context['subject_user_id'])
+                ? (int) $context['subject_user_id']
+                : null);
 
         $record = [
             'timestamp' => now()->toIso8601String(),
             'actor_type' => $actorType,
             'actor_id' => $actorId,
+            'subject_user_id' => $resolvedSubjectUserId,
             'tenant_id' => $tenantId,
             'action' => $action,
             'resource_type' => $resourceType,
@@ -120,7 +127,7 @@ class SecurityAuditService
                     ? (int) $context['branch_id']
                     : (\App\Context\BranchContext::current()?->getBranchId() ?: null);
 
-                \App\Models\SecurityAuditEvent::create([
+                $payload = [
                     'tenant_id' => $tenantId,
                     'branch_id' => $branchId,
                     'actor_type' => $actorType,
@@ -132,9 +139,18 @@ class SecurityAuditService
                     'ip_address' => $record['ip_address'],
                     'context' => $sanitizedContext,
                     'occurred_at' => now(),
-                ]);
+                ];
+
+                if (\Illuminate\Support\Facades\Schema::hasColumn('security_audit_events', 'subject_user_id')) {
+                    $payload['subject_user_id'] = $resolvedSubjectUserId;
+                }
+
+                \App\Models\SecurityAuditEvent::create($payload);
             }
-        } catch (\Throwable) {
+        } catch (\Throwable $e) {
+            if ($strict) {
+                throw $e;
+            }
             // Fail-safe: never disrupt clinical or security flow if DB audit table is unavailable
         }
 

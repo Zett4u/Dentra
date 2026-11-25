@@ -98,16 +98,17 @@ fi
 # Database migration execution (App container only, when RUN_MIGRATIONS is true or default)
 if [ "$1" = "php-fpm" ] && [ "${RUN_MIGRATIONS:-true}" = "true" ] && [ -n "${DB_HOST}" ]; then
     echo "==> [Init] Verifying database connectivity before running additive migrations..."
-    MAX_TRIES=30
+    MAX_TRIES="${DB_WAIT_MAX_TRIES:-30}"
     COUNT=0
-    until php artisan db:monitor --max=100 >/dev/null 2>&1 || [ $COUNT -eq $MAX_TRIES ]; do
+    until php artisan db:monitor --max=100 >/dev/null 2>&1 || [ "$COUNT" -ge "$MAX_TRIES" ]; do
         echo "==> [Init] Waiting for database at ${DB_HOST}:${DB_PORT:-3306} ($COUNT/$MAX_TRIES)..."
         sleep 2
         COUNT=$((COUNT + 1))
     done
 
     if ! php artisan db:monitor --max=100 >/dev/null 2>&1; then
-        echo "==> [Init] ERROR: Database unreachable after ${MAX_TRIES} attempts." >&2
+        echo "==> [Init] ERROR: Database unreachable after ${MAX_TRIES} attempts. Aborting container startup before migrations." >&2
+        exit 1
     fi
 
     echo "==> [Init] Running non-destructive database migrations (force)..."

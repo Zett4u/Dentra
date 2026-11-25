@@ -120,6 +120,23 @@ class UserProfileController extends Controller
         /** @var User $user */
         $user = $request->user();
 
+        if ($user->hasCentralManagedIdentity()) {
+            app(SecurityAuditService::class)->logSecurityEvent(
+                actorType: 'user',
+                actorId: (int) $user->id,
+                action: 'user.password.update_rejected',
+                tenantId: TenantContext::current()?->getTenantId() ?: null,
+                resourceType: 'user',
+                resourceId: (int) $user->id,
+                context: ['reason' => 'central_managed_identity'],
+                subjectUserId: (int) $user->id,
+            );
+
+            throw ValidationException::withMessages([
+                'current_password' => 'This account authenticates through Xoftware X Single Sign-On. Manage your password in Xoftware X.',
+            ]);
+        }
+
         $validated = $request->validate([
             'current_password' => ['required', 'string'],
             'password' => ['required', 'string', 'min:8', 'confirmed'],

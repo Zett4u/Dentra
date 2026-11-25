@@ -206,7 +206,14 @@ export default function FollowUpCenterIndex({
           return row.ready_to_schedule || row.id > 0;
         }
         if (activeTab === 'all') {
-          return true;
+          return (
+            (row.id > 0 && (row.status === 'pending_confirmation' || row.status === 'confirmed')) ||
+            row.is_missed_or_inactive ||
+            ['no_show', 'cancelled', 'needs_reschedule'].includes(row.status) ||
+            Boolean(row.ready_to_schedule) ||
+            row.outstanding_balance > 0 ||
+            row.id < 0
+          );
         }
         // Default (pending_confirmation): pending confirmations
         return row.id > 0 && row.status === 'pending_confirmation';

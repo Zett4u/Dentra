@@ -123,50 +123,158 @@ class XoftwareOAuthController extends Controller
     }
 
     /**
-     * Workforce email entry point. Xoftware X Central is the authoritative workforce
-     * identity provider, so no password is accepted or verified locally. The email is only
-     * forwarded as an OIDC login_hint; Central performs password, MFA, suspension and
-     * revocation checks, and the callback enforces tenant membership.
+     * Hybrid authentication entry point (Option A):
+     * - Email-only submissions delegate to Xoftware X Central OIDC (`login_hint`) with zero local session creation.
+     * - Password submissions are strictly restricted to active, local-credential workforce accounts in invitable
+     *   clinic roles (`admin`, `branch_admin`, `doctor`, `staff`) without Central `external_identities` links.
+     *   Central-linked SSO accounts, clinic `org_owner` accounts, `platform_operator` accounts, and `patient`
+     *   accounts can never authenticate via local password on this endpoint.
      */
     public function directLogin(Request $request): RedirectResponse|\Symfony\Component\HttpFoundation\Response
     {
         $data = $request->validate([
             'email' => ['required', 'string', 'email', 'max:255'],
             'password' => ['nullable', 'string'],
+            'tenant_id' => ['nullable', 'integer'],
         ]);
 
         if (! empty($data['password'])) {
             $emailNormalized = WorkforceInvitation::normalizeEmail($data['email']);
             $emailHmac = WorkforceInvitation::computeEmailHmac($emailNormalized);
+            $emailMasked = \App\Domains\Notification\Services\TransactionalEmailService::maskEmail($emailNormalized);
 
             $user = User::withoutGlobalScopes()->where('email_lookup_hmac', $emailHmac)->first();
 
-            if (! $user || empty($user->password) || ! Hash::check($data['password'], (string) $user->password)) {
+            if (! $user) {
+                Hash::check($data['password'], '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi');
+                $this->securityAudit->logSecurityEvent('guest', null, 'auth.local_login.failed', null, 'auth', null, [
+                    'reason' => 'unknown_account',
+                    'email_masked' => $emailMasked,
+                    'ip' => $request->ip(),
+                ]);
+
+                return back()->withErrors(['email' => 'Invalid email or password.']);
+            }
+
+            if ($user->hasCentralManagedIdentity()) {
+                $this->securityAudit->logSecurityEvent('user', (int) $user->id, 'auth.local_login.central_sso_required', null, 'user', (int) $user->id, [
+                    'role' => $user->role,
+                    'is_platform_operator' => (bool) $user->is_platform_operator,
+                    'ip' => $request->ip(),
+                ]);
+
+                return back()->withErrors(['email' => 'Invalid email or password.']);
+            }
+
+            if (empty($user->password) || ! Hash::check($data['password'], (string) $user->password)) {
+                $this->securityAudit->logSecurityEvent('user', (int) $user->id, 'auth.local_login.failed', null, 'user', (int) $user->id, [
+                    'reason' => 'invalid_credentials',
+                    'ip' => $request->ip(),
+                ]);
+
                 return back()->withErrors(['email' => 'Invalid email or password.']);
             }
 
             if (($user->status ?? 'active') !== 'active') {
-                return back()->withErrors(['email' => 'Your account is currently inactive. Please contact your clinic administrator.']);
+                $this->securityAudit->logSecurityEvent('user', (int) $user->id, 'auth.local_login.inactive_user', null, 'user', (int) $user->id, [
+                    'status' => $user->status,
+                    'ip' => $request->ip(),
+                ]);
+
+                return back()->withErrors(['email' => 'Invalid email or password.']);
             }
 
-            $membership = $user->tenantMemberships()->where('status', 'active')->first();
-            if (! $membership) {
-                return back()->withErrors(['email' => 'No active clinic membership found for this account.']);
+            $membershipsQuery = $user->tenantMemberships()
+                ->with('tenant')
+                ->where('status', 'active')
+                ->whereNull('revoked_at')
+                ->whereIn('role', ['admin', 'branch_admin', 'doctor', 'staff'])
+                ->whereHas('tenant', fn ($q) => $q->whereNotIn('status', ['closed']));
+
+            if ($request->filled('tenant_id')) {
+                $requestedTenantId = (int) $request->input('tenant_id');
+                $membership = (clone $membershipsQuery)->where('tenant_id', $requestedTenantId)->first();
+                if (! $membership || ! $membership->tenant) {
+                    $this->securityAudit->logSecurityEvent('user', (int) $user->id, 'auth.local_login.cross_tenant_denied', $requestedTenantId > 0 ? $requestedTenantId : null, 'user', (int) $user->id, [
+                        'requested_tenant_id' => $requestedTenantId,
+                        'ip' => $request->ip(),
+                    ]);
+
+                    return back()->withErrors(['email' => 'Invalid email or password.']);
+                }
+            } else {
+                $sessionTenantId = $request->session()->get('active_tenant_id');
+                $membership = ($sessionTenantId ? (clone $membershipsQuery)->where('tenant_id', (int) $sessionTenantId)->first() : null)
+                    ?? $membershipsQuery->orderBy('id')->first();
+                if (! $membership || ! $membership->tenant) {
+                    $this->securityAudit->logSecurityEvent('user', (int) $user->id, 'auth.local_login.no_active_membership', null, 'user', (int) $user->id, [
+                        'ip' => $request->ip(),
+                    ]);
+
+                    return back()->withErrors(['email' => 'Invalid email or password.']);
+                }
+            }
+
+            if (Hash::needsRehash((string) $user->password)) {
+                $user->forceFill(['password' => Hash::make($data['password'])])->saveQuietly();
+            }
+
+            $activeBranchId = null;
+            if ($membership->primary_branch_id) {
+                $validPrimary = Branch::withoutGlobalScopes()
+                    ->where('tenant_id', $membership->tenant_id)
+                    ->where('id', $membership->primary_branch_id)
+                    ->where('status', 'active')
+                    ->value('id');
+                if ($validPrimary) {
+                    $activeBranchId = (int) $validPrimary;
+                }
+            }
+            if ($activeBranchId === null) {
+                $validBranch = BranchMembership::where('tenant_id', $membership->tenant_id)
+                    ->where('user_id', $user->id)
+                    ->where('status', 'active')
+                    ->whereHas('branch', fn ($q) => $q->withoutGlobalScopes()->where('tenant_id', $membership->tenant_id)->where('status', 'active'))
+                    ->value('branch_id');
+                if ($validBranch) {
+                    $activeBranchId = (int) $validBranch;
+                }
             }
 
             Auth::guard('web')->login($user);
             $request->session()->regenerate();
             $request->session()->put('active_tenant_id', (int) $membership->tenant_id);
-            if ($membership->primary_branch_id) {
-                $request->session()->put('active_branch_id', (int) $membership->primary_branch_id);
+            if ($activeBranchId !== null) {
+                $request->session()->put('active_branch_id', $activeBranchId);
+            } else {
+                $request->session()->forget('active_branch_id');
             }
 
             $intended = $request->session()->get('url.intended');
             if ($intended && is_string($intended)) {
-                if (in_array($membership->role, ['staff', 'doctor'], true) && (str_starts_with($intended, '/app/foundation') || str_starts_with($intended, '/app/admin'))) {
+                $intendedPath = parse_url($intended, PHP_URL_PATH) ?: $intended;
+                $isUnsafePath = ! str_starts_with($intendedPath, '/')
+                    || str_starts_with($intendedPath, '//')
+                    || str_starts_with($intendedPath, '/app/platform')
+                    || (in_array($membership->role, ['staff', 'doctor'], true) && (str_starts_with($intendedPath, '/app/foundation') || str_starts_with($intendedPath, '/app/admin')));
+                if ($isUnsafePath) {
                     $request->session()->forget('url.intended');
                 }
             }
+
+            $this->securityAudit->logSecurityEvent(
+                actorType: 'user',
+                actorId: (int) $user->id,
+                action: 'auth.local_login.succeeded',
+                tenantId: (int) $membership->tenant_id,
+                resourceType: 'user',
+                resourceId: (int) $user->id,
+                context: [
+                    'role' => $membership->role,
+                    'branch_id' => $activeBranchId,
+                    'ip' => $request->ip(),
+                ]
+            );
 
             return redirect()->intended(route('home'));
         }
@@ -395,6 +503,26 @@ class XoftwareOAuthController extends Controller
             $request->session()->put('active_branch_id', $branch->id);
         }
 
+        try {
+            $this->securityAudit->logSecurityEvent(
+                actorType: 'user',
+                actorId: (int) $user->id,
+                action: 'oauth.callback.succeeded',
+                tenantId: (int) $tenant->id,
+                resourceType: 'user',
+                resourceId: (int) $user->id,
+                context: [
+                    'role' => $role,
+                    'branch_id' => $branch?->id,
+                    'ip' => $request->ip(),
+                    'subject_user_id' => (int) $user->id,
+                ],
+                subjectUserId: (int) $user->id
+            );
+        } catch (\Throwable) {
+            // Non-blocking audit fallback
+        }
+
         // Return to preserved intended DENTRA destination if authorized, preventing open redirects
         if ($intendedUrl && is_string($intendedUrl) && str_starts_with($intendedUrl, '/app/') && ! str_starts_with($intendedUrl, '//')) {
             $isAuthorizedForIntended = match ($role) {
@@ -431,6 +559,24 @@ class XoftwareOAuthController extends Controller
     {
         if (! $request->isMethod('post')) {
             return redirect()->route('home');
+        }
+
+        $user = $request->user();
+        $activeTenantId = $request->session()->get('active_tenant_id');
+        if ($user) {
+            try {
+                $this->securityAudit->logSecurityEvent(
+                    actorType: 'user',
+                    actorId: (int) $user->id,
+                    action: 'auth.logout.succeeded',
+                    tenantId: is_numeric($activeTenantId) ? (int) $activeTenantId : null,
+                    resourceType: 'user',
+                    resourceId: (int) $user->id,
+                    context: ['ip' => $request->ip()]
+                );
+            } catch (\Throwable) {
+                // Non-blocking audit fallback on session termination
+            }
         }
 
         Auth::guard('web')->logout();
@@ -1169,10 +1315,20 @@ class XoftwareOAuthController extends Controller
         // 9. Issue Sanctum token and audit
         $sanctumToken = $user->createToken('clinic_session')->plainTextToken;
 
-        $this->securityAudit->logSecurityEvent('user', $user->id, 'oauth.exchange_code.succeeded', $resolvedTenantId, 'user', $user->id, [
-            'is_new' => (bool) ($result['is_new'] ?? false),
-            'platform_operator' => $platformAuthResult->isAuthorized(),
-        ]);
+        $this->securityAudit->logSecurityEvent(
+            actorType: 'user',
+            actorId: (int) $user->id,
+            action: 'oauth.exchange_code.succeeded',
+            tenantId: $resolvedTenantId,
+            resourceType: 'user',
+            resourceId: $user->id,
+            context: [
+                'is_new' => (bool) ($result['is_new'] ?? false),
+                'platform_operator' => $platformAuthResult->isAuthorized(),
+                'subject_user_id' => (int) $user->id,
+            ],
+            subjectUserId: (int) $user->id
+        );
 
         return response()->json([
             'token' => $sanctumToken,
