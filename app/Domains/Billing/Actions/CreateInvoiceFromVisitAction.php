@@ -25,11 +25,6 @@ class CreateInvoiceFromVisitAction
      * Atomically compile visit treatment ledger rows into a formal BIR-compliant invoice.
      * Generates a sequential tenant invoice number (INV-YYYYMMDD-XXXX).
      * If payment was rendered at chair checkout, records an immutable payment transaction.
-     *
-     * @param PatientVisit $visit
-     * @param User $actor
-     * @param array $options
-     * @return Invoice
      */
     public function execute(PatientVisit $visit, User $actor, array $options = []): Invoice
     {
@@ -161,7 +156,7 @@ class CreateInvoiceFromVisitAction
                                 'invoice_id' => $invoice->id,
                                 'source_type' => 'package',
                                 'source_id' => $pkgPayment['id'],
-                                'service_name_snapshot' => ($pkgPayment['package_name'] ?? 'Treatment Package') . ' Installment',
+                                'service_name_snapshot' => ($pkgPayment['package_name'] ?? 'Treatment Package').' Installment',
                                 'tooth_number_snapshot' => null,
                                 'unit_price_snapshot' => $pkgPayment['amount'],
                                 'quantity' => 1,
@@ -202,7 +197,7 @@ class CreateInvoiceFromVisitAction
                             default => 'cash',
                         };
                         $idem = ! empty($options['idempotency_key']) ? trim((string) $options['idempotency_key']) : null;
-                        PaymentTransaction::create([
+                        $transaction = PaymentTransaction::create([
                             'tenant_id' => $tenantId,
                             'branch_id' => $visit->branch_id,
                             'invoice_id' => $invoice->id,
@@ -215,9 +210,29 @@ class CreateInvoiceFromVisitAction
                             'new_payment_status' => $nextStatus,
                             'recorded_by_user_id' => $actor->id,
                             'reason' => 'Doctor Chair Visit Checkout',
-                            'notes' => trim('Recorded at clinical encounter completion' . ($idem ? " [idempotency:{$idem}]" : '')),
+                            'notes' => trim('Recorded at clinical encounter completion'.($idem ? " [idempotency:{$idem}]" : '')),
                             'recorded_at' => now(),
                         ]);
+
+                        app(SecurityAuditService::class)->logSecurityEvent(
+                            actorType: 'user',
+                            actorId: (int) $actor->id,
+                            action: 'billing.payment.recorded',
+                            tenantId: $tenantId,
+                            resourceType: 'invoice',
+                            resourceId: (int) $invoice->id,
+                            context: [
+                                'branch_id' => (int) $visit->branch_id,
+                                'patient_id' => (int) $visit->patient_id,
+                                'payment_id' => (int) $transaction->id,
+                                'payment_number' => $paymentNumber,
+                                'amount' => PatientFinancialSummaryService::fromCents($combinedIncrementCents),
+                                'payment_method' => $normalizedMethod,
+                                'previous_payment_status' => $prevStatus,
+                                'new_payment_status' => $nextStatus,
+                                'balance_due' => PatientFinancialSummaryService::fromCents($invBalCents),
+                            ]
+                        );
                     }
 
                     return $invoice->fresh();
@@ -267,7 +282,7 @@ class CreateInvoiceFromVisitAction
                     'invoice_id' => $invoice->id,
                     'source_type' => 'package',
                     'source_id' => $pkgPayment['id'],
-                    'service_name_snapshot' => ($pkgPayment['package_name'] ?? 'Treatment Package') . ' Installment',
+                    'service_name_snapshot' => ($pkgPayment['package_name'] ?? 'Treatment Package').' Installment',
                     'tooth_number_snapshot' => null,
                     'unit_price_snapshot' => $pkgAmount,
                     'quantity' => 1,
@@ -290,7 +305,7 @@ class CreateInvoiceFromVisitAction
                 $refNo = $options['reference_number'] ?? null;
                 $idem = ! empty($options['idempotency_key']) ? trim((string) $options['idempotency_key']) : null;
 
-                PaymentTransaction::create([
+                $transaction = PaymentTransaction::create([
                     'tenant_id' => $tenantId,
                     'branch_id' => $visit->branch_id,
                     'invoice_id' => $invoice->id,
@@ -303,13 +318,32 @@ class CreateInvoiceFromVisitAction
                     'new_payment_status' => $paymentStatus,
                     'recorded_by_user_id' => $actor->id,
                     'reason' => 'Doctor Chair Visit Checkout',
-                    'notes' => trim('Recorded at clinical encounter completion' . ($idem ? " [idempotency:{$idem}]" : '')),
+                    'notes' => trim('Recorded at clinical encounter completion'.($idem ? " [idempotency:{$idem}]" : '')),
                     'recorded_at' => now(),
                 ]);
+
+                app(SecurityAuditService::class)->logSecurityEvent(
+                    actorType: 'user',
+                    actorId: (int) $actor->id,
+                    action: 'billing.payment.recorded',
+                    tenantId: $tenantId,
+                    resourceType: 'invoice',
+                    resourceId: (int) $invoice->id,
+                    context: [
+                        'branch_id' => (int) $visit->branch_id,
+                        'patient_id' => (int) $visit->patient_id,
+                        'payment_id' => (int) $transaction->id,
+                        'payment_number' => $paymentNumber,
+                        'amount' => $combinedTotalPaid,
+                        'payment_method' => $normalizedMethod,
+                        'previous_payment_status' => 'unpaid',
+                        'new_payment_status' => $paymentStatus,
+                        'balance_due' => $balanceDue,
+                    ]
+                );
             }
 
             return $invoice;
         });
     }
 }
-
